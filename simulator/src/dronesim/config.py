@@ -67,8 +67,12 @@ class ManagementConfig:
 
     mode: str = field(default_factory=lambda: _env("MGMT_MODE", "local"))
     conn_dir: str = field(default_factory=lambda: _env("MGMT_CONN_DIR", ".devices"))
+    # SoH is slow-changing state, so 60 s keeps the IoT Hub message bill low
+    # (300 sensors @ 60 s ~= 432k msgs/day ~= 2 S1 units) without losing
+    # meaningful fidelity. Audio detection, not SoH freshness, is the
+    # real-time path.
     telemetry_interval_s: float = field(
-        default_factory=lambda: _env_float("MGMT_TELEMETRY_INTERVAL_S", 30.0)
+        default_factory=lambda: _env_float("MGMT_TELEMETRY_INTERVAL_S", 60.0)
     )
 
 

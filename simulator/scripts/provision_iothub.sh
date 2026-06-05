@@ -24,8 +24,15 @@ CONN_DIR="${CONN_DIR:-.devices}"
 echo ">> ensuring azure-iot extension"
 az extension show --name azure-iot >/dev/null 2>&1 || az extension add --name azure-iot
 
-echo ">> resource group $RG ($LOCATION)"
-az group create --name "$RG" --location "$LOCATION" -o none
+# Reuse an existing resource group if present (accounts with RG-scoped — not
+# subscription-scoped — rights can't create groups). Only create when absent.
+if az group show --name "$RG" -o none 2>/dev/null; then
+  LOCATION="$(az group show --name "$RG" --query location -o tsv)"
+  echo ">> using existing resource group $RG ($LOCATION)"
+else
+  echo ">> creating resource group $RG ($LOCATION)"
+  az group create --name "$RG" --location "$LOCATION" -o none
+fi
 
 echo ">> IoT Hub $HUB ($SKU)"
 az iot hub create --name "$HUB" --resource-group "$RG" --location "$LOCATION" \
