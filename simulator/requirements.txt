@@ -1,0 +1,6 @@
+# Drone sensor fleet simulator.
+# Use Python 3.11 or 3.12 — azure-iot-device lags on 3.13.
+azure-iot-device>=2.13,<3
+redis>=5.0
+numpy>=1.26
+soundfile>=0.12

@@ -1,0 +1,113 @@
+"""Simulator configuration.
+
+Values come from environment variables (prefix ``SIM_``) with CLI overrides
+layered on top in :mod:`dronesim.main`. Kept dependency-light on purpose — a
+dataclass plus ``os.environ`` rather than a settings framework.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(f"SIM_{name}", default)
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(_env(name, str(default)))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(_env(name, str(default)))
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    return _env(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass
+class RedisConfig:
+    """Data-plane target. ``url`` wins if set; otherwise host/port/ssl are used.
+
+    Azure Cache for Redis requires TLS on 6380 and a primary access key as the
+    password. A local docker Redis is plaintext on 6379 with no password.
+    """
+
+    url: str = field(default_factory=lambda: _env("REDIS_URL", ""))
+    host: str = field(default_factory=lambda: _env("REDIS_HOST", "127.0.0.1"))
+    port: int = field(default_factory=lambda: _env_int("REDIS_PORT", 6379))
+    password: str = field(default_factory=lambda: _env("REDIS_PASSWORD", ""))
+    ssl: bool = field(default_factory=lambda: _env_bool("REDIS_SSL", False))
+    stream_key: str = field(default_factory=lambda: _env("REDIS_STREAM", "audio_bursts"))
+    # Approximate cap on stream length (~ memory bound). 10 devices * 1 burst /
+    # 5 s -> 2 entries/s; 2000 ~= 16 min of fleet history before trim.
+    maxlen: int = field(default_factory=lambda: _env_int("REDIS_MAXLEN", 2000))
+
+    def connection_url(self) -> str:
+        if self.url:
+            return self.url
+        scheme = "rediss" if self.ssl else "redis"
+        auth = f":{self.password}@" if self.password else ""
+        return f"{scheme}://{auth}{self.host}:{self.port}/0"
+
+
+@dataclass
+class ManagementConfig:
+    """Management-plane (IoT Hub) settings.
+
+    ``mode``:
+      * ``iothub`` — connect each device to Azure IoT Hub. Requires a
+        per-device connection string, looked up from ``conn_dir`` as
+        ``<device_id>.conn`` (the format ``scripts/provision_iothub.sh`` writes).
+      * ``local`` — no Azure dependency; telemetry and commands are logged
+        locally. Lets the data plane be exercised before a hub exists.
+    """
+
+    mode: str = field(default_factory=lambda: _env("MGMT_MODE", "local"))
+    conn_dir: str = field(default_factory=lambda: _env("MGMT_CONN_DIR", ".devices"))
+    telemetry_interval_s: float = field(
+        default_factory=lambda: _env_float("MGMT_TELEMETRY_INTERVAL_S", 30.0)
+    )
+
+
+@dataclass
+class AudioConfig:
+    sample_rate: int = field(default_factory=lambda: _env_int("AUDIO_SAMPLE_RATE", 16_000))
+    burst_seconds: float = field(default_factory=lambda: _env_float("AUDIO_BURST_SECONDS", 5.0))
+    # Directory of real drone .wav clips. Empty -> use synthetic propeller
+    # buzz, so the simulator runs with zero external data.
+    real_clip_dir: str = field(default_factory=lambda: _env("AUDIO_REAL_CLIP_DIR", ""))
+    noise_dbfs: float = field(default_factory=lambda: _env_float("AUDIO_NOISE_DBFS", -32.0))
+
+
+@dataclass
+class FleetConfig:
+    size: int = field(default_factory=lambda: _env_int("FLEET_SIZE", 10))
+    # Seconds between burst cycles across the fleet.
+    cadence_s: float = field(default_factory=lambda: _env_float("FLEET_CADENCE_S", 5.0))
+    # How drone events are scheduled: "round_robin" (one device per cycle, in
+    # turn), "random" (each device fires with prob drone_prob), "all_noise"
+    # (negative control), "all_drone" (saturation test).
+    drone_mode: str = field(default_factory=lambda: _env("FLEET_DRONE_MODE", "round_robin"))
+    drone_prob: float = field(default_factory=lambda: _env_float("FLEET_DRONE_PROB", 0.1))
+    # Run for this many seconds then stop (0 = forever).
+    duration_s: float = field(default_factory=lambda: _env_float("FLEET_DURATION_S", 0.0))
+    ground_truth_path: str = field(
+        default_factory=lambda: _env("FLEET_GROUND_TRUTH", "ground_truth.jsonl")
+    )
+    seed: int = field(default_factory=lambda: _env_int("FLEET_SEED", 7))
+
+
+@dataclass
+class Config:
+    redis: RedisConfig = field(default_factory=RedisConfig)
+    management: ManagementConfig = field(default_factory=ManagementConfig)
+    audio: AudioConfig = field(default_factory=AudioConfig)
+    fleet: FleetConfig = field(default_factory=FleetConfig)
+    log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
+
+    @property
+    def burst_samples(self) -> int:
+        return int(self.audio.sample_rate * self.audio.burst_seconds)

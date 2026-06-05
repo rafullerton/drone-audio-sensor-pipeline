@@ -1,0 +1,139 @@
+"""Fleet orchestrator.
+
+Builds N devices, connects both planes, then drives burst cycles on a fixed
+cadence. Each cycle the scheduler decides, per device, whether this burst is
+drone or noise, records the decision to a ground-truth log (for scoring the
+detector), and fans the bursts out concurrently.
+
+Drone scheduling modes (``FLEET_DRONE_MODE``):
+  * ``round_robin`` — exactly one device emits drone each cycle, rotating.
+  * ``random``      — each device independently emits drone with ``drone_prob``.
+  * ``all_noise``   — negative control; nobody emits drone.
+  * ``all_drone``   — saturation test; everybody emits drone.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+
+from .config import Config
+from .dataplane import RedisDataPlane
+from .device import SimulatedDevice
+from .fixtures import build_fleet
+
+log = logging.getLogger("dronesim.fleet")
+
+
+class Fleet:
+    def __init__(self, cfg: Config) -> None:
+        self._cfg = cfg
+        self._data = RedisDataPlane(cfg)
+        self._devices: list[SimulatedDevice] = []
+        self._cycle = 0
+        self._gt = None  # ground-truth file handle
+
+    async def start(self) -> None:
+        await self._data.connect()
+        stations = build_fleet(self._cfg.fleet.size)
+        self._devices = [
+            SimulatedDevice(self._cfg, st, i, self._data) for i, st in enumerate(stations)
+        ]
+        await asyncio.gather(*(d.start() for d in self._devices))
+        if self._cfg.fleet.ground_truth_path:
+            self._gt = open(self._cfg.fleet.ground_truth_path, "a", encoding="utf-8")
+        src = "real-clips" if self._devices and self._devices[0].uses_real_clips else "synthetic"
+        log.info(
+            "fleet up: %d devices, cadence=%.1fs, drone_mode=%s, audio=%s",
+            len(self._devices),
+            self._cfg.fleet.cadence_s,
+            self._cfg.fleet.drone_mode,
+            src,
+        )
+
+    def _drone_decisions(self) -> list[bool]:
+        n = len(self._devices)
+        mode = self._cfg.fleet.drone_mode
+        if mode == "all_noise":
+            return [False] * n
+        if mode == "all_drone":
+            return [True] * n
+        if mode == "random":
+            return [d._rng.random() < self._cfg.fleet.drone_prob for d in self._devices]
+        # round_robin (default): one device per cycle, rotating.
+        target = self._cycle % n
+        return [i == target for i in range(n)]
+
+    async def _run_cycle(self) -> None:
+        decisions = self._drone_decisions()
+        ts = int(time.time() * 1000)
+        tasks = []
+        for device, drone in zip(self._devices, decisions):
+            if not device.active:
+                continue
+            tasks.append(device.emit_burst(drone=drone))
+            if self._gt:
+                self._gt.write(
+                    json.dumps(
+                        {
+                            "ts": ts,
+                            "cycle": self._cycle,
+                            "device_id": device.device_id,
+                            "label": "drone" if drone else "noise",
+                        }
+                    )
+                    + "\n"
+                )
+        if self._gt:
+            self._gt.flush()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        errs = [r for r in results if isinstance(r, Exception)]
+        for e in errs:
+            log.error("burst publish failed: %s", e)
+        n_drone = sum(decisions)
+        log.info(
+            "cycle %d: %d bursts (%d drone, %d noise)%s",
+            self._cycle,
+            len(tasks),
+            n_drone,
+            len(tasks) - n_drone,
+            f" [{len(errs)} errors]" if errs else "",
+        )
+        self._cycle += 1
+
+    async def run(self) -> None:
+        cadence = self._cfg.fleet.cadence_s
+        deadline = (
+            time.monotonic() + self._cfg.fleet.duration_s
+            if self._cfg.fleet.duration_s > 0
+            else None
+        )
+        # Heartbeat cadence is independent of burst cadence.
+        next_heartbeat = 0.0
+        hb_interval = self._cfg.management.telemetry_interval_s
+        try:
+            while True:
+                cycle_start = time.monotonic()
+                await self._run_cycle()
+                if cycle_start >= next_heartbeat:
+                    await asyncio.gather(
+                        *(d.send_heartbeat() for d in self._devices if d.active),
+                        return_exceptions=True,
+                    )
+                    next_heartbeat = cycle_start + hb_interval
+                if deadline and time.monotonic() >= deadline:
+                    log.info("duration reached; stopping")
+                    break
+                elapsed = time.monotonic() - cycle_start
+                await asyncio.sleep(max(0.0, cadence - elapsed))
+        except asyncio.CancelledError:
+            log.info("cancelled; shutting down")
+            raise
+
+    async def close(self) -> None:
+        await asyncio.gather(*(d.close() for d in self._devices), return_exceptions=True)
+        await self._data.close()
+        if self._gt:
+            self._gt.close()

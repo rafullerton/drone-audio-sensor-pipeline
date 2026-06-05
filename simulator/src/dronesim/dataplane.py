@@ -1,0 +1,86 @@
+"""Data plane — Redis Streams producer.
+
+Each 5-second FLAC burst is one ``XADD`` to a single fleet-wide stream, capped
+with an approximate ``MAXLEN`` so the data stays memory-bounded and ephemeral.
+The detector pool reads this stream through a consumer group; this module only
+produces.
+
+Wire schema (one stream entry):
+
+    device_id    str    originating station
+    session_id   str    per-connection UUID
+    seq          int    monotonic burst counter within the session
+    sample_rate  int    16000
+    codec        str    "flac"
+    duration_ms  int    5000
+    captured_ms  int    capture wall-clock (epoch ms)
+    lat / lon    float  station location (str-encoded)
+    site         str    site label
+    audio        bytes  FLAC payload
+
+All field values are stored as bytes (the client runs with
+``decode_responses=False``) so the binary ``audio`` field rides alongside the
+string metadata without base64 inflation.
+"""
+
+from __future__ import annotations
+
+import logging
+
+import redis.asyncio as aioredis
+
+log = logging.getLogger("dronesim.dataplane")
+
+
+class RedisDataPlane:
+    def __init__(self, cfg) -> None:
+        self._cfg = cfg.redis
+        self._client: aioredis.Redis | None = None
+
+    async def connect(self) -> None:
+        self._client = aioredis.from_url(
+            self._cfg.connection_url(),
+            decode_responses=False,
+        )
+        await self._client.ping()
+        log.info("data plane connected: stream=%s", self._cfg.stream_key)
+
+    async def publish_burst(
+        self,
+        *,
+        device_id: str,
+        session_id: str,
+        seq: int,
+        sample_rate: int,
+        duration_ms: int,
+        captured_ms: int,
+        latitude: float,
+        longitude: float,
+        site_label: str,
+        flac: bytes,
+    ) -> bytes:
+        assert self._client is not None, "connect() first"
+        fields = {
+            b"device_id": device_id.encode(),
+            b"session_id": session_id.encode(),
+            b"seq": str(seq).encode(),
+            b"sample_rate": str(sample_rate).encode(),
+            b"codec": b"flac",
+            b"duration_ms": str(duration_ms).encode(),
+            b"captured_ms": str(captured_ms).encode(),
+            b"lat": repr(latitude).encode(),
+            b"lon": repr(longitude).encode(),
+            b"site": site_label.encode(),
+            b"audio": flac,
+        }
+        return await self._client.xadd(
+            self._cfg.stream_key,
+            fields,
+            maxlen=self._cfg.maxlen,
+            approximate=True,
+        )
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None

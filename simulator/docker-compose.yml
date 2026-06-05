@@ -1,0 +1,10 @@
+# Local data plane for development: a plaintext Redis on 6379, no persistence
+# (memory-only, mirroring the production posture — no AOF, no RDB snapshots).
+#   docker compose up -d
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: dronesim-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
