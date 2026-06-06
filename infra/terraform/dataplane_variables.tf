@@ -60,6 +60,12 @@ variable "ingest_auth_token" {
   sensitive   = true
 }
 
+variable "ingest_enable_probes" {
+  description = "Enable HTTP liveness/readiness probes (/healthz, /readyz). The public placeholder image doesn't serve them, so keep false until the real ingest image is deployed."
+  type        = bool
+  default     = false
+}
+
 variable "ingest_min_replicas" {
   description = "Min ingest replicas (>=1 keeps the Redis connection warm)."
   type        = number
@@ -173,4 +179,24 @@ variable "admin_require_auth" {
   description = "Require an Entra-authenticated caller (Container Apps Easy Auth). False = R&D open."
   type        = bool
   default     = false
+}
+
+# --- Review plane (QST analog) ---
+variable "review_image" {
+  type    = string
+  default = ""
+}
+variable "review_require_auth" {
+  description = "Require an Entra-authenticated caller for the review UI. False = R&D open."
+  type        = bool
+  default     = false
+}
+variable "review_min_replicas" {
+  description = "Min replicas. Default 1 (not scale-to-zero) so the live spectrogram WebSocket survives; set 0 for REST-only use."
+  type        = number
+  default     = 1
+}
+variable "review_max_replicas" {
+  type    = number
+  default = 2
 }

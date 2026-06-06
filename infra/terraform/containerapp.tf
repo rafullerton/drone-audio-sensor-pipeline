@@ -29,10 +29,23 @@ resource "azurerm_container_app" "ingest" {
     identity_ids = [azurerm_user_assigned_identity.ingest.id]
   }
 
-  # Pull from ACR with the managed identity (passwordless).
-  registry {
-    server   = azurerm_container_registry.acr.login_server
-    identity = azurerm_user_assigned_identity.ingest.id
+  # ACR pull: managed identity when AcrPull is granted; admin-cred fallback
+  # otherwise. grant_acr_pull=false leaves the identity without AcrPull, which
+  # hangs revision provisioning (InProgress forever) — ACR has admin_enabled.
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [1] : []
+    content {
+      server   = azurerm_container_registry.acr.login_server
+      identity = azurerm_user_assigned_identity.ingest.id
+    }
+  }
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      server               = azurerm_container_registry.acr.login_server
+      username             = azurerm_container_registry.acr.admin_username
+      password_secret_name = "acr-password"
+    }
   }
 
   secret {
@@ -42,6 +55,13 @@ resource "azurerm_container_app" "ingest" {
   secret {
     name  = "ingest-auth-token"
     value = var.ingest_auth_token
+  }
+  dynamic "secret" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      name  = "acr-password"
+      value = azurerm_container_registry.acr.admin_password
+    }
   }
 
   ingress {
@@ -77,15 +97,25 @@ resource "azurerm_container_app" "ingest" {
         value = "audio_bursts"
       }
 
-      liveness_probe {
-        transport = "HTTP"
-        port      = 8080
-        path      = "/healthz"
+      # Probes hit the real ingest's /healthz + /readyz. The public placeholder
+      # image doesn't serve them, so a readiness probe there never passes and
+      # the revision stays unhealthy — gate probes off until the real image is
+      # deployed (set ingest_enable_probes=true alongside ingest_image).
+      dynamic "liveness_probe" {
+        for_each = var.ingest_enable_probes ? [1] : []
+        content {
+          transport = "HTTP"
+          port      = 8080
+          path      = "/healthz"
+        }
       }
-      readiness_probe {
-        transport = "HTTP"
-        port      = 8080
-        path      = "/readyz"
+      dynamic "readiness_probe" {
+        for_each = var.ingest_enable_probes ? [1] : []
+        content {
+          transport = "HTTP"
+          port      = 8080
+          path      = "/readyz"
+        }
       }
     }
 

@@ -10,6 +10,10 @@
 resource "azurerm_cosmosdb_account" "detections" {
   name                = var.cosmos_account_name
   resource_group_name = data.azurerm_resource_group.rg.name
+  # Stays in var.location (usgovvirginia) — region is force-new, so following
+  # compute_location to Texas would DESTROY this account and both containers.
+  # Compute in Texas writes here cross-region (low-volume detections), the same
+  # pattern as the IoT Hub.
   location            = var.location
   offer_type          = "Standard"
   kind                = "GlobalDocumentDB"
@@ -44,6 +48,20 @@ resource "azurerm_cosmosdb_sql_container" "detections" {
   # per-doc `ttl` per origin, so simulator detections override this to a short
   # expiry while real-device detections fall back to the 30-day default.
   default_ttl = var.cosmos_prod_ttl_seconds
+}
+
+# Signature library (the review/QST plane). Analyst-curated acoustic signatures
+# are app-owned, durable, MUTABLE state — unlike detections, they must NOT
+# expire, so this container has NO default_ttl. Partitioned by /site. The review
+# app reads/writes it with the same managed identity (the account-scoped Cosmos
+# Data Contributor role below already covers every container).
+resource "azurerm_cosmosdb_sql_container" "signatures" {
+  name                = "signatures"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/site"]
+  # No default_ttl on purpose — signatures persist indefinitely.
 }
 
 # Data-plane RBAC (Cosmos-specific, account-scoped — no subscription-level role

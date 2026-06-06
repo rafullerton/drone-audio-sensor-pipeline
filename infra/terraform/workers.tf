@@ -27,9 +27,21 @@ resource "azurerm_container_app" "detector" {
     type         = "UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.ingest.id]
   }
-  registry {
-    server   = azurerm_container_registry.acr.login_server
-    identity = azurerm_user_assigned_identity.ingest.id
+  # ACR pull: identity when AcrPull granted, admin-cred fallback otherwise.
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [1] : []
+    content {
+      server   = azurerm_container_registry.acr.login_server
+      identity = azurerm_user_assigned_identity.ingest.id
+    }
+  }
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      server               = azurerm_container_registry.acr.login_server
+      username             = azurerm_container_registry.acr.admin_username
+      password_secret_name = "acr-password"
+    }
   }
 
   secret {
@@ -39,6 +51,13 @@ resource "azurerm_container_app" "detector" {
   secret {
     name  = "redis-password"
     value = azurerm_redis_cache.data.primary_access_key
+  }
+  dynamic "secret" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      name  = "acr-password"
+      value = azurerm_container_registry.acr.admin_password
+    }
   }
 
   template {
@@ -101,9 +120,21 @@ resource "azurerm_container_app" "validator" {
     type         = "UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.ingest.id]
   }
-  registry {
-    server   = azurerm_container_registry.acr.login_server
-    identity = azurerm_user_assigned_identity.ingest.id
+  # ACR pull: identity when AcrPull granted, admin-cred fallback otherwise.
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [1] : []
+    content {
+      server   = azurerm_container_registry.acr.login_server
+      identity = azurerm_user_assigned_identity.ingest.id
+    }
+  }
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      server               = azurerm_container_registry.acr.login_server
+      username             = azurerm_container_registry.acr.admin_username
+      password_secret_name = "acr-password"
+    }
   }
 
   secret {
@@ -113,6 +144,13 @@ resource "azurerm_container_app" "validator" {
   secret {
     name  = "redis-password"
     value = azurerm_redis_cache.data.primary_access_key
+  }
+  dynamic "secret" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      name  = "acr-password"
+      value = azurerm_container_registry.acr.admin_password
+    }
   }
 
   template {
@@ -203,9 +241,21 @@ resource "azurerm_container_app" "tak_publisher" {
     type         = "UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.ingest.id]
   }
-  registry {
-    server   = azurerm_container_registry.acr.login_server
-    identity = azurerm_user_assigned_identity.ingest.id
+  # ACR pull: identity when AcrPull granted, admin-cred fallback otherwise.
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [1] : []
+    content {
+      server   = azurerm_container_registry.acr.login_server
+      identity = azurerm_user_assigned_identity.ingest.id
+    }
+  }
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      server               = azurerm_container_registry.acr.login_server
+      username             = azurerm_container_registry.acr.admin_username
+      password_secret_name = "acr-password"
+    }
   }
 
   secret {
@@ -215,6 +265,13 @@ resource "azurerm_container_app" "tak_publisher" {
   secret {
     name  = "redis-password"
     value = azurerm_redis_cache.data.primary_access_key
+  }
+  dynamic "secret" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      name  = "acr-password"
+      value = azurerm_container_registry.acr.admin_password
+    }
   }
 
   template {

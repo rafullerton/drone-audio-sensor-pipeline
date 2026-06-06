@@ -20,9 +20,28 @@ resource "azurerm_container_app" "admin" {
     type         = "UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.ingest.id]
   }
-  registry {
-    server   = azurerm_container_registry.acr.login_server
-    identity = azurerm_user_assigned_identity.ingest.id
+  # ACR pull: identity when AcrPull granted, admin-cred fallback otherwise.
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [1] : []
+    content {
+      server   = azurerm_container_registry.acr.login_server
+      identity = azurerm_user_assigned_identity.ingest.id
+    }
+  }
+  dynamic "registry" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      server               = azurerm_container_registry.acr.login_server
+      username             = azurerm_container_registry.acr.admin_username
+      password_secret_name = "acr-password"
+    }
+  }
+  dynamic "secret" {
+    for_each = var.grant_acr_pull ? [] : [1]
+    content {
+      name  = "acr-password"
+      value = azurerm_container_registry.acr.admin_password
+    }
   }
 
   ingress {
