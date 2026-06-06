@@ -89,19 +89,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def status_page(request: Request):
         _resolve_user(request, cfg)
-        device_list = await devices.list_devices()
         dets = await detections.recent()
-        counts = {
-            "online": sum(1 for d in device_list if d["online"] == "online"),
-            "stale": sum(1 for d in device_list if d["online"] == "stale"),
-            "offline": sum(1 for d in device_list if d["online"] == "offline"),
-        }
+        voice = await detections.recent_voice()
         return templates.TemplateResponse(
             request,
             "status.html",
             {
-                "devices": device_list, "detections": dets[:50],
-                "counts": counts, "det_total": len(dets), "cfg": cfg,
+                "detections": dets[:100], "det_total": len(dets),
+                "voice": voice[:100], "voice_total": len(voice), "cfg": cfg,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )

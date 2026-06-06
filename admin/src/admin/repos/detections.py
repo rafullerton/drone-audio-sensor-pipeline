@@ -61,6 +61,11 @@ class RedisStreamDetectionRepo:
             out.append(d)
         return out
 
+    async def recent_voice(self) -> list[dict]:
+        # Voice removals aren't on the detections stream (they go to Cosmos +
+        # voice_suppressed); nothing to surface from the local/redis source.
+        return []
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()
@@ -95,6 +100,24 @@ class CosmosDetectionRepo:
             "SELECT * FROM c WHERE c.captured_ms >= @cutoff "
             "AND (NOT IS_DEFINED(c.kind) OR c.kind != 'voice') "
             "ORDER BY c.captured_ms DESC OFFSET 0 LIMIT @limit"
+        )
+        params = [
+            {"name": "@cutoff", "value": cutoff},
+            {"name": "@limit", "value": self._cfg.recent_limit},
+        ]
+        out: list[dict] = []
+        async for item in self._container.query_items(query=query, parameters=params):
+            out.append(item)
+        return out
+
+    async def recent_voice(self) -> list[dict]:
+        """Voice removals recorded as kind=voice detections (the AST gate writes
+        these; they never go to TAK)."""
+        cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
+        query = (
+            "SELECT * FROM c WHERE c.kind = 'voice' "
+            "AND (c.confirmed_ms >= @cutoff OR c.captured_ms >= @cutoff) "
+            "ORDER BY c.confirmed_ms DESC OFFSET 0 LIMIT @limit"
         )
         params = [
             {"name": "@cutoff", "value": cutoff},

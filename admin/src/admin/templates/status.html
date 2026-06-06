@@ -1,37 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Status · Drone Sensor Admin{% endblock %}
 {% block content %}
-<section class="summary">
-    <div class="pill online">{{ counts.online }} online</div>
-    <div class="pill stale">{{ counts.stale }} stale</div>
-    <div class="pill offline">{{ counts.offline }} offline</div>
-    <div class="pill det">{{ det_total }} detections / last hour</div>
-</section>
-
 <section>
-    <h2>Devices ({{ devices|length }})</h2>
-    {% if devices %}
-    <div class="cards">
-        {% for d in devices %}
-        <div class="card {{ d.online }}">
-            <div class="card-head">
-                <span class="dot {{ d.online }}"></span>
-                <strong>{{ d.device_id }}</strong>
-            </div>
-            <div class="card-body">
-                <div>{{ d.site or '—' }}</div>
-                <div>state: {{ d.state }}{% if d.origin %} · {{ d.origin }}{% endif %}</div>
-                <div>last seen: {{ d.last_seen_ms | ms }}</div>
-                {% if d.lat is not none %}<div>{{ '%.4f'|format(d.lat) }}, {{ '%.4f'|format(d.lon) }}</div>{% endif %}
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-    {% else %}<p class="empty">No devices seen yet.</p>{% endif %}
-</section>
-
-<section>
-    <h2>Recent detections</h2>
+    <h2>Drone detections <span class="muted">({{ det_total }} / last hour)</span></h2>
     {% if detections %}
     <table>
         <thead><tr>
@@ -50,6 +21,28 @@
         {% endfor %}
         </tbody>
     </table>
-    {% else %}<p class="empty">No detections in the last hour.</p>{% endif %}
+    {% else %}<p class="empty">No drone detections in the last hour.</p>{% endif %}
+</section>
+
+<section>
+    <h2>Voice removed <span class="muted">({{ voice_total }} / last hour — not sent to TAK)</span></h2>
+    {% if voice %}
+    <table>
+        <thead><tr>
+            <th>Time</th><th>Device</th><th>Site</th><th>Voice score</th><th>Model</th>
+        </tr></thead>
+        <tbody>
+        {% for x in voice %}
+        <tr>
+            <td>{{ (x.confirmed_ms or x.captured_ms) | ms }}</td>
+            <td>{{ x.device_id }}</td>
+            <td>{{ x.site or '—' }}</td>
+            <td>{{ '%.2f'|format(x.voice_score) if x.voice_score is defined and x.voice_score is not none else '—' }}</td>
+            <td>{{ x.model_name or 'ast' }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}<p class="empty">No voice removed in the last hour.</p>{% endif %}
 </section>
 {% endblock %}
