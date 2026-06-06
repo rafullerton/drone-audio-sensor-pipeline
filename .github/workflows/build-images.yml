@@ -1,0 +1,91 @@
+name: build-images
+
+# Builds + pushes every backend service image to ACR with `az acr build`
+# (the build runs inside ACR — no Docker on the runner). Auth is passwordless
+# via OIDC federated credentials. Optionally rolls the Container Apps to the
+# new image on manual dispatch.
+#
+# Required repo secrets (Settings -> Secrets and variables -> Actions):
+#   AZURE_CLIENT_ID        app registration (federated) with AcrPush on the ACR
+#   AZURE_TENANT_ID        Gov tenant (85df99c2-...)
+#   AZURE_SUBSCRIPTION_ID  MCHMR (90801063-...)
+#   ACR_NAME               registry name (e.g. droneaudioacr)
+# See docs/CI.md for the one-time federated-credential setup.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ingest/**"
+      - "detector/**"
+      - "validator/**"
+      - "tak_publisher/**"
+      - ".github/workflows/build-images.yml"
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Roll the Container Apps to the freshly built images"
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write   # OIDC
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [ingest, detector, validator, tak_publisher]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Azure login (Government)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          environment: AzureUSGovernment
+
+      - name: Build + push ${{ matrix.service }} to ACR
+        run: |
+          az acr build \
+            --registry "${{ secrets.ACR_NAME }}" \
+            --image "${{ matrix.service }}:${{ github.sha }}" \
+            --image "${{ matrix.service }}:latest" \
+            "./${{ matrix.service }}"
+
+  deploy:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Azure login (Government)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          environment: AzureUSGovernment
+
+      - name: Roll Container Apps to the new images
+        env:
+          RG: BattleLabAFTAC
+          ACR: ${{ secrets.ACR_NAME }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          login_server="$(az acr show -n "$ACR" --query loginServer -o tsv)"
+          declare -A apps=(
+            [ingest]=drone-audio-ingest
+            [detector]=drone-audio-detector
+            [validator]=drone-audio-validator
+            [tak_publisher]=drone-audio-tak-publisher
+          )
+          for svc in "${!apps[@]}"; do
+            az containerapp update -g "$RG" -n "${apps[$svc]}" \
+              --image "$login_server/$svc:$SHA"
+          done
