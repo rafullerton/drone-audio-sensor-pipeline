@@ -1,0 +1,232 @@
+# Worker services: detector (AE), validator (Ganon), tak_publisher.
+#
+# These are internal Container Apps — Redis-stream consumers with NO ingress.
+# KEDA scales each on its input stream's backlog (pending entries for the app's
+# consumer group), so the detector scales with ingest, the CPU-heavy validator
+# scales out on candidate backlog, and tak_publisher tracks the detections
+# stream. Default sink for tak_publisher is "drop" (no TAK endpoint yet).
+#
+# Real models: swap the image (TF + Angels Envy head for the detector; Ganon CLI
+# for the validator) and set PRIMARY_MODE=real / GANON_MODE=real + GANON_CMD.
+
+locals {
+  detector_image      = var.detector_image != "" ? var.detector_image : var.worker_placeholder_image
+  validator_image     = var.validator_image != "" ? var.validator_image : var.worker_placeholder_image
+  tak_publisher_image = var.tak_publisher_image != "" ? var.tak_publisher_image : var.worker_placeholder_image
+}
+
+# ---------- detector (Angels Envy) ----------
+resource "azurerm_container_app" "detector" {
+  name                         = "drone-audio-detector"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = data.azurerm_resource_group.rg.name
+  revision_mode                = "Single"
+  tags                         = var.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.ingest.id]
+  }
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.ingest.id
+  }
+
+  secret {
+    name  = "redis-url"
+    value = local.redis_url
+  }
+  secret {
+    name  = "redis-password"
+    value = azurerm_redis_cache.data.primary_access_key
+  }
+
+  template {
+    min_replicas = var.detector_min_replicas
+    max_replicas = var.detector_max_replicas
+
+    container {
+      name   = "detector"
+      image  = local.detector_image
+      cpu    = 0.5
+      memory = "1Gi"
+      env {
+        name        = "DETECTOR_REDIS_URL"
+        secret_name = "redis-url"
+      }
+      env {
+        name  = "DETECTOR_SOURCE_STREAM"
+        value = "audio_bursts"
+      }
+      env {
+        name  = "DETECTOR_PRIMARY_MODE"
+        value = "auto"
+      }
+    }
+
+    custom_scale_rule {
+      name             = "audio-backlog"
+      custom_rule_type = "redis-streams"
+      metadata = {
+        host                = local.redis_host
+        port                = tostring(local.redis_port)
+        stream              = "audio_bursts"
+        consumerGroup       = "detector"
+        pendingEntriesCount = "50"
+        enableTLS           = "true"
+        databaseIndex       = "0"
+      }
+      authentication {
+        secret_name       = "redis-password"
+        trigger_parameter = "password"
+      }
+    }
+  }
+
+  depends_on = [azurerm_role_assignment.ingest_acr_pull]
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+}
+
+# ---------- validator (Ganon v4) — CPU-heavy ----------
+resource "azurerm_container_app" "validator" {
+  name                         = "drone-audio-validator"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = data.azurerm_resource_group.rg.name
+  revision_mode                = "Single"
+  tags                         = var.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.ingest.id]
+  }
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.ingest.id
+  }
+
+  secret {
+    name  = "redis-url"
+    value = local.redis_url
+  }
+  secret {
+    name  = "redis-password"
+    value = azurerm_redis_cache.data.primary_access_key
+  }
+
+  template {
+    min_replicas = var.validator_min_replicas
+    max_replicas = var.validator_max_replicas
+
+    container {
+      name   = "validator"
+      image  = local.validator_image
+      cpu    = 1.0
+      memory = "2Gi"
+      env {
+        name        = "VALIDATOR_REDIS_URL"
+        secret_name = "redis-url"
+      }
+      env {
+        name  = "VALIDATOR_GANON_MODE"
+        value = "auto"
+      }
+    }
+
+    # Scale sooner (small pending count) — Ganon is slow, so spread candidates
+    # across replicas rather than queueing them behind one.
+    custom_scale_rule {
+      name             = "candidate-backlog"
+      custom_rule_type = "redis-streams"
+      metadata = {
+        host                = local.redis_host
+        port                = tostring(local.redis_port)
+        stream              = "detection_candidates"
+        consumerGroup       = "validator"
+        pendingEntriesCount = "5"
+        enableTLS           = "true"
+        databaseIndex       = "0"
+      }
+      authentication {
+        secret_name       = "redis-password"
+        trigger_parameter = "password"
+      }
+    }
+  }
+
+  depends_on = [azurerm_role_assignment.ingest_acr_pull]
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+}
+
+# ---------- tak_publisher ----------
+resource "azurerm_container_app" "tak_publisher" {
+  name                         = "drone-audio-tak-publisher"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = data.azurerm_resource_group.rg.name
+  revision_mode                = "Single"
+  tags                         = var.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.ingest.id]
+  }
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.ingest.id
+  }
+
+  secret {
+    name  = "redis-url"
+    value = local.redis_url
+  }
+  secret {
+    name  = "redis-password"
+    value = azurerm_redis_cache.data.primary_access_key
+  }
+
+  template {
+    min_replicas = var.tak_publisher_min_replicas
+    max_replicas = var.tak_publisher_max_replicas
+
+    container {
+      name   = "tak-publisher"
+      image  = local.tak_publisher_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+      env {
+        name        = "TAKPUB_REDIS_URL"
+        secret_name = "redis-url"
+      }
+      env {
+        name  = "TAKPUB_SINK"
+        value = var.tak_sink
+      }
+    }
+
+    custom_scale_rule {
+      name             = "detections-backlog"
+      custom_rule_type = "redis-streams"
+      metadata = {
+        host                = local.redis_host
+        port                = tostring(local.redis_port)
+        stream              = "detections"
+        consumerGroup       = "tak-publisher"
+        pendingEntriesCount = "20"
+        enableTLS           = "true"
+        databaseIndex       = "0"
+      }
+      authentication {
+        secret_name       = "redis-password"
+        trigger_parameter = "password"
+      }
+    }
+  }
+
+  depends_on = [azurerm_role_assignment.ingest_acr_pull]
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+}

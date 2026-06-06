@@ -23,11 +23,13 @@ resource "azurerm_redis_cache" "data" {
 }
 
 locals {
+  redis_host = azurerm_redis_cache.data.hostname
+  redis_port = azurerm_redis_cache.data.ssl_port
   # URL-encode the access key so '+' '/' '=' survive the rediss:// URL.
   redis_url = format(
     "rediss://:%s@%s:%d/0",
     urlencode(azurerm_redis_cache.data.primary_access_key),
-    azurerm_redis_cache.data.hostname,
-    azurerm_redis_cache.data.ssl_port,
+    local.redis_host,
+    local.redis_port,
   )
 }

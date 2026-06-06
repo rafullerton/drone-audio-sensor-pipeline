@@ -89,3 +89,58 @@ variable "log_analytics_retention_days" {
   type        = number
   default     = 30
 }
+
+# --- Worker services (detector / validator / tak_publisher) ---
+# Internal Container Apps (no ingress); KEDA scales them on Redis-stream backlog.
+# Default images are the public placeholder so the apps stand up before
+# `az acr build` pushes the real images.
+
+variable "worker_placeholder_image" {
+  description = "Placeholder image for workers until real images are pushed."
+  type        = string
+  default     = "mcr.microsoft.com/k8se/quickstart:latest"
+}
+
+variable "detector_image" {
+  type    = string
+  default = ""
+}
+variable "validator_image" {
+  type    = string
+  default = ""
+}
+variable "tak_publisher_image" {
+  type    = string
+  default = ""
+}
+
+variable "detector_min_replicas" {
+  type    = number
+  default = 1
+}
+variable "detector_max_replicas" {
+  type    = number
+  default = 6
+}
+variable "validator_min_replicas" {
+  type    = number
+  default = 1
+}
+variable "validator_max_replicas" {
+  type    = number
+  default = 4
+}
+variable "tak_publisher_min_replicas" {
+  type    = number
+  default = 1
+}
+variable "tak_publisher_max_replicas" {
+  type    = number
+  default = 2
+}
+
+variable "tak_sink" {
+  description = "TAK publisher sink: drop (default, no endpoint), file, or tak."
+  type        = string
+  default     = "drop"
+}
