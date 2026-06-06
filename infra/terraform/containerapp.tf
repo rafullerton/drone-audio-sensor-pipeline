@@ -12,7 +12,7 @@
 resource "azurerm_container_app_environment" "env" {
   name                       = "drone-audio-env"
   resource_group_name        = data.azurerm_resource_group.rg.name
-  location                   = var.location
+  location                   = local.compute_location
   log_analytics_workspace_id = azurerm_log_analytics_workspace.law.id
   tags                       = var.tags
 }

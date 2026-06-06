@@ -2,10 +2,23 @@
 # per-device hot state). TLS only; no persistence (no AOF/RDB), so audio never
 # lands on disk — the deliberate posture from the design discussion.
 
+# Variable here (rather than the shared vars file) to keep the compute-region
+# override self-contained. Defaults to the data region; set to usgovtexas /
+# usgovarizona to move the compute plane when usgovvirginia AKS is at capacity.
+variable "compute_location" {
+  description = "Region for the compute plane (Container Apps env + Redis). Defaults to var.location."
+  type        = string
+  default     = ""
+}
+
+locals {
+  compute_location = var.compute_location != "" ? var.compute_location : var.location
+}
+
 resource "azurerm_redis_cache" "data" {
   name                 = var.redis_name
   resource_group_name  = data.azurerm_resource_group.rg.name
-  location             = var.location
+  location             = local.compute_location
   capacity             = var.redis_capacity
   family               = var.redis_family
   sku_name             = var.redis_sku_name
