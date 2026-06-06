@@ -172,9 +172,9 @@ variable "ast_filter_memory" {
 }
 
 variable "ast_voice_threshold" {
-  description = "Drop a burst as voice when its voice score >= this (0-1). 0.5 suits the real AST model (per-class sigmoid). Raise toward 0.99 only for the crude mock."
+  description = "Drop a burst as voice when its voice score >= this (0-1). 0.85 = conservative with the real AST model: only very-confident speech is wiped, so drone detection keeps flowing. Lower toward 0.5 for more aggressive PII removal."
   type        = number
-  default     = 0.5
+  default     = 0.85
 }
 
 output "ast_filter_app" {
