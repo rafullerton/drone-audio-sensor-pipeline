@@ -110,6 +110,10 @@ class Config:
     management: ManagementConfig = field(default_factory=ManagementConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     fleet: FleetConfig = field(default_factory=FleetConfig)
+    # Provenance tag stamped on every burst. The archiver routes bursts whose
+    # origin is "sim" under a dedicated blob prefix so simulator data can carry
+    # a cheap, self-deleting storage lifecycle, distinct from real devices.
+    origin: str = field(default_factory=lambda: _env("ORIGIN", "sim"))
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
 
     @property

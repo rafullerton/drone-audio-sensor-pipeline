@@ -58,6 +58,7 @@ class RedisDataPlane:
         longitude: float,
         site_label: str,
         flac: bytes,
+        origin: str = "sim",
     ) -> bytes:
         assert self._client is not None, "connect() first"
         fields = {
@@ -71,6 +72,7 @@ class RedisDataPlane:
             b"lat": repr(latitude).encode(),
             b"lon": repr(longitude).encode(),
             b"site": site_label.encode(),
+            b"origin": origin.encode(),
             b"audio": flac,
         }
         return await self._client.xadd(

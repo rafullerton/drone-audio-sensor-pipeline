@@ -60,6 +60,7 @@ class SimulatedDevice:
         await self._mgmt.report_twin(
             {
                 "appVersion": "sim-0.1.0",
+                "origin": self._cfg.origin,
                 "site": self._station.site_label,
                 "location": {"lat": self._station.latitude, "lon": self._station.longitude},
                 "state": "active",
@@ -85,6 +86,7 @@ class SimulatedDevice:
             longitude=self._station.longitude,
             site_label=self._station.site_label,
             flac=flac,
+            origin=self._cfg.origin,
         )
 
     async def send_heartbeat(self) -> None:
