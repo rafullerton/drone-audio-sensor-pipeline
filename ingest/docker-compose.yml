@@ -1,0 +1,19 @@
+# Local stack for developing the ingest: redis (data plane) + the ingest app.
+#   docker compose up -d
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: ingest-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+  ingest:
+    build: .
+    container_name: ingest-app
+    environment:
+      INGEST_REDIS_URL: redis://redis:6379/0
+      # INGEST_AUTH_TOKEN: <set to require a bearer token>
+    ports:
+      - "8080:8080"
+    depends_on:
+      - redis
