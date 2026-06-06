@@ -1,0 +1,68 @@
+"""TAK publisher configuration (env prefix ``TAKPUB_``)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(f"TAKPUB_{name}", default)
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(_env(name, str(default)))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(_env(name, str(default)))
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    return _env(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass
+class RedisConfig:
+    url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
+    group: str = field(default_factory=lambda: _env("GROUP", "tak-publisher"))
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", "tak-1"))
+    block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
+    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 16))
+
+
+@dataclass
+class CotConfig:
+    event_type: str = field(default_factory=lambda: _env("COT_EVENT_TYPE", "a-u-A"))
+    how: str = field(default_factory=lambda: _env("COT_HOW", "m-g"))
+    stale_seconds: int = field(default_factory=lambda: _env_int("COT_STALE_SECONDS", 180))
+    uid_prefix: str = field(default_factory=lambda: _env("COT_UID_PREFIX", "drone-detection"))
+    group_name: str = field(default_factory=lambda: _env("COT_GROUP_NAME", "Cyan"))
+
+
+@dataclass
+class TakConfig:
+    """Real TAK server target — inactive until an endpoint is configured."""
+
+    host: str = field(default_factory=lambda: _env("TAK_HOST", ""))
+    port: int = field(default_factory=lambda: _env_int("TAK_PORT", 8089))
+    use_tls: bool = field(default_factory=lambda: _env_bool("TAK_USE_TLS", True))
+    client_cert: str = field(default_factory=lambda: _env("TAK_CLIENT_CERT", ""))
+    client_key: str = field(default_factory=lambda: _env("TAK_CLIENT_KEY", ""))
+    ca_cert: str = field(default_factory=lambda: _env("TAK_CA_CERT", ""))
+    connect_timeout_s: float = field(default_factory=lambda: _env_float("TAK_CONNECT_TIMEOUT_S", 15.0))
+    max_reconnect_delay_s: float = field(default_factory=lambda: _env_float("TAK_MAX_RECONNECT_DELAY_S", 60.0))
+
+
+@dataclass
+class Config:
+    redis: RedisConfig = field(default_factory=RedisConfig)
+    cot: CotConfig = field(default_factory=CotConfig)
+    tak: TakConfig = field(default_factory=TakConfig)
+    # Sink: "drop" (default — log only, no endpoint yet), "file", or "tak".
+    sink: str = field(default_factory=lambda: _env("SINK", "drop"))
+    file_dir: str = field(default_factory=lambda: _env("FILE_DIR", "cot_out"))
+    dedup_window_seconds: int = field(default_factory=lambda: _env_int("DEDUP_WINDOW_SECONDS", 120))
+    dedup_cache_size: int = field(default_factory=lambda: _env_int("DEDUP_CACHE_SIZE", 1024))
+    log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))

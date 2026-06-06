@@ -1,0 +1,2 @@
+# TAK publisher: detections -> CoT -> sink. Python 3.11+.
+redis>=5.0
