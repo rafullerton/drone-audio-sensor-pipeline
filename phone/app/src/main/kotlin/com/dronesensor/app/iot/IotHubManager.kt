@@ -109,14 +109,7 @@ class IotHubManager(
             Log.i(TAG, "IoT Hub status: ${ctx.newStatus}")
         }, null)
 
-        // Commands via direct methods.
-        c.subscribeToMethods({ methodName, payload, _ ->
-            val body = runCatching { payload?.getPayloadAsJsonString() }.getOrNull()
-            dispatchCommand(methodName, body)
-            DirectMethodResponse(200, JSONObject(mapOf("accepted" to true)).toString())
-        }, null)
-
-        // Commands via C2D messages (alternative control channel).
+        // C2D message handler can be set before open.
         c.setMessageCallback({ message, _ ->
             val body = runCatching { String(message.bytes, Charsets.UTF_8) }.getOrNull()
             val name = message.properties.firstOrNull { it.name == "command" }?.value
@@ -124,8 +117,17 @@ class IotHubManager(
             IotHubMessageResult.COMPLETE
         }, null)
 
+        // Open the connection FIRST — direct-method + twin subscriptions all
+        // require an open client in SDK 2.x.
         c.open(true)
         client = c
+
+        // Commands via direct methods.
+        c.subscribeToMethods({ methodName, payload, _ ->
+            val body = runCatching { payload?.getPayloadAsJsonString() }.getOrNull()
+            dispatchCommand(methodName, body)
+            DirectMethodResponse(200, JSONObject(mapOf("accepted" to true)).toString())
+        }, null)
 
         // Desired properties (config + OTA). Pull once, then subscribe.
         subscribeDesired(c)

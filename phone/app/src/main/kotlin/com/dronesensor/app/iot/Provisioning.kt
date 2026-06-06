@@ -1,5 +1,6 @@
 package com.dronesensor.app.iot
 
+import android.util.Base64
 import android.util.Log
 import com.microsoft.azure.sdk.iot.provisioning.device.ProvisioningDeviceClient
 import com.microsoft.azure.sdk.iot.provisioning.device.ProvisioningDeviceClientStatus
@@ -26,8 +27,10 @@ object Provisioning {
         registrationId: String,
         symmetricKeyBase64: String,
     ): Result? {
+        // The provider needs the base64-DECODED key bytes (the raw HMAC secret),
+        // not the bytes of the base64 string — else DPS returns 401.
         val security = SecurityProviderSymmetricKey(
-            symmetricKeyBase64.toByteArray(Charsets.UTF_8),
+            Base64.decode(symmetricKeyBase64, Base64.DEFAULT),
             registrationId,
         )
         val client = ProvisioningDeviceClient.create(

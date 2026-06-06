@@ -18,10 +18,15 @@ class DroneSensorApplication : Application() {
      * One-shot provisioning at first launch. If the build carried a
      * ProvisioningPayload (gradle -P overrides: DPS scope/key + ingest URL +
      * site/device), apply it once. The BUILD_PROVISIONED guard keeps re-installs
-     * from clobbering values updated post-install (QR scan, twin config).
+     * from clobbering values updated post-install (QR scan, twin config) — but
+     * we still (re)apply when the management plane isn't configured yet (e.g.
+     * replacing a prior install that set the guard without DPS/IoT Hub config),
+     * so a migrated device can still provision.
      */
     private fun applyBuildTimeProvisioning(config: AppConfig, identity: DeviceIdentity) {
-        if (config.buildProvisioned) return
+        val managementConfigured = config.dpsIdScope.isNotBlank() ||
+            config.iotHubConnectionString.isNotBlank()
+        if (config.buildProvisioned && managementConfigured) return
         val payload = ProvisioningPayload.fromBuildConfig() ?: return
         Log.i(
             "DroneSensorApp",
