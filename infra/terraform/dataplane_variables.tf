@@ -144,3 +144,16 @@ variable "tak_sink" {
   type        = string
   default     = "drop"
 }
+
+# --- Cosmos DB detections store (Firestore parity) ---
+variable "cosmos_account_name" {
+  description = "Cosmos DB account name (globally unique, 3-44 lowercase alnum/hyphen)."
+  type        = string
+  default     = "drone-audio-detections"
+}
+
+variable "cosmos_detections_ttl_seconds" {
+  description = "TTL for detection docs (auto-expire). 3600 = 1h, matching the GCP Firestore TTL."
+  type        = number
+  default     = 3600
+}

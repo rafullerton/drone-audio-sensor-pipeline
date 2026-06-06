@@ -24,3 +24,16 @@ output "ingest_fqdn" {
 output "ingest_url" {
   value = "https://${azurerm_container_app.ingest.ingress[0].fqdn}/v1/bursts"
 }
+
+output "cosmos_endpoint" {
+  description = "Cosmos DB endpoint for the validator (VALIDATOR_COSMOS_ENDPOINT)."
+  value       = azurerm_cosmosdb_account.detections.endpoint
+}
+
+output "cosmos_database" {
+  value = azurerm_cosmosdb_sql_database.main.name
+}
+
+output "cosmos_container" {
+  value = azurerm_cosmosdb_sql_container.detections.name
+}

@@ -15,6 +15,7 @@ import logging
 
 from .config import Config
 from .consumer import Candidate, CandidateConsumer
+from .cosmos_store import CosmosDetectionStore
 from .ganon import build_validator, decode_flac
 from .publisher import DetectionPublisher
 
@@ -26,6 +27,7 @@ class Validator:
         self._cfg = cfg
         self._consumer = CandidateConsumer(cfg)
         self._publisher = DetectionPublisher(cfg)
+        self._cosmos = CosmosDetectionStore(cfg)
         self._ganon = build_validator(cfg)
         self._sem = asyncio.Semaphore(cfg.max_concurrency)
         self._confirmed = 0
@@ -34,9 +36,10 @@ class Validator:
     async def start(self) -> None:
         await self._consumer.connect()
         await self._publisher.connect()
+        await self._cosmos.connect()
         log.info(
-            "validator up: ganon=%s max_concurrency=%d",
-            self._ganon.name, self._cfg.max_concurrency,
+            "validator up: ganon=%s max_concurrency=%d cosmos=%s",
+            self._ganon.name, self._cfg.max_concurrency, self._cfg.cosmos.enabled,
         )
 
     async def _validate(self, cand: Candidate) -> None:
@@ -48,6 +51,7 @@ class Validator:
             did = cand.fields.get(b"detection_id", b"?").decode()[:8]
             if result.confirmed:
                 await self._publisher.publish(candidate_fields=cand.fields, result=result)
+                await self._cosmos.write(cand.fields, result)  # Firestore-parity store
                 self._confirmed += 1
                 log.info("CONFIRMED %s dev=%s corr=%.3f (%d/%d)", did, dev,
                          result.correlation, self._confirmed, self._confirmed + self._rejected)
@@ -70,6 +74,7 @@ class Validator:
     async def close(self) -> None:
         await self._consumer.close()
         await self._publisher.close()
+        await self._cosmos.close()
 
 
 async def amain(cfg: Config) -> None:

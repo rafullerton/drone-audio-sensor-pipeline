@@ -43,10 +43,28 @@ class GanonConfig:
     confirm_correlation: float = field(default_factory=lambda: _env_float("GANON_CONFIRM_CORRELATION", 0.5))
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    return _env(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass
+class CosmosConfig:
+    """Cosmos DB detections store (Firestore parity). Disabled by default so the
+    validator runs locally with no Azure dependency; the deployed app enables it
+    and authenticates with its managed identity (DefaultAzureCredential)."""
+
+    enabled: bool = field(default_factory=lambda: _env_bool("COSMOS_ENABLED", False))
+    endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))
+    database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))
+    container: str = field(default_factory=lambda: _env("COSMOS_CONTAINER", "detections"))
+    ttl_seconds: int = field(default_factory=lambda: _env_int("COSMOS_TTL_SECONDS", 3600))
+
+
 @dataclass
 class Config:
     redis: RedisConfig = field(default_factory=RedisConfig)
     ganon: GanonConfig = field(default_factory=GanonConfig)
+    cosmos: CosmosConfig = field(default_factory=CosmosConfig)
     # Ganon is CPU-heavy; cap how many validations run at once per replica.
     # Scale OUT via more replicas (KEDA on candidate backlog), not up.
     max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 2))

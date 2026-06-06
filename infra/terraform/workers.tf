@@ -132,6 +132,28 @@ resource "azurerm_container_app" "validator" {
         name  = "VALIDATOR_GANON_MODE"
         value = "auto"
       }
+      # Cosmos detections store (Firestore parity). DefaultAzureCredential uses
+      # the user-assigned identity selected by AZURE_CLIENT_ID.
+      env {
+        name  = "VALIDATOR_COSMOS_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "VALIDATOR_COSMOS_ENDPOINT"
+        value = azurerm_cosmosdb_account.detections.endpoint
+      }
+      env {
+        name  = "VALIDATOR_COSMOS_DATABASE"
+        value = azurerm_cosmosdb_sql_database.main.name
+      }
+      env {
+        name  = "VALIDATOR_COSMOS_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.detections.name
+      }
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.ingest.client_id
+      }
     }
 
     # Scale sooner (small pending count) — Ganon is slow, so spread candidates
