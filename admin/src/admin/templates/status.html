@@ -43,8 +43,8 @@
             <td>{{ (x.confirmed_ms or x.captured_ms) | ms }}</td>
             <td>{{ x.device_id }}</td>
             <td>{{ x.site or '—' }}</td>
-            <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is not none else '—' }}</td>
-            <td>{{ '%.2f'|format(x.ganon_correlation) if x.ganon_correlation is not none else '—' }}</td>
+            <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is defined and x.ae_peak is not none else '—' }}</td>
+            <td>{{ '%.2f'|format(x.ganon_correlation) if x.ganon_correlation is defined and x.ganon_correlation is not none else '—' }}</td>
             <td>{{ x.model_name }}/{{ x.model_version }}</td>
         </tr>
         {% endfor %}

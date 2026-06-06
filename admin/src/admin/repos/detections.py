@@ -88,8 +88,12 @@ class CosmosDetectionRepo:
 
     async def recent(self) -> list[dict]:
         cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
+        # Drone detections only — exclude kind=voice records (the AST gate writes
+        # those to the same container; they lack ae/ganon fields and aren't drone
+        # detections / don't go to TAK).
         query = (
             "SELECT * FROM c WHERE c.captured_ms >= @cutoff "
+            "AND (NOT IS_DEFINED(c.kind) OR c.kind != 'voice') "
             "ORDER BY c.captured_ms DESC OFFSET 0 LIMIT @limit"
         )
         params = [
