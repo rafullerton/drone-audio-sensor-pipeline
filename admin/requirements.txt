@@ -4,8 +4,11 @@ uvicorn[standard]>=0.29
 jinja2>=3.1
 redis>=5.0
 python-multipart>=0.0.9
-# Prod data sources — imported lazily so local (redis + derived devices) runs
-# without them:
-#   azure-cosmos>=4.5         (detections from Cosmos)
-#   azure-identity>=1.15      (managed-identity auth)
-#   azure-iot-hub>=2.6        (device registry/twins + commands from IoT Hub)
+# Prod data sources. Imported lazily (local runs use redis + derived devices),
+# but the Azure image runs with ADMIN_DETECTIONS_SOURCE=cosmos, so install them.
+azure-cosmos>=4.5         # detections from Cosmos
+azure-identity>=1.15      # managed-identity auth (DefaultAzureCredential)
+# azure-iot-hub>=2.6      # add when ADMIN_DEVICES_SOURCE=iothub
+
+# Async transport for azure.cosmos.aio / azure.identity.aio (FastAPI lifespan).
+aiohttp>=3.9

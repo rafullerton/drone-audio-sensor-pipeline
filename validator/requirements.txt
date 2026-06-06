@@ -10,3 +10,6 @@ azure-identity>=1.15
 # Real Ganon v4 validation shells out to the argos-ganon CLI (its own
 # scipy/skimage/template-bank deps); configure via VALIDATOR_GANON_CMD. The
 # mock validator (autocorrelation harmonicity) needs only the above.
+
+# Async transport for azure.cosmos.aio / azure.identity.aio.
+aiohttp>=3.9

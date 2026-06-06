@@ -1,0 +1,11 @@
+# Review plane (QST analog). Python 3.11+.
+fastapi>=0.110
+uvicorn[standard]>=0.29        # [standard] pulls the websockets impl for /api/ws/live
+redis>=5.0
+# Prod data sources. Imported lazily (local runs use redis + in-memory
+# signatures), but the Azure image runs with REVIEW_DETECTIONS_SOURCE=cosmos.
+azure-cosmos>=4.5         # detections + signatures containers
+azure-identity>=1.15      # managed-identity / DefaultAzureCredential
+
+# Async transport for azure.cosmos.aio / azure.identity.aio (FastAPI lifespan).
+aiohttp>=3.9
