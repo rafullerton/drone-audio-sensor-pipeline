@@ -1,0 +1,6 @@
+scripts/
+README.md
+.devices/
+.env
+**/__pycache__/
+**/*.pyc

@@ -16,8 +16,16 @@ Government**.
 - Tenant: `85df99c2-1b7c-4beb-91f4-e883087a4a07` · Region: **usgovvirginia**
 - Resource group: **BattleLabAFTAC** (access is **RG-scoped** — can't create RGs
   or do subscription-level role assignments; deploy into this existing RG).
-- Terraform: `azurerm` v4, `environment = "usgovernment"`. Set
-  `ARM_ENVIRONMENT=usgovernment` + `ARM_SUBSCRIPTION_ID=<MCHMR>`.
+- Terraform: `azurerm` **4.60.0 pinned**, `environment = "usgovernment"`,
+  `resource_provider_registrations = "none"` (RG-scoped account can't register
+  providers). Set `ARM_ENVIRONMENT=usgovernment` + `ARM_SUBSCRIPTION_ID=<MCHMR>`.
+- **Two-region split.** Data/management/registry/Cosmos/IoT Hub/Log Analytics
+  live in **usgovvirginia** (`var.location`). The **compute plane** — Container
+  Apps environment + Redis — is in **usgovtexas** (`var.compute_location` in
+  `mchmr.auto.tfvars`) because usgovvirginia AKS capacity repeatedly failed.
+  Cross-region writes (Texas compute → Virginia Cosmos/IoT Hub) are low-volume
+  and fine. **Cosmos/Log Analytics location is force-new** — keep them on
+  `var.location` or an apply destroys/recreates them.
 
 ## Pipeline (end to end)
 
@@ -37,7 +45,7 @@ Government**.
                                                                                 ▼
                                                               validator = Ganon v4 (spectrogram template-match, CPU-heavy)
                                                               confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT──▶ sink (drop|file|tak)
-                                                                        └──▶ Cosmos DB (TTL 1h)  ──▶ admin dashboard
+                                                                        └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
 ```
 
 The **simulator writes directly to `audio_bursts`** (trusted context); **real
@@ -48,16 +56,18 @@ every consumer treats sim and real bursts the same.
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `simulator/` | fleet of fake phones (IoT Hub mgmt + Redis data) | — → `audio_bursts` | Python | ✅ proven |
-| `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ⚠️ not compiled |
-| `ingest/` | HTTPS burst receiver, bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ proven |
-| `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ proven |
-| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ proven (Azurite) |
-| `detector/` | **Angels Envy** primary (clean YAMNet head) + gate | `audio_bursts` → `detection_candidates` | Python | ✅ proven (mock AE) |
-| `validator/` | **Ganon v4** validation; also writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ proven (mock Ganon) |
-| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ proven |
-| `admin/` | operator dashboard (status + registered) | Cosmos/Redis + IoT Hub | Python/FastAPI | ✅ proven (local) |
-| `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ validates |
+| `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts` (Redis) | Python | ✅ **deployed** (`drone-audio-simulator`, 1 replica) |
+| `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
+| `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-001/002 connected) |
+| `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
+| `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ proven (not yet a cloud app) |
+| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ proven (not yet a cloud app) |
+| `detector/` | **Angels Envy** primary + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed** (`:v5`, mock AE) |
+| `validator/` | **Ganon v4** validation; also writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed** (`:v2`, mock Ganon) |
+| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
+| `admin/` | operator dashboard (status + registered) | Cosmos/Redis + IoT Hub | Python/FastAPI | ✅ **deployed** (`:v3`, HTTPS) |
+| `review/` | QST-analog operator UI (spectrogram/signatures/map) | Redis + Cosmos | Python/FastAPI | ✅ **deployed** (`:v3`, HTTPS) |
+| `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
 
 ## Two planes (the core design split)
@@ -153,41 +163,138 @@ Run the simulator (`dronesim.main`), then each consumer with
 ## Deploy
 
 `infra/terraform/` provisions (into BattleLabAFTAC): Redis, ACR, Log Analytics,
-managed identity, Cosmos (serverless + TTL), a Container Apps environment, and
-all apps — `ingest` (HTTPS), `detector`/`validator`/`tak_publisher` (internal,
-KEDA redis-streams scalers), `admin` (scale-to-zero HTTPS). Two-phase:
+managed identity, Cosmos (serverless + TTL), IoT Hub + DPS, a Container Apps
+environment, and all apps — `ingest` (HTTPS), `detector`/`validator`/
+`tak_publisher` (internal, KEDA redis-streams scalers), `admin`/`review` (HTTPS),
+`simulator` + `shaw_bridge` (internal, 1 replica each). Flow:
 
 ```bash
 export ARM_ENVIRONMENT=usgovernment ARM_SUBSCRIPTION_ID=90801063-ff19-42e4-ac07-e840b1368264
-cd infra/terraform && terraform init && terraform apply     # placeholder images
-ACR=$(terraform output -raw acr_login_server)
-for s in ingest detector validator tak_publisher admin; do az acr build -r "${ACR%%.*}" -t $s:v1 ../../$s; done
-terraform apply -var="ingest_image=$ACR/ingest:v1" ...       # roll real images
+cd infra/terraform && terraform init
+terraform apply -var-file=mchmr.auto.tfvars                  # placeholder images
+ACR=droneaudioacrmchmr
+for s in ingest detector validator tak_publisher admin review; do az acr build -r $ACR -t $s:v1 ../../$s; done
+# Roll real images. The apps set lifecycle.ignore_changes on the image, so
+# update them OUT OF BAND rather than via -var (TF won't push image changes):
+for a in ingest detector validator tak-publisher admin review; do
+  az containerapp update -g BattleLabAFTAC -n drone-audio-$a --image $ACR.azurecr.us/$a:v1; done
 ```
 
+**Hard-won deploy gotchas (all fixed in the .tf):**
+- **ACR pull:** `grant_acr_pull=false` (no role-assignment rights), so every app
+  uses an **ACR admin-cred registry fallback** (ACR `admin_enabled`); the
+  managed-identity registry hangs provisioning forever without AcrPull.
+- **ingest probes** are gated behind `ingest_enable_probes` (off until the real
+  image is up — the placeholder doesn't serve `/healthz`/`/readyz`).
+- **Empty secrets 400.** A container-app secret can't have an empty value
+  (`ingest_auth_token` is gated on non-empty).
+- **Service images need their real deps installed**, not comment-only: admin/
+  review/validator install `azure-cosmos`, `azure-identity`, **`aiohttp`** (the
+  `.aio` clients need it); detector installs **`av`** (ffmpeg) — see below.
+- **simulator/shaw_bridge** are pinned `min=max=1` (each is a single process
+  driving the whole fleet/roster; scaling would duplicate it). Shaw bridge is
+  `count`-gated on `qst_client_secret` — pass QST creds at apply (see Pointers).
+
 CI (`.github/workflows/build-images.yml`) does the `az acr build` matrix via
-OIDC; see `docs/CI.md` for the one-time federated-credential setup. If
-`grant_acr_pull` fails (no role-assignment rights), set it false + use ACR admin
-creds.
+OIDC; see `docs/CI.md` for federated-credential setup.
 
-## Status / what's NOT done (be honest)
+### Phone audio decode (detector) — real-device gotcha
 
-- **Real ML artifacts not wired:** detector/validator run **mock** models. Drop
-  in the Angels Envy `.keras` (from `../yamnet-drone-detector/models/`) +
-  Ganon CLI/template bank for real inference.
-- **Nothing is `terraform apply`'d** — needs write access in BattleLabAFTAC
-  (the recurring permission wall; IoT Hub provisioning hit it too).
-- **Phone app not compiled** here (no Android SDK). Expect to fix a few Azure
-  IoT SDK 2.x callback signatures (isolated in `phone/.../iot/`, flagged `NOTE`).
-  OTA needs a release `signingConfig` + an APK Blob container.
+The detector must decode bursts **codec-aware**, not assume FLAC: phones fall
+back to raw int16 PCM when MediaCodec FLAC is unavailable, and when they *do*
+emit FLAC its STREAMINFO frame-count is bogus (libsndfile → "array is too big" /
+"psf_fseek failed"). `detector/consumer.py` branches on `codec`, block-reads,
+and **falls back to ffmpeg (PyAV)** for anything soundfile can't read, then
+**re-encodes every forwarded candidate to clean FLAC** so the validator (which
+also `sf.read`s) never sees the phone's container.
+
+## Status / what's live and what's NOT done (be honest)
+
+**Live in Azure (usgovtexas compute, usgovvirginia data):** all 6 service apps
++ `simulator` + `shaw_bridge` are deployed on **real images** and Healthy. The
+full chain is verified end to end: simulator/phones → Redis → detector
+candidates → validator **CONFIRMED** → **Cosmos (201)** → admin/review. IoT Hub
++ DPS are in Terraform with 33 Shaw sensors + 2 real phones (PATRICK-001/002)
+registered; the Shaw bridge live-pulls QST audio for the active SH stations.
+
+Still open:
+- **Real ML artifacts not wired:** detector/validator run **mock** models
+  (`auto` mode). Drop in the Angels Envy `.keras` (from
+  `../yamnet-drone-detector/models/`) + Ganon CLI/template bank, build a new
+  image tag, `az containerapp update --image`, and set `*_MODE=real`.
+- **resampler + archiver** have proven code but **no cloud Container App yet**
+  (so `audio_bursts_8k` for the review live-tap isn't being produced in cloud).
+- **TAK** sink is `drop` (no endpoint yet).
+- **Phone DPS path 401s** — phones use a **direct IoT Hub connection string**
+  baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
+  a release `signingConfig` + an APK Blob container.
 - **No git remote** configured — commits are local on `main`.
-- **TAK** sink is `drop` (no endpoint yet). **IoT Hub** isn't in Terraform yet
-  (the simulator's `provision_iothub.sh` stands one up via `az`); the admin's
-  device source defaults to `local` until a hub + service conn string exist.
+- **QST creds live OUTSIDE this repo** at `../yamnet-drone-detector/.env`
+  (`QST_*`); they are NOT committed. Pass them at `terraform apply` for the Shaw
+  bridge (see Pointers).
+
+## Review plane — `review/` (the QST analog)
+
+A read-mostly **operator review** service modeled on Argos **QST** ("Quick
+Spectrogram Tool"; reverse-engineered in `../qst-extracted`). One FastAPI app
+serves a static SPA **and** its `/api/*` **and** a live WebSocket — QST's
+single-process monolith shape — reading the **Redis** data plane for live audio
+and **Cosmos** for detections + signatures. The browser does the FFT; the server
+never computes spectra. Three capabilities:
+
+- **Live spectral streaming** — `GET /api/ws/live?device_id=&site=` taps
+  `audio_bursts_8k` and **pushes raw FLAC bursts**; the browser decodes + FFTs
+  them into a rolling tail (QST's `live_tail_incremental`). The tap is an
+  **ephemeral `XREAD` from `$`**, never a consumer group, so it can't steal/ACK
+  bursts from `detector`/`archiver`. Audio stays memory-only.
+- **Signature library** — `GET/POST/DELETE /api/signatures`. The one piece of
+  **app-owned, durable, mutable** state (why QST needs SQL). Cosmos container
+  `signatures`, partition `/site`, **no TTL** (signatures persist — unlike the
+  TTL'd `detections` container). Reuses the shared managed identity
+  (`drone-audio-ingest-id`; Cosmos Data Contributor is account-scoped). Label
+  vocabulary (`signalType`/`sourceType`) served from `/api/config/label-fields`.
+- **Detection browse / map / timeseries** — `/api/detections[/facets]`,
+  `/api/map/detections[/timeseries]` over the `detections` store (Redis local,
+  Cosmos prod). **Open tension:** that container's ~1 h TTL means browse/map only
+  sees the last hour — a real history view needs a longer-retention container or
+  a bumped TTL (a data-layer decision, unresolved).
+
+**Deploy.** `infra/terraform/review.tf` is an external HTTPS Container App
+(mirrors `admin`) carrying the `redis-url` secret (for the live tap) +
+`REVIEW_COSMOS_*`. It defaults to **`min_replicas = 1`** (not scale-to-zero) so
+the live WebSocket isn't dropped by idle-down; set `review_min_replicas=0` for
+REST-only use. Image via the CI matrix (`review` added to
+`.github/workflows/build-images.yml`) or
+`az acr build -r <acr> -t review:v1 ../../review`, then
+`terraform apply -var="review_image=$ACR/review:v1"`. Output: `review_url`.
+Config env prefix is **`REVIEW_`** (`src/review/` layout; mock/local-by-default:
+Redis detections + in-memory signatures, no Azure dependency).
+
+**Status:** ✅ **deployed** (`review:v3`, HTTPS, Cosmos-connected, HTTP 200).
+Live tap of `audio_bursts_8k` is wired but currently dry (no cloud resampler
+yet). Production SPA should become a Vite/React build fronted by Static Web Apps
+/ CDN rather than served `no-store` through the API as QST does.
 
 ## Pointers
 
 - GCP reference (read-only): `../drone-audio-sensor`
 - Ganon (validator modality): `../argos-ganon`
 - YAMNet / Angels Envy training + model artifacts: `../yamnet-drone-detector`
+- **QST (Shaw) creds** (Keycloak client-credentials, NOT in this repo):
+  `../yamnet-drone-detector/.env` — `QST_KC_URL/REALM/CLIENT_ID/CLIENT_SECRET/
+  API_BASE`. Apply the Shaw bridge with them:
+  ```bash
+  ENV=../../../yamnet-drone-detector/.env; get(){ grep "^$1=" "$ENV"|cut -d= -f2-; }
+  terraform apply -var-file=mchmr.auto.tfvars \
+    -var="shaw_bridge_image=droneaudioacrmchmr.azurecr.us/shaw-bridge:v1" \
+    -var="qst_client_id=$(get QST_CLIENT_ID)" -var="qst_client_secret=$(get QST_CLIENT_SECRET)" \
+    -var="qst_kc_url=$(get QST_KC_URL)" -var="qst_realm=$(get QST_REALM)" -var="qst_api_base=$(get QST_API_BASE)"
+  ```
 - CI setup: `docs/CI.md`
+
+---
+
+> **Maintenance:** this file is the source of truth — **update it in the same
+> change whenever the repo's architecture, components, deploy flow, or status
+> change** (new service, new image roll, IaC change, a fixed/!done item). Keep
+> the component table statuses and the Status section honest and current.

@@ -1,0 +1,30 @@
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #0b0e14; color: #d7dde8; }
+header { padding: 12px 18px; border-bottom: 1px solid #1d2430; }
+h1 { font-size: 18px; margin: 0 0 8px; }
+h1 .sub { font-size: 12px; color: #6b7686; font-weight: 400; margin-left: 8px; }
+nav button, .controls button { background: #161c27; color: #d7dde8; border: 1px solid #2a3342;
+  border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+nav button.active { background: #06b6d4; color: #04222a; border-color: #06b6d4; }
+.view { display: none; padding: 16px 18px; }
+.view.active { display: block; }
+.controls { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.controls input, .controls select, form input, form select { background: #0f1420; color: #d7dde8;
+  border: 1px solid #2a3342; border-radius: 6px; padding: 6px 8px; }
+.status { color: #6b7686; font-size: 12px; }
+.hint { color: #6b7686; font-size: 12px; }
+code { background: #161c27; padding: 1px 5px; border-radius: 4px; }
+#spectrogram { width: 100%; background: #04070c; border: 1px solid #1d2430; border-radius: 6px; image-rendering: pixelated; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #1a2130; }
+th { color: #8a94a6; font-weight: 600; }
+.cols { display: grid; grid-template-columns: 1fr 380px; gap: 18px; }
+.side h3 { font-size: 13px; color: #8a94a6; margin: 12px 0 4px; }
+#det-map, #det-ts { width: 100%; background: #04070c; border: 1px solid #1d2430; border-radius: 6px; }
+#det-map circle { fill: #f59e0b; }
+#det-ts rect { fill: #06b6d4; }
+form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; padding: 12px;
+  background: #0f1420; border: 1px solid #1d2430; border-radius: 8px; }
+.hidden { display: none; }
+[data-del] { background: transparent; border: none; color: #ef4444; cursor: pointer; }

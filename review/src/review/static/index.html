@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Review — QST (Drone Sensor)</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Review <span class="sub">QST analog · live spectrogram · signatures · detections</span></h1>
+      <nav>
+        <button data-view="live" class="active">Live</button>
+        <button data-view="detections">Detections</button>
+        <button data-view="signatures">Signatures</button>
+      </nav>
+    </header>
+
+    <!-- LIVE: client-side FFT spectrogram off the WS audio tap -->
+    <section id="view-live" class="view active">
+      <div class="controls">
+        <input id="live-device" placeholder="device_id (blank = all)" />
+        <input id="live-site" placeholder="site (blank = all)" />
+        <button id="live-connect">Connect</button>
+        <span id="live-status" class="status">idle</span>
+      </div>
+      <canvas id="spectrogram" height="256"></canvas>
+      <p class="hint">Server pushes raw FLAC bursts over <code>/api/ws/live</code>; the FFT runs here in the browser (rolling tail).</p>
+    </section>
+
+    <!-- DETECTIONS: facets + table + simple geo scatter + timeseries -->
+    <section id="view-detections" class="view">
+      <div class="controls">
+        <button id="det-refresh">Refresh</button>
+        <span id="det-facets" class="status"></span>
+      </div>
+      <div class="cols">
+        <table id="det-table"><thead><tr>
+          <th>time</th><th>device</th><th>site</th><th>model</th><th>ae_peak</th><th>ganon</th><th>conf</th>
+        </tr></thead><tbody></tbody></table>
+        <div class="side">
+          <h3>Map</h3><svg id="det-map" viewBox="0 0 360 180"></svg>
+          <h3>Timeseries (60s)</h3><svg id="det-ts" viewBox="0 0 360 80"></svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- SIGNATURES: the app-owned library (CRUD) -->
+    <section id="view-signatures" class="view">
+      <div class="controls">
+        <button id="sig-refresh">Refresh</button>
+        <button id="sig-new">+ New signature</button>
+      </div>
+      <form id="sig-form" class="hidden">
+        <input name="site" placeholder="site" required />
+        <input name="device_id" placeholder="device_id" />
+        <input name="channel" placeholder="channel" value="A" />
+        <input name="signal_start_epoch" placeholder="signal_start_epoch" type="number" step="any" />
+        <input name="signal_end_epoch" placeholder="signal_end_epoch" type="number" step="any" />
+        <input name="signal_freq_min" placeholder="freq_min (Hz)" type="number" step="any" />
+        <input name="signal_freq_max" placeholder="freq_max (Hz)" type="number" step="any" />
+        <select name="signalType"></select>
+        <select name="sourceType"></select>
+        <button type="submit">Save</button>
+        <button type="button" id="sig-cancel">Cancel</button>
+      </form>
+      <table id="sig-table"><thead><tr>
+        <th>site</th><th>device</th><th>ch</th><th>t (s)</th><th>freq (Hz)</th><th>signalType</th><th>sourceType</th><th></th>
+      </tr></thead><tbody></tbody></table>
+    </section>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
