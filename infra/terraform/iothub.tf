@@ -61,9 +61,9 @@ variable "iothub_capacity" {
 }
 
 variable "enable_dps" {
-  description = "Provision a Device Provisioning Service linked to the hub (zero-touch phone enrollment)."
+  description = "Provision a Device Provisioning Service linked to the hub (zero-touch phone enrollment). Off: phones provision via baked IoT Hub connection strings, so DPS is unused (its symmetric-key path 401s anyway)."
   type        = bool
-  default     = true
+  default     = false
 }
 
 output "iothub_name" {
