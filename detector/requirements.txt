@@ -2,6 +2,9 @@
 redis>=5.0
 numpy>=1.26
 soundfile>=0.12
+# Tolerant audio decode fallback (ffmpeg, bundled wheels — no apt). soundfile
+# can't read the Android MediaCodec FLAC the phones emit; PyAV can.
+av>=12.0
 # Real Angels Envy (YAMNet head) needs TF + TF-Hub; kept optional so the
 # service runs in mock mode without the heavy ML stack. Install for production:
 #   tensorflow>=2.15
