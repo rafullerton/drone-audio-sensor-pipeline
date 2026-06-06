@@ -1,0 +1,53 @@
+"""Validator configuration (env prefix ``VALIDATOR_``)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(f"VALIDATOR_{name}", default)
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(_env(name, str(default)))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(_env(name, str(default)))
+
+
+@dataclass
+class RedisConfig:
+    url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
+    group: str = field(default_factory=lambda: _env("GROUP", "validator"))
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", "validator-1"))
+    block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
+    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 8))
+    detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
+    detections_maxlen: int = field(default_factory=lambda: _env_int("DETECTIONS_MAXLEN", 10000))
+
+
+@dataclass
+class GanonConfig:
+    # auto (real if a command is configured, else mock) / real / mock.
+    mode: str = field(default_factory=lambda: _env("GANON_MODE", "auto"))
+    # Command template for the real Ganon CLI; {wav} and {out} are substituted
+    # with the burst WAV path and a JSON output path. e.g.:
+    #   "python /opt/argos-ganon/ganon_cli.py --wav {wav} --json {out}"
+    cmd: str = field(default_factory=lambda: _env("GANON_CMD", ""))
+    timeout_s: float = field(default_factory=lambda: _env_float("GANON_TIMEOUT_S", 20.0))
+    # Minimum template correlation for Ganon to confirm.
+    confirm_correlation: float = field(default_factory=lambda: _env_float("GANON_CONFIRM_CORRELATION", 0.5))
+
+
+@dataclass
+class Config:
+    redis: RedisConfig = field(default_factory=RedisConfig)
+    ganon: GanonConfig = field(default_factory=GanonConfig)
+    # Ganon is CPU-heavy; cap how many validations run at once per replica.
+    # Scale OUT via more replicas (KEDA on candidate backlog), not up.
+    max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 2))
+    log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))

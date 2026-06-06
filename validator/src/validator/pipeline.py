@@ -1,0 +1,94 @@
+"""Validator pipeline: consume candidate -> Ganon validate -> confirm.
+
+Ganon is CPU-heavy, so validations run in a bounded thread pool (Semaphore +
+to_thread); excess candidates wait rather than overwhelm the replica. Scale OUT
+with more replicas (KEDA on candidate backlog) for more throughput.
+
+Each candidate is acked only after its verdict is durably handled, so a crash
+redelivers rather than dropping a candidate.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from .config import Config
+from .consumer import Candidate, CandidateConsumer
+from .ganon import build_validator, decode_flac
+from .publisher import DetectionPublisher
+
+log = logging.getLogger("validator")
+
+
+class Validator:
+    def __init__(self, cfg: Config) -> None:
+        self._cfg = cfg
+        self._consumer = CandidateConsumer(cfg)
+        self._publisher = DetectionPublisher(cfg)
+        self._ganon = build_validator(cfg)
+        self._sem = asyncio.Semaphore(cfg.max_concurrency)
+        self._confirmed = 0
+        self._rejected = 0
+
+    async def start(self) -> None:
+        await self._consumer.connect()
+        await self._publisher.connect()
+        log.info(
+            "validator up: ganon=%s max_concurrency=%d",
+            self._ganon.name, self._cfg.max_concurrency,
+        )
+
+    async def _validate(self, cand: Candidate) -> None:
+        try:
+            pcm, sr = decode_flac(cand.flac)
+            async with self._sem:  # bound heavy Ganon work
+                result = await asyncio.to_thread(self._ganon.validate, pcm, sr)
+            dev = cand.fields.get(b"device_id", b"?").decode()
+            did = cand.fields.get(b"detection_id", b"?").decode()[:8]
+            if result.confirmed:
+                await self._publisher.publish(candidate_fields=cand.fields, result=result)
+                self._confirmed += 1
+                log.info("CONFIRMED %s dev=%s corr=%.3f (%d/%d)", did, dev,
+                         result.correlation, self._confirmed, self._confirmed + self._rejected)
+            else:
+                self._rejected += 1
+                log.info("rejected  %s dev=%s corr=%.3f %s (AE false positive)",
+                         did, dev, result.correlation, result.detail)
+        except Exception as e:
+            log.error("validation failed for %s: %s", cand.msg_id, e)
+        finally:
+            await self._consumer.ack(cand.msg_id)
+
+    async def run(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            cands = await self._consumer.read()
+            if not cands:
+                continue
+            await asyncio.gather(*(self._validate(c) for c in cands), return_exceptions=True)
+
+    async def close(self) -> None:
+        await self._consumer.close()
+        await self._publisher.close()
+
+
+async def amain(cfg: Config) -> None:
+    import signal
+
+    logging.basicConfig(
+        level=getattr(logging, cfg.log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    v = Validator(cfg)
+    await v.start()
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except NotImplementedError:  # pragma: no cover
+            pass
+    try:
+        await v.run(stop)
+    finally:
+        await v.close()

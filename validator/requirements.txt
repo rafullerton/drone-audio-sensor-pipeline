@@ -1,0 +1,7 @@
+# Ganon validator service. Python 3.11+.
+redis>=5.0
+numpy>=1.26
+soundfile>=0.12
+# Real Ganon v4 validation shells out to the argos-ganon CLI (its own
+# scipy/skimage/template-bank deps); configure via VALIDATOR_GANON_CMD. The
+# mock validator (autocorrelation harmonicity) needs only the above.
