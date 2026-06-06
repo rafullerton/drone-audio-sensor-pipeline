@@ -1,0 +1,10 @@
+# Detector service. Python 3.11+.
+redis>=5.0
+numpy>=1.26
+soundfile>=0.12
+# Real Angels Envy (YAMNet head) needs TF + TF-Hub; kept optional so the
+# service runs in mock mode without the heavy ML stack. Install for production:
+#   tensorflow>=2.15
+#   tensorflow-hub>=0.16
+# Real Ganon v4 validation shells out to the argos-ganon CLI (scipy/skimage),
+# configured via DETECTOR_GANON_CMD.

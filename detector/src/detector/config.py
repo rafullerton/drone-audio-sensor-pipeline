@@ -1,0 +1,82 @@
+"""Detector (Angels Envy) configuration (env prefix ``DETECTOR_``).
+
+The detector is the *fast* stage: it scores every burst with the clean Angels
+Envy head and applies the smoothing/suppression gate. When the gate fires it
+publishes a **candidate** (audio + AE evidence) to the candidates stream — it
+does NOT run Ganon. Ganon validation is a separate, CPU-heavy service
+(``validator/``) so the slow second opinion never stalls ingestion.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(f"DETECTOR_{name}", default)
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(_env(name, str(default)))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(_env(name, str(default)))
+
+
+@dataclass
+class RedisConfig:
+    url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    # AE prefers 16 kHz; falls back to 8 kHz when the 16k stream isn't present.
+    # The detector picks `source_stream` if it exists at startup, else
+    # `fallback_stream`; the AE adapter resamples up to 16 kHz regardless.
+    source_stream: str = field(default_factory=lambda: _env("SOURCE_STREAM", "audio_bursts"))
+    fallback_stream: str = field(default_factory=lambda: _env("FALLBACK_STREAM", "audio_bursts_8k"))
+    group: str = field(default_factory=lambda: _env("GROUP", "detector"))
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", "detector-1"))
+    block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
+    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 10))
+    # AE candidates (audio + evidence) go here for the Ganon validator to pick
+    # up. Low volume — only bursts that pass the AE gate land here.
+    candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
+    candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 5000))
+
+
+@dataclass
+class GateConfig:
+    """Per-device smoothing/suppression — ported from the GCP inference gate,
+    simplified for 5-second bursts (one burst == 5 s of audio)."""
+
+    threshold: float = field(default_factory=lambda: _env_float("THRESHOLD", 0.5))
+    # Seconds of over-threshold audio in the window to fire a candidate. One 5s
+    # burst over threshold = 5 s, so the default fires on a single strong burst;
+    # raise to 10 to require two consecutive.
+    min_seconds_over: float = field(default_factory=lambda: _env_float("MIN_SECONDS_OVER", 5.0))
+    score_buffer_size: int = field(default_factory=lambda: _env_int("SCORE_BUFFER_SIZE", 6))
+    suppression_window_seconds: int = field(
+        default_factory=lambda: _env_int("SUPPRESSION_WINDOW_SECONDS", 60)
+    )
+    state_ttl_seconds: int = field(default_factory=lambda: _env_int("STATE_TTL_SECONDS", 300))
+
+
+@dataclass
+class PrimaryConfig:
+    """Angels Envy (YAMNet head). ``mode``: auto (real if TF+model present, else
+    mock) / real / mock. Defaults to the *clean* head, not the hardneg one."""
+
+    mode: str = field(default_factory=lambda: _env("PRIMARY_MODE", "auto"))
+    model_path: str = field(
+        default_factory=lambda: _env("AE_MODEL_PATH", "models/drone_classifier_binary.keras")
+    )
+    target_rate: int = field(default_factory=lambda: _env_int("AE_TARGET_RATE", 16000))
+
+
+@dataclass
+class Config:
+    redis: RedisConfig = field(default_factory=RedisConfig)
+    gate: GateConfig = field(default_factory=GateConfig)
+    primary: PrimaryConfig = field(default_factory=PrimaryConfig)
+    model_name: str = field(default_factory=lambda: _env("MODEL_NAME", "angels-envy"))
+    model_version: str = field(default_factory=lambda: _env("MODEL_VERSION", "clean"))
+    log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
