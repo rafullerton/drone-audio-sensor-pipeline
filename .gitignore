@@ -13,3 +13,7 @@ data/sim_clips/*.wav
 *.auto.tfvars
 simulator/data/
 detector/models/
+# Vendored argos-ganon (staged from ../argos-ganon at build); keep our wrap.py.
+validator/ganon_pkg/ganon/
+validator/ganon_pkg/config/
+validator/ganon_pkg/ganon_cli.py

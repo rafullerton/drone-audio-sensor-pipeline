@@ -212,3 +212,9 @@ variable "detector_memory" {
   type        = string
   default     = "4Gi"
 }
+
+variable "validator_ganon_mode" {
+  description = "Ganon validator mode: real (argos-ganon template matcher, vendored in the image), mock (autocorrelation), or auto (real if GANON_CMD set)."
+  type        = string
+  default     = "real"
+}

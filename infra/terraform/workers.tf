@@ -168,9 +168,16 @@ resource "azurerm_container_app" "validator" {
         name        = "VALIDATOR_REDIS_URL"
         secret_name = "redis-url"
       }
+      # Real Ganon: the vendored argos-ganon template matcher (see the validator
+      # Dockerfile). wrap.py bridges to the {wav}/{out} contract. Falls back to
+      # the autocorrelation mock if GANON_CMD is cleared.
       env {
         name  = "VALIDATOR_GANON_MODE"
-        value = "auto"
+        value = var.validator_ganon_mode
+      }
+      env {
+        name  = "VALIDATOR_GANON_CMD"
+        value = "python /app/ganon_pkg/wrap.py --wav {wav} --out {out}"
       }
       # Cosmos detections store (Firestore parity). DefaultAzureCredential uses
       # the user-assigned identity selected by AZURE_CLIENT_ID.

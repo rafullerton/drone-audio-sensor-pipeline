@@ -13,3 +13,6 @@ azure-identity>=1.15
 
 # Async transport for azure.cosmos.aio / azure.identity.aio.
 aiohttp>=3.9
+# Real Ganon (argos-ganon) — spectrogram template matching.
+scipy>=1.11
+scikit-image>=0.22
