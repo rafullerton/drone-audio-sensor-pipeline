@@ -48,15 +48,22 @@ Government**.
                                                                         └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
 ```
 
-The **simulator writes directly to `audio_bursts`** (trusted context); **real
-phones go through the HTTPS `ingest`** which `XADD`s the identical schema, so
-every consumer treats sim and real bursts the same.
+**Voice/PII gate (AST):** producers (ingest, simulator) write to
+`audio_bursts_raw`; the **`ast_filter`** service is its sole consumer and
+forwards only non-voice bursts to `audio_bursts`. Voice bursts are XDEL'd from
+Redis (+ an audio-free `voice_suppressed` audit) so human speech is **never
+archived or AE-scored**. Everything downstream still reads `audio_bursts`,
+unchanged. (Mock heuristic today — band-energy ratio — so it over-flags
+narrowband/phone audio; threshold defaults high, 0.995, until the real AST model
+is wired. Real phones still go through HTTPS `ingest`, which XADDs the same
+schema.)
 
 ## Components (each is its own dir + service)
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts` (Redis) | Python | 💤 **staged, shut down** (`simulator_replicas=0`; set `=1` + apply to run) |
+| `ast_filter/` | **AST voice/PII gate** ahead of AE + archiver: drops voice bursts | `audio_bursts_raw` → `audio_bursts` | Python | ✅ **deployed** (`:v1`, mock heuristic) |
+| `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-001/002 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |

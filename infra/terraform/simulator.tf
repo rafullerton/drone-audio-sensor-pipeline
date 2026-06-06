@@ -9,12 +9,19 @@
 #
 # Swap the image with `az containerapp update --image` (image is ignored by TF,
 # matching the other services).
+#
+# ON/OFF: count-gated on simulator_enabled (default false = staged/off). A
+# no-ingress, no-scale-rule app can't be driven to zero replicas (min_replicas=0
+# leaves 1 running), so "off" means the app resource doesn't exist; the image
+# stays in ACR and `-var=simulator_enabled=true` recreates it. Producers write
+# to audio_bursts_raw so the fleet also passes through the AST voice filter.
 
 locals {
   simulator_image = var.simulator_image != "" ? var.simulator_image : var.worker_placeholder_image
 }
 
 resource "azurerm_container_app" "simulator" {
+  count                        = var.simulator_enabled ? 1 : 0
   name                         = "drone-audio-simulator"
   container_app_environment_id = azurerm_container_app_environment.env.id
   resource_group_name          = data.azurerm_resource_group.rg.name
@@ -56,10 +63,9 @@ resource "azurerm_container_app" "simulator" {
   }
 
   template {
-    # The fleet IS the workload; it must never scale OUT (that would duplicate
-    # every virtual device). simulator_replicas is the on/off switch: 0 = staged
-    # but shut down (app/image/config retained), 1 = running. max stays 1.
-    min_replicas = var.simulator_replicas
+    # Exactly one replica — the fleet is one process driving the virtual fleet;
+    # it must never scale out (that would duplicate every device).
+    min_replicas = 1
     max_replicas = 1
 
     container {
@@ -72,9 +78,10 @@ resource "azurerm_container_app" "simulator" {
         name        = "SIM_REDIS_URL"
         secret_name = "redis-url"
       }
+      # Pre-filter stream — the AST voice filter forwards clean bursts onward.
       env {
         name  = "SIM_REDIS_STREAM"
-        value = "audio_bursts"
+        value = "audio_bursts_raw"
       }
       # IoT Hub management is optional for the sim; local mode logs telemetry and
       # still drives the data plane. Set iothub + mount per-device .conn files to
@@ -114,10 +121,10 @@ variable "simulator_image" {
   default = ""
 }
 
-variable "simulator_replicas" {
-  description = "Simulator on/off switch: 0 = staged but shut down, 1 = running. Never >1 (the fleet is one process)."
-  type        = number
-  default     = 0
+variable "simulator_enabled" {
+  description = "On/off switch. false = staged but shut down (app destroyed, image kept in ACR); true = running. Never runs >1 replica."
+  type        = bool
+  default     = false
 }
 
 variable "simulator_fleet_size" {
@@ -133,5 +140,5 @@ variable "simulator_drone_mode" {
 }
 
 output "simulator_app" {
-  value = azurerm_container_app.simulator.name
+  value = var.simulator_enabled ? azurerm_container_app.simulator[0].name : "(disabled — simulator_enabled=false)"
 }

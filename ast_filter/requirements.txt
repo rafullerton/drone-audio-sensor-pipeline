@@ -1,0 +1,10 @@
+# AST voice-filter service. Python 3.11+.
+redis>=5.0
+numpy>=1.26
+soundfile>=0.12
+# Tolerant audio decode fallback (ffmpeg, bundled wheels) for the phones' FLAC.
+av>=12.0
+# Real AST (Audio Spectrogram Transformer) voice model is optional + heavy;
+# install for production voice filtering, else the mock heuristic runs:
+#   torch>=2.2
+#   transformers>=4.40

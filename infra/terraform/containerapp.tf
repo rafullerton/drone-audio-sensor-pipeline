@@ -100,9 +100,11 @@ resource "azurerm_container_app" "ingest" {
           secret_name = "ingest-auth-token"
         }
       }
+      # Write to the PRE-FILTER stream — the AST voice filter forwards clean
+      # bursts to audio_bursts (see ast_filter.tf).
       env {
         name  = "INGEST_REDIS_STREAM"
-        value = "audio_bursts"
+        value = "audio_bursts_raw"
       }
 
       # Probes hit the real ingest's /healthz + /readyz. The public placeholder

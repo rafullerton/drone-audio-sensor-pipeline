@@ -12,6 +12,7 @@ without azure-cosmos / azure-identity installed.
 from __future__ import annotations
 
 import logging
+import time
 
 log = logging.getLogger("validator.cosmos")
 
@@ -65,6 +66,11 @@ class CosmosDetectionStore:
             "seq": s(b"seq"),
             "origin": origin,
             "captured_ms": f(b"captured_ms"),
+            # When the detection was CONFIRMED (now), not when the audio was
+            # recorded. The admin derives device liveness from this — captured_ms
+            # lags badly for QST/Shaw pulls (cursor minutes behind real time),
+            # which made live sensors read as stale.
+            "confirmed_ms": int(time.time() * 1000),
             "site": s(b"site"),
             "lat": f(b"lat"),
             "lon": f(b"lon"),

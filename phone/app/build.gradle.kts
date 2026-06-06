@@ -14,8 +14,8 @@ android {
         // Gen 3.X scheme for the Azure build — X = versionCode, bumped each
         // release. Rendered on-device as "Gen 3.${VERSION_CODE}" and reported
         // to IoT Hub so the OTA path can compare against a desired version.
-        versionCode = 11
-        versionName = "Gen 3.11"
+        versionCode = 12
+        versionName = "Gen 3.12"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
