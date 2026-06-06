@@ -8,6 +8,7 @@ av>=12.0
 azure-cosmos>=4.5
 azure-identity>=1.15
 aiohttp>=3.9
-# Real AST (Audio Spectrogram Transformer) voice model is optional + heavy:
-#   torch>=2.2
-#   transformers>=4.40
+# Real Audio Spectrogram Transformer (AudioSet). torch+torchaudio CPU wheels are
+# installed separately in the Dockerfile. Pinned to a pair known-good with torch
+# 2.4.1 — newer transformers reaches for torch>=2.6 attrs (float8_e8m0fnu).
+transformers==4.44.2

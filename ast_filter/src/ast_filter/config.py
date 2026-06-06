@@ -66,9 +66,11 @@ class CosmosConfig:
 
 @dataclass
 class VoiceConfig:
-    # auto = real AST model if torch + checkpoint are present, else mock heuristic.
+    # auto = real AST model if torch + transformers are present, else mock.
     mode: str = field(default_factory=lambda: _env("VOICE_MODE", "auto"))
-    model_path: str = field(default_factory=lambda: _env("MODEL_PATH", "/models/ast_voice.pt"))
+    # HF model id (baked into the image; loaded from the offline cache) or a
+    # local dir. The canonical Audio Spectrogram Transformer AudioSet checkpoint.
+    model_path: str = field(default_factory=lambda: _env("MODEL_PATH", "MIT/ast-finetuned-audioset-10-10-0.4593"))
     target_rate: int = field(default_factory=lambda: _env_int("TARGET_RATE", 16000))
     # Flag a burst as voice when the voice score >= this. Conservative default so
     # the gate doesn't strip drone/ambient bursts; tune with the real model.

@@ -64,10 +64,12 @@ resource "azurerm_container_app" "ast_filter" {
     max_replicas = var.ast_filter_max_replicas
 
     container {
-      name   = "ast-filter"
+      name = "ast-filter"
+      # Sized for real AST (Audio Spectrogram Transformer) CPU inference per
+      # 5-second burst; KEDA scales out on raw-stream backlog if it falls behind.
       image  = local.ast_filter_image
-      cpu    = 0.5
-      memory = "1Gi"
+      cpu    = var.ast_filter_cpu
+      memory = var.ast_filter_memory
 
       env {
         name        = "AST_REDIS_URL"
@@ -154,13 +156,25 @@ variable "ast_filter_image" {
 
 variable "ast_filter_max_replicas" {
   type    = number
-  default = 4
+  default = 6
+}
+
+variable "ast_filter_cpu" {
+  description = "vCPU for the AST filter. Real AST inference is CPU-heavy; 2.0 keeps per-burst latency low."
+  type        = number
+  default     = 2.0
+}
+
+variable "ast_filter_memory" {
+  description = "Memory for the AST filter. torch + the AST checkpoint need headroom."
+  type        = string
+  default     = "4Gi"
 }
 
 variable "ast_voice_threshold" {
-  description = "Drop a burst as voice when its voice score >= this (0-1). 0.995 = only the most extreme voice-band-pure bursts, so the crude mock heuristic doesn't starve phone detections. Lower it once the real AST model is wired."
+  description = "Drop a burst as voice when its voice score >= this (0-1). 0.5 suits the real AST model (per-class sigmoid). Raise toward 0.99 only for the crude mock."
   type        = number
-  default     = 0.995
+  default     = 0.5
 }
 
 output "ast_filter_app" {

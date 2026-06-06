@@ -48,43 +48,78 @@ class MockVoice:
         return VoiceResult(ratio, "voice" if ratio >= 0.5 else "non_voice")
 
 
+# Human-voice AudioSet classes (any label containing one of these substrings).
+# Covers Speech + its male/female/child variants, Conversation, Narration,
+# Babbling, Whispering — the human-speech family we treat as voice/PII.
+_VOICE_KEYWORDS = ("speech", "conversation", "narration", "babbling", "whispering")
+
+
+def _resample_to_16k(pcm16: np.ndarray, src_rate: int) -> np.ndarray:
+    if src_rate == 16000 or pcm16.size == 0:
+        return pcm16
+    x = pcm16.astype(np.float32)
+    n = int(round(len(x) * 16000 / src_rate))
+    return np.interp(
+        np.linspace(0.0, 1.0, n, endpoint=False),
+        np.linspace(0.0, 1.0, len(x), endpoint=False), x,
+    ).astype(np.int16)
+
+
 class AstVoice:
+    """Real Audio Spectrogram Transformer (AudioSet). voice_score = the strongest
+    human-speech-family class probability for the burst."""
+
     name = "ast"
 
     def __init__(self, model_path: str, target_rate: int = 16000) -> None:
-        import torch  # noqa: F401  (validate availability early)
+        import torch
+        from transformers import ASTForAudioClassification, AutoFeatureExtractor
 
-        self._target_rate = target_rate
-        self._model_path = model_path
-        # Real AST wiring (transformers ASTForAudioClassification on a log-mel
-        # spectrogram; sum the Speech/Conversation/Narration AudioSet classes).
-        # Left to the deployment that ships the checkpoint + torch.
-        raise NotImplementedError("real AST model wiring pending (checkpoint + torch)")
+        self._torch = torch
+        self._fe = AutoFeatureExtractor.from_pretrained(model_path)
+        self._model = ASTForAudioClassification.from_pretrained(model_path).eval()
+        torch.set_num_threads(max(1, (os.cpu_count() or 2)))
+        id2label = self._model.config.id2label
+        self._voice_idx = [
+            i for i, lbl in id2label.items()
+            if any(k in lbl.lower() for k in _VOICE_KEYWORDS)
+        ]
+        log.info("AST loaded: %s (%d voice classes of %d)",
+                 model_path, len(self._voice_idx), len(id2label))
 
-    def score(self, pcm16: np.ndarray, sample_rate: int) -> VoiceResult:  # pragma: no cover
-        raise NotImplementedError
+    def score(self, pcm16: np.ndarray, sample_rate: int) -> VoiceResult:
+        if pcm16.size < 256:
+            return VoiceResult(0.0, "silence")
+        pcm = _resample_to_16k(pcm16, sample_rate)
+        wav = (pcm.astype(np.float32) / 32768.0)
+        inputs = self._fe(wav, sampling_rate=16000, return_tensors="pt")
+        with self._torch.no_grad():
+            logits = self._model(**inputs).logits[0]
+            # AudioSet finetune is multi-label -> per-class sigmoid.
+            probs = self._torch.sigmoid(logits)
+            score = float(probs[self._voice_idx].max()) if self._voice_idx else 0.0
+        return VoiceResult(score, "voice" if score >= 0.5 else "non_voice")
 
 
 def _torch_available() -> bool:
     try:
         import torch  # noqa: F401
+        import transformers  # noqa: F401
         return True
     except Exception:
         return False
 
 
 def build_voice(cfg):
-    """Factory: real AST when mode allows and deps+checkpoint are present, else
-    the mock heuristic. `mode`: auto / real / mock."""
+    """Factory: real AST when mode allows and torch+transformers are present,
+    else the mock heuristic. `mode`: auto / real / mock."""
     mode = cfg.voice.mode
     if mode == "mock":
         return MockVoice()
 
-    can_real = _torch_available() and os.path.exists(cfg.voice.model_path)
+    can_real = _torch_available()
     if mode == "real" and not can_real:
-        raise RuntimeError(
-            f"VOICE_MODE=real but torch/checkpoint unavailable (model_path={cfg.voice.model_path})"
-        )
+        raise RuntimeError("VOICE_MODE=real but torch/transformers unavailable")
     if can_real:
         try:
             return AstVoice(cfg.voice.model_path, cfg.voice.target_rate)
