@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Registered · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section>
+    <h2>Registered devices ({{ devices|length }})</h2>
+    {% if not can_command %}
+    <p class="note">Device source is <strong>local</strong> — lifecycle actions are logged only.
+       Deploy with IoT Hub (<code>ADMIN_DEVICES_SOURCE=iothub</code>) to command real devices.</p>
+    {% endif %}
+    {% if devices %}
+    <table>
+        <thead><tr><th>Device</th><th>Site</th><th>State</th><th>Conn</th><th>Last seen</th><th>Actions</th></tr></thead>
+        <tbody>
+        {% for d in devices %}
+        <tr>
+            <td>{{ d.device_id }}</td>
+            <td>{{ d.site or '—' }}</td>
+            <td><span class="state {{ d.state }}">{{ d.state }}</span></td>
+            <td><span class="dot {{ d.online }}"></span>{{ d.online }}</td>
+            <td>{{ d.last_seen_ms | ms }}</td>
+            <td class="actions">
+                {% for s in states %}
+                {% if s != d.state %}
+                <form method="post" action="/devices/{{ d.device_id }}/state"
+                      {% if s in needs_confirm %}onsubmit="return confirm('Set {{ d.device_id }} to {{ s }}?');"{% endif %}>
+                    <input type="hidden" name="state" value="{{ s }}">
+                    <button class="btn {{ s }}" type="submit">{{ s }}</button>
+                </form>
+                {% endif %}
+                {% endfor %}
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}<p class="empty">No devices registered.</p>{% endif %}
+</section>
+{% endblock %}

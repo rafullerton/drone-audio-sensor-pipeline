@@ -1,0 +1,84 @@
+# Admin dashboard — scale-to-zero Container App (human-driven, not a hot path).
+#
+# Reads detections from Cosmos (passwordless via the managed identity, which
+# already holds Cosmos Data Contributor) and derives the device list from recent
+# detections. To command real devices, set ADMIN_DEVICES_SOURCE=iothub and
+# supply an IoT Hub service connection string secret once a hub exists.
+
+locals {
+  admin_image = var.admin_image != "" ? var.admin_image : var.worker_placeholder_image
+}
+
+resource "azurerm_container_app" "admin" {
+  name                         = "drone-audio-admin"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = data.azurerm_resource_group.rg.name
+  revision_mode                = "Single"
+  tags                         = var.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.ingest.id]
+  }
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.ingest.id
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    transport        = "auto"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    # Scale to zero — the admin UI is human-driven; HTTP ingress wakes it.
+    min_replicas = 0
+    max_replicas = 2
+
+    container {
+      name   = "admin"
+      image  = local.admin_image
+      cpu    = 0.5
+      memory = "1Gi"
+
+      env {
+        name  = "ADMIN_DETECTIONS_SOURCE"
+        value = "cosmos"
+      }
+      env {
+        name  = "ADMIN_COSMOS_ENDPOINT"
+        value = azurerm_cosmosdb_account.detections.endpoint
+      }
+      env {
+        name  = "ADMIN_COSMOS_DATABASE"
+        value = azurerm_cosmosdb_sql_database.main.name
+      }
+      env {
+        name  = "ADMIN_COSMOS_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.detections.name
+      }
+      env {
+        name  = "ADMIN_DEVICES_SOURCE"
+        value = "local" # switch to "iothub" + add a conn-string secret when a hub exists
+      }
+      env {
+        name  = "ADMIN_REQUIRE_AUTH"
+        value = tostring(var.admin_require_auth)
+      }
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.ingest.client_id
+      }
+    }
+  }
+
+  depends_on = [azurerm_role_assignment.ingest_acr_pull]
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+}

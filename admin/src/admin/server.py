@@ -1,0 +1,137 @@
+"""Admin FastAPI app: status + registered pages, lifecycle commands, JSON APIs."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from .config import Config
+from .repos.detections import build_detection_repo
+from .repos.devices import build_device_repo
+
+log = logging.getLogger("admin")
+
+BASE_DIR = Path(__file__).parent
+
+# Device lifecycle states + which transitions the UI offers.
+STATES = ["active", "lost", "revoked", "wipe_requested"]
+NEEDS_CONFIRM = {"revoked", "wipe_requested"}
+
+
+def _fmt_ms(v) -> str:
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return "—"
+    if not v:
+        return "—"
+    return datetime.fromtimestamp(v / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+
+
+def _resolve_user(request: Request, cfg: Config) -> str:
+    # Container Apps Easy Auth (Entra) sets this header.
+    email = request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME")
+    if email:
+        return email
+    if not cfg.require_auth:
+        return "anonymous"
+    raise HTTPException(status_code=401, detail="admin requires authenticated access")
+
+
+def create_app(cfg: Config | None = None) -> FastAPI:
+    cfg = cfg or Config()
+    detections = build_detection_repo(cfg)
+    devices = build_device_repo(cfg, detections)
+    templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+    templates.env.filters["ms"] = _fmt_ms
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        logging.basicConfig(
+            level=getattr(logging, cfg.log_level.upper(), logging.INFO),
+            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        )
+        await detections.connect()
+        await devices.connect()
+        yield
+        await devices.close()
+        await detections.close()
+
+    app = FastAPI(title="Drone Sensor Admin", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+    @app.get("/healthz")
+    async def healthz() -> dict:
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    async def readyz() -> JSONResponse:
+        try:
+            await detections.recent()
+            return JSONResponse({"ready": True})
+        except Exception as e:
+            return JSONResponse({"ready": False, "error": str(e)}, status_code=503)
+
+    @app.get("/", response_class=HTMLResponse)
+    async def status_page(request: Request):
+        _resolve_user(request, cfg)
+        device_list = await devices.list_devices()
+        dets = await detections.recent()
+        counts = {
+            "online": sum(1 for d in device_list if d["online"] == "online"),
+            "stale": sum(1 for d in device_list if d["online"] == "stale"),
+            "offline": sum(1 for d in device_list if d["online"] == "offline"),
+        }
+        return templates.TemplateResponse(
+            request,
+            "status.html",
+            {
+                "devices": device_list, "detections": dets[:50],
+                "counts": counts, "det_total": len(dets), "cfg": cfg,
+                "detections_source": detections.source, "devices_source": devices.source,
+            },
+        )
+
+    @app.get("/registered", response_class=HTMLResponse)
+    async def registered_page(request: Request):
+        _resolve_user(request, cfg)
+        device_list = await devices.list_devices()
+        return templates.TemplateResponse(
+            request,
+            "registered.html",
+            {
+                "devices": device_list, "states": STATES,
+                "needs_confirm": NEEDS_CONFIRM, "can_command": devices.can_command, "cfg": cfg,
+            },
+        )
+
+    @app.post("/devices/{device_id}/state")
+    async def set_state(request: Request, device_id: str, state: str = Form(...)):
+        user = _resolve_user(request, cfg)
+        if state not in STATES:
+            raise HTTPException(status_code=400, detail=f"invalid state {state}")
+        log.info("user=%s set_state device=%s state=%s", user, device_id, state)
+        if state == "wipe_requested":
+            await devices.send_command(device_id, "wipe")
+        else:
+            await devices.set_state(device_id, state)
+        return RedirectResponse("/registered", status_code=303)
+
+    @app.get("/api/detections")
+    async def api_detections(request: Request):
+        _resolve_user(request, cfg)
+        return JSONResponse(await detections.recent())
+
+    @app.get("/api/devices")
+    async def api_devices(request: Request):
+        _resolve_user(request, cfg)
+        return JSONResponse(await devices.list_devices())
+
+    return app

@@ -157,3 +157,14 @@ variable "cosmos_detections_ttl_seconds" {
   type        = number
   default     = 3600
 }
+
+# --- Admin dashboard ---
+variable "admin_image" {
+  type    = string
+  default = ""
+}
+variable "admin_require_auth" {
+  description = "Require an Entra-authenticated caller (Container Apps Easy Auth). False = R&D open."
+  type        = bool
+  default     = false
+}

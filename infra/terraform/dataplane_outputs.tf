@@ -37,3 +37,8 @@ output "cosmos_database" {
 output "cosmos_container" {
   value = azurerm_cosmosdb_sql_container.detections.name
 }
+
+output "admin_url" {
+  description = "Admin dashboard URL."
+  value       = "https://${azurerm_container_app.admin.ingress[0].fqdn}"
+}
