@@ -1,0 +1,34 @@
+package com.dronesensor.app
+
+import android.app.Application
+import android.util.Log
+import com.dronesensor.app.config.AppConfig
+import com.dronesensor.app.config.ProvisioningPayload
+import com.dronesensor.app.identity.DeviceIdentity
+
+class DroneSensorApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val config = AppConfig.get(this)
+        val identity = DeviceIdentity.get(this)
+        applyBuildTimeProvisioning(config, identity)
+    }
+
+    /**
+     * One-shot provisioning at first launch. If the build carried a
+     * ProvisioningPayload (gradle -P overrides: DPS scope/key + ingest URL +
+     * site/device), apply it once. The BUILD_PROVISIONED guard keeps re-installs
+     * from clobbering values updated post-install (QR scan, twin config).
+     */
+    private fun applyBuildTimeProvisioning(config: AppConfig, identity: DeviceIdentity) {
+        if (config.buildProvisioned) return
+        val payload = ProvisioningPayload.fromBuildConfig() ?: return
+        Log.i(
+            "DroneSensorApp",
+            "applying build-time provisioning: dpsScope=${payload.dpsIdScope.isNotBlank()} " +
+                "ingest=${payload.ingestUrl} site=${payload.site} device=${payload.deviceId}",
+        )
+        payload.apply(config, identity)
+        config.buildProvisioned = true
+    }
+}

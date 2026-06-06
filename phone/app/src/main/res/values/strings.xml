@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Drone Sensor</string>
+    <string name="notification_channel_name">Drone Sensor Monitoring</string>
+    <string name="notification_channel_description">Continuous audio monitoring for drone detection</string>
+    <string name="notification_title">Drone Sensor Active</string>
+    <string name="notification_text">Monitoring audio for drone activity</string>
+
+    <string name="status_label">Status</string>
+    <string name="device_label">Device</string>
+    <string name="endpoint_label">Ingest endpoint</string>
+    <string name="frames_sent_label">Bursts Sent</string>
+    <string name="dropped_frames_label">Dropped</string>
+    <string name="reconnects_label">Retries</string>
+    <string name="last_ack_label">Last upload</string>
+    <string name="last_ack_never">never</string>
+
+    <string name="up_since_label">Up since</string>
+    <string name="uptime_label">Total uptime</string>
+    <string name="version_label">Version</string>
+    <string name="hub_label">IoT Hub</string>
+
+    <string name="state_idle">Idle</string>
+    <string name="state_connecting">Connecting</string>
+    <string name="state_streaming">Streaming</string>
+    <string name="state_reconnecting">Reconnecting</string>
+    <string name="state_error">Error</string>
+
+    <string name="grant_permissions">Grant Permissions</string>
+    <string name="start_streaming">Start</string>
+    <string name="stop_streaming">Stop</string>
+
+    <string name="setup_title">Network setup</string>
+    <string name="setup_subtitle">Waiting for cellular. If this site has no cellular, join the Starlink Wi-Fi below.</string>
+    <string name="setup_cellular_label">Cellular</string>
+    <string name="setup_scan_button">Scan Wi-Fi</string>
+    <string name="setup_ssid_hint">Network name (SSID)</string>
+    <string name="setup_password_hint">Wi-Fi password</string>
+    <string name="setup_join_button">Join Wi-Fi</string>
+    <string name="setup_cancel_button">Cancel</string>
+    <string name="setup_signed_in">Cloud check-in succeeded. Switching to active mode…</string>
+    <string name="setup_searching">Searching networks…</string>
+    <string name="setup_attempting">Connecting to %s…</string>
+    <string name="setup_failed">Couldn\'t connect: %s</string>
+    <string name="setup_no_sim">No SIM card detected — use Wi-Fi to connect.</string>
+</resources>

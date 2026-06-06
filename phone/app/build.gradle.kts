@@ -1,0 +1,106 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.dronesensor.app"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.dronesensor.app"
+        minSdk = 28
+        targetSdk = 34
+        // Gen 3.X scheme for the Azure build — X = versionCode, bumped each
+        // release. Rendered on-device as "Gen 3.${VERSION_CODE}" and reported
+        // to IoT Hub so the OTA path can compare against a desired version.
+        versionCode = 1
+        versionName = "Gen 3.1"
+
+        // Provisioning defaults, baked at build time. See gradle.properties.
+        val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
+        val pDpsGlobal     = (project.findProperty("dpsGlobalEndpoint") as String?) ?: "global.azure-devices-provisioning.us"
+        val pDpsKey        = (project.findProperty("dpsSymmetricKey") as String?) ?: ""
+        val pHubConn       = (project.findProperty("iotHubConnectionString") as String?) ?: ""
+        val pIngestUrl     = (project.findProperty("ingestUrl") as String?) ?: ""
+        val pIngestToken   = (project.findProperty("ingestToken") as String?) ?: ""
+        val pSite          = (project.findProperty("site") as String?) ?: ""
+        val pSiteLabel     = (project.findProperty("siteLabel") as String?) ?: ""
+        val pDeviceId      = (project.findProperty("deviceId") as String?) ?: ""
+        val pOrigin        = (project.findProperty("origin") as String?) ?: "device"
+
+        buildConfigField("String", "DEFAULT_DPS_ID_SCOPE", "\"$pDpsIdScope\"")
+        buildConfigField("String", "DEFAULT_DPS_GLOBAL_ENDPOINT", "\"$pDpsGlobal\"")
+        buildConfigField("String", "DEFAULT_DPS_SYMMETRIC_KEY", "\"$pDpsKey\"")
+        buildConfigField("String", "DEFAULT_IOT_HUB_CONNECTION_STRING", "\"$pHubConn\"")
+        buildConfigField("String", "DEFAULT_INGEST_URL", "\"$pIngestUrl\"")
+        buildConfigField("String", "DEFAULT_INGEST_TOKEN", "\"$pIngestToken\"")
+        buildConfigField("String", "DEFAULT_SITE", "\"$pSite\"")
+        buildConfigField("String", "DEFAULT_SITE_LABEL", "\"$pSiteLabel\"")
+        buildConfigField("String", "DEFAULT_DEVICE_ID", "\"$pDeviceId\"")
+        buildConfigField("String", "DEFAULT_ORIGIN", "\"$pOrigin\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
+        viewBinding = true
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    sourceSets {
+        getByName("main") {
+            java.srcDirs("src/main/kotlin")
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/INDEX.LIST",
+                "META-INF/io.netty.versions.properties",
+                "META-INF/DEPENDENCIES",
+                "META-INF/*.kotlin_module",
+            )
+        }
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.4")
+    implementation("com.google.android.material:material:1.12.0")
+
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Management plane — Azure IoT Hub device + DPS provisioning.
+    implementation("com.microsoft.azure.sdk.iot:iot-device-client:2.4.0")
+    implementation("com.microsoft.azure.sdk.iot.provisioning:provisioning-device-client:2.1.1")
+    implementation("com.microsoft.azure.sdk.iot.provisioning.security:security-provider:2.1.1")
+
+    // Data plane uplink + OTA download.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+}

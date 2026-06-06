@@ -1,0 +1,143 @@
+package com.dronesensor.app.stream
+
+import android.content.Context
+import android.util.Log
+import com.dronesensor.app.audio.AudioFrameProducer
+import com.dronesensor.app.audio.CapturedFrame
+import com.dronesensor.app.config.AppConfig
+import com.dronesensor.app.identity.DeviceIdentity
+import com.dronesensor.app.location.GeoPoint
+import com.dronesensor.app.location.LocationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.Headers.Companion.toHeaders
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+/**
+ * Data-plane uplink. Collects 5-second FLAC bursts from the producer and POSTs
+ * each to the audio ingest endpoint, which writes it to the Redis stream. This
+ * is the production analog of the simulator's direct `XADD` — real phones never
+ * touch Redis; they post over HTTPS and the ingest service does the XADD.
+ *
+ * Metadata rides as request headers; the FLAC bytes are the body. The schema
+ * mirrors the Redis stream entry produced by the simulator (device_id, seq,
+ * captured_ms, sample_rate, codec, origin, lat/lon, site).
+ */
+class AudioUploader(
+    private val context: Context,
+    private val producer: AudioFrameProducer,
+    private val locationProvider: LocationProvider? = null,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val config = AppConfig.get(context)
+    private val reconnect = ReconnectPolicy()
+    private var flacEncoder: FlacEncoder? = null
+    private var job: Job? = null
+
+    private val http = OkHttpClient.Builder()
+        .callTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val _state = MutableStateFlow(StreamState.IDLE)
+    val state: StateFlow<StreamState> = _state.asStateFlow()
+
+    private val _metrics = MutableStateFlow(StreamMetrics())
+    val metrics: StateFlow<StreamMetrics> = _metrics.asStateFlow()
+
+    fun start() {
+        if (job?.isActive == true) return
+        _state.value = StreamState.CONNECTING
+        job = scope.launch {
+            producer.frames.collect { burst -> uploadWithRetry(burst) }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        _state.value = StreamState.IDLE
+    }
+
+    private suspend fun uploadWithRetry(burst: CapturedFrame) {
+        val url = config.ingestUrl
+        if (url.isBlank()) {
+            _state.value = StreamState.ERROR
+            return
+        }
+        while (scope.isActive) {
+            try {
+                upload(url, burst)
+                reconnect.reset()
+                _state.value = StreamState.STREAMING
+                _metrics.value = _metrics.value.copy(
+                    framesSent = _metrics.value.framesSent + 1,
+                    lastAckTimestampMs = System.currentTimeMillis(),
+                    lastAckedSequence = burst.sequenceNumber,
+                )
+                return
+            } catch (t: Throwable) {
+                Log.w(TAG, "burst ${burst.sequenceNumber} upload failed: ${t.message}")
+                _metrics.value = _metrics.value.copy(reconnects = _metrics.value.reconnects + 1)
+                _state.value = StreamState.RECONNECTING
+                // Bounded effort: after a few attempts, drop this burst (the
+                // audio is ephemeral; staying current matters more than
+                // delivering every burst).
+                if (reconnect.attempts >= MAX_ATTEMPTS) {
+                    _metrics.value = _metrics.value.copy(
+                        droppedFrames = _metrics.value.droppedFrames + 1
+                    )
+                    reconnect.reset()
+                    return
+                }
+                delay(reconnect.nextDelayMs())
+            }
+        }
+    }
+
+    private fun upload(url: String, burst: CapturedFrame) {
+        val encoder = flacEncoder ?: FlacEncoder(burst.sampleRateHz).also { flacEncoder = it }
+        val (payload, codec) = encoder.encode(burst.pcm16Mono)
+        val loc: GeoPoint? = locationProvider?.state?.value
+        val headers = buildMap {
+            put("x-device-id", DeviceIdentity.get(context).deviceId)
+            put("x-seq", burst.sequenceNumber.toString())
+            put("x-captured-ms", burst.captureTimestampMs.toString())
+            put("x-sample-rate", burst.sampleRateHz.toString())
+            put("x-duration-ms", config.burstDurationMs.toString())
+            put("x-codec", if (codec.isBlank()) "pcm16" else codec)
+            put("x-origin", config.origin)
+            put("x-site", config.siteLabel)
+            loc?.let {
+                put("x-lat", it.latitude.toString())
+                put("x-lon", it.longitude.toString())
+            }
+            config.ingestToken.takeIf { it.isNotBlank() }?.let {
+                put("Authorization", "Bearer $it")
+            }
+        }.toHeaders()
+
+        val body = payload.toRequestBody(OCTET_STREAM)
+        val request = Request.Builder().url(url).headers(headers).post(body).build()
+        http.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+        }
+    }
+
+    companion object {
+        private const val TAG = "AudioUploader"
+        private const val MAX_ATTEMPTS = 4
+        private val OCTET_STREAM = "application/octet-stream".toMediaType()
+    }
+}

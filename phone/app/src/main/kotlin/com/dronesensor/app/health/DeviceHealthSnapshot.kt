@@ -1,0 +1,153 @@
+package com.dronesensor.app.health
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.PowerManager
+import android.os.StatFs
+import android.telephony.CellSignalStrength
+import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
+import com.dronesensor.app.BuildConfig
+import com.dronesensor.app.config.AppConfig
+import com.dronesensor.app.location.GeoPoint
+import org.json.JSONObject
+
+/**
+ * Builds a state-of-health telemetry payload as JSON, sent to IoT Hub as a
+ * device-to-cloud message. Replaces the GCP proto DeviceHealth — the field set
+ * matches the simulator's SoH so the admin/dashboard sees one schema across
+ * sim and real devices.
+ */
+object DeviceHealthSnapshot {
+
+    fun captureJson(
+        context: Context,
+        deviceId: String,
+        droppedFrames: Int,
+        reconnectCount: Int,
+        framesSent: Long,
+        lastSequence: Long,
+        microphoneActive: Boolean,
+        location: GeoPoint?,
+    ): String {
+        val battery = batteryStatus(context)
+        val config = AppConfig.get(context)
+        val o = JSONObject()
+        o.put("deviceId", deviceId)
+        o.put("ts", System.currentTimeMillis())
+        o.put("appVersion", BuildConfig.VERSION_NAME)
+        o.put("appVersionCode", BuildConfig.VERSION_CODE)
+        o.put("framesSent", framesSent)
+        o.put("lastSeq", lastSequence)
+        o.put("droppedFrames", droppedFrames)
+        o.put("reconnectCount", reconnectCount)
+        o.put("microphoneActive", microphoneActive)
+        o.put("batteryPercent", battery.percent)
+        o.put("charging", battery.charging)
+        o.put("batteryTemperatureDeciC", battery.temperatureDeciC)
+        o.put("batteryVoltageMv", battery.voltageMv)
+        o.put("batteryHealth", battery.health)
+        o.put("thermalState", thermalState(context))
+        o.put("networkType", networkType(context))
+        o.put("cellularRssiDbm", cellularRssiDbm(context))
+        o.put("wifiRssiDbm", wifiRssiDbm(context))
+        o.put("freeDiskBytes", freeDiskBytes())
+        o.put("txBytesCumulative", txBytesCumulative(context))
+        o.put("lastRebootTimestampMs", config.lastRebootMs)
+        o.put("lastRebootReason", config.lastRebootReason)
+        if (location != null) {
+            o.put("lat", location.latitude)
+            o.put("lon", location.longitude)
+            o.put("locationStatus", location.status.name.lowercase())
+        }
+        return o.toString()
+    }
+
+    private data class Battery(
+        val percent: Int,
+        val charging: Boolean,
+        val temperatureDeciC: Int,
+        val voltageMv: Int,
+        val health: Int,
+    )
+
+    private fun batteryStatus(context: Context): Battery {
+        val intent: Intent? = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (intent == null) return Battery(-1, false, 0, 0, 0)
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val percent = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        val tempDeciC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+        val voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
+        val health = intent.getIntExtra(BatteryManager.EXTRA_HEALTH, 0)
+        return Battery(percent, charging, tempDeciC, voltageMv, health)
+    }
+
+    private fun cellularRssiDbm(context: Context): Int {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE)
+            != PackageManager.PERMISSION_GRANTED
+        ) return 0
+        val tm = ContextCompat.getSystemService(context, TelephonyManager::class.java) ?: return 0
+        return runCatching {
+            val ss = tm.signalStrength ?: return 0
+            val first = ss.cellSignalStrengths.firstOrNull { it.dbm < 0 } as CellSignalStrength?
+            first?.dbm ?: 0
+        }.getOrElse { 0 }
+    }
+
+    private fun wifiRssiDbm(context: Context): Int = runCatching {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return 0
+        val rssi = wm.connectionInfo?.rssi ?: return 0
+        if (rssi < 0) rssi else 0
+    }.getOrElse { 0 }
+
+    private fun freeDiskBytes(): Long = runCatching {
+        StatFs(Environment.getDataDirectory().path).availableBytes
+    }.getOrElse { 0L }
+
+    private fun txBytesCumulative(context: Context): Long = runCatching {
+        val bytes = TrafficStats.getUidTxBytes(context.applicationInfo.uid)
+        if (bytes == TrafficStats.UNSUPPORTED.toLong()) 0L else bytes
+    }.getOrElse { 0L }
+
+    private fun networkType(context: Context): String {
+        val cm = ContextCompat.getSystemService(context, ConnectivityManager::class.java)
+            ?: return "unspecified"
+        val active = cm.activeNetwork ?: return "none"
+        val caps = cm.getNetworkCapabilities(active) ?: return "none"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            else -> "unspecified"
+        }
+    }
+
+    private fun thermalState(context: Context): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "unspecified"
+        val pm = ContextCompat.getSystemService(context, PowerManager::class.java) ?: return "unspecified"
+        return when (pm.currentThermalStatus) {
+            PowerManager.THERMAL_STATUS_NONE -> "nominal"
+            PowerManager.THERMAL_STATUS_LIGHT -> "light"
+            PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+            PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
+            PowerManager.THERMAL_STATUS_EMERGENCY -> "emergency"
+            else -> "unspecified"
+        }
+    }
+}

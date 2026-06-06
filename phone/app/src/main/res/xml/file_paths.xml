@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Downloaded OTA APKs live in the app's private files/ota directory and
+         are shared to PackageInstaller via this provider on the non-owner
+         fallback path. -->
+    <files-path name="ota" path="ota/" />
+</paths>

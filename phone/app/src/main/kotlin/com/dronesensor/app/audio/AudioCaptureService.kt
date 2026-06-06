@@ -1,0 +1,312 @@
+package com.dronesensor.app.audio
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.admin.DevicePolicyManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.dronesensor.app.MainActivity
+import com.dronesensor.app.R
+import com.dronesensor.app.admin.DeviceOwnerReceiver
+import com.dronesensor.app.admin.WipeHandler
+import com.dronesensor.app.config.AppConfig
+import com.dronesensor.app.health.HealthReporter
+import com.dronesensor.app.iot.DeviceCommand
+import com.dronesensor.app.iot.IotHubManager
+import com.dronesensor.app.location.LocationProvider
+import com.dronesensor.app.setup.ConnectionPhase
+import com.dronesensor.app.setup.ConnectivityMonitor
+import com.dronesensor.app.setup.ConnectivityWatchdog
+import com.dronesensor.app.stream.AudioUploader
+import com.dronesensor.app.stream.StreamMetrics
+import com.dronesensor.app.stream.StreamState
+import com.dronesensor.app.update.OtaUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+class AudioCaptureService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var producer: AudioFrameProducer? = null
+    private var uploader: AudioUploader? = null
+    private var iotHub: IotHubManager? = null
+    private var ota: OtaUpdater? = null
+    private var locationProvider: LocationProvider? = null
+    private var watchdog: AudioWatchdog? = null
+    private var healthReporter: HealthReporter? = null
+    private var connectivityMonitor: ConnectivityMonitor? = null
+    private var connectivityWatchdog: ConnectivityWatchdog? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var observerJob: Job? = null
+    private var phaseObserverJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureNotificationChannel()
+        acquireWakeLock()
+        ServiceStatus.setRunning(true)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startInForeground()
+
+        if (producer == null) {
+            val config = AppConfig.get(this)
+            val loc = LocationProvider(this)
+            val p = AudioFrameProducer(
+                context = this,
+                sampleRateHz = config.sampleRateHz,
+                frameDurationMs = config.burstDurationMs,   // 5-second bursts
+                queueCapacity = config.maxLocalQueueBursts,
+            )
+            val up = AudioUploader(this, p, loc)
+
+            // Management plane — IoT Hub. Commands and twin (config + OTA) flow
+            // down; SoH telemetry flows up.
+            val otaUpdater = OtaUpdater(this) { props -> iotHub?.reportTwin(props) }
+            val hub = IotHubManager(
+                context = this,
+                onCommand = { cmd -> handleCommand(cmd) },
+                onDesired = { desired -> handleDesired(desired, otaUpdater) },
+            )
+
+            val wd = AudioWatchdog(p)
+            val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
+
+            producer = p
+            uploader = up
+            iotHub = hub
+            ota = otaUpdater
+            locationProvider = loc
+            watchdog = wd
+            healthReporter = hr
+
+            val cm = ConnectivityMonitor(
+                context = this,
+                streamState = up.state,
+                firstAuthSeen = hub.firstAuthSeen,
+            )
+            val cwd = ConnectivityWatchdog(this, cm.phase)
+            connectivityMonitor = cm
+            connectivityWatchdog = cwd
+
+            loc.start()
+            p.start()
+            up.start()
+            hub.start()
+            wd.start()
+            hr.start()
+            cm.start()
+            cwd.start()
+
+            observerJob = scope.launch {
+                combine(up.state, up.metrics) { state, metrics -> state to metrics }
+                    .collect { (state, metrics) -> ServiceStatus.update(state, metrics) }
+            }
+            phaseObserverJob = scope.launch {
+                cm.phase.collect { ServiceStatus.updatePhase(it) }
+            }
+        }
+
+        return START_STICKY
+    }
+
+    /** IoT Hub command dispatch (wipe / set-state / reboot). */
+    private fun handleCommand(cmd: DeviceCommand) {
+        when (cmd) {
+            is DeviceCommand.Wipe -> {
+                Log.w(TAG, "remote wipe command")
+                runCatching { WipeHandler(this).execute(reason = "iot-hub-command") }
+                    .onFailure { Log.e(TAG, "WipeHandler failed", it) }
+                iotHub?.reportTwin(mapOf("state" to "wipe_sent"))
+            }
+            is DeviceCommand.SetState -> {
+                Log.i(TAG, "set-state -> ${cmd.state}")
+                // active = publish audio; anything else = management-only.
+                if (cmd.state == "active") uploader?.start() else uploader?.stop()
+                iotHub?.reportTwin(mapOf("state" to cmd.state))
+            }
+            is DeviceCommand.Reboot -> reboot()
+            is DeviceCommand.Unknown -> Log.d(TAG, "unknown command: ${cmd.name}")
+        }
+    }
+
+    /** Twin desired-properties: route OTA descriptor + apply config overrides. */
+    private fun handleDesired(desired: JSONObject, otaUpdater: OtaUpdater) {
+        otaUpdater.onDesired(desired)
+        desired.optJSONObject("config")?.let { c ->
+            val config = AppConfig.get(this)
+            c.optString("ingestUrl").takeIf { it.isNotBlank() }?.let { config.ingestUrl = it }
+            c.optString("ingestToken").takeIf { it.isNotBlank() }?.let { config.ingestToken = it }
+            Log.i(TAG, "applied twin config overrides")
+        }
+    }
+
+    private fun reboot() {
+        val dpm = ContextCompat.getSystemService(this, DevicePolicyManager::class.java)
+        if (dpm?.isDeviceOwnerApp(packageName) == true) {
+            runCatching { dpm.reboot(DeviceOwnerReceiver.componentName(this)) }
+                .onFailure { Log.e(TAG, "DPM reboot failed", it) }
+        } else {
+            Log.w(TAG, "reboot requested but not Device Owner; restarting service")
+            stop(this); start(applicationContext)
+        }
+    }
+
+    override fun onDestroy() {
+        observerJob?.cancel()
+        phaseObserverJob?.cancel()
+        connectivityWatchdog?.stop()
+        connectivityMonitor?.stop()
+        healthReporter?.stop()
+        watchdog?.stop()
+        uploader?.stop()
+        iotHub?.stop()
+        producer?.stop()
+        locationProvider?.stop()
+        connectivityWatchdog = null
+        connectivityMonitor = null
+        healthReporter = null
+        watchdog = null
+        producer = null
+        uploader = null
+        iotHub = null
+        ota = null
+        locationProvider = null
+        releaseWakeLock()
+        ServiceStatus.setRunning(false)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startInForeground() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val type = if (hasLocationPermission()) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            ServiceCompat.startForeground(this, NOTIF_ID, notification, type)
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(getString(R.string.notification_text))
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openIntent)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ContextCompat.getSystemService(this, NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notification_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = getString(R.string.notification_channel_description)
+            setShowBadge(false)
+            enableLights(false)
+            enableVibration(false)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun acquireWakeLock() {
+        val pm = ContextCompat.getSystemService(this, PowerManager::class.java) ?: return
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG).also {
+            it.setReferenceCounted(false)
+            it.acquire()
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.runCatching { if (isHeld) release() }
+        wakeLock = null
+    }
+
+    companion object {
+        private const val TAG = "AudioCaptureService"
+        private const val NOTIF_ID = 1001
+        private const val CHANNEL_ID = "drone_sensor_monitoring"
+        private const val WAKELOCK_TAG = "drone-sensor:capture"
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, AudioCaptureService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, AudioCaptureService::class.java))
+        }
+    }
+}
+
+object ServiceStatus {
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
+    private val _state = MutableStateFlow(StreamState.IDLE)
+    val state: StateFlow<StreamState> = _state.asStateFlow()
+
+    private val _metrics = MutableStateFlow(StreamMetrics())
+    val metrics: StateFlow<StreamMetrics> = _metrics.asStateFlow()
+
+    private val _connectionPhase = MutableStateFlow(ConnectionPhase.NO_NETWORK)
+    val connectionPhase: StateFlow<ConnectionPhase> = _connectionPhase.asStateFlow()
+
+    internal fun setRunning(v: Boolean) {
+        _running.value = v
+        if (!v) _state.value = StreamState.IDLE
+    }
+
+    internal fun update(state: StreamState, metrics: StreamMetrics) {
+        _state.value = state
+        _metrics.value = metrics
+    }
+
+    internal fun updatePhase(phase: ConnectionPhase) {
+        _connectionPhase.value = phase
+    }
+}

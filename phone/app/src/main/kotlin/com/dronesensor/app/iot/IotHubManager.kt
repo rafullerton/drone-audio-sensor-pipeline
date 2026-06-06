@@ -1,0 +1,204 @@
+package com.dronesensor.app.iot
+
+import android.content.Context
+import android.util.Log
+import com.dronesensor.app.config.AppConfig
+import com.dronesensor.app.identity.DeviceIdentity
+import com.microsoft.azure.sdk.iot.device.DeviceClient
+import com.microsoft.azure.sdk.iot.device.IotHubClientProtocol
+import com.microsoft.azure.sdk.iot.device.IotHubConnectionStatus
+import com.microsoft.azure.sdk.iot.device.IotHubMessageResult
+import com.microsoft.azure.sdk.iot.device.Message
+import com.microsoft.azure.sdk.iot.device.twin.DirectMethodResponse
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/**
+ * Management-plane client — Azure IoT Hub.
+ *
+ * Owns the device's single MQTT connection to IoT Hub and carries *management
+ * only*: SoH telemetry up; commands and config/OTA down. Audio never crosses
+ * this plane (that's the HTTPS ingest -> Redis data plane).
+ *
+ * Responsibilities:
+ *  - provision via DPS on first run (symmetric key), caching the hub
+ *    connection string so later boots connect directly
+ *  - send SoH telemetry (device-to-cloud messages)
+ *  - receive commands via direct methods AND C2D messages -> [onCommand]
+ *  - receive desired-property updates (config + OTA descriptor) -> [onDesired]
+ *  - report reported properties (state, version, location)
+ *  - expose connection status + a "first cloud check-in seen" signal
+ *
+ * NOTE: targets azure-iot-device-client 2.x. Not compiled in this environment;
+ * verify twin/method/message callback signatures against the pinned SDK on the
+ * first real build — the SDK's twin surface in particular shifts across minors.
+ */
+class IotHubManager(
+    private val context: Context,
+    private val onCommand: (DeviceCommand) -> Unit,
+    private val onDesired: (JSONObject) -> Unit,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val config = AppConfig.get(context)
+    private var client: DeviceClient? = null
+
+    private val _status = MutableStateFlow(ConnectionStatus.DISCONNECTED)
+    val status: StateFlow<ConnectionStatus> = _status.asStateFlow()
+
+    private val _firstAuthSeen = MutableStateFlow(false)
+    val firstAuthSeen: StateFlow<Boolean> = _firstAuthSeen.asStateFlow()
+
+    fun start() {
+        scope.launch {
+            val connStr = ensureConnectionString() ?: run {
+                Log.e(TAG, "No IoT Hub connection string and DPS provisioning failed")
+                _status.value = ConnectionStatus.DISCONNECTED
+                return@launch
+            }
+            try {
+                connectAndSubscribe(connStr)
+            } catch (t: Throwable) {
+                Log.e(TAG, "IoT Hub connect failed", t)
+                _status.value = ConnectionStatus.DISCONNECTED
+            }
+        }
+    }
+
+    /**
+     * Resolve a usable connection string: cached one wins; otherwise run DPS
+     * with the per-device symmetric key and cache the result.
+     */
+    private fun ensureConnectionString(): String? {
+        config.iotHubConnectionString.takeIf { it.isNotBlank() }?.let { return it }
+        if (config.dpsIdScope.isBlank() || config.dpsSymmetricKey.isBlank()) return null
+        _status.value = ConnectionStatus.CONNECTING
+        val registrationId = DeviceIdentity.get(context).deviceId
+        val result = Provisioning.register(
+            globalEndpoint = config.dpsGlobalEndpoint,
+            idScope = config.dpsIdScope,
+            registrationId = registrationId,
+            symmetricKeyBase64 = config.dpsSymmetricKey,
+        ) ?: return null
+        val connStr = Provisioning.connectionString(
+            result.iotHubUri, result.deviceId, config.dpsSymmetricKey
+        )
+        config.iotHubConnectionString = connStr // cache so we don't re-provision
+        return connStr
+    }
+
+    private fun connectAndSubscribe(connStr: String) {
+        _status.value = ConnectionStatus.CONNECTING
+        val c = DeviceClient(connStr, IotHubClientProtocol.MQTT)
+
+        c.setConnectionStatusChangeCallback({ ctx ->
+            _status.value = when (ctx.newStatus) {
+                IotHubConnectionStatus.CONNECTED -> {
+                    _firstAuthSeen.value = true
+                    if (!config.setupComplete) config.setupComplete = true
+                    ConnectionStatus.CONNECTED
+                }
+                IotHubConnectionStatus.DISCONNECTED_RETRYING -> ConnectionStatus.CONNECTING
+                else -> ConnectionStatus.DISCONNECTED
+            }
+            Log.i(TAG, "IoT Hub status: ${ctx.newStatus}")
+        }, null)
+
+        // Commands via direct methods.
+        c.subscribeToMethods({ methodName, payload, _ ->
+            val body = runCatching { payload?.getPayloadAsJsonString() }.getOrNull()
+            dispatchCommand(methodName, body)
+            DirectMethodResponse(200, JSONObject(mapOf("accepted" to true)).toString())
+        }, null)
+
+        // Commands via C2D messages (alternative control channel).
+        c.setMessageCallback({ message, _ ->
+            val body = runCatching { String(message.bytes, Charsets.UTF_8) }.getOrNull()
+            val name = message.properties.firstOrNull { it.name == "command" }?.value
+            dispatchCommand(name, body)
+            IotHubMessageResult.COMPLETE
+        }, null)
+
+        c.open(true)
+        client = c
+
+        // Desired properties (config + OTA). Pull once, then subscribe.
+        subscribeDesired(c)
+        reportStartupTwin(c)
+    }
+
+    private fun subscribeDesired(c: DeviceClient) {
+        runCatching {
+            // 2.x: subscribe to desired-property updates. The callback hands us
+            // the changed desired collection; we serialize to JSON and dispatch.
+            c.subscribeToDesiredProperties({ desired, _ ->
+                val json = runCatching { JSONObject(desired.toString()) }.getOrNull()
+                if (json != null) onDesired(json)
+            }, null)
+            // Initial fetch so we apply current desired state on connect.
+            val twin = c.twin
+            twin?.desiredProperties?.let { d ->
+                runCatching { JSONObject(d.toString()) }.getOrNull()?.let(onDesired)
+            }
+        }.onFailure { Log.w(TAG, "twin subscribe failed: ${it.message}") }
+    }
+
+    private fun reportStartupTwin(c: DeviceClient) {
+        reportTwin(
+            mapOf(
+                "appVersion" to com.dronesensor.app.BuildConfig.VERSION_NAME,
+                "appVersionCode" to com.dronesensor.app.BuildConfig.VERSION_CODE,
+                "origin" to config.origin,
+                "site" to config.siteLabel,
+                "state" to "active",
+            )
+        )
+    }
+
+    private fun dispatchCommand(name: String?, payload: String?) {
+        val cmd = DeviceCommand.parse(name, payload)
+        Log.i(TAG, "command: $cmd")
+        onCommand(cmd)
+    }
+
+    /** Send a SoH telemetry message (device-to-cloud). */
+    fun sendTelemetry(json: String) {
+        val c = client ?: return
+        scope.launch {
+            runCatching {
+                val msg = Message(json)
+                msg.contentType = "application/json"
+                msg.contentEncoding = "utf-8"
+                msg.setProperty("kind", "soh")
+                c.sendEvent(msg)
+            }.onFailure { Log.w(TAG, "telemetry send failed: ${it.message}") }
+        }
+    }
+
+    /** Patch reported twin properties. */
+    fun reportTwin(props: Map<String, Any?>) {
+        val c = client ?: return
+        scope.launch {
+            runCatching {
+                val twin = c.twin
+                props.forEach { (k, v) -> twin.reportedProperties[k] = v }
+                c.updateReportedProperties(twin.reportedProperties)
+            }.onFailure { Log.w(TAG, "reported twin update failed: ${it.message}") }
+        }
+    }
+
+    fun stop() {
+        runCatching { client?.close() }
+        client = null
+        _status.value = ConnectionStatus.DISCONNECTED
+    }
+
+    companion object {
+        private const val TAG = "IotHubManager"
+    }
+}
