@@ -80,8 +80,14 @@ class ManagementConfig:
 class AudioConfig:
     sample_rate: int = field(default_factory=lambda: _env_int("AUDIO_SAMPLE_RATE", 16_000))
     burst_seconds: float = field(default_factory=lambda: _env_float("AUDIO_BURST_SECONDS", 5.0))
-    # Directory of real drone .wav clips. Empty -> use synthetic propeller
-    # buzz, so the simulator runs with zero external data.
+    # Directory of long sample .wav clips (e.g. the Shaw replay hours). When it
+    # holds .wav files, each device picks ONE at random and streams it as
+    # sequential 5-second clips, cycling (looping) — real audio replay. Takes
+    # precedence over real_clip_dir / synthetic. Read on demand (5s/burst), so
+    # the hour-long files are never fully loaded into memory.
+    sample_clip_dir: str = field(default_factory=lambda: _env("AUDIO_SAMPLE_CLIP_DIR", "data/sim_clips"))
+    # Directory of short real drone .wav clips — random 5s segment per burst
+    # (the older positive-injection mode). Empty -> synthetic propeller buzz.
     real_clip_dir: str = field(default_factory=lambda: _env("AUDIO_REAL_CLIP_DIR", ""))
     noise_dbfs: float = field(default_factory=lambda: _env_float("AUDIO_NOISE_DBFS", -32.0))
 

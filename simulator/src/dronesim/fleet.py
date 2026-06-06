@@ -44,7 +44,12 @@ class Fleet:
         await asyncio.gather(*(d.start() for d in self._devices))
         if self._cfg.fleet.ground_truth_path:
             self._gt = open(self._cfg.fleet.ground_truth_path, "a", encoding="utf-8")
-        src = "real-clips" if self._devices and self._devices[0].uses_real_clips else "synthetic"
+        if self._devices and self._devices[0].uses_sample_clips:
+            src = "sample-clips (sequential replay)"
+        elif self._devices and self._devices[0].uses_real_clips:
+            src = "real-clips"
+        else:
+            src = "synthetic"
         log.info(
             "fleet up: %d devices, cadence=%.1fs, drone_mode=%s, audio=%s",
             len(self._devices),
@@ -69,38 +74,33 @@ class Fleet:
     async def _run_cycle(self) -> None:
         decisions = self._drone_decisions()
         ts = int(time.time() * 1000)
-        tasks = []
-        for device, drone in zip(self._devices, decisions):
-            if not device.active:
-                continue
-            tasks.append(device.emit_burst(drone=drone))
-            if self._gt:
-                self._gt.write(
-                    json.dumps(
-                        {
-                            "ts": ts,
-                            "cycle": self._cycle,
-                            "device_id": device.device_id,
-                            "label": "drone" if drone else "noise",
-                        }
-                    )
-                    + "\n"
-                )
-        if self._gt:
-            self._gt.flush()
+        # Each device returns a {device_id, label, source} record (or None /
+        # Exception). Ground truth is written from the results so sample-clip
+        # replay can log the actual source file + offset, not a synthetic label.
+        tasks = [
+            device.emit_burst(drone=drone)
+            for device, drone in zip(self._devices, decisions)
+            if device.active
+        ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         errs = [r for r in results if isinstance(r, Exception)]
         for e in errs:
             log.error("burst publish failed: %s", e)
+        if self._gt:
+            for r in results:
+                if isinstance(r, dict):
+                    self._gt.write(json.dumps({"ts": ts, "cycle": self._cycle, **r}) + "\n")
+            self._gt.flush()
+        sample_mode = any(isinstance(r, dict) and r.get("label") == "sample" for r in results)
         n_drone = sum(decisions)
-        log.info(
-            "cycle %d: %d bursts (%d drone, %d noise)%s",
-            self._cycle,
-            len(tasks),
-            n_drone,
-            len(tasks) - n_drone,
-            f" [{len(errs)} errors]" if errs else "",
-        )
+        if sample_mode:
+            log.info("cycle %d: %d bursts (sample-clip replay)", self._cycle, len(tasks))
+        else:
+            log.info(
+                "cycle %d: %d bursts (%d drone, %d noise)%s",
+                self._cycle, len(tasks), n_drone, len(tasks) - n_drone,
+                f" [{len(errs)} errors]" if errs else "",
+            )
         self._cycle += 1
 
     async def run(self) -> None:

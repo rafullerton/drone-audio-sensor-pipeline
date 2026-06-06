@@ -1,0 +1,437 @@
+[
+  {
+    "clip": "sim_hour_01_8k.wav",
+    "ground_truth": "sim_hour_01_8k.ground_truth.json",
+    "bed": "SH002_20260605_07",
+    "events": [
+      {
+        "kind": "false_positive",
+        "sensor": "SH010",
+        "source_ts": "2026-06-05T19:58:44Z",
+        "start_s": 210.0,
+        "end_s": 270.0,
+        "ae_score": 1.0,
+        "src_wav": "n320_SH010.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH010",
+        "source_ts": "2026-06-05T20:16:16Z",
+        "start_s": 660.0,
+        "end_s": 720.0,
+        "ae_score": 0.965,
+        "src_wav": "n346_SH010.wav",
+        "ast_top": "Animal"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH006",
+        "source_ts": "2026-06-05T17:58:30Z",
+        "start_s": 1110.0,
+        "end_s": 1170.0,
+        "ae_score": 0.998,
+        "src_wav": "n181_SH006.wav",
+        "ast_top": "Wind"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T18:03:08Z",
+        "start_s": 1560.0,
+        "end_s": 1620.0,
+        "ae_score": 1.0,
+        "src_wav": "n185_SH002.wav",
+        "ast_top": "Sheep"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T19:46:17Z",
+        "start_s": 2010.0,
+        "end_s": 2070.0,
+        "ae_score": 0.986,
+        "src_wav": "n304_SH002.wav",
+        "ast_top": "Silence"
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH008",
+        "source_ts": "2026-04-09T18:41:56Z",
+        "start_s": 2460.0,
+        "end_s": 2520.0,
+        "ae_score": 0.986,
+        "src_wav": "f83_SH008.wav",
+        "kilo_score": 0.925
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH006",
+        "source_ts": "2026-06-05T17:18:34Z",
+        "start_s": 2910.0,
+        "end_s": 2970.0,
+        "ae_score": 0.998,
+        "src_wav": "n143_SH006.wav",
+        "ast_top": "Wind"
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH011",
+        "source_ts": "2026-04-14T18:02:07Z",
+        "start_s": 3360.0,
+        "end_s": 3420.0,
+        "ae_score": 0.976,
+        "src_wav": "f27_SH011.wav",
+        "kilo_score": 0.792
+      }
+    ]
+  },
+  {
+    "clip": "sim_hour_02_8k.wav",
+    "ground_truth": "sim_hour_02_8k.ground_truth.json",
+    "bed": "SH009_20260605_07",
+    "events": [
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T15:39:35Z",
+        "start_s": 210.0,
+        "end_s": 270.0,
+        "ae_score": 0.999,
+        "src_wav": "n058_SH002.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH016",
+        "source_ts": "2026-04-14T17:54:37Z",
+        "start_s": 660.0,
+        "end_s": 720.0,
+        "ae_score": 1.0,
+        "src_wav": "f29_SH016.wav",
+        "kilo_score": 0.499
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH010",
+        "source_ts": "2026-06-05T16:56:27Z",
+        "start_s": 1111.33,
+        "end_s": 1168.67,
+        "ae_score": 1.0,
+        "src_wav": "n122_SH010.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH006",
+        "source_ts": "2026-06-05T18:16:59Z",
+        "start_s": 1560.0,
+        "end_s": 1620.0,
+        "ae_score": 0.124,
+        "src_wav": "n202_SH006.wav",
+        "ast_top": "Rustling leaves"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T18:40:40Z",
+        "start_s": 2010.0,
+        "end_s": 2070.0,
+        "ae_score": 0.989,
+        "src_wav": "n224_SH002.wav",
+        "ast_top": "Animal"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T16:15:20Z",
+        "start_s": 2460.0,
+        "end_s": 2520.0,
+        "ae_score": 0.996,
+        "src_wav": "n095_SH002.wav",
+        "ast_top": "Caw"
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH011",
+        "source_ts": "2026-04-14T17:55:09Z",
+        "start_s": 2910.0,
+        "end_s": 2970.0,
+        "ae_score": 0.973,
+        "src_wav": "f25_SH011.wav",
+        "kilo_score": 0.935
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T19:43:25Z",
+        "start_s": 3360.0,
+        "end_s": 3420.0,
+        "ae_score": 0.985,
+        "src_wav": "n301_SH002.wav",
+        "ast_top": "Wind noise (microphone)"
+      }
+    ]
+  },
+  {
+    "clip": "sim_hour_03_8k.wav",
+    "ground_truth": "sim_hour_03_8k.ground_truth.json",
+    "bed": "SH006_20260605_08",
+    "events": [
+      {
+        "kind": "real_drone",
+        "sensor": "SH015",
+        "source_ts": "2026-04-14T17:56:44Z",
+        "start_s": 210.0,
+        "end_s": 270.0,
+        "ae_score": 0.94,
+        "src_wav": "f37_SH015.wav",
+        "kilo_score": 0.696
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH009",
+        "source_ts": "2026-06-05T17:53:40Z",
+        "start_s": 660.0,
+        "end_s": 720.0,
+        "ae_score": 0.924,
+        "src_wav": "n175_SH009.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T18:33:34Z",
+        "start_s": 1110.0,
+        "end_s": 1170.0,
+        "ae_score": 0.999,
+        "src_wav": "n220_SH002.wav",
+        "ast_top": "Wind"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH006",
+        "source_ts": "2026-06-05T15:28:45Z",
+        "start_s": 1561.33,
+        "end_s": 1618.67,
+        "ae_score": 0.9,
+        "src_wav": "n052_SH006.wav",
+        "ast_top": "Vehicle"
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH016",
+        "source_ts": "2026-04-09T15:09:29Z",
+        "start_s": 2010.0,
+        "end_s": 2070.0,
+        "ae_score": 1.0,
+        "src_wav": "f61_SH016.wav",
+        "kilo_score": 0.406
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH010",
+        "source_ts": "2026-06-05T19:20:50Z",
+        "start_s": 2461.33,
+        "end_s": 2518.67,
+        "ae_score": 0.992,
+        "src_wav": "n265_SH010.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH009",
+        "source_ts": "2026-06-05T16:08:58Z",
+        "start_s": 2910.0,
+        "end_s": 2970.0,
+        "ae_score": 0.997,
+        "src_wav": "n088_SH009.wav",
+        "ast_top": "Outside, rural or natural"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T19:55:42Z",
+        "start_s": 3360.0,
+        "end_s": 3420.0,
+        "ae_score": 0.984,
+        "src_wav": "n315_SH002.wav",
+        "ast_top": "Vehicle"
+      }
+    ]
+  },
+  {
+    "clip": "sim_hour_04_8k.wav",
+    "ground_truth": "sim_hour_04_8k.ground_truth.json",
+    "bed": "SH002_20260605_08",
+    "events": [
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T17:17:44Z",
+        "start_s": 210.0,
+        "end_s": 270.0,
+        "ae_score": 1.0,
+        "src_wav": "n142_SH002.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH013",
+        "source_ts": "2026-06-05T18:47:22Z",
+        "start_s": 660.0,
+        "end_s": 720.0,
+        "ae_score": 0.484,
+        "src_wav": "n232_SH013.wav",
+        "ast_top": "Vehicle"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T20:04:43Z",
+        "start_s": 1110.0,
+        "end_s": 1170.0,
+        "ae_score": 0.807,
+        "src_wav": "n330_SH002.wav",
+        "ast_top": "Wind"
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH003",
+        "source_ts": "2026-04-14T17:53:25Z",
+        "start_s": 1560.0,
+        "end_s": 1620.0,
+        "ae_score": 0.996,
+        "src_wav": "f14_SH003.wav",
+        "kilo_score": 0.609
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH009",
+        "source_ts": "2026-06-05T20:03:32Z",
+        "start_s": 2011.33,
+        "end_s": 2068.67,
+        "ae_score": 0.999,
+        "src_wav": "n327_SH009.wav",
+        "ast_top": "Music"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T19:33:31Z",
+        "start_s": 2460.0,
+        "end_s": 2520.0,
+        "ae_score": 0.975,
+        "src_wav": "n287_SH002.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH008",
+        "source_ts": "2026-04-09T15:12:42Z",
+        "start_s": 2910.0,
+        "end_s": 2970.0,
+        "ae_score": 1.0,
+        "src_wav": "f64_SH008.wav",
+        "kilo_score": 0.685
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH009",
+        "source_ts": "2026-06-05T19:59:54Z",
+        "start_s": 3363.38,
+        "end_s": 3416.62,
+        "ae_score": 0.995,
+        "src_wav": "n322_SH009.wav",
+        "ast_top": "Wind noise (microphone)"
+      }
+    ]
+  },
+  {
+    "clip": "sim_hour_05_8k.wav",
+    "ground_truth": "sim_hour_05_8k.ground_truth.json",
+    "bed": "SH010_20260605_09",
+    "events": [
+      {
+        "kind": "real_drone",
+        "sensor": "SH004",
+        "source_ts": "2026-04-09T13:04:21Z",
+        "start_s": 210.0,
+        "end_s": 270.0,
+        "ae_score": 1.0,
+        "src_wav": "f44_SH004.wav",
+        "kilo_score": 0.665
+      },
+      {
+        "kind": "real_drone",
+        "sensor": "SH003",
+        "source_ts": "2026-04-15T15:54:02Z",
+        "start_s": 660.0,
+        "end_s": 720.0,
+        "ae_score": 0.727,
+        "src_wav": "f08_SH003.wav",
+        "kilo_score": 0.645
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH006",
+        "source_ts": "2026-06-05T13:04:52Z",
+        "start_s": 1110.0,
+        "end_s": 1170.0,
+        "ae_score": 0.664,
+        "src_wav": "n007_SH006.wav",
+        "ast_top": "Rumble"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T18:48:57Z",
+        "start_s": 1560.0,
+        "end_s": 1620.0,
+        "ae_score": 0.99,
+        "src_wav": "n234_SH002.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH006",
+        "source_ts": "2026-06-05T17:12:17Z",
+        "start_s": 2010.0,
+        "end_s": 2070.0,
+        "ae_score": 0.994,
+        "src_wav": "n137_SH006.wav",
+        "ast_top": "Silence"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T18:08:10Z",
+        "start_s": 2460.0,
+        "end_s": 2520.0,
+        "ae_score": 0.998,
+        "src_wav": "n190_SH002.wav",
+        "ast_top": "Wind noise (microphone)"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T15:26:35Z",
+        "start_s": 2910.0,
+        "end_s": 2970.0,
+        "ae_score": 0.999,
+        "src_wav": "n049_SH002.wav",
+        "ast_top": "Eruption"
+      },
+      {
+        "kind": "false_positive",
+        "sensor": "SH002",
+        "source_ts": "2026-06-05T16:25:16Z",
+        "start_s": 3360.0,
+        "end_s": 3420.0,
+        "ae_score": 0.981,
+        "src_wav": "n105_SH002.wav",
+        "ast_top": "Outside, rural or natural"
+      }
+    ]
+  }
+]

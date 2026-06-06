@@ -1,0 +1,107 @@
+{
+  "sample_rate_hz": 8000,
+  "total_seconds": 3600,
+  "frame_seconds": 1,
+  "background": {
+    "source": "real Shaw night ambient",
+    "bed": "SH002_20260605_07",
+    "note": "unlabeled real ambient between events; deep-night, low activity"
+  },
+  "flybys": [
+    {
+      "start_s": 2460.0,
+      "end_s": 2520.0,
+      "cpa_s": 2505.0
+    },
+    {
+      "start_s": 3360.0,
+      "end_s": 3420.0,
+      "cpa_s": 3405.0
+    }
+  ],
+  "n_real_drones": 2,
+  "n_false_positives": 6,
+  "events": [
+    {
+      "kind": "false_positive",
+      "sensor": "SH010",
+      "source_ts": "2026-06-05T19:58:44Z",
+      "start_s": 210.0,
+      "end_s": 270.0,
+      "ae_score": 1.0,
+      "src_wav": "n320_SH010.wav",
+      "ast_top": "Wind noise (microphone)"
+    },
+    {
+      "kind": "false_positive",
+      "sensor": "SH010",
+      "source_ts": "2026-06-05T20:16:16Z",
+      "start_s": 660.0,
+      "end_s": 720.0,
+      "ae_score": 0.965,
+      "src_wav": "n346_SH010.wav",
+      "ast_top": "Animal"
+    },
+    {
+      "kind": "false_positive",
+      "sensor": "SH006",
+      "source_ts": "2026-06-05T17:58:30Z",
+      "start_s": 1110.0,
+      "end_s": 1170.0,
+      "ae_score": 0.998,
+      "src_wav": "n181_SH006.wav",
+      "ast_top": "Wind"
+    },
+    {
+      "kind": "false_positive",
+      "sensor": "SH002",
+      "source_ts": "2026-06-05T18:03:08Z",
+      "start_s": 1560.0,
+      "end_s": 1620.0,
+      "ae_score": 1.0,
+      "src_wav": "n185_SH002.wav",
+      "ast_top": "Sheep"
+    },
+    {
+      "kind": "false_positive",
+      "sensor": "SH002",
+      "source_ts": "2026-06-05T19:46:17Z",
+      "start_s": 2010.0,
+      "end_s": 2070.0,
+      "ae_score": 0.986,
+      "src_wav": "n304_SH002.wav",
+      "ast_top": "Silence"
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH008",
+      "source_ts": "2026-04-09T18:41:56Z",
+      "start_s": 2460.0,
+      "end_s": 2520.0,
+      "ae_score": 0.986,
+      "src_wav": "f83_SH008.wav",
+      "kilo_score": 0.925
+    },
+    {
+      "kind": "false_positive",
+      "sensor": "SH006",
+      "source_ts": "2026-06-05T17:18:34Z",
+      "start_s": 2910.0,
+      "end_s": 2970.0,
+      "ae_score": 0.998,
+      "src_wav": "n143_SH006.wav",
+      "ast_top": "Wind"
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH011",
+      "source_ts": "2026-04-14T18:02:07Z",
+      "start_s": 3360.0,
+      "end_s": 3420.0,
+      "ae_score": 0.976,
+      "src_wav": "f27_SH011.wav",
+      "kilo_score": 0.792
+    }
+  ],
+  "notes": "Real 8 kHz Shaw audio. 2 confirmed real drones (flybys) + 6 confirmed Angels-Envy false positives spliced into a real night-ambient hour. Drone windows are the only true positives; false events should NOT alarm an ideal detector. cpa_s ~= detection instant (45 s into each 60 s window)."
+}

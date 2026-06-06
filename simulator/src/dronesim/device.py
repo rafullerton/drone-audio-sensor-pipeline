@@ -55,6 +55,10 @@ class SimulatedDevice:
     def uses_real_clips(self) -> bool:
         return self._synth.uses_real_clips
 
+    @property
+    def uses_sample_clips(self) -> bool:
+        return self._synth.uses_sample_clips
+
     async def start(self) -> None:
         await self._mgmt.connect()
         await self._mgmt.report_twin(
@@ -67,11 +71,17 @@ class SimulatedDevice:
             }
         )
 
-    async def emit_burst(self, *, drone: bool) -> None:
-        """Generate one burst and push it to the data plane. Returns silently
-        if the device has been deactivated by a command."""
+    async def emit_burst(self, *, drone: bool) -> dict | None:
+        """Generate one burst and push it to the data plane. Returns a
+        {device_id, label, source} record for ground-truth logging, or None if
+        the device has been deactivated by a command.
+
+        In sample-clip replay the audio is the next clip from the device's
+        chosen file (drone flag ignored); ``label`` is "sample" and ``source``
+        is "<file>@<offset>s" so the per-file ground_truth.json can be
+        cross-referenced. Otherwise ``label`` is the scheduled "drone"/"noise"."""
         if not self._active:
-            return
+            return None
         flac = self._synth.burst(drone=drone)
         self._seq += 1
         self._frames_sent += 1
@@ -88,6 +98,11 @@ class SimulatedDevice:
             flac=flac,
             origin=self._cfg.origin,
         )
+        if self._synth.uses_sample_clips:
+            return {"device_id": self._station.device_id, "label": "sample",
+                    "source": self._synth.last_source}
+        return {"device_id": self._station.device_id,
+                "label": "drone" if drone else "noise", "source": ""}
 
     async def send_heartbeat(self) -> None:
         if not self._active:

@@ -130,9 +130,49 @@ def decode_flac(blob: bytes) -> tuple[np.ndarray, int]:
     return data, sr
 
 
+class SampleClipPlayer:
+    """Streams ONE randomly-chosen long .wav as sequential burst-length clips,
+    looping at the end. Each clip window is read from disk on demand (the
+    hour-long files are never fully loaded into memory), downmixed to mono, and
+    resampled to the target rate."""
+
+    def __init__(self, directory: str, *, burst_seconds: float, target_rate: int, rng: random.Random) -> None:
+        self._paths = sorted(glob.glob(os.path.join(directory, "*.wav")))
+        if not self._paths:
+            raise ValueError(f"no .wav files in {directory}")
+        self._path = rng.choice(self._paths)  # this device's chosen clip
+        info = sf.info(self._path)
+        self._src_rate = info.samplerate
+        self._total = int(info.frames)
+        self._target = target_rate
+        self._n = max(1, int(round(burst_seconds * self._src_rate)))
+        self._pos = 0
+        self.name = os.path.basename(self._path)
+
+    def _read(self, start: int, frames: int) -> np.ndarray:
+        data, _ = sf.read(self._path, start=start, frames=frames, dtype="float32", always_2d=True)
+        return data.mean(axis=1)
+
+    def next_clip(self) -> tuple[np.ndarray, float]:
+        """Return (int16 mono at the target rate, offset_seconds into the file)."""
+        offset_s = self._pos / self._src_rate
+        end = self._pos + self._n
+        if end <= self._total:
+            mono = self._read(self._pos, self._n)
+        else:  # wrap around the loop point
+            head = self._read(self._pos, self._total - self._pos)
+            tail = self._read(0, end - self._total)
+            mono = np.concatenate([head, tail])
+        self._pos = end % self._total
+        return to_int16(_resample(mono, self._src_rate, self._target)), offset_s
+
+
 class BurstSynth:
     """Per-device burst generator. Holds its own RNGs so each device's audio is
-    deterministic given the fleet seed, yet distinct from its neighbors."""
+    deterministic given the fleet seed, yet distinct from its neighbors.
+
+    Source precedence: a sample-clip directory (sequential replay of one real
+    hour) > a real-clip directory (random positive segments) > synthetic."""
 
     def __init__(self, cfg, device_index: int) -> None:
         self._cfg = cfg
@@ -140,6 +180,21 @@ class BurstSynth:
         self._np = np.random.default_rng(seed)
         self._py = random.Random(seed)
         self._clips = ClipLibrary(cfg.audio.real_clip_dir)
+        self.last_source = ""
+
+        self._sample: SampleClipPlayer | None = None
+        sd = cfg.audio.sample_clip_dir
+        if sd and glob.glob(os.path.join(sd, "*.wav")):
+            self._sample = SampleClipPlayer(
+                sd,
+                burst_seconds=cfg.audio.burst_seconds,
+                target_rate=cfg.audio.sample_rate,
+                rng=self._py,
+            )
+
+    @property
+    def uses_sample_clips(self) -> bool:
+        return self._sample is not None
 
     @property
     def uses_real_clips(self) -> bool:
@@ -148,6 +203,13 @@ class BurstSynth:
     def burst(self, *, drone: bool) -> bytes:
         n = self._cfg.burst_samples
         sr = self._cfg.audio.sample_rate
+        # Sample-clip replay takes precedence: stream the chosen file
+        # sequentially and ignore the drone/noise schedule — the file carries
+        # its own labeled events (real drones + AE false positives).
+        if self._sample is not None:
+            pcm, offset_s = self._sample.next_clip()
+            self.last_source = f"{self._sample.name}@{offset_s:.0f}s"
+            return encode_flac(pcm, sr)
         if drone:
             if self._clips.available:
                 sig = self._clips.random_burst(n, sr, self._py)
