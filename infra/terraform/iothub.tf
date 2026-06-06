@@ -11,6 +11,9 @@ resource "azurerm_iothub" "main" {
   name                = var.iothub_name
   resource_group_name = data.azurerm_resource_group.rg.name
   location            = var.location
+  # Match the deployed hub (Gov default) so a future apply doesn't try to
+  # null it out — which force-replaces the hub and wipes registered devices.
+  min_tls_version = "1.2"
 
   sku {
     name     = var.iothub_sku
