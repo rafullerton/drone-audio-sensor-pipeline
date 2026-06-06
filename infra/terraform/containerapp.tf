@@ -52,9 +52,14 @@ resource "azurerm_container_app" "ingest" {
     name  = "redis-url"
     value = local.redis_url
   }
-  secret {
-    name  = "ingest-auth-token"
-    value = var.ingest_auth_token
+  # Only when a token is set — Azure rejects an empty-valued secret. Empty token
+  # means the ingest auth check is disabled (dev), so no secret/env is needed.
+  dynamic "secret" {
+    for_each = var.ingest_auth_token != "" ? [1] : []
+    content {
+      name  = "ingest-auth-token"
+      value = var.ingest_auth_token
+    }
   }
   dynamic "secret" {
     for_each = var.grant_acr_pull ? [] : [1]
@@ -88,9 +93,12 @@ resource "azurerm_container_app" "ingest" {
         name        = "INGEST_REDIS_URL"
         secret_name = "redis-url"
       }
-      env {
-        name        = "INGEST_AUTH_TOKEN"
-        secret_name = "ingest-auth-token"
+      dynamic "env" {
+        for_each = var.ingest_auth_token != "" ? [1] : []
+        content {
+          name        = "INGEST_AUTH_TOKEN"
+          secret_name = "ingest-auth-token"
+        }
       }
       env {
         name  = "INGEST_REDIS_STREAM"
