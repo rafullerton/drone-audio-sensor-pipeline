@@ -1,0 +1,9 @@
+# Local Redis for developing the resampler (memory-only, no persistence).
+#   docker compose up -d
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: resampler-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"

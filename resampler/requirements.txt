@@ -1,0 +1,5 @@
+# 16 kHz -> 8 kHz split-on-receive resampler. Python 3.11+.
+redis>=5.0
+numpy>=1.26
+soundfile>=0.12
+soxr>=0.3        # high-quality polyphase resampler with built-in antialiasing
