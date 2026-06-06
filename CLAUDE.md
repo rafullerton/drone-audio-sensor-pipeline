@@ -62,17 +62,17 @@ schema.)
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` | **AST voice/PII gate**: drops voice; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed** (`:v2`, mock heuristic) |
+| `ast_filter/` | **AST voice/PII gate**: drops voice; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:v4`, real AST AudioSet model) |
 | `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
-| `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-001/002 connected) |
+| `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ **deployed** (`:v2`, writing to Blob) |
-| `detector/` | **Angels Envy** primary + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed** (`:v5`, mock AE) |
+| `detector/` | **Angels Envy** primary + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:real-v1`, TensorFlow + YAMNet + trained head) |
 | `validator/` | **Ganon v4** validation (real argos-ganon template matcher); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:real-v1`) |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard: Status (detections), **Sensors (audio-delivery liveness)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`:v4`, HTTPS) |
+| `admin/` | operator dashboard: Status (detections), **Sensors (audio-delivery liveness)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v12`, HTTPS; Sensors page + IoT Hub registry) |
 | `review/` | QST-analog operator UI (spectrogram/signatures/map) | Redis + Cosmos | Python/FastAPI | ✅ **deployed** (`:v3`, HTTPS) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -225,7 +225,7 @@ candidates → validator **CONFIRMED** → **Cosmos (201)** → admin/review. Io
 registered; the Shaw bridge live-pulls QST audio for the active SH stations.
 
 Still open:
-- **Real ML artifacts not wired:** detector/validator run **mock** models
+- **ML cascade is now REAL** (AST voice + Angels Envy detector + Ganon validator). Earlier note (mock models) no longer applies
   (`auto` mode). Drop in the Angels Envy `.keras` (from
   `../yamnet-drone-detector/models/`) + Ganon CLI/template bank, build a new
   image tag, `az containerapp update --image`, and set `*_MODE=real`.
@@ -281,6 +281,47 @@ Redis detections + in-memory signatures, no Azure dependency).
 Live tap of `audio_bursts_8k` is wired but currently dry (no cloud resampler
 yet). Production SPA should become a Vite/React build fronted by Static Web Apps
 / CDN rather than served `no-store` through the API as QST does.
+
+## Deployed footprint (sizing / cost basis)
+
+Container Apps (Consumption, usgovtexas). Always-on cost = `min` replicas
+running 24/7; `max` is the KEDA ceiling under load.
+
+| App | vCPU | Mem | min | max | notes |
+|---|---|---|---|---|---|
+| ast-filter | 2.0 | 4Gi | 1 | 6 | REAL AST (torch) |
+| detector | 2.0 | 4Gi | 1 | 6 | REAL Angels Envy (TF+YAMNet) |
+| validator | 1.0 | 2Gi | 1 | 4 | REAL Ganon (scipy/skimage) |
+| ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
+| resampler | 0.5 | 1Gi | 1 | 3 | |
+| archiver | 0.5 | 1Gi | 1 | 1 | |
+| shaw-bridge | 0.5 | 1Gi | 1 | 1 | |
+| review | 0.5 | 1Gi | 1 | 2 | intended scale-to-zero (var=0); live currently min=1 — reconcile |
+| tak-publisher | 0.25 | 0.5Gi | 1 | 2 | |
+| admin | 0.5 | 1Gi | 0 | 2 | scale-to-zero |
+| simulator | 0.5 | 1Gi | — | — | staged OFF (count=0) |
+
+Always-on baseline (sum of `min` replicas): **~7.75 vCPU + ~15.5 GiB** running
+24/7 — dominated by the two real-model services (ast-filter + detector, 2 vCPU /
+4Gi each). KEDA scales these out on burst/backlog, so real cost > baseline under
+load.
+
+Backing resources (usgovvirginia unless noted):
+- **Redis** Standard **C1** (1 GB) — fixed monthly.
+- **Cosmos DB** serverless — billed per RU consumed + stored GB (low: TTL'd
+  detections + tiny signatures).
+- **IoT Hub** **S1 × 1 unit** (~400k msgs/day/unit; SoH @ 60s for the fleet).
+- **Storage** Standard_LRS, Hot + tiered lifecycle (sim→Cold→delete 48h;
+  prod→Hot→Cool→Archive) — small, hourly-batched FLAC.
+- **ACR** Basic.
+- **Log Analytics** — per-GB ingestion of all Container Apps logs (can be a
+  non-trivial line item at this app count; trim log verbosity to control).
+- Container Apps **environment** (usgovtexas) — no charge itself; apps bill on usage.
+
+To turn this into $/month: apply the **Azure Government** price sheet for each
+SKU (Container Apps active vCPU-s + GiB-s, Redis C1, IoT Hub S1, Cosmos
+serverless RU + storage, Storage GB + ops, Log Analytics GB). Gov rates differ
+from commercial; use the Gov pricing pages, not the public calculator defaults.
 
 ## Pointers
 
