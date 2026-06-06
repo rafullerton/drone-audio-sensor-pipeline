@@ -56,7 +56,7 @@ every consumer treats sim and real bursts the same.
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts` (Redis) | Python | ✅ **deployed** (`drone-audio-simulator`, 1 replica) |
+| `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts` (Redis) | Python | 💤 **staged, shut down** (`simulator_replicas=0`; set `=1` + apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-001/002 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |

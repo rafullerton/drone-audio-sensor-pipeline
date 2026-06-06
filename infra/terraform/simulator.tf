@@ -56,9 +56,10 @@ resource "azurerm_container_app" "simulator" {
   }
 
   template {
-    # Exactly one replica — the fleet IS the workload; scaling would duplicate
-    # every virtual device.
-    min_replicas = 1
+    # The fleet IS the workload; it must never scale OUT (that would duplicate
+    # every virtual device). simulator_replicas is the on/off switch: 0 = staged
+    # but shut down (app/image/config retained), 1 = running. max stays 1.
+    min_replicas = var.simulator_replicas
     max_replicas = 1
 
     container {
@@ -111,6 +112,12 @@ resource "azurerm_container_app" "simulator" {
 variable "simulator_image" {
   type    = string
   default = ""
+}
+
+variable "simulator_replicas" {
+  description = "Simulator on/off switch: 0 = staged but shut down, 1 = running. Never >1 (the fleet is one process)."
+  type        = number
+  default     = 0
 }
 
 variable "simulator_fleet_size" {
