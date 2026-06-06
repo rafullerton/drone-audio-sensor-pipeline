@@ -1,0 +1,91 @@
+# Variables for the data-plane runtime (Redis + ingest on Container Apps).
+
+variable "redis_name" {
+  description = "Azure Cache for Redis name (globally unique)."
+  type        = string
+  default     = "drone-audio-redis"
+}
+
+variable "redis_sku_name" {
+  description = "Redis SKU: Basic (no SLA), Standard (replicated), or Premium."
+  type        = string
+  default     = "Standard"
+}
+
+variable "redis_family" {
+  description = "Redis family: C (Basic/Standard) or P (Premium)."
+  type        = string
+  default     = "C"
+}
+
+variable "redis_capacity" {
+  description = "Redis size. C1 = 1 GB; ~200 MB holds the audio_bursts stream for 300 sensors."
+  type        = number
+  default     = 1
+}
+
+variable "acr_name" {
+  description = "Azure Container Registry name (globally unique, alphanumeric)."
+  type        = string
+  default     = "droneaudioacr"
+
+  validation {
+    condition     = can(regex("^[a-zA-Z0-9]{5,50}$", var.acr_name))
+    error_message = "acr_name must be 5-50 alphanumeric chars."
+  }
+}
+
+variable "acr_sku" {
+  description = "ACR SKU."
+  type        = string
+  default     = "Basic"
+}
+
+variable "grant_acr_pull" {
+  description = "Assign AcrPull to the ingest managed identity. Needs role-assignment rights; set false and use ACR admin creds if you lack User Access Administrator."
+  type        = bool
+  default     = true
+}
+
+variable "ingest_image" {
+  description = "Ingest container image. Default is a public placeholder so the environment stands up before you push the real image with `az acr build`."
+  type        = string
+  default     = "mcr.microsoft.com/k8se/quickstart:latest"
+}
+
+variable "ingest_auth_token" {
+  description = "Bearer token the phone presents to the ingest. Empty disables the check (dev only)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "ingest_min_replicas" {
+  description = "Min ingest replicas (>=1 keeps the Redis connection warm)."
+  type        = number
+  default     = 1
+}
+
+variable "ingest_max_replicas" {
+  description = "Max ingest replicas (KEDA scales on HTTP concurrency)."
+  type        = number
+  default     = 5
+}
+
+variable "ingest_cpu" {
+  description = "vCPU per ingest replica."
+  type        = number
+  default     = 0.5
+}
+
+variable "ingest_memory" {
+  description = "Memory per ingest replica."
+  type        = string
+  default     = "1Gi"
+}
+
+variable "log_analytics_retention_days" {
+  description = "Log Analytics retention (days)."
+  type        = number
+  default     = 30
+}

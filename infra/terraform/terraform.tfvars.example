@@ -11,3 +11,10 @@ storage_account_name = "droneaudioarchive01" # must be globally unique, 3-24 low
 # prod_cool_after_days    = 1
 # prod_archive_after_days = 30  # respects Cool's 30-day floor
 # prod_delete_after_days  = 0   # 0 = keep indefinitely
+
+# --- Data-plane runtime (Redis + ingest on Container Apps) ---
+redis_name = "drone-audio-redis"        # globally unique
+acr_name   = "droneaudioacr"            # globally unique, alphanumeric
+# ingest_auth_token = "<bearer token the phone presents>"  # empty = auth off (dev)
+# ingest_image      = "droneaudioacr.azurecr.us/ingest:v1" # after `az acr build`
+# grant_acr_pull    = true   # set false if you lack role-assignment rights

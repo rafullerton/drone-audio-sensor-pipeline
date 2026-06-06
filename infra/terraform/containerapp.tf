@@ -1,0 +1,105 @@
+# Container Apps environment + the ingest service.
+#
+# Container Apps is the Cloud Run analog: serverless containers, scale-to-N,
+# HTTPS ingress with managed certs, KEDA autoscaling. The ingest scales on HTTP
+# concurrency and reaches Redis over TLS using the URL secret.
+#
+# NOTE: first apply uses the public placeholder image so the environment stands
+# up. Build + push the real image, then redeploy:
+#   az acr build -r <acr> -t ingest:v1 ../../ingest
+#   terraform apply -var="ingest_image=<acr>.azurecr.us/ingest:v1"
+
+resource "azurerm_container_app_environment" "env" {
+  name                       = "drone-audio-env"
+  resource_group_name        = data.azurerm_resource_group.rg.name
+  location                   = var.location
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.law.id
+  tags                       = var.tags
+}
+
+resource "azurerm_container_app" "ingest" {
+  name                         = "drone-audio-ingest"
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  resource_group_name          = data.azurerm_resource_group.rg.name
+  revision_mode                = "Single"
+  tags                         = var.tags
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.ingest.id]
+  }
+
+  # Pull from ACR with the managed identity (passwordless).
+  registry {
+    server   = azurerm_container_registry.acr.login_server
+    identity = azurerm_user_assigned_identity.ingest.id
+  }
+
+  secret {
+    name  = "redis-url"
+    value = local.redis_url
+  }
+  secret {
+    name  = "ingest-auth-token"
+    value = var.ingest_auth_token
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    transport        = "auto"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+
+  template {
+    min_replicas = var.ingest_min_replicas
+    max_replicas = var.ingest_max_replicas
+
+    container {
+      name   = "ingest"
+      image  = var.ingest_image
+      cpu    = var.ingest_cpu
+      memory = var.ingest_memory
+
+      env {
+        name        = "INGEST_REDIS_URL"
+        secret_name = "redis-url"
+      }
+      env {
+        name        = "INGEST_AUTH_TOKEN"
+        secret_name = "ingest-auth-token"
+      }
+      env {
+        name  = "INGEST_REDIS_STREAM"
+        value = "audio_bursts"
+      }
+
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8080
+        path      = "/healthz"
+      }
+      readiness_probe {
+        transport = "HTTP"
+        port      = 8080
+        path      = "/readyz"
+      }
+    }
+
+    http_scale_rule {
+      name                = "http-concurrency"
+      concurrent_requests = 50
+    }
+  }
+
+  depends_on = [azurerm_role_assignment.ingest_acr_pull]
+
+  lifecycle {
+    # Let `az containerapp update --image` roll new revisions without TF
+    # reverting them; bump var.ingest_image when you want TF to own the tag.
+    ignore_changes = [template[0].container[0].image]
+  }
+}

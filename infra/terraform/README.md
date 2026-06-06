@@ -1,19 +1,25 @@
-# Infra — audio archive storage + lifecycle (Terraform)
+# Infra — data plane + audio archive (Terraform)
 
-Storage account, blob container, and the two lifecycle policies that implement
-the audio retention cost model. Deploys into an **existing** resource group
-(your access is RG-scoped to `BattleLabAFTAC`).
+Deploys into an **existing** resource group (RG-scoped access to
+`BattleLabAFTAC`). One state, one environment:
+
+- **Runtime data plane** — Azure Cache for Redis (the `audio_bursts` stream,
+  TLS-only, no persistence), an Azure Container Apps environment, and the
+  **ingest** service (public HTTPS, scales on HTTP concurrency, reaches Redis
+  over the URL secret), plus ACR + a managed identity for passwordless pulls.
+- **Audio archive** — storage account + container + the two lifecycle policies
+  (the retention cost model).
 
 ## What it creates
-- `azurerm_storage_account` — Standard v2, LRS, TLS1.2, private.
-- `azurerm_storage_container` — `audio` (private).
+- `azurerm_redis_cache` — Standard C1, TLS 1.2 only, `allkeys-lru`, no AOF/RDB.
+- `azurerm_container_app_environment` + `azurerm_container_app` (`ingest`) —
+  external HTTPS ingress on 8080, `/healthz` + `/readyz` probes, KEDA HTTP scale.
+- `azurerm_container_registry` + `azurerm_user_assigned_identity` (+ AcrPull).
+- `azurerm_log_analytics_workspace` — backs the Container Apps environment.
+- `azurerm_storage_account` / `_container` — Standard v2, LRS, TLS1.2, private.
 - `azurerm_storage_management_policy` — two rules:
-  - **`sim/`** → tier to **Cold** immediately, **delete at ~48h**. Proves the
-    cost model without accumulating spend. (Cold's 90-day floor means a small
-    early-deletion charge on the few GB of sim data — itself a realistic line
-    item to observe.)
-  - **`prod/`** → **Hot → Cool (1d) → Archive (30d)**, optional delete. 30 days
-    respects Cool's minimum-retention floor, avoiding early-deletion penalties.
+  - **`sim/`** → tier to **Cold** immediately, **delete at ~48h** (cost proof).
+  - **`prod/`** → **Hot → Cool (1d) → Archive (30d)**, optional delete.
 
 ## Deploy
 
@@ -28,7 +34,31 @@ terraform apply
 ```
 
 > Requires write rights in the target RG. With RG-scoped Contributor this works;
-> with read-only access `apply` will fail (same wall the IoT Hub hit).
+> with read-only access `apply` will fail (same wall the IoT Hub hit). If you
+> lack role-assignment rights, set `grant_acr_pull = false` and use ACR admin
+> credentials for the image pull.
+
+## Deploy the ingest service (two-phase)
+
+The first `apply` stands up Redis + the Container Apps environment with a public
+placeholder image. Then build the real ingest image into ACR and redeploy:
+
+```bash
+ACR=$(terraform output -raw acr_login_server)        # <name>.azurecr.us
+az acr build -r "${ACR%%.*}" -t ingest:v1 ../../ingest   # build + push from ingest/
+terraform apply -var="ingest_image=$ACR/ingest:v1"   # roll the ingest revision
+
+terraform output ingest_url                          # https://<fqdn>/v1/bursts
+```
+
+Point the phone (and any HTTP producer) at that URL; set `ingest_auth_token` and
+hand the same token to phones via IoT Hub twin config. The resampler/archiver/
+detector read the same Redis the ingest writes:
+
+```bash
+export RESAMPLER_REDIS_URL="$(terraform output -raw redis_url)"   # rediss://...:6380/0
+export ARCHIVER_REDIS_URL="$(terraform output -raw redis_url)"
+```
 
 ## Point the archiver at it
 ```bash
