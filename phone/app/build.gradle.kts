@@ -96,7 +96,7 @@ dependencies {
     // Management plane — Azure IoT Hub device + DPS provisioning.
     implementation("com.microsoft.azure.sdk.iot:iot-device-client:2.4.0")
     implementation("com.microsoft.azure.sdk.iot.provisioning:provisioning-device-client:2.1.1")
-    implementation("com.microsoft.azure.sdk.iot.provisioning.security:security-provider:2.1.1")
+    implementation("com.microsoft.azure.sdk.iot.provisioning.security:security-provider:2.0.1")
 
     // Data plane uplink + OTA download.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
