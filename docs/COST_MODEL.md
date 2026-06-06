@@ -116,4 +116,4 @@ architecture, not just the replica count.
 2. **GPU inference** (Container Apps GPU / AKS) — far cheaper per inference than
    CPU at this volume.
 3. **Cheap gate before the heavy models** — energy/VAD so AST+YAMNet skip silence.
-4. **Batch** inferences rather than one-per-burst.
+4. ~~**Batch** inferences~~ ✅ **IMPLEMENTED** (detector + AST score the whole Redis read in one forward; AST gets full transformer batching, YAMNet head batched). Benefit grows with load — re-benchmark per-burst cost at scale.
