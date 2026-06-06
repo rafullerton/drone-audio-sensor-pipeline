@@ -6,9 +6,9 @@ import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.identity.DeviceIdentity
 import com.microsoft.azure.sdk.iot.device.DeviceClient
 import com.microsoft.azure.sdk.iot.device.IotHubClientProtocol
-import com.microsoft.azure.sdk.iot.device.IotHubConnectionStatus
 import com.microsoft.azure.sdk.iot.device.IotHubMessageResult
 import com.microsoft.azure.sdk.iot.device.Message
+import com.microsoft.azure.sdk.iot.device.transport.IotHubConnectionStatus
 import com.microsoft.azure.sdk.iot.device.twin.DirectMethodResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -135,9 +135,9 @@ class IotHubManager(
     private fun subscribeDesired(c: DeviceClient) {
         runCatching {
             // 2.x: subscribe to desired-property updates. The callback hands us
-            // the changed desired collection; we serialize to JSON and dispatch.
-            c.subscribeToDesiredProperties({ desired, _ ->
-                val json = runCatching { JSONObject(desired.toString()) }.getOrNull()
+            // the full Twin; serialize its desired collection to JSON and dispatch.
+            c.subscribeToDesiredProperties({ twin, _ ->
+                val json = runCatching { JSONObject(twin.desiredProperties.toString()) }.getOrNull()
                 if (json != null) onDesired(json)
             }, null)
             // Initial fetch so we apply current desired state on connect.
