@@ -75,3 +75,45 @@ load-driven scale-out.
 Replace the commercial rates above with the **Azure Government** unit prices per
 SKU (Container Apps active/idle vCPU-s + GiB-s, Redis C1, IoT Hub S1, Cosmos
 serverless RU, Storage, Log Analytics GB) and re-run the same arithmetic.
+
+## Scaling — 100 / 300 / 500 / 1000 sensors
+
+Each sensor = **0.2 bursts/sec** (one 5s burst / 5s). The real models run
+inference on **every burst**, so hot-path compute scales **linearly** and
+dominates (~90% of cost at scale).
+
+| Sensors | bursts/s | compute/mo | other/mo | total/mo (comm) | Gov +25%/mo | Gov/yr |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 20 | $3,900 | $310 | $4,200 | $5,250 | ~$63k |
+| 300 | 60 | $11,700 | $635 | $12,300 | $15,400 | ~$184k |
+| 500 | 100 | $19,400 | $1,010 | $20,500 | $25,600 | ~$307k |
+| 1000 | 200 | $38,900 | $1,960 | $40,800 | $51,000 | ~$613k |
+
+`other` = IoT Hub units (S1: 1→4 as SoH @60s crosses 400k msgs/day/unit) +
+Redis SKU bumps (C1→C2/C3) + Cosmos (~$0.15/sensor) + Storage archive
+(~$1/sensor, retention-dependent) + Log Analytics (~$0.35/sensor, verbosity-
+dependent) + fixed.
+
+**Dominant uncertainty — per-burst inference cost (UNMEASURED):**
+
+| Per-burst | $/sensor/mo | 1000-sensor Gov/yr |
+|---|---|---|
+| low 1.5 vCPU-s | $23 | ~$370k |
+| mid 2.5 vCPU-s | $39 | ~$613k |
+| high 4.0 vCPU-s | $62 | ~$980k |
+
+➡ **Benchmark the real detector + AST per-burst latency first** — it moves the
+1000-sensor number by ±$300k/yr.
+
+**Architecture note:** 1000 sensors = ~200 inferences/sec through two heavy CPU
+models → ~100+ replicas each (today's `max`=6). At that scale, change the
+architecture, not just the replica count.
+
+### Cost levers at scale (biggest first)
+1. **Edge inference** — run the detector on-device with the existing
+   `drone_classifier_binary.tflite`; cloud only validates flagged candidates.
+   Removes the single largest cloud line.
+2. **GPU inference** (Container Apps GPU / AKS) — far cheaper per inference than
+   CPU at this volume.
+3. **Cheap gate before the heavy models** — energy/VAD so AST+YAMNet skip silence.
+4. **Batch** inferences rather than one-per-burst.
