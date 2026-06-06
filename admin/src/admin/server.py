@@ -97,6 +97,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             {
                 "detections": dets[:100], "det_total": len(dets),
                 "voice": voice[:100], "voice_total": len(voice), "cfg": cfg,
+                "det_last_hour": len(dets),
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
@@ -113,7 +114,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return templates.TemplateResponse(
             request,
             "sensors.html",
-            {"sensors": sensor_list, "counts": counts, "total": len(sensor_list), "cfg": cfg},
+            {
+                "sensors": sensor_list, "counts": counts, "total": len(sensor_list), "cfg": cfg,
+                "det_last_hour": await detections.count_recent(),
+                "detections_source": detections.source, "devices_source": devices.source,
+            },
         )
 
     @app.get("/api/sensors", response_class=JSONResponse)
@@ -131,6 +136,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             {
                 "devices": device_list, "states": STATES,
                 "needs_confirm": NEEDS_CONFIRM, "can_command": devices.can_command, "cfg": cfg,
+                "det_last_hour": await detections.count_recent(),
+                "detections_source": detections.source, "devices_source": devices.source,
             },
         )
 

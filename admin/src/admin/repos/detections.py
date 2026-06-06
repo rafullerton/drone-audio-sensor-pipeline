@@ -66,6 +66,9 @@ class RedisStreamDetectionRepo:
         # voice_suppressed); nothing to surface from the local/redis source.
         return []
 
+    async def count_recent(self) -> int:
+        return len(await self.recent())
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()
@@ -93,13 +96,13 @@ class CosmosDetectionRepo:
 
     async def recent(self) -> list[dict]:
         cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
-        # Drone detections only — exclude kind=voice records (the AST gate writes
-        # those to the same container; they lack ae/ganon fields and aren't drone
-        # detections / don't go to TAK).
+        # Window by confirmed_ms (when detected), not captured_ms (when the audio
+        # was recorded) — Shaw/QST audio lags minutes-to-hours, so captured_ms
+        # under-counts the last hour. Drone detections only (exclude kind=voice).
         query = (
-            "SELECT * FROM c WHERE c.captured_ms >= @cutoff "
+            "SELECT * FROM c WHERE c.confirmed_ms >= @cutoff "
             "AND (NOT IS_DEFINED(c.kind) OR c.kind != 'voice') "
-            "ORDER BY c.captured_ms DESC OFFSET 0 LIMIT @limit"
+            "ORDER BY c.confirmed_ms DESC OFFSET 0 LIMIT @limit"
         )
         params = [
             {"name": "@cutoff", "value": cutoff},
@@ -127,6 +130,18 @@ class CosmosDetectionRepo:
         async for item in self._container.query_items(query=query, parameters=params):
             out.append(item)
         return out
+
+    async def count_recent(self) -> int:
+        """Exact count of drone detections confirmed in the window (excl. voice)."""
+        cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
+        query = (
+            "SELECT VALUE COUNT(1) FROM c WHERE c.confirmed_ms >= @cutoff "
+            "AND (NOT IS_DEFINED(c.kind) OR c.kind != 'voice')"
+        )
+        params = [{"name": "@cutoff", "value": cutoff}]
+        async for n in self._container.query_items(query=query, parameters=params):
+            return int(n)
+        return 0
 
     async def close(self) -> None:
         if self._client is not None:
