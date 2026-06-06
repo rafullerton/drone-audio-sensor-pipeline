@@ -48,6 +48,15 @@ resource "azurerm_container_app" "admin" {
     name  = "redis-url"
     value = local.redis_url
   }
+  # IoT Hub service conn string for the Registered/Status device registry
+  # (DEVICES_SOURCE=iothub). Pass at apply; empty -> falls back to local mode.
+  dynamic "secret" {
+    for_each = var.admin_iothub_connection_string != "" ? [1] : []
+    content {
+      name  = "iothub-conn"
+      value = var.admin_iothub_connection_string
+    }
+  }
 
   ingress {
     external_enabled = true
@@ -86,9 +95,18 @@ resource "azurerm_container_app" "admin" {
         name  = "ADMIN_COSMOS_CONTAINER"
         value = azurerm_cosmosdb_sql_container.detections.name
       }
+      # Registry + connection state from IoT Hub when a conn string is supplied,
+      # else detection-derived (local). The Sensors page is always audio-based.
       env {
         name  = "ADMIN_DEVICES_SOURCE"
-        value = "local" # switch to "iothub" + add a conn-string secret when a hub exists
+        value = var.admin_iothub_connection_string != "" ? "iothub" : "local"
+      }
+      dynamic "env" {
+        for_each = var.admin_iothub_connection_string != "" ? [1] : []
+        content {
+          name        = "ADMIN_IOTHUB_CONNECTION_STRING"
+          secret_name = "iothub-conn"
+        }
       }
       # Sensors page reads the AST gate's per-device audio heartbeats from Redis.
       env {
@@ -110,4 +128,11 @@ resource "azurerm_container_app" "admin" {
   lifecycle {
     ignore_changes = [template[0].container[0].image]
   }
+}
+
+variable "admin_iothub_connection_string" {
+  description = "IoT Hub service connection string for the admin device registry (DEVICES_SOURCE=iothub). Empty -> detection-derived local mode. Pass at apply from `az iot hub connection-string show --policy-name service`."
+  type        = string
+  default     = ""
+  sensitive   = true
 }
