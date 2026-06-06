@@ -39,16 +39,36 @@ class AngelsEnvy:
         log.info("Angels Envy loaded: head=%s rate=%d", model_path, target_rate)
 
     def score(self, pcm16: np.ndarray, sample_rate: int) -> FrameScore:
-        pcm = resample_to(pcm16, sample_rate, self._target_rate)
-        waveform = (pcm.astype(np.float32) / 32768.0)
-        _scores, embeddings, _spec = self._yamnet(waveform)
-        pooled = np.mean(embeddings.numpy(), axis=0, keepdims=True)
-        prob = float(self._head.predict(pooled, verbose=0).reshape(-1)[0])
+        return self.score_batch([(pcm16, sample_rate)])[0]
+
+    @staticmethod
+    def _frame(prob: float) -> FrameScore:
         return FrameScore(
             drone_score=prob,
             class_scores={"drone": prob, "noise": 1.0 - prob},
             subtype_label="unknown" if prob >= 0.5 else "no_drone",
         )
+
+    def score_batch(self, items: list[tuple[np.ndarray, int]]) -> list[FrameScore]:
+        """YAMNet's TF Hub signature is per-clip (1-D), but the trained head runs
+        ONCE over the stacked embeddings — amortizing the Keras predict() call
+        overhead across the batch. Pooled embeddings stack to (B, 1024)."""
+        results: list[FrameScore] = [self._frame(0.0)] * len(items)
+        pooled, idx = [], []
+        for i, (pcm16, sr) in enumerate(items):
+            pcm = resample_to(pcm16, sr, self._target_rate)
+            if pcm.size == 0:
+                continue
+            waveform = (pcm.astype(np.float32) / 32768.0)
+            _scores, embeddings, _spec = self._yamnet(waveform)
+            pooled.append(np.mean(embeddings.numpy(), axis=0))   # (1024,)
+            idx.append(i)
+        if pooled:
+            batch = np.stack(pooled)                              # (B, 1024)
+            probs = self._head.predict(batch, verbose=0).reshape(-1)
+            for j, i in enumerate(idx):
+                results[i] = self._frame(float(probs[j]))
+        return results
 
 
 def build_primary(cfg):

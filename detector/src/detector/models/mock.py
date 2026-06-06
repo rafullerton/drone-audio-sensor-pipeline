@@ -16,6 +16,9 @@ from .base import FrameScore
 class MockAngelsEnvy:
     name = "angels-envy-mock"
 
+    def score_batch(self, items: list[tuple[np.ndarray, int]]) -> list[FrameScore]:
+        return [self.score(pcm, sr) for pcm, sr in items]
+
     def score(self, pcm16: np.ndarray, sample_rate: int) -> FrameScore:
         x = pcm16.astype(np.float32) / 32768.0
         if x.size == 0:

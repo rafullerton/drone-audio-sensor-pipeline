@@ -47,6 +47,10 @@ class MockVoice:
         ratio = float(power[band].sum()) / total
         return VoiceResult(ratio, "voice" if ratio >= 0.5 else "non_voice")
 
+    def score_batch(self, items: list[tuple[np.ndarray, int]]) -> list[VoiceResult]:
+        # The heuristic is cheap; no batching benefit.
+        return [self.score(pcm, sr) for pcm, sr in items]
+
 
 # Human-voice AudioSet classes (any label containing one of these substrings).
 # Covers Speech + its male/female/child variants, Conversation, Narration,
@@ -93,20 +97,43 @@ class AstVoice:
     # IS speech (e.g. news) scores like speech.
     _WINDOW = int(16000 * 10.24)
 
-    def score(self, pcm16: np.ndarray, sample_rate: int) -> VoiceResult:
-        if pcm16.size < 256:
-            return VoiceResult(0.0, "silence")
+    def _prep(self, pcm16: np.ndarray, sample_rate: int) -> np.ndarray:
         pcm = _resample_to_16k(pcm16, sample_rate)
         if 0 < len(pcm) < self._WINDOW:
             pcm = np.tile(pcm, int(np.ceil(self._WINDOW / len(pcm))))[: self._WINDOW]
-        wav = (pcm.astype(np.float32) / 32768.0)
-        inputs = self._fe(wav, sampling_rate=16000, return_tensors="pt")
+        return pcm.astype(np.float32) / 32768.0
+
+    def _from_score(self, s: float) -> VoiceResult:
+        return VoiceResult(s, "voice" if s >= 0.5 else "non_voice")
+
+    def score(self, pcm16: np.ndarray, sample_rate: int) -> VoiceResult:
+        return self.score_batch([(pcm16, sample_rate)])[0]
+
+    def score_batch(self, items: list[tuple[np.ndarray, int]]) -> list[VoiceResult]:
+        """One model forward over the whole batch — amortizes the per-call
+        transformer/feature-extractor overhead and uses batched matmuls, the
+        sublinear path. Silent clips skip the model."""
+        results: list[VoiceResult] = [VoiceResult(0.0, "silence")] * len(items)
+        idx, wavs = [], []
+        for i, (pcm16, sr) in enumerate(items):
+            if pcm16.size < 256:
+                continue
+            idx.append(i)
+            wavs.append(self._prep(pcm16, sr))
+        if not idx:
+            return results
+        # Feature extractor accepts a list of waveforms -> batched input_values.
+        inputs = self._fe(wavs, sampling_rate=16000, return_tensors="pt")
         with self._torch.no_grad():
-            logits = self._model(**inputs).logits[0]
-            # AudioSet finetune is multi-label -> per-class sigmoid.
+            logits = self._model(**inputs).logits            # (B, num_classes)
             probs = self._torch.sigmoid(logits)
-            score = float(probs[self._voice_idx].max()) if self._voice_idx else 0.0
-        return VoiceResult(score, "voice" if score >= 0.5 else "non_voice")
+            if self._voice_idx:
+                scores = probs[:, self._voice_idx].max(dim=1).values  # (B,)
+            else:
+                scores = self._torch.zeros(len(idx))
+        for j, i in enumerate(idx):
+            results[i] = self._from_score(float(scores[j]))
+        return results
 
 
 def _torch_available() -> bool:

@@ -88,33 +88,44 @@ class AstFilter:
             except aioredis.TimeoutError:
                 continue
             for _stream, entries in resp or []:
+                # Decode + heartbeat the whole batch, then score it in ONE model
+                # forward (sublinear), then act per burst.
+                items = []
                 for msg_id, fields in entries:
+                    self._seen += 1
+                    await self._heartbeat(fields)
                     try:
-                        await self._handle(msg_id, fields)
+                        codec = fields.get(b"codec", b"flac").decode(errors="replace")
+                        sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
+                        pcm, sr = decode_burst(fields.get(_AUDIO_FIELD, b""), codec, sr_hint)
+                        items.append((msg_id, fields, pcm, sr))
+                    except Exception as e:
+                        log.error("burst %s decode failed: %s", msg_id, e)
+                        await self._r.xack(rc.source_stream, rc.group, msg_id)
+                        await self._r.xdel(rc.source_stream, msg_id)
+                if not items:
+                    continue
+                try:
+                    results = self._voice.score_batch([(p, s) for _, _, p, s in items])
+                except Exception as e:
+                    log.error("batch score failed (%d bursts): %s", len(items), e)
+                    results = [None] * len(items)
+                for (msg_id, fields, _pcm, _sr), result in zip(items, results):
+                    try:
+                        await self._act(fields, result)
                     except Exception as e:
                         log.error("burst %s failed: %s", msg_id, e)
                     finally:
                         await self._r.xack(rc.source_stream, rc.group, msg_id)
                         await self._r.xdel(rc.source_stream, msg_id)
 
-    async def _handle(self, msg_id: bytes, fields: dict) -> None:
+    async def _act(self, fields: dict, result) -> None:
         rc = self._cfg.redis
-        self._seen += 1
-        # Audio-delivery heartbeat for EVERY burst, before any drop decision.
-        await self._heartbeat(fields)
-
-        audio = fields.get(_AUDIO_FIELD, b"")
-        codec = fields.get(b"codec", b"flac").decode(errors="replace")
-        sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
-        pcm, sr = decode_burst(audio, codec, sr_hint)
-        result = self._voice.score(pcm, sr)
-
-        if result.voice_score >= self._cfg.voice.threshold:
-            # Voice: never forward (audio excluded from the fan-out stream; the
-            # source entry is XDEL'd in run()'s finally). Record it as a
-            # kind=voice DETECTION in Cosmos (visible/auditable) + an audio-free
-            # audit stream entry — but NEVER on the `detections` stream, so TAK
-            # never sees it.
+        # Score failure -> fail safe by forwarding (don't silently drop audio).
+        if result is not None and result.voice_score >= self._cfg.voice.threshold:
+            # Voice: never forward. Record a kind=voice DETECTION in Cosmos +
+            # an audio-free audit entry — but NEVER on the `detections` stream,
+            # so TAK never sees it. (The source entry is XDEL'd by the caller.)
             self._dropped += 1
             await self._cosmos.write_voice(fields, result.voice_score)
             audit = {k: v for k, v in fields.items() if k != _AUDIO_FIELD}

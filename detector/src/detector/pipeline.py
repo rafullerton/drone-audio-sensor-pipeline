@@ -41,11 +41,10 @@ class Detector:
         await self._candidates.connect()
         log.info("detector up: primary=%s stream=%s", self._primary.name, self._consumer.stream)
 
-    async def _handle(self, burst) -> None:
+    async def _handle(self, burst, score) -> None:
         if await self._gate.is_suppressed(burst.device_id):
             return
         frame_s = burst.duration_ms / 1000.0
-        score = self._primary.score(burst.pcm16, burst.sample_rate)
         buffer = await self._gate.append(
             burst.device_id, seq=burst.seq, ts_ms=burst.captured_ms,
             drone_score=score.drone_score, frame_s=frame_s,
@@ -72,9 +71,18 @@ class Detector:
             bursts = await self._consumer.read()
             if not bursts:
                 continue
-            for b in bursts:
+            # ONE batched inference for the whole read, then per-burst gate logic.
+            try:
+                scores = self._primary.score_batch(
+                    [(b.pcm16, b.sample_rate) for b in bursts]
+                )
+            except Exception as e:
+                log.error("batch score failed (%d bursts): %s", len(bursts), e)
+                scores = [None] * len(bursts)
+            for b, sc in zip(bursts, scores):
                 try:
-                    await self._handle(b)
+                    if sc is not None:
+                        await self._handle(b, sc)
                 except Exception as e:
                     log.error("burst %s failed: %s", b.msg_id, e)
                 finally:
