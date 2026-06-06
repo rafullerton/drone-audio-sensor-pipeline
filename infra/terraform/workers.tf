@@ -65,10 +65,12 @@ resource "azurerm_container_app" "detector" {
     max_replicas = var.detector_max_replicas
 
     container {
-      name   = "detector"
+      name = "detector"
+      # Sized for real Angels Envy (YAMNet + Keras head) CPU inference; KEDA
+      # scales out on audio backlog. Mock mode needs far less but this is safe.
       image  = local.detector_image
-      cpu    = 0.5
-      memory = "1Gi"
+      cpu    = var.detector_cpu
+      memory = var.detector_memory
       env {
         name        = "DETECTOR_REDIS_URL"
         secret_name = "redis-url"

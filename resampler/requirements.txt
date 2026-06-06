@@ -3,3 +3,4 @@ redis>=5.0
 numpy>=1.26
 soundfile>=0.12
 soxr>=0.3        # high-quality polyphase resampler with built-in antialiasing
+av>=12.0         # tolerant decode fallback for the phones MediaCodec FLAC

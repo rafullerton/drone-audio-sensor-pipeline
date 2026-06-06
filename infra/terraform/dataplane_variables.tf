@@ -192,11 +192,23 @@ variable "review_require_auth" {
   default     = false
 }
 variable "review_min_replicas" {
-  description = "Min replicas. Default 1 (not scale-to-zero) so the live spectrogram WebSocket survives; set 0 for REST-only use."
+  description = "Min replicas. Default 0 (scale-to-zero): the live-spectrogram WebSocket is on-demand (an inbound viewer wakes the app and the held-open socket keeps the replica alive while watching), so idle costs ~nothing. Set 1 only for continuous live viewing or to avoid cold-start."
   type        = number
-  default     = 1
+  default     = 0
 }
 variable "review_max_replicas" {
   type    = number
   default = 2
+}
+
+variable "detector_cpu" {
+  description = "vCPU for the detector. Real Angels Envy (YAMNet+head) inference is CPU-heavy; 2.0 keeps per-burst latency low."
+  type        = number
+  default     = 2.0
+}
+
+variable "detector_memory" {
+  description = "Memory for the detector. TensorFlow + YAMNet need headroom."
+  type        = string
+  default     = "4Gi"
 }

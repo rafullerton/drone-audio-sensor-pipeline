@@ -35,12 +35,18 @@ class Resampler:
         log.info("resampler up: target=%dHz quality=%s", self._cfg.target_rate, self._cfg.quality)
 
     def _transform(self, fields: dict) -> dict:
+        sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
         flac, src_rate, _n = downsample_flac(
-            fields[b"audio"], self._cfg.target_rate, self._cfg.quality
+            fields[b"audio"], self._cfg.target_rate, self._cfg.quality,
+            codec=fields.get(b"codec", b"flac").decode(errors="replace"),
+            sample_rate_hint=sr_hint,
         )
         new = dict(fields)  # carry device_id, session_id, seq, captured_ms, lat/lon, site, origin...
         new[b"sample_rate"] = str(self._cfg.target_rate).encode()
         new[b"source_rate"] = str(src_rate).encode()
+        # The output is always clean soundfile-written FLAC; mark it so the 8k
+        # consumers (review) don't try the phone-FLAC path.
+        new[b"codec"] = b"flac"
         new[b"audio"] = flac
         return new
 

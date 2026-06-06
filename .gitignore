@@ -12,3 +12,4 @@ terraform.tfvars
 data/sim_clips/*.wav
 *.auto.tfvars
 simulator/data/
+detector/models/
