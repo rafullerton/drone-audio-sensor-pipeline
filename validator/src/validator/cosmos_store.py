@@ -58,10 +58,12 @@ class CosmosDetectionStore:
             except (TypeError, ValueError):
                 return None
 
+        origin = s(b"origin", "device")
         doc = {
             "id": s(b"detection_id"),
             "device_id": s(b"device_id"),  # partition key
             "seq": s(b"seq"),
+            "origin": origin,
             "captured_ms": f(b"captured_ms"),
             "site": s(b"site"),
             "lat": f(b"lat"),
@@ -75,8 +77,9 @@ class CosmosDetectionStore:
             "ganon_correlation": result.correlation,
             "ganon_detail": result.detail,
             "confirmed": True,
-            # Per-doc TTL (seconds); overrides the container default explicitly.
-            "ttl": self._cfg.ttl_seconds,
+            # Per-origin TTL (seconds): sim expires fast; real devices kept 30
+            # days. Overrides the container default explicitly.
+            "ttl": self._cfg.ttl_for(origin),
         }
         try:
             await self._container.upsert_item(doc)

@@ -152,10 +152,16 @@ variable "cosmos_account_name" {
   default     = "drone-audio-detections"
 }
 
-variable "cosmos_detections_ttl_seconds" {
-  description = "TTL for detection docs (auto-expire). 3600 = 1h, matching the GCP Firestore TTL."
+variable "cosmos_sim_ttl_seconds" {
+  description = "TTL for simulator (origin=sim) detection docs. Short so test runs don't accumulate."
   type        = number
   default     = 3600
+}
+
+variable "cosmos_prod_ttl_seconds" {
+  description = "TTL for real-device detection docs + the container default. 2592000 = 30 days."
+  type        = number
+  default     = 2592000
 }
 
 # --- Admin dashboard ---

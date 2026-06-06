@@ -40,9 +40,10 @@ resource "azurerm_cosmosdb_sql_container" "detections" {
   account_name        = azurerm_cosmosdb_account.detections.name
   database_name       = azurerm_cosmosdb_sql_database.main.name
   partition_key_paths = ["/device_id"]
-  # Native TTL: docs auto-expire this many seconds after last write. -1 would
-  # mean "TTL on, per-item only"; a positive value applies to every doc.
-  default_ttl = var.cosmos_detections_ttl_seconds
+  # Container default = the prod retention (30 days). The validator writes a
+  # per-doc `ttl` per origin, so simulator detections override this to a short
+  # expiry while real-device detections fall back to the 30-day default.
+  default_ttl = var.cosmos_prod_ttl_seconds
 }
 
 # Data-plane RBAC (Cosmos-specific, account-scoped — no subscription-level role

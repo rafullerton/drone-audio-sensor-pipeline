@@ -151,6 +151,14 @@ resource "azurerm_container_app" "validator" {
         value = azurerm_cosmosdb_sql_container.detections.name
       }
       env {
+        name  = "VALIDATOR_COSMOS_SIM_TTL_SECONDS"
+        value = tostring(var.cosmos_sim_ttl_seconds)
+      }
+      env {
+        name  = "VALIDATOR_COSMOS_PROD_TTL_SECONDS"
+        value = tostring(var.cosmos_prod_ttl_seconds)
+      }
+      env {
         name  = "AZURE_CLIENT_ID"
         value = azurerm_user_assigned_identity.ingest.client_id
       }

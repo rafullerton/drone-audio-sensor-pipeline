@@ -57,7 +57,13 @@ class CosmosConfig:
     endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))
     database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))
     container: str = field(default_factory=lambda: _env("COSMOS_CONTAINER", "detections"))
-    ttl_seconds: int = field(default_factory=lambda: _env_int("COSMOS_TTL_SECONDS", 3600))
+    # Per-origin retention (TTL seconds). Real-device detections are kept 30
+    # days; simulator detections expire fast so test runs don't accumulate.
+    sim_ttl_seconds: int = field(default_factory=lambda: _env_int("COSMOS_SIM_TTL_SECONDS", 3600))
+    prod_ttl_seconds: int = field(default_factory=lambda: _env_int("COSMOS_PROD_TTL_SECONDS", 2_592_000))
+
+    def ttl_for(self, origin: str) -> int:
+        return self.sim_ttl_seconds if origin == "sim" else self.prod_ttl_seconds
 
 
 @dataclass

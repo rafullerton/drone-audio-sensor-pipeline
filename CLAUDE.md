@@ -101,9 +101,12 @@ confirmed, confirmed_ms`.
   hourly FLAC in Blob with a tiered lifecycle — `sim/` → Cold then **delete at
   ~48h** (cost proof, no spend); `prod/` → Hot→Cool(1d)→Archive(30d). Hourly
   batching (not per-burst blobs) keeps transaction cost negligible.
-- **Detections store:** mirrored to **Cosmos DB serverless with native TTL (1h)**
-  — Firestore parity, for the admin's recent-detections view. Best-effort write;
-  never blocks the alert.
+- **Detections store:** mirrored to **Cosmos DB serverless with native,
+  per-origin TTL** — Firestore parity, for the admin's recent-detections view.
+  **Real-device detections kept 30 days; simulator (`origin=sim`) detections
+  expire fast (1h)** so test runs don't accumulate. The validator sets a per-doc
+  TTL by origin; the container default is the 30-day prod value. Best-effort
+  write; never blocks the alert.
 - **TAK sink:** defaults to **`drop`** (builds + logs CoT, no network) until a
   TAK endpoint exists. `file` and mutual-TLS `tak` sinks are built and ready.
 - **Identity:** managed identities everywhere (passwordless). One user-assigned
@@ -116,7 +119,15 @@ confirmed, confirmed_ms`.
   **Angels Envy (AE)**. Validator = **Ganon** (argos-ganon, `../argos-ganon`).
 - **`origin` tag** on every burst + IoT Hub device twin: `sim` vs `device`.
   Simulator data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob
-  prefix) for the cheap self-deleting lifecycle.
+  prefix, short Cosmos TTL) for the cheap self-deleting lifecycle.
+- **Simulator audio sources** (precedence): `data/sim_clips/` sample-clip replay
+  > `real_clip_dir` > synthetic. **Sample-clip replay** is the realistic default:
+  each device randomly picks one long `.wav` (the 1-hour 8 kHz Shaw replay clips
+  — real ambient + 2 real drones + 6 AE false positives at known slots) and
+  streams it as **sequential 5 s clips, looping**, resampled to 16 kHz; read on
+  demand (never loads the full hour). Ground truth logs `<file>@<offset>s`; the
+  per-file `*.ground_truth.json` has the real event slots. WAVs are gitignored
+  (large); place them in `data/sim_clips/`.
 - **Mock-by-default models.** detector/validator run with mock AE/Ganon (no
   TensorFlow/Ganon runtime) so the cascade is testable locally; set
   `PRIMARY_MODE=real` / `GANON_MODE=real`+`GANON_CMD` with real artifacts.
