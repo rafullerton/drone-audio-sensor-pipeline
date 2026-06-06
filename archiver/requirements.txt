@@ -5,3 +5,5 @@ numpy>=1.26
 soundfile>=0.12
 azure-storage-blob>=12.19
 azure-identity>=1.15
+# Tolerant audio decode fallback (ffmpeg, bundled wheels) for the phones FLAC.
+av>=12.0

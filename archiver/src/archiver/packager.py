@@ -25,6 +25,7 @@ class Burst:
     sample_rate: int
     site: str
     flac: bytes
+    codec: str = "flac"
 
 
 @dataclass
@@ -48,9 +49,44 @@ class HourBucket:
             self.msg_ids.append(msg_id)
 
 
-def _decode(flac: bytes) -> np.ndarray:
-    data, _sr = sf.read(io.BytesIO(flac), dtype="int16", always_2d=False)
-    return data
+# Raw-PCM codecs the phone falls back to when MediaCodec FLAC is unavailable.
+_RAW_PCM_CODECS = {"", "pcm16", "pcm", "raw", "s16le"}
+
+
+def _decode(audio: bytes, codec: str = "flac", sample_rate_hint: int | None = None) -> np.ndarray:
+    """Decode a burst to int16 mono PCM, codec-aware and tolerant of the phones'
+    FLAC. Mirrors the detector/AST decoder: raw PCM is read directly; FLAC is
+    block-read (so we don't trust the MediaCodec STREAMINFO frame count, which
+    breaks a naive sf.read -> "array is too big"), with an ffmpeg (PyAV)
+    fallback for anything soundfile still can't read."""
+    codec = (codec or "flac").lower()
+    if codec in _RAW_PCM_CODECS:
+        return np.frombuffer(audio, dtype="<i2")
+    try:
+        with sf.SoundFile(io.BytesIO(audio)) as snd:
+            blocks = []
+            while True:
+                block = snd.read(frames=65536, dtype="int16", always_2d=False)
+                if len(block) == 0:
+                    break
+                blocks.append(block)
+        return np.concatenate(blocks) if blocks else np.zeros(0, dtype=np.int16)
+    except Exception:
+        return _decode_with_ffmpeg(audio)
+
+
+def _decode_with_ffmpeg(blob: bytes) -> np.ndarray:
+    import av  # lazy: only phone-sourced FLAC needs this
+
+    with av.open(io.BytesIO(blob)) as container:
+        stream = container.streams.audio[0]
+        sr = stream.codec_context.sample_rate or 16000
+        resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=sr)
+        chunks = []
+        for frame in container.decode(stream):
+            for rframe in resampler.resample(frame):
+                chunks.append(rframe.to_ndarray().reshape(-1))
+    return np.concatenate(chunks).astype(np.int16) if chunks else np.zeros(0, dtype=np.int16)
 
 
 def package(bucket: HourBucket) -> tuple[bytes, bytes]:
@@ -59,7 +95,7 @@ def package(bucket: HourBucket) -> tuple[bytes, bytes]:
     pcm_parts: list[np.ndarray] = []
     entries = []
     for b in ordered:
-        pcm = _decode(b.flac)
+        pcm = _decode(b.flac, b.codec, b.sample_rate)
         pcm_parts.append(pcm)
         entries.append(
             {

@@ -47,6 +47,7 @@ class StreamConsumer:
             sample_rate=int(fields[b"sample_rate"]),
             site=fields.get(b"site", b"").decode(),
             flac=fields[b"audio"],
+            codec=fields.get(b"codec", b"flac").decode(errors="replace"),
         )
 
     async def read(self) -> list[tuple[bytes, Burst]]:
