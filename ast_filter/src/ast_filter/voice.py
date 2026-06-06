@@ -87,10 +87,18 @@ class AstVoice:
         log.info("AST loaded: %s (%d voice classes of %d)",
                  model_path, len(self._voice_idx), len(id2label))
 
+    # AST was trained on ~10.24s AudioSet clips; the feature extractor pads a
+    # short burst with silence to fill that window, which halves a 5s clip's
+    # clip-level speech score. Tile the burst to fill the window so a clip that
+    # IS speech (e.g. news) scores like speech.
+    _WINDOW = int(16000 * 10.24)
+
     def score(self, pcm16: np.ndarray, sample_rate: int) -> VoiceResult:
         if pcm16.size < 256:
             return VoiceResult(0.0, "silence")
         pcm = _resample_to_16k(pcm16, sample_rate)
+        if 0 < len(pcm) < self._WINDOW:
+            pcm = np.tile(pcm, int(np.ceil(self._WINDOW / len(pcm))))[: self._WINDOW]
         wav = (pcm.astype(np.float32) / 32768.0)
         inputs = self._fe(wav, sampling_rate=16000, return_tensors="pt")
         with self._torch.no_grad():
