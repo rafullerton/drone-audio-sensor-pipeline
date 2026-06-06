@@ -1,0 +1,5 @@
+# Shaw live-data bridge: QST API -> Azure ingest + IoT Hub. Python 3.11/3.12.
+azure-iot-device>=2.13,<3
+numpy>=1.26
+soundfile>=0.12
+# QST + ingest use stdlib urllib (no extra HTTP dep).
