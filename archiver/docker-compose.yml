@@ -1,0 +1,19 @@
+# Local stack for developing/testing the archiver with no Azure account:
+#   - redis    : the data plane the simulator writes to
+#   - azurite  : Azure Storage emulator (Blob), so uploads work locally
+# Bring up with: docker compose up -d
+# Azurite default connection string (well-known dev credentials):
+#   DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: archiver-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    container_name: archiver-azurite
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--skipApiVersionCheck"]
+    ports:
+      - "10000:10000"

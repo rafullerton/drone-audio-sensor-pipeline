@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.devices/
+ground_truth.jsonl
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+terraform.tfvars

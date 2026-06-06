@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars and fill in. Or pass -var / use ARM_* env vars.
+
+subscription_id      = "90801063-ff19-42e4-ac07-e840b1368264" # MCHMR (Gov)
+resource_group_name  = "BattleLabAFTAC"
+location             = "usgovvirginia"
+storage_account_name = "droneaudioarchive01" # must be globally unique, 3-24 lowercase alnum
+
+# Lifecycle (defaults shown):
+# sim_cold_after_days     = 0   # sim -> Cold on next daily run
+# sim_delete_after_days   = 2   # sim deleted ~48h after write (cost proof)
+# prod_cool_after_days    = 1
+# prod_archive_after_days = 30  # respects Cool's 30-day floor
+# prod_delete_after_days  = 0   # 0 = keep indefinitely

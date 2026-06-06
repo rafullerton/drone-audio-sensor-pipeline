@@ -1,0 +1,90 @@
+variable "azure_environment" {
+  description = "Azure cloud. usgovernment for Azure Government."
+  type        = string
+  default     = "usgovernment"
+}
+
+variable "subscription_id" {
+  description = "Target subscription ID."
+  type        = string
+}
+
+variable "resource_group_name" {
+  description = "Existing resource group to deploy into (account is RG-scoped)."
+  type        = string
+  default     = "BattleLabAFTAC"
+}
+
+variable "location" {
+  description = "Azure region."
+  type        = string
+  default     = "usgovvirginia"
+}
+
+variable "storage_account_name" {
+  description = "Globally-unique storage account name (3-24 lowercase alphanumerics)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9]{3,24}$", var.storage_account_name))
+    error_message = "storage_account_name must be 3-24 lowercase alphanumeric chars."
+  }
+}
+
+variable "container_name" {
+  description = "Blob container for audio archives."
+  type        = string
+  default     = "audio"
+}
+
+variable "sim_prefix" {
+  description = "Blob prefix for simulator-origin audio (cheap, self-deleting lifecycle)."
+  type        = string
+  default     = "sim"
+}
+
+variable "prod_prefix" {
+  description = "Blob prefix for real-device audio (Hot -> Cool -> Archive lifecycle)."
+  type        = string
+  default     = "prod"
+}
+
+variable "sim_cold_after_days" {
+  description = "Days before simulator audio tiers to Cold. 0 = next lifecycle run."
+  type        = number
+  default     = 0
+}
+
+variable "sim_delete_after_days" {
+  description = "Delete simulator audio this many days after creation. 2 = ~48h to prove costing."
+  type        = number
+  default     = 2
+}
+
+variable "prod_cool_after_days" {
+  description = "Days before real-device audio tiers to Cool."
+  type        = number
+  default     = 1
+}
+
+variable "prod_archive_after_days" {
+  description = "Days before real-device audio tiers to Archive. >=30 respects Cool's minimum-retention floor (avoids early-deletion charges)."
+  type        = number
+  default     = 30
+}
+
+variable "prod_delete_after_days" {
+  description = "Delete real-device audio after this many days. 0 disables deletion (keep indefinitely)."
+  type        = number
+  default     = 0
+}
+
+variable "tags" {
+  description = "Resource tags."
+  type        = map(string)
+  default = {
+    system  = "drone-sensor"
+    managed = "terraform"
+    plane   = "data-archive"
+  }
+}

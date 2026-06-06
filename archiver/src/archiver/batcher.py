@@ -1,0 +1,61 @@
+"""Hour-bucketing of bursts per device.
+
+Each burst is assigned to a fixed window (default one clock hour, UTC) keyed off
+its capture time. A bucket becomes *due* once wall-clock time passes the end of
+its window, at which point the caller packages and uploads it. Window length is
+configurable so the path can be exercised quickly in tests without waiting an
+hour.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timezone
+
+from .packager import Burst, HourBucket
+
+
+def _hour_key(bucket_start_s: int, window_seconds: int) -> str:
+    """UTC path key. Clean ``YYYY/MM/DD/HH`` at the 1-hour window; for shorter
+    windows a ``-MMSS`` suffix keeps sub-hour buckets distinct."""
+    dt = datetime.fromtimestamp(bucket_start_s, tz=timezone.utc)
+    key = dt.strftime("%Y/%m/%d/%H")
+    if window_seconds < 3600:
+        key += dt.strftime("-%M%S")
+    return key
+
+
+class Batcher:
+    def __init__(self, cfg) -> None:
+        self._window = cfg.batch.window_seconds
+        self._buckets: dict[tuple[str, int], HourBucket] = {}
+
+    def add(self, b: Burst, msg_id: bytes | None = None) -> None:
+        captured_s = b.captured_ms // 1000
+        bucket_start = (captured_s // self._window) * self._window
+        key = (b.device_id, bucket_start)
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            bucket = HourBucket(
+                device_id=b.device_id,
+                origin=b.origin,
+                hour_key=_hour_key(bucket_start, self._window),
+                opened_monotonic=time.monotonic(),
+                bucket_start=bucket_start,
+            )
+            self._buckets[key] = bucket
+        bucket.add(b, msg_id)
+
+    def pop_due(self, now_s: float | None = None) -> list[HourBucket]:
+        now_s = now_s if now_s is not None else time.time()
+        due = []
+        for key, bucket in list(self._buckets.items()):
+            if now_s >= key[1] + self._window:
+                due.append(bucket)
+                del self._buckets[key]
+        return due
+
+    def pop_all(self) -> list[HourBucket]:
+        buckets = list(self._buckets.values())
+        self._buckets.clear()
+        return buckets
