@@ -75,13 +75,27 @@ resource "azurerm_container_app" "detector" {
         name        = "DETECTOR_REDIS_URL"
         secret_name = "redis-url"
       }
+      # Kilo Lani wants 8 kHz -> read the resampler's audio_bursts_8k stream.
       env {
         name  = "DETECTOR_SOURCE_STREAM"
-        value = "audio_bursts"
+        value = "audio_bursts_8k"
+      }
+      env {
+        name  = "DETECTOR_PRIMARY_MODEL"
+        value = var.detector_primary_model
       }
       env {
         name  = "DETECTOR_PRIMARY_MODE"
         value = "auto"
+      }
+      # Kilo's native per-clip threshold (gate fires on seconds-over-threshold).
+      env {
+        name  = "DETECTOR_THRESHOLD"
+        value = "0.35"
+      }
+      env {
+        name  = "DETECTOR_MODEL_NAME"
+        value = var.detector_primary_model == "kilo" ? "kilo-lani" : "angels-envy"
       }
     }
 
@@ -91,7 +105,7 @@ resource "azurerm_container_app" "detector" {
       metadata = {
         host                = local.redis_host
         port                = tostring(local.redis_port)
-        stream              = "audio_bursts"
+        stream              = "audio_bursts_8k"
         consumerGroup       = "detector"
         pendingEntriesCount = "50"
         enableTLS           = "true"

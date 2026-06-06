@@ -1,9 +1,8 @@
 # Detector service. Python 3.11+.
 redis>=5.0
-numpy>=1.26,<2.0
+numpy>=1.26,<2.3
 soundfile>=0.12
 av>=12.0
-# Real Angels Envy: YAMNet (TF Hub) embeddings + the trained Keras head.
-# CPU-only TF; pinned to a version that loads the .keras head.
-tensorflow-cpu==2.17.0
-tensorflow-hub==0.16.1
+# Kilo Lani (spectrogram CNN). TF 2.21 bundles keras 3.14 — the version the Kilo
+# .keras was saved with (older keras can't deserialize it). CPU-only.
+tensorflow-cpu==2.21.0

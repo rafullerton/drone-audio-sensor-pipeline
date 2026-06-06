@@ -62,14 +62,23 @@ class GateConfig:
 
 @dataclass
 class PrimaryConfig:
-    """Angels Envy (YAMNet head). ``mode``: auto (real if TF+model present, else
-    mock) / real / mock. Defaults to the *clean* head, not the hardneg one."""
+    """Primary detector. ``model``: angels-envy (YAMNet head, 16k) or kilo
+    (Kilo Lani spectrogram CNN, 8k). ``mode``: auto (real if TF+model present,
+    else mock) / real / mock."""
 
+    model: str = field(default_factory=lambda: _env("PRIMARY_MODEL", "angels-envy"))
     mode: str = field(default_factory=lambda: _env("PRIMARY_MODE", "auto"))
     model_path: str = field(
         default_factory=lambda: _env("AE_MODEL_PATH", "models/drone_classifier_binary.keras")
     )
     target_rate: int = field(default_factory=lambda: _env_int("AE_TARGET_RATE", 16000))
+    # Kilo Lani (spectrogram CNN). 8 kHz input; log-power normalized (x-mu)/sigma.
+    kilo_model_path: str = field(
+        default_factory=lambda: _env("KILO_MODEL_PATH", "models/Kilo_Lani_v9_APR202026.keras")
+    )
+    kilo_mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
+    kilo_sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
+    kilo_method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
 
 
 @dataclass

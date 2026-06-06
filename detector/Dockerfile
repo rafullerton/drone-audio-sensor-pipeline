@@ -1,18 +1,19 @@
-# Angels Envy detector (stage 1) — REAL: YAMNet (TF Hub) + trained Keras head.
-# YAMNet is baked into the image's TF Hub cache (downloaded at build); no runtime
-# egress. The head .keras is copied in. PRIMARY_MODE=auto -> real when present.
+# Detector (stage 1) — REAL: Kilo Lani spectrogram CNN (primary) on 8 kHz.
+# TF 2.21 / keras 3.14 (the version the Kilo .keras was saved with). The Angels
+# Envy (YAMNet) head is kept selectable but YAMNet/TF-Hub is no longer baked.
+# A build-time self-test asserts the reimplementation matches the original Kilo.
 FROM python:3.11-slim
 WORKDIR /app
-# TF needs libgomp; ca-certificates for the build-time TF Hub download.
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-# Bake YAMNet into the image (loaded from this cache at runtime, offline).
-ENV TFHUB_CACHE_DIR=/app/tfhub_cache
-RUN python -c "import tensorflow_hub as hub; hub.load('https://tfhub.dev/google/yamnet/1')"
 COPY models/ ./models/
 COPY src/ ./src/
+COPY kilo_selftest.py .
 ENV PYTHONPATH=/app/src
-ENV AE_MODEL_PATH=/app/models/drone_classifier_binary.keras
+# Verify Kilo numerics match the original detector (fails build on mismatch).
+RUN python kilo_selftest.py
+ENV DETECTOR_PRIMARY_MODEL=kilo
+ENV KILO_MODEL_PATH=/app/models/Kilo_Lani_v9_APR202026.keras
 CMD ["python", "-m", "detector.main"]

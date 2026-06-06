@@ -38,9 +38,9 @@ Government**.
                                                 │
         ┌───────────────────────────────────────┼───────────────────────────────┐
         │ group "resampler"                      │ group "archiver"              │ group "detector"
-        ▼                                        ▼                               ▼
-   audio_bursts_8k (8k)                  Azure Blob (hourly FLAC,         detector = Angels Envy (clean YAMNet head)
-   (kept 16k for future)                 sim/ + prod/ tiered lifecycle)   AE gate fires ──▶ Redis: detection_candidates
+        ▼                                        ▼                               ▼ (reads audio_bursts_8k)
+   audio_bursts_8k (8k)                  Azure Blob (hourly FLAC,         detector = Kilo Lani (spectrogram CNN, 8 kHz)
+   (kept 16k for future)                 sim/ + prod/ tiered lifecycle)   gate fires ──▶ Redis: detection_candidates
                                                                                 │ group "validator"
                                                                                 ▼
                                                               validator = Ganon v4 (spectrogram template-match, CPU-heavy)
@@ -69,7 +69,7 @@ schema.)
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ **deployed** (`:v2`, writing to Blob) |
-| `detector/` | **Angels Envy** primary + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:real-v1`, TensorFlow + YAMNet + trained head) |
+| `detector/` | **Kilo Lani** primary (spectrogram CNN, 8 kHz) + seconds-over gate | `audio_bursts_8k` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:kilo-v1`, TF-CPU 2.21 + Kilo Lani CNN; batches windows natively). Angels Envy (YAMNet head) selectable via `DETECTOR_PRIMARY_MODEL=angels-envy` |
 | `validator/` | **Ganon v4** validation (real argos-ganon template matcher); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:real-v1`) |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
 | `admin/` | operator dashboard: Status (detections), **Sensors (audio-delivery liveness)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v12`, HTTPS; Sensors page + IoT Hub registry) |
@@ -103,17 +103,24 @@ confirmed, confirmed_ms`.
 
 ## Key decisions (the "why")
 
-- **Two-stage cascade.** AE (cheap/fast, YAMNet head) proposes candidates;
+- **Two-stage cascade.** The primary detector (cheap/fast) proposes candidates;
   Ganon v4 (different modality — spectrogram template-match) validates on native
   audio. Independent modality = real second opinion, not a correlated re-vote.
-  Proven: drones confirm (~0.84 corr), forced AE noise false-positives get
+  Proven: drones confirm (~0.84 corr), forced noise false-positives get
   vetoed (~0.008 corr → 0 detections).
 - **Ganon is decoupled** because it's CPU-heavy/slow: separate service, bounded
   per-replica concurrency, KEDA-scales out on `detection_candidates` backlog —
-  AE throughput is never coupled to Ganon latency.
-- **AE rate:** 16 kHz preferred (YAMNet native); falls back to `audio_bursts_8k`
-  and upsamples to 16k. Use the **clean** head (`model_version=clean`), not the
-  hardneg one.
+  detector throughput is never coupled to Ganon latency.
+- **Primary detector = Kilo Lani** (the deployed Argos spectrogram CNN), set by
+  `DETECTOR_PRIMARY_MODEL=kilo`. It wants **8 kHz** input, so the detector reads
+  the resampler's `audio_bursts_8k` stream directly (no upsample). Native per-clip
+  threshold **0.35**, mean-over-windows. Unlike YAMNet it's a plain CNN, so
+  `score_batch` stacks every 0.96 s window of every burst into ONE `model()` call
+  (the sublinear/batched path). Reimplemented faithfully in
+  `detector/models/kilo.py`; `kilo_selftest.py` gates the build by matching the
+  original `run_inference` exactly (drone clip 0.85061). **Angels Envy** (YAMNet
+  embeddings + clean trained head, 16 kHz) remains selectable via
+  `DETECTOR_PRIMARY_MODEL=angels-envy` (falls back to `audio_bursts_8k`+upsample).
 - **Storage:** audio is memory-only by default. The `archiver` optionally keeps
   hourly FLAC in Blob with a tiered lifecycle — `sim/` → Cold then **delete at
   ~48h** (cost proof, no spend); `prod/` → Hot→Cool(1d)→Archive(30d). Hourly
@@ -132,8 +139,9 @@ confirmed, confirmed_ms`.
 
 ## Conventions
 
-- **Model names:** every model gets a cool name. Primary detector head =
-  **Angels Envy (AE)**. Validator = **Ganon** (argos-ganon, `../argos-ganon`).
+- **Model names:** every model gets a cool name. Primary detector =
+  **Kilo Lani** (deployed; spectrogram CNN); **Angels Envy (AE)** (YAMNet head)
+  is the selectable alternate. Validator = **Ganon** (argos-ganon, `../argos-ganon`).
 - **`origin` tag** on every burst + IoT Hub device twin: `sim` vs `device`.
   Simulator data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob
   prefix, short Cosmos TTL) for the cheap self-deleting lifecycle.
@@ -225,10 +233,11 @@ candidates → validator **CONFIRMED** → **Cosmos (201)** → admin/review. Io
 registered; the Shaw bridge live-pulls QST audio for the active SH stations.
 
 Still open:
-- **ML cascade is now REAL** (AST voice + Angels Envy detector + Ganon validator). Earlier note (mock models) no longer applies
-  (`auto` mode). Drop in the Angels Envy `.keras` (from
-  `../yamnet-drone-detector/models/`) + Ganon CLI/template bank, build a new
-  image tag, `az containerapp update --image`, and set `*_MODE=real`.
+- **ML cascade is now REAL** (AST voice + Kilo Lani detector + Ganon validator). Earlier note (mock models) no longer applies
+  (`auto` mode). Detector ships the Kilo Lani `.keras` baked in the image
+  (`DETECTOR_PRIMARY_MODEL=kilo`); swap to Angels Envy with the `.keras` from
+  `../yamnet-drone-detector/models/` + `DETECTOR_PRIMARY_MODEL=angels-envy`.
+  Build a new image tag, `az containerapp update --image`, set `*_MODE=real`.
 - **resampler + archiver** have proven code but **no cloud Container App yet**
   (so `audio_bursts_8k` for the review live-tap isn't being produced in cloud).
 - **TAK** sink is `drop` (no endpoint yet).
@@ -290,7 +299,7 @@ running 24/7; `max` is the KEDA ceiling under load.
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
 | ast-filter | 2.0 | 4Gi | 1 | 6 | REAL AST (torch) |
-| detector | 2.0 | 4Gi | 1 | 6 | REAL Angels Envy (TF+YAMNet) |
+| detector | 2.0 | 4Gi | 1 | 6 | REAL Kilo Lani (TF-CPU spectrogram CNN, 8 kHz) |
 | validator | 1.0 | 2Gi | 1 | 4 | REAL Ganon (scipy/skimage) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
 | resampler | 0.5 | 1Gi | 1 | 3 | |

@@ -111,6 +111,12 @@ variable "detector_image" {
   type    = string
   default = ""
 }
+# Primary detector model: "kilo" (Kilo Lani spectrogram CNN, 8 kHz) or
+# "angels-envy" (YAMNet head, 16 kHz). Drives the detector env + scale stream.
+variable "detector_primary_model" {
+  type    = string
+  default = "kilo"
+}
 variable "validator_image" {
   type    = string
   default = ""

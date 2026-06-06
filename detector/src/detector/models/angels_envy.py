@@ -72,10 +72,28 @@ class AngelsEnvy:
 
 
 def build_primary(cfg):
-    """Factory: real Angels Envy when mode allows and deps+model are present,
-    else the mock. `mode`: auto / real / mock."""
+    """Factory: Kilo Lani or Angels Envy by cfg.primary.model; real when mode
+    allows and deps+model are present, else the mock. `mode`: auto / real / mock."""
     mode = cfg.primary.mode
     if mode == "mock":
+        from .mock import MockAngelsEnvy
+        return MockAngelsEnvy()
+
+    if cfg.primary.model == "kilo":
+        can = _tf_core_available() and os.path.exists(cfg.primary.kilo_model_path)
+        if mode == "real" and not can:
+            raise RuntimeError(
+                f"PRIMARY_MODEL=kilo, MODE=real but TF/model unavailable "
+                f"(path={cfg.primary.kilo_model_path})"
+            )
+        if can:
+            try:
+                from .kilo import KiloLani
+                return KiloLani(cfg.primary.kilo_model_path, cfg.primary.kilo_mu,
+                                cfg.primary.kilo_sigma, cfg.primary.kilo_method)
+            except Exception as e:
+                log.warning("Kilo Lani real load failed (%s); using mock", e)
+        log.info("Kilo Lani: using mock primary")
         from .mock import MockAngelsEnvy
         return MockAngelsEnvy()
 
@@ -98,6 +116,15 @@ def _tf_available() -> bool:
     try:
         import tensorflow  # noqa: F401
         import tensorflow_hub  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _tf_core_available() -> bool:
+    """Just TensorFlow (Kilo needs tf.signal + tf.keras, not TF Hub)."""
+    try:
+        import tensorflow  # noqa: F401
         return True
     except Exception:
         return False
