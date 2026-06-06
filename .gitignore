@@ -10,3 +10,4 @@ ground_truth.jsonl
 .terraform.lock.hcl
 terraform.tfvars
 data/sim_clips/*.wav
+*.auto.tfvars

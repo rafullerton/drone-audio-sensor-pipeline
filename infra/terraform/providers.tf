@@ -2,8 +2,11 @@ terraform {
   required_version = ">= 1.6"
   required_providers {
     azurerm = {
-      source  = "hashicorp/azurerm"
-      version = "~> 4.0"
+      source = "hashicorp/azurerm"
+      # Pinned: azurerm >= 4.74 calls the storage API at 2025-08-01, which Azure
+      # Government doesn't support yet (Gov tops out at 2025-06-01). 4.60 uses a
+      # Gov-supported storage API and has every feature we use.
+      version = "4.60.0"
     }
   }
 }
@@ -14,4 +17,7 @@ provider "azurerm" {
   # you prefer not to pin these in HCL.
   environment     = var.azure_environment
   subscription_id = var.subscription_id
+  # RG-scoped accounts can't register providers at the subscription scope. The
+  # providers we use are already registered, so skip auto-registration.
+  resource_provider_registrations = "none"
 }
