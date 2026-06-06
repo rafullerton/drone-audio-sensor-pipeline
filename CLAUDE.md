@@ -318,7 +318,7 @@ Backing resources (usgovvirginia unless noted):
   non-trivial line item at this app count; trim log verbosity to control).
 - Container Apps **environment** (usgovtexas) — no charge itself; apps bill on usage.
 
-To turn this into $/month: apply the **Azure Government** price sheet for each
+Full line-item model + totals: **`docs/COST_MODEL.md`**. In short, apply the **Azure Government** price sheet for each
 SKU (Container Apps active vCPU-s + GiB-s, Redis C1, IoT Hub S1, Cosmos
 serverless RU + storage, Storage GB + ops, Log Analytics GB). Gov rates differ
 from commercial; use the Gov pricing pages, not the public calculator defaults.
