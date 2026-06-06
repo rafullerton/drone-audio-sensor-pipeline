@@ -4,7 +4,10 @@ numpy>=1.26
 soundfile>=0.12
 # Tolerant audio decode fallback (ffmpeg, bundled wheels) for the phones' FLAC.
 av>=12.0
-# Real AST (Audio Spectrogram Transformer) voice model is optional + heavy;
-# install for production voice filtering, else the mock heuristic runs:
+# Voice-removal events -> kind=voice detections in Cosmos (passwordless).
+azure-cosmos>=4.5
+azure-identity>=1.15
+aiohttp>=3.9
+# Real AST (Audio Spectrogram Transformer) voice model is optional + heavy:
 #   torch>=2.2
 #   transformers>=4.40

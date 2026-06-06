@@ -40,6 +40,10 @@ class Config:
     # ---- dashboard tuning (SoH cadence is 60s, so thresholds are 3x/10x) ----
     stale_warning_seconds: int = field(default_factory=lambda: _env_int("STALE_WARNING_SECONDS", 180))
     stale_offline_seconds: int = field(default_factory=lambda: _env_int("STALE_OFFLINE_SECONDS", 600))
+    # Per-device audio-delivery heartbeat hashes (written by the AST gate). The
+    # Sensors page reads these — liveness from delivered audio, not detections.
+    heartbeat_hash: str = field(default_factory=lambda: _env("HEARTBEAT_HASH", "sensors:audio"))
+    heartbeat_count_hash: str = field(default_factory=lambda: _env("HEARTBEAT_COUNT_HASH", "sensors:audio_count"))
     recent_detection_red_seconds: int = field(
         default_factory=lambda: _env_int("RECENT_DETECTION_RED_SECONDS", 300)
     )

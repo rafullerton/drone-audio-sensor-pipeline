@@ -39,6 +39,29 @@ class RedisConfig:
     consumer: str = field(default_factory=lambda: _env("CONSUMER", "ast-1"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 10))
+    # Per-device audio-delivery heartbeat hashes. The AST gate sees EVERY burst
+    # (clean or voice), so this is the truest "is the sensor delivering audio"
+    # signal — independent of detections or voice-wiping. The admin Sensors page
+    # reads these.
+    heartbeat_hash: str = field(default_factory=lambda: _env("HEARTBEAT_HASH", "sensors:audio"))
+    heartbeat_count_hash: str = field(default_factory=lambda: _env("HEARTBEAT_COUNT_HASH", "sensors:audio_count"))
+
+
+@dataclass
+class CosmosConfig:
+    """Where voice-removal events are recorded as kind=voice detections (visible
+    in the dashboard, NEVER put on the TAK `detections` stream). Passwordless via
+    the shared managed identity (AZURE_CLIENT_ID)."""
+
+    enabled: bool = field(default_factory=lambda: _env("COSMOS_ENABLED", "true").lower() in {"1", "true", "yes"})
+    endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))
+    database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))
+    container: str = field(default_factory=lambda: _env("COSMOS_CONTAINER", "detections"))
+    sim_ttl_seconds: int = field(default_factory=lambda: _env_int("COSMOS_SIM_TTL_SECONDS", 3600))
+    prod_ttl_seconds: int = field(default_factory=lambda: _env_int("COSMOS_PROD_TTL_SECONDS", 2592000))
+
+    def ttl_for(self, origin: str) -> int:
+        return self.sim_ttl_seconds if origin == "sim" else self.prod_ttl_seconds
 
 
 @dataclass
@@ -56,4 +79,5 @@ class VoiceConfig:
 class Config:
     redis: RedisConfig = field(default_factory=RedisConfig)
     voice: VoiceConfig = field(default_factory=VoiceConfig)
+    cosmos: CosmosConfig = field(default_factory=CosmosConfig)
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))

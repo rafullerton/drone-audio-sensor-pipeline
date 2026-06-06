@@ -89,6 +89,37 @@ resource "azurerm_container_app" "ast_filter" {
         name  = "AST_VOICE_THRESHOLD"
         value = tostring(var.ast_voice_threshold)
       }
+      # Voice removals -> kind=voice detections in Cosmos (passwordless via the
+      # shared managed identity; same account-scoped Cosmos Data Contributor as
+      # the validator). NOT placed on the `detections` stream, so TAK is excluded.
+      env {
+        name  = "AST_COSMOS_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "AST_COSMOS_ENDPOINT"
+        value = azurerm_cosmosdb_account.detections.endpoint
+      }
+      env {
+        name  = "AST_COSMOS_DATABASE"
+        value = azurerm_cosmosdb_sql_database.main.name
+      }
+      env {
+        name  = "AST_COSMOS_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.detections.name
+      }
+      env {
+        name  = "AST_COSMOS_SIM_TTL_SECONDS"
+        value = tostring(var.cosmos_sim_ttl_seconds)
+      }
+      env {
+        name  = "AST_COSMOS_PROD_TTL_SECONDS"
+        value = tostring(var.cosmos_prod_ttl_seconds)
+      }
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.ingest.client_id
+      }
     }
 
     custom_scale_rule {

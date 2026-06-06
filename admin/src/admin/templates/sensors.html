@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Sensors · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section class="summary">
+    <div class="pill online">{{ counts.online }} delivering</div>
+    <div class="pill stale">{{ counts.stale }} stale</div>
+    <div class="pill offline">{{ counts.offline }} silent</div>
+    <div class="pill det">{{ total }} sensors w/ audio</div>
+</section>
+
+<p class="empty" style="margin:0 0 1rem">
+    Liveness is based on <strong>delivered audio</strong> (every burst at the AST
+    gate), independent of detections or voice-wiping. Online &le;
+    {{ cfg.stale_warning_seconds }}s, stale &le; {{ cfg.stale_offline_seconds }}s.
+</p>
+
+<section>
+    <h2>Sensors ({{ sensors|length }})</h2>
+    {% if sensors %}
+    <table>
+        <thead><tr>
+            <th>Status</th><th>Sensor</th><th>Site</th><th>Origin</th>
+            <th>Rate</th><th>Bursts</th><th>Last audio</th>
+        </tr></thead>
+        <tbody>
+        {% for s in sensors %}
+        <tr>
+            <td><span class="dot {{ s.online }}"></span> {{ s.online }}</td>
+            <td><strong>{{ s.device_id }}</strong></td>
+            <td>{{ s.site or '—' }}</td>
+            <td>{{ s.origin or '—' }}</td>
+            <td>{{ s.sample_rate or '—' }}</td>
+            <td>{{ s.bursts }}</td>
+            <td>{{ s.last_audio_ms | ms }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}<p class="empty">No audio delivered yet (no sensors heard at the AST gate).</p>{% endif %}
+</section>
+{% endblock %}

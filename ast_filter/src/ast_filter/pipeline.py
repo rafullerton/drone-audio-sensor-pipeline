@@ -14,12 +14,15 @@ Sole consumer of the pre-filter ingress stream. Per burst:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import time
 
 import redis.asyncio as aioredis
 
 from .audio import decode_burst
 from .config import Config
+from .cosmos import VoiceStore
 from .voice import build_voice
 
 log = logging.getLogger("ast")
@@ -34,6 +37,7 @@ class AstFilter:
         self._cfg = cfg
         self._r: aioredis.Redis | None = None
         self._voice = build_voice(cfg)
+        self._cosmos = VoiceStore(cfg)
         self._seen = 0
         self._dropped = 0
 
@@ -46,10 +50,31 @@ class AstFilter:
         except aioredis.ResponseError as e:
             if "BUSYGROUP" not in str(e):
                 raise
+        await self._cosmos.connect()
         log.info(
             "ast filter up: voice=%s %s -> %s (drop voice >= %.2f)",
             self._voice.name, rc.source_stream, rc.sink_stream, self._cfg.voice.threshold,
         )
+
+    async def _heartbeat(self, fields: dict) -> None:
+        """Stamp per-device audio-delivery liveness on EVERY burst (clean or
+        voice). This is what the admin Sensors page reads — a sensor delivering
+        audio is 'online' regardless of detections or voice-wiping."""
+        rc = self._cfg.redis
+        dev = fields.get(b"device_id", b"").decode(errors="replace")
+        if not dev:
+            return
+        meta = json.dumps({
+            "last_ms": int(time.time() * 1000),
+            "site": fields.get(b"site", b"").decode(errors="replace"),
+            "origin": fields.get(b"origin", b"device").decode(errors="replace"),
+            "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
+        })
+        try:
+            await self._r.hset(rc.heartbeat_hash, dev, meta)
+            await self._r.hincrby(rc.heartbeat_count_hash, dev, 1)
+        except Exception as e:  # never break the gate on a heartbeat hiccup
+            log.debug("heartbeat failed for %s: %s", dev, e)
 
     async def run(self, stop: asyncio.Event) -> None:
         rc = self._cfg.redis
@@ -75,6 +100,9 @@ class AstFilter:
     async def _handle(self, msg_id: bytes, fields: dict) -> None:
         rc = self._cfg.redis
         self._seen += 1
+        # Audio-delivery heartbeat for EVERY burst, before any drop decision.
+        await self._heartbeat(fields)
+
         audio = fields.get(_AUDIO_FIELD, b"")
         codec = fields.get(b"codec", b"flac").decode(errors="replace")
         sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
@@ -82,10 +110,13 @@ class AstFilter:
         result = self._voice.score(pcm, sr)
 
         if result.voice_score >= self._cfg.voice.threshold:
-            # Voice: never forward. Audio is already excluded from the fan-out
-            # stream; the source entry is XDEL'd in run()'s finally. Audit
-            # without the audio so the drop is observable.
+            # Voice: never forward (audio excluded from the fan-out stream; the
+            # source entry is XDEL'd in run()'s finally). Record it as a
+            # kind=voice DETECTION in Cosmos (visible/auditable) + an audio-free
+            # audit stream entry — but NEVER on the `detections` stream, so TAK
+            # never sees it.
             self._dropped += 1
+            await self._cosmos.write_voice(fields, result.voice_score)
             audit = {k: v for k, v in fields.items() if k != _AUDIO_FIELD}
             audit[b"voice_score"] = repr(result.voice_score).encode()
             audit[b"reason"] = b"voice"
@@ -105,6 +136,7 @@ class AstFilter:
         )
 
     async def close(self) -> None:
+        await self._cosmos.close()
         if self._r is not None:
             await self._r.aclose()
             self._r = None

@@ -1,0 +1,71 @@
+"""Sensor liveness from AUDIO DELIVERY, not detections.
+
+The AST voice gate stamps a per-device heartbeat in Redis on every burst it
+sees (clean OR voice-wiped), so this reflects "is the sensor actually delivering
+audio" independent of whether anything was detected or the audio was voice-
+removed. Reads the two hashes the gate maintains:
+  sensors:audio        device_id -> {"last_ms","site","origin","sample_rate"}
+  sensors:audio_count  device_id -> total bursts delivered
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+
+log = logging.getLogger("admin.sensors")
+
+
+def _online(last_ms: int, warn_s: int, off_s: int) -> str:
+    if not last_ms:
+        return "offline"
+    age = (time.time() * 1000 - last_ms) / 1000
+    if age <= warn_s:
+        return "online"
+    if age <= off_s:
+        return "stale"
+    return "offline"
+
+
+class SensorsRepo:
+    """Audio-delivery liveness, read from the AST gate's Redis heartbeats."""
+
+    def __init__(self, cfg) -> None:
+        self._cfg = cfg
+        self._r = None
+
+    async def connect(self) -> None:
+        import redis.asyncio as aioredis
+
+        self._r = aioredis.from_url(self._cfg.redis_url, decode_responses=True)
+        await self._r.ping()
+        log.info("sensors liveness from audio heartbeats (%s)", self._cfg.heartbeat_hash)
+
+    async def list_sensors(self) -> list[dict]:
+        if self._r is None:
+            return []
+        meta = await self._r.hgetall(self._cfg.heartbeat_hash)
+        counts = await self._r.hgetall(self._cfg.heartbeat_count_hash)
+        out: list[dict] = []
+        for dev, blob in meta.items():
+            try:
+                m = json.loads(blob)
+            except (TypeError, ValueError):
+                m = {}
+            last_ms = int(m.get("last_ms") or 0)
+            out.append({
+                "device_id": dev,
+                "site": m.get("site", ""),
+                "origin": m.get("origin", ""),
+                "sample_rate": m.get("sample_rate", ""),
+                "bursts": int(counts.get(dev, 0) or 0),
+                "last_audio_ms": last_ms,
+                "online": _online(last_ms, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds),
+            })
+        return sorted(out, key=lambda d: d["device_id"])
+
+    async def close(self) -> None:
+        if self._r is not None:
+            await self._r.aclose()
+            self._r = None

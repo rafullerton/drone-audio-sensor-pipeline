@@ -62,7 +62,7 @@ schema.)
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` | **AST voice/PII gate** ahead of AE + archiver: drops voice bursts | `audio_bursts_raw` → `audio_bursts` | Python | ✅ **deployed** (`:v1`, mock heuristic) |
+| `ast_filter/` | **AST voice/PII gate**: drops voice; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed** (`:v2`, mock heuristic) |
 | `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-001/002 connected) |
@@ -72,7 +72,7 @@ schema.)
 | `detector/` | **Angels Envy** primary + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed** (`:v5`, mock AE) |
 | `validator/` | **Ganon v4** validation; also writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed** (`:v2`, mock Ganon) |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard (status + registered) | Cosmos/Redis + IoT Hub | Python/FastAPI | ✅ **deployed** (`:v3`, HTTPS) |
+| `admin/` | operator dashboard: Status (detections), **Sensors (audio-delivery liveness)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`:v4`, HTTPS) |
 | `review/` | QST-analog operator UI (spectrogram/signatures/map) | Redis + Cosmos | Python/FastAPI | ✅ **deployed** (`:v3`, HTTPS) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |

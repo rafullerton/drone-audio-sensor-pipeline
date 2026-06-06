@@ -43,6 +43,11 @@ resource "azurerm_container_app" "admin" {
       value = azurerm_container_registry.acr.admin_password
     }
   }
+  # Redis for the Sensors page audio-delivery heartbeats (written by the AST gate).
+  secret {
+    name  = "redis-url"
+    value = local.redis_url
+  }
 
   ingress {
     external_enabled = true
@@ -84,6 +89,11 @@ resource "azurerm_container_app" "admin" {
       env {
         name  = "ADMIN_DEVICES_SOURCE"
         value = "local" # switch to "iothub" + add a conn-string secret when a hub exists
+      }
+      # Sensors page reads the AST gate's per-device audio heartbeats from Redis.
+      env {
+        name        = "ADMIN_REDIS_URL"
+        secret_name = "redis-url"
       }
       env {
         name  = "ADMIN_REQUIRE_AUTH"

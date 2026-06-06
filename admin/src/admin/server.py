@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from .config import Config
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
+from .repos.sensors import SensorsRepo
 
 log = logging.getLogger("admin")
 
@@ -49,6 +50,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or Config()
     detections = build_detection_repo(cfg)
     devices = build_device_repo(cfg, detections)
+    sensors = SensorsRepo(cfg)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
 
@@ -60,7 +62,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         )
         await detections.connect()
         await devices.connect()
+        try:
+            await sensors.connect()
+        except Exception as e:
+            log.warning("sensors heartbeat repo unavailable: %s", e)
         yield
+        await sensors.close()
         await devices.close()
         await detections.close()
 
@@ -98,6 +105,26 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
+
+    @app.get("/sensors", response_class=HTMLResponse)
+    async def sensors_page(request: Request):
+        _resolve_user(request, cfg)
+        sensor_list = await sensors.list_sensors()
+        counts = {
+            "online": sum(1 for s in sensor_list if s["online"] == "online"),
+            "stale": sum(1 for s in sensor_list if s["online"] == "stale"),
+            "offline": sum(1 for s in sensor_list if s["online"] == "offline"),
+        }
+        return templates.TemplateResponse(
+            request,
+            "sensors.html",
+            {"sensors": sensor_list, "counts": counts, "total": len(sensor_list), "cfg": cfg},
+        )
+
+    @app.get("/api/sensors", response_class=JSONResponse)
+    async def sensors_api(request: Request):
+        _resolve_user(request, cfg)
+        return JSONResponse({"sensors": await sensors.list_sensors()})
 
     @app.get("/registered", response_class=HTMLResponse)
     async def registered_page(request: Request):

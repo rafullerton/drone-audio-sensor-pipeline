@@ -114,6 +114,13 @@ class IoTHubDeviceRepo:
                 tags = getattr(t, "tags", {}) or {}
                 loc = reported.get("location", {}) or {}
                 last = _iso_to_ms(getattr(t, "last_activity_time", None))
+                # connectionState is the live MQTT/AMQP link — the truest "is it
+                # streaming" signal. A connected device is online regardless of
+                # how recently it sent a D2C message (lastActivityTime can lag).
+                conn = (getattr(t, "connection_state", "") or "").lower()
+                online = "online" if conn == "connected" else _online(
+                    last, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds
+                )
                 out.append({
                     "device_id": t.device_id,
                     "site": reported.get("site", ""),
@@ -124,7 +131,7 @@ class IoTHubDeviceRepo:
                     "app_version": reported.get("appVersion", ""),
                     "last_seen_ms": last,
                     "last_detection_ms": 0,
-                    "online": _online(last, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds),
+                    "online": online,
                 })
             return sorted(out, key=lambda d: d["device_id"])
 
