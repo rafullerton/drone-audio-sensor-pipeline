@@ -9,7 +9,7 @@
     {% endif %}
     {% if devices %}
     <table>
-        <thead><tr><th>Device</th><th>Site</th><th>State</th><th>Conn</th><th>Last seen</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Device</th><th>Site</th><th>State</th><th>Conn</th><th title="battery % · temp · cell RSSI (phones report it; Argos sensors have no SoH)">SoH</th><th>Last seen</th><th>Actions</th></tr></thead>
         <tbody>
         {% for d in devices %}
         <tr>
@@ -17,6 +17,13 @@
             <td>{{ d.site or '—' }}</td>
             <td><span class="state {{ d.state }}">{{ d.state }}</span></td>
             <td><span class="dot {{ d.online }}"></span>{{ d.online }}</td>
+            <td>
+                {% if d.battery_percent is not none %}
+                    {{ d.battery_percent }}%{% if d.charging %} ⚡{% endif %}
+                    {% if d.battery_temp_c is not none %} · {{ '%.1f'|format(d.battery_temp_c) }}°C{% endif %}
+                    {% if d.cell_rssi_dbm is not none and d.cell_rssi_dbm != 0 %} · {{ d.cell_rssi_dbm }}dBm{% endif %}
+                {% else %}<span class="muted">N/A</span>{% endif %}
+            </td>
             <td>{{ d.last_seen_ms | ms }}</td>
             <td class="actions">
                 {% for s in states %}

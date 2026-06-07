@@ -1,62 +1,39 @@
-"""State-of-health synthesis.
+"""State-of-health for Shaw/Argos sensors.
 
-Argos sensors don't report battery/temp/RSSI, so the bridge renders plausible,
-slowly-drifting values per station for the admin dashboard — ported from the GCP
-live-pull's SohSynth. Produces a SoH dict matching the simulator/phone schema.
+Argos sensors do **not** report battery/temp/voltage/RSSI, so the bridge does
+NOT fabricate them — synthesizing plausible values was misleading on the
+dashboard. The hardware SoH fields are reported as ``null`` with
+``sohAvailable: false``; only the fields the bridge genuinely knows (frames,
+sequence, location) are real. The schema still matches the phone/sim SoH so the
+admin sees one shape across device types.
 """
 
 from __future__ import annotations
 
-import random
 import time
-from dataclasses import dataclass
-
-
-@dataclass
-class StationSohState:
-    battery_percent: float
-    battery_temp_deci_c: int
-    battery_voltage_mv: int
-    cellular_rssi_dbm: int
-    last_update: float
 
 
 class SohSynth:
-    def __init__(self, seed: int = 0xA46055) -> None:
-        self._state: dict[str, StationSohState] = {}
-        self._rng = random.Random(seed)
+    """Name kept for the bridge import; no longer synthesizes hardware SoH."""
 
-    def _init(self) -> StationSohState:
-        return StationSohState(
-            battery_percent=self._rng.randint(70, 95),
-            battery_temp_deci_c=self._rng.randint(220, 380),
-            battery_voltage_mv=self._rng.randint(3700, 4150),
-            cellular_rssi_dbm=self._rng.randint(-105, -70),
-            last_update=time.monotonic(),
-        )
-
-    def telemetry(self, device_id: str, *, frames_sent: int, last_seq: int, lat: float, lon: float) -> dict:
-        st = self._state.get(device_id) or self._init()
-        now = time.monotonic()
-        dt = now - st.last_update
-        st.battery_percent = max(10.0, min(100.0, st.battery_percent + (self._rng.random() - 0.5) * (dt / 300)))
-        st.battery_temp_deci_c = max(150, min(500, st.battery_temp_deci_c + int((self._rng.random() - 0.5) * (dt / 30))))
-        st.battery_voltage_mv = max(3300, min(4250, st.battery_voltage_mv + int((self._rng.random() - 0.5) * 5)))
-        st.cellular_rssi_dbm = max(-120, min(-50, st.cellular_rssi_dbm + int((self._rng.random() - 0.5) * (dt / 30))))
-        st.last_update = now
-        self._state[device_id] = st
+    def telemetry(
+        self, device_id: str, *, frames_sent: int, last_seq: int, lat: float, lon: float
+    ) -> dict:
         return {
             "deviceId": device_id,
             "ts": int(time.time() * 1000),
             "framesSent": frames_sent,
             "lastSeq": last_seq,
-            "batteryPercent": int(st.battery_percent),
-            "charging": True,
-            "batteryTemperatureDeciC": st.battery_temp_deci_c,
-            "batteryVoltageMv": st.battery_voltage_mv,
-            "thermalState": "nominal",
-            "networkType": "cellular",
-            "cellularRssiDbm": st.cellular_rssi_dbm,
+            # Argos sensors report no hardware SoH — surface it as unavailable
+            # rather than inventing values.
+            "sohAvailable": False,
+            "batteryPercent": None,
+            "charging": None,
+            "batteryTemperatureDeciC": None,
+            "batteryVoltageMv": None,
+            "thermalState": None,
+            "networkType": None,
+            "cellularRssiDbm": None,
             "lat": lat,
             "lon": lon,
             "locationStatus": "fix",

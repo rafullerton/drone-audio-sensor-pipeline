@@ -73,6 +73,34 @@ object DeviceHealthSnapshot {
         return o.toString()
     }
 
+    /**
+     * SoH subset for IoT Hub twin REPORTED properties (flat keys, like the
+     * existing startup twin) — persistent + queryable by the admin without any
+     * telemetry routing. Distinct from captureJson (the full D2C telemetry).
+     */
+    fun reportedSoh(context: Context): Map<String, Any?> {
+        val b = batteryStatus(context)
+        return linkedMapOf(
+            "sohReportedAtMs" to System.currentTimeMillis(),
+            "batteryPercent" to b.percent,
+            "charging" to b.charging,
+            "batteryTemperatureDeciC" to b.temperatureDeciC,
+            "batteryVoltageMv" to b.voltageMv,
+            "batteryHealth" to b.health,
+            "thermalState" to thermalState(context),
+            "networkType" to networkType(context),
+            "cellularRssiDbm" to cellularRssiDbm(context),
+            "wifiRssiDbm" to wifiRssiDbm(context),
+            "freeDiskBytes" to freeDiskBytes(),
+        )
+    }
+
+    /** Battery percent + temperature in whole °C, for the on-device UI. */
+    fun batteryForUi(context: Context): Pair<Int, Double> {
+        val b = batteryStatus(context)
+        return b.percent to (b.temperatureDeciC / 10.0)
+    }
+
     private data class Battery(
         val percent: Int,
         val charging: Boolean,

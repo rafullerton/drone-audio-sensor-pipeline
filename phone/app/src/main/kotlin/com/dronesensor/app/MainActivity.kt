@@ -18,6 +18,7 @@ import com.dronesensor.app.audio.AudioCaptureService
 import com.dronesensor.app.audio.ServiceStatus
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.databinding.ActivityMainBinding
+import com.dronesensor.app.health.DeviceHealthSnapshot
 import com.dronesensor.app.identity.DeviceIdentity
 import com.dronesensor.app.setup.ConnectionPhase
 import com.dronesensor.app.setup.WifiCandidate
@@ -78,6 +79,9 @@ class MainActivity : AppCompatActivity() {
                     val bootMs = System.currentTimeMillis() - elapsedMs
                     binding.valueUpSince.text = upSinceFmt.format(Date(bootMs))
                     binding.valueUptime.text = formatUptime(elapsedMs)
+                    val (pct, tempC) = DeviceHealthSnapshot.batteryForUi(this@MainActivity)
+                    binding.valueBattery.text =
+                        if (pct >= 0) String.format(Locale.US, "%d%%  ·  %.1f°C", pct, tempC) else "—"
                     delay(1_000)
                 }
             }

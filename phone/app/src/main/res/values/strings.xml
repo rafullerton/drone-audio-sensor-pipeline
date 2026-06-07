@@ -18,6 +18,7 @@
     <string name="up_since_label">Up since</string>
     <string name="uptime_label">Total uptime</string>
     <string name="version_label">Version</string>
+    <string name="battery_label">Battery / Temp</string>
     <string name="hub_label">IoT Hub</string>
 
     <string name="state_idle">Idle</string>

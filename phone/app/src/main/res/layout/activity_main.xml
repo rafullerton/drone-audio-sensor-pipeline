@@ -324,6 +324,24 @@
             app:layout_constraintTop_toBottomOf="@id/labelVersion"
             tools:text="Gen 3.1" />
 
+        <TextView
+            android:id="@+id/labelBattery"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/battery_label"
+            android:textColor="@color/text_secondary"
+            app:layout_constraintTop_toBottomOf="@id/valueVersion" />
+
+        <TextView
+            android:id="@+id/valueBattery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="22sp"
+            android:textColor="@color/text_primary"
+            app:layout_constraintTop_toBottomOf="@id/labelBattery"
+            tools:text="87%  ·  29.4°C" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/buttonStart"
             android:layout_width="wrap_content"

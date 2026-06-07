@@ -46,6 +46,10 @@ class HealthReporter(
                     location = locationProvider?.state?.value,
                 )
                 iotHub.sendTelemetry(json)
+                // Also persist the SoH subset to twin REPORTED properties so
+                // last-known health survives without telemetry routing and the
+                // admin can read battery/temp/RSSI straight off the twin.
+                iotHub.reportTwin(DeviceHealthSnapshot.reportedSoh(context))
                 delay(intervalMs)
             }
         }

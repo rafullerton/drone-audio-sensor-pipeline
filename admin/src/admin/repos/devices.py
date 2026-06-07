@@ -121,6 +121,10 @@ class IoTHubDeviceRepo:
                 online = "online" if conn == "connected" else _online(
                     last, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds
                 )
+                # SoH from twin reported props (phones report it; Argos reports
+                # sohAvailable=false / nulls). batteryPercent < 0 or missing = N/A.
+                bp = reported.get("batteryPercent")
+                temp_dc = reported.get("batteryTemperatureDeciC")
                 out.append({
                     "device_id": t.device_id,
                     "site": reported.get("site", ""),
@@ -132,6 +136,12 @@ class IoTHubDeviceRepo:
                     "last_seen_ms": last,
                     "last_detection_ms": 0,
                     "online": online,
+                    # SoH (None => unavailable / not reported)
+                    "battery_percent": bp if isinstance(bp, (int, float)) and bp >= 0 else None,
+                    "battery_temp_c": (temp_dc / 10.0) if isinstance(temp_dc, (int, float)) else None,
+                    "charging": reported.get("charging"),
+                    "cell_rssi_dbm": reported.get("cellularRssiDbm"),
+                    "soh_reported_ms": reported.get("sohReportedAtMs"),
                 })
             return sorted(out, key=lambda d: d["device_id"])
 
