@@ -147,6 +147,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             s["battery_temp_c"] = d.get("battery_temp_c")
             s["charging"] = d.get("charging")
             s["cell_rssi_dbm"] = d.get("cell_rssi_dbm")
+            s["app_version"] = d.get("app_version")
         counts = {
             "online": sum(1 for s in sensor_list if s["online"] == "online"),
             "stale": sum(1 for s in sensor_list if s["online"] == "stale"),

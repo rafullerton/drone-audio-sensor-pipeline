@@ -20,7 +20,7 @@
     <table>
         <thead><tr>
             <th>Status</th><th>Sensor</th><th>Site</th><th>Origin</th>
-            <th>Rate</th><th>Bursts</th><th title="battery % · temp · cell RSSI (phones report it; Argos sensors have no SoH)">SoH</th><th>Last audio</th>
+            <th>Rate</th><th>Bursts</th><th title="battery % · temp · cell RSSI (phones report it; Argos sensors have no SoH)">SoH</th><th>Version</th><th>Last audio</th>
         </tr></thead>
         <tbody>
         {% for s in sensors %}
@@ -38,6 +38,7 @@
                     {% if s.cell_rssi_dbm is not none and s.cell_rssi_dbm != 0 %} · {{ s.cell_rssi_dbm }}dBm{% endif %}
                 {% else %}<span class="muted">N/A</span>{% endif %}
             </td>
+            <td>{{ s.app_version or '—' }}</td>
             <td>{{ s.last_audio_ms | ms }}</td>
         </tr>
         {% endfor %}
