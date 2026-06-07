@@ -42,10 +42,16 @@ class KiloConfig:
     windows)."""
 
     model_path: str = field(default_factory=lambda: _env("KILO_MODEL_PATH", "models/Kilo_Lani_v9_APR202026.keras"))
-    threshold: float = field(default_factory=lambda: _env_float("KILO_THRESHOLD", 0.35))
+    # per_clip_mean normalization (default) makes Kilo level-invariant — fixed
+    # mu=-14 was calibrated to Argos-sensor levels and scored ~0 on the hotter
+    # live pipeline audio. With per-clip centering, drone clips fire (max) while
+    # noise stays ~0; threshold 0.2 / method=max captures the marginal but
+    # discriminated drone score. Set KILO_NORM=fixed to restore the original.
+    norm: str = field(default_factory=lambda: _env("KILO_NORM", "per_clip_mean"))  # per_clip_mean|fixed
+    threshold: float = field(default_factory=lambda: _env_float("KILO_THRESHOLD", 0.2))
     mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
     sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
-    method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
+    method: str = field(default_factory=lambda: _env("KILO_METHOD", "max"))  # mean|max
     target_rate: int = field(default_factory=lambda: _env_int("KILO_TARGET_RATE", 8000))
 
 
