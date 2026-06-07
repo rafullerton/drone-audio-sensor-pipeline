@@ -71,7 +71,7 @@ schema.)
 |---|---|---|---|---|
 | `ast_filter/` | **voice/PII gate**: drops human speech; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:silero-v1`, **Silero VAD** ONNX, ~17 ms/burst; replaced AST transformer) |
 | `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
-| `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
+| `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=30` for catch-up headroom — window==poll drifted live stations hours behind) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ✅ **deployed** (`drone-audio-webcam-bridge`, `webcam-bridge:v2`, `webcam_bridge_enabled=true`); pulls real Panama-feeder audio → ingest, confirmed in `sensors:audio` heartbeat |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |

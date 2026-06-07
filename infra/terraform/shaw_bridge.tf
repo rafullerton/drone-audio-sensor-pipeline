@@ -106,6 +106,19 @@ resource "azurerm_container_app" "shaw_bridge" {
         name  = "SHAW_STATIONS"
         value = var.shaw_stations
       }
+      # Catch-up headroom: pull a WINDOW larger than the POLL interval so each
+      # poll advances more than real-time and the per-station cursor can recover
+      # after a stall. With window==poll the cursor can only ever track or fall
+      # behind (never catch up), which let live stations drift hours behind. 120s
+      # window / 30s poll = up to 4x real-time until it reaches the QST frontier.
+      env {
+        name  = "SHAW_WINDOW_SECONDS"
+        value = tostring(var.shaw_window_seconds)
+      }
+      env {
+        name  = "SHAW_POLL_INTERVAL_S"
+        value = tostring(var.shaw_poll_interval_s)
+      }
     }
   }
 
@@ -118,6 +131,18 @@ resource "azurerm_container_app" "shaw_bridge" {
 variable "shaw_bridge_image" {
   type    = string
   default = ""
+}
+
+variable "shaw_window_seconds" {
+  description = "Audio pulled per poll. Must exceed shaw_poll_interval_s to give the cursor catch-up headroom (else it drifts behind and can't recover)."
+  type        = number
+  default     = 120
+}
+
+variable "shaw_poll_interval_s" {
+  description = "Seconds between polls per station."
+  type        = number
+  default     = 30
 }
 
 variable "shaw_stations" {
