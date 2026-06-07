@@ -176,9 +176,10 @@ resource "azurerm_container_app" "validator" {
     container {
       name   = "validator"
       image  = local.validator_image
-      cpu    = 1.0
-      # 2Gi holds TF 2.21 + the Kilo CNN (verified); candidates are low-volume.
-      memory = "2Gi"
+      # Kilo validator (TF 2.21) peaks ~440 MiB under real candidate load and is
+      # only invoked on AE candidates (low volume) -> right-sized to 0.5/1.0Gi.
+      cpu    = 0.5
+      memory = "1Gi"
       env {
         name        = "VALIDATOR_REDIS_URL"
         secret_name = "redis-url"

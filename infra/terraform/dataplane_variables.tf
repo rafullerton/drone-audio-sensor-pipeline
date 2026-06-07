@@ -214,15 +214,15 @@ variable "review_max_replicas" {
 }
 
 variable "detector_cpu" {
-  description = "vCPU for the detector. Real Angels Envy (YAMNet+head) inference is CPU-heavy; 2.0 keeps per-burst latency low."
+  description = "vCPU for the detector. AE (YAMNet+head) is ~27 ms/burst (~185 sensors/replica at 1.0); right-sized to 1.0 (measured peak ~1.1 GiB). KEDA scales out on backlog."
   type        = number
-  default     = 2.0
+  default     = 1.0
 }
 
 variable "detector_memory" {
-  description = "Memory for the detector. TensorFlow + YAMNet need headroom."
+  description = "Memory for the detector. TF + YAMNet peak ~1.1 GiB measured; 2Gi (the valid pair for cpu=1.0) gives headroom."
   type        = string
-  default     = "4Gi"
+  default     = "2Gi"
 }
 
 variable "validator_ganon_mode" {

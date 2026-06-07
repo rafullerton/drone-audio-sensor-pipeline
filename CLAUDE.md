@@ -472,8 +472,8 @@ running 24/7; `max` is the KEDA ceiling under load.
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
 | ast-filter | 0.5 | 1Gi | 1 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst; was 2.0/4Gi/min4 for AST) |
-| detector | 2.0 | 4Gi | 1 | 6 | REAL Kilo Lani (TF-CPU spectrogram CNN, 8 kHz) |
-| validator | 1.0 | 2Gi | 1 | 4 | REAL Ganon (scipy/skimage) |
+| detector | 1.0 | 2Gi | 1 | 6 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; was 2/4Gi for Kilo) |
+| validator | 0.5 | 1Gi | 1 | 4 | REAL Kilo Lani (TF, 8 kHz, candidates-only; peak ~0.44Gi; was 1/2Gi for Ganon) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
 | resampler | 0.5 | 1Gi | 1 | 3 | |
 | archiver | 0.5 | 1Gi | 1 | 1 | |
@@ -481,14 +481,15 @@ running 24/7; `max` is the KEDA ceiling under load.
 | review | 0.5 | 1Gi | 1 | 2 | intended scale-to-zero (var=0); live currently min=1 — reconcile |
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | |
 | admin | 0.5 | 1Gi | 0 | 2 | scale-to-zero |
+| webcam-bridge | 0.5 | 1Gi | 1 | 1 | deployed (enabled=true); 1 thread/feed, yt-dlp+ffmpeg |
 | simulator | 0.5 | 1Gi | — | — | staged OFF (count=0) |
-| webcam-bridge | 0.5 | 1Gi | — | — | staged OFF (enabled=false); 1 thread/feed, yt-dlp+ffmpeg |
 
-Always-on baseline (sum of `min` replicas): **~6.5 vCPU + ~13.5 GiB** running
-24/7. Since the voice gate moved to Silero VAD (0.5 vCPU / 1Gi), the **detector**
-(Kilo Lani, 2 vCPU / 4Gi) is now the lone heavy always-on service and the next
-per-burst cost target. KEDA scales the consumers out on burst/backlog, so real
-cost > baseline under load.
+Always-on baseline (sum of `min` replicas): **~5.25 vCPU + ~10.5 GiB** running
+24/7. After the Silero gate + the AE/Kilo cascade swap + right-sizing (detector
+2/4→1/2, validator 1/2→0.5/1, both measured well under), **no service is heavy
+anymore** — all hot-path models are measured cheap (Silero 0.017, AE 0.054, Kilo
+0.08 vCPU-s/burst). Compute is no longer the cost driver; see `docs/COST_MODEL.md`.
+KEDA scales consumers out on burst/backlog above this baseline.
 
 Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.
