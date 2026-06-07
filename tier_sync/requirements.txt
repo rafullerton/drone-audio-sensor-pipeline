@@ -1,0 +1,4 @@
+# tier_sync: reconcile the Cosmos audio_catalog `tier` field against actual blob tiers.
+azure-storage-blob>=12.19
+azure-cosmos>=4.5
+azure-identity>=1.15

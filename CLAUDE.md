@@ -77,6 +77,7 @@ schema.)
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ **deployed** (`:v2`, writing to Blob) |
+| `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:ae-v1`, TF 2.21; YAMNet baked offline). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
 | `validator/` | **Kilo Lani** validation (spectrogram CNN, 8 kHz, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:kilo-v2`, TF 2.21). Ganon template-matcher selectable via `VALIDATOR_BACKEND=ganon` |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
@@ -252,11 +253,28 @@ own prefix keeps per-hour metadata permanently online (they're ~1 KB each).
 - **Derive from age — zero I/O.** Tier is a pure function of `written_at_ms` +
   the fixed policy (`<1d` Hot, `1–30d` Cool, `>30d` Archive). The catalog carries
   `written_at_ms`, so consumers compute current tier with no blob call.
-- **Catalog `tier` field**, optionally kept exact by an Event Grid
-  `Microsoft.Storage.BlobTierChanged` subscription (for manual re-tiers /
-  in-flight rehydrations). *(Hook not wired yet — age-derivation is the default.)*
+- **Catalog `tier` field**, kept exact by the **`tier_sync`** reconciler (see
+  below). The stored field drifts on its own — it's set at write time, so live
+  segments written Hot still read `Hot` after the lifecycle ages them; backfill
+  segments written straight to Archive stay correct.
 - **Native** `Find Blobs by Tags` / `List Blobs` — no rehydration, but O(n);
   the rebuild/audit path, not the hot path.
+
+**`tier_sync` (catalog tier accuracy) — BUILT, NOT YET DEPLOYED (evaluate next).**
+Keeps the catalog `tier` matching the real blob tier after lifecycle moves
+(Hot→Cool→Archive) or manual re-tiers. `tier_sync/` reads each segment's actual
+tier (a metadata read — no rehydration) and patches drifted docs; deployed as a
+small always-on Container App reconciling hourly (`tier_sync.tf`, 0.25 vCPU,
+`TIERSYNC_RECONCILE_INTERVAL`). **Why polling, not events:** the cleaner design
+is Event Grid `Microsoft.Storage.BlobTierChanged` → queue → patch, but
+**`Microsoft.EventGrid` is NotRegistered on the MCHMR subscription and the
+RG-scoped account (`joe@mchmr.us`) can't register a provider** (`register/action`
+denied at subscription scope). Decision for tomorrow: (a) ship the hourly
+reconciler as-is (works under RG-scope, accurate within the day; needs the image
+built + `terraform apply` + roll), or (b) have a subscription admin register
+`Microsoft.EventGrid` and switch to the real-time event path. Until either ships,
+**age-derivation is the source of truth** for tier; the stored `tier` field is
+write-time-only and can read stale for live (non-backfill) segments.
 
 **Key fact:** in Azure, blob **metadata/properties/tags are readable on
 Archive-tier blobs with no rehydration** — only downloading the FLAC *content*
@@ -523,6 +541,29 @@ Full line-item model + totals: **`docs/COST_MODEL.md`**. In short, apply the **A
 SKU (Container Apps active vCPU-s + GiB-s, Redis C1, IoT Hub S1, Cosmos
 serverless RU + storage, Storage GB + ops, Log Analytics GB). Gov rates differ
 from commercial; use the Gov pricing pages, not the public calculator defaults.
+
+### Fleet × time (where the curve bends)
+
+Cost vs **fleet size** and **months in operation**, calibrated to the
+`docs/COST_MODEL.md` per-sensor model. **Compute is flat** per fleet (measured
+cheap — Silero+AE+Kilo); **archive is the only term that grows with time**
+(`prod` kept forever, `Hot→Cool→Archive`). Chart: `Cost_Projection_Azure.svg`
+(+ `.png`) — one panel per fleet, three lines (Compute / Archive / Total).
+
+| Sensors | Compute/mo (flat) | Archive/mo @12 / @36 | **Total/mo: yr-1 → 3-yr** | Annual yr-1 / yr-3 run-rate |
+|--:|--:|--:|--:|--:|
+| 10   | $195   | $20 / $50       | **$460 → $490**     | $5.4k / $5.8k |
+| 100  | $415   | $215 / $505     | **$900 → $1,190**   | $10k / $13k |
+| 300  | $900   | $640 / $1,510   | **$1,800 → $2,670** | $19k / $30k |
+| 500  | $1,385 | $1,065 / $2,520 | **$2,700 → $4,150** | $28k / $46k |
+| 1000 | $2,600 | $2,130 / $5,035 | **$5,000 → $7,900** | $52k / $87k |
+
+The month-12 totals match `docs/COST_MODEL.md`'s steady figures; the 3-yr column
+adds archive accumulation (its lever #2). Year-1 annual is *below* 12× the steady
+monthly because archive ramps from ~$0 — the spend grows into the steady rate.
+Archive overtakes compute at ≥300 sensors past ~2–3 yr; below ~100 sensors Total
+is nearly flat over time. The lever is `prod_delete_after_days` — cap it and the
+archive line flattens, making Total constant.
 
 ## Pointers
 
