@@ -341,6 +341,22 @@ for a in ingest detector validator tak-publisher admin review; do
   driving the whole fleet/roster; scaling would duplicate it). Shaw bridge is
   `count`-gated on `qst_client_secret` — pass QST creds at apply (see Pointers).
 
+**Terraform apply discipline (read before any apply):**
+- **Do NOT run a blanket `terraform apply`.** Use **targeted** applies for a
+  single resource: `terraform apply -target=azurerm_container_app.<x> -var=...`.
+  Roll image changes **out of band** (`az containerapp update --image`) — images
+  are `lifecycle.ignore_changes`d, so TF never pushes them.
+- **A full `terraform plan/apply` needs the apply-time vars** or it shows false
+  **destroys**: pass `qst_*` creds (Shaw bridge is `count`-gated on
+  `qst_client_secret`) **and** `webcam_bridge_enabled=true` (+ images). None live
+  in `mchmr.auto.tfvars`. With those vars, a full plan is otherwise in sync for
+  the data-plane services (ast_filter/detector/validator/bridges).
+- **Known standing drift (2026-06): `admin` + `review` container apps.** Their
+  deployed config (e.g. `REVIEW_BLOB_CONNECTION_STRING` secret/env, admin v13/
+  review v19) is **ahead of the committed `.tf`**, so a full apply would *revert*
+  them. Land the admin/review `.tf` changes before any apply that touches them;
+  until then keep applies targeted to the resource you're changing.
+
 CI (`.github/workflows/build-images.yml`) does the `az acr build` matrix via
 OIDC; see `docs/CI.md` for federated-credential setup.
 
