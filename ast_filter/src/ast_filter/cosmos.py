@@ -37,7 +37,8 @@ class VoiceStore:
         log.info("cosmos voice store connected: %s/%s/%s",
                  self._cfg.endpoint, self._cfg.database, self._cfg.container)
 
-    async def write_voice(self, fields: dict, voice_score: float) -> None:
+    async def write_voice(self, fields: dict, voice_score: float,
+                          model_name: str = "silero-vad") -> None:
         if not self._active:
             return
 
@@ -65,7 +66,7 @@ class VoiceStore:
             "lat": f(b"lat"),
             "lon": f(b"lon"),
             "voice_score": voice_score,
-            "model_name": "ast",
+            "model_name": model_name,   # the actual voice gate (e.g. silero-vad)
             "reason": "voice",
             "ttl": self._cfg.ttl_for(origin),
         }

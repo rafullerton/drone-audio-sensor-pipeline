@@ -130,7 +130,7 @@ class AstFilter:
             # an audio-free audit entry — but NEVER on the `detections` stream,
             # so TAK never sees it. (The source entry is XDEL'd by the caller.)
             self._dropped += 1
-            await self._cosmos.write_voice(fields, result.voice_score)
+            await self._cosmos.write_voice(fields, result.voice_score, self._voice.name)
             audit = {k: v for k, v in fields.items() if k != _AUDIO_FIELD}
             audit[b"voice_score"] = repr(result.voice_score).encode()
             audit[b"reason"] = b"voice"
