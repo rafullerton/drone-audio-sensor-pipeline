@@ -26,6 +26,10 @@ class RedisConfig:
     consumer: str = field(default_factory=lambda: _env("CONSUMER", "validator-1"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 8))
+    # Reclaim candidates that were delivered but never acked (a replica crashed/
+    # restarted mid-batch) once they've been idle this long, so they don't sit in
+    # the PEL forever (which also inflates the KEDA pending metric -> over-scaling).
+    reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 300000))
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
     detections_maxlen: int = field(default_factory=lambda: _env_int("DETECTIONS_MAXLEN", 10000))
 

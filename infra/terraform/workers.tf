@@ -242,7 +242,11 @@ resource "azurerm_container_app" "validator" {
         port                = tostring(local.redis_port)
         stream              = "detection_candidates"
         consumerGroup       = "validator"
-        pendingEntriesCount = "5"
+        # Must exceed the validator's read batch_count (8) so a normal in-flight
+        # batch doesn't itself trip a scale-up — KEDA was over-scaling to 3
+        # replicas at ~4 candidates/min because 5 < 8. 20 only scales out on a
+        # genuine backlog (>20 pending).
+        pendingEntriesCount = "20"
         enableTLS           = "true"
         databaseIndex       = "0"
       }
@@ -331,7 +335,9 @@ resource "azurerm_container_app" "tak_publisher" {
         port                = tostring(local.redis_port)
         stream              = "detections"
         consumerGroup       = "tak-publisher"
-        pendingEntriesCount = "20"
+        # Above the tak_publisher read batch_count (16) so an in-flight batch
+        # doesn't trip scale-up on its own.
+        pendingEntriesCount = "32"
         enableTLS           = "true"
         databaseIndex       = "0"
       }
