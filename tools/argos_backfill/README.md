@@ -38,6 +38,17 @@ FLAC is the **concatenation of the clips that exist** (Argos records
 intermittently); gaps are visible in the manifest's per-clip timestamps, not
 padded with silence.
 
+## Scale (measured) — run it in GCP
+
+Argos SH stations record **~continuously**: a single station-day is ~**21k clips
+≈ 1.3 GB** of WAV. Across the active stations over months, **SH is ~1–2 TB**. So:
+- **Run it on a GCE VM** (option A) — free same-region reads + bandwidth make TB
+  feasible; a laptop pull is not.
+- A **daily** segment holds a full day in RAM per worker (~2.7 GB peak), so size
+  the VM: `e2-standard-16` (64 GB) handles `PARALLEL=12`. On a smaller VM use
+  `SEGMENT=hourly` (~57 MB/unit). `DOWNLOAD_THREADS` (default 32) parallelizes
+  the per-unit clip downloads — the dominant cost at 21k clips/day.
+
 ## Where to run it — pick one
 
 **A. GCE VM in a US region (recommended, cost-optimal).** Reads from the US

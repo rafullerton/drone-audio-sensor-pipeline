@@ -120,17 +120,27 @@ def migrate(station: str, date: str, hour: str | None, force: bool) -> str:
         return f"EMPTY {station} {seg_path} (no clips)"
     blobs.sort(key=lambda b: b.name)
 
-    pcm_parts, entries = [], []
-    for b in blobs:
-        data = b.download_as_bytes()
-        pcm, sr = sf.read(io.BytesIO(data), dtype="int16")
+    # Dense Argos stations record ~continuously (~21k clips/day), so download the
+    # unit's clips CONCURRENTLY — serial GETs of tens of thousands of 64 KB
+    # objects is the dominant cost. Decode order is restored by index.
+    from concurrent.futures import ThreadPoolExecutor
+    dl_workers = int(os.environ.get("DOWNLOAD_THREADS", "32"))
+
+    def _fetch(b):
+        pcm, sr = sf.read(io.BytesIO(b.download_as_bytes()), dtype="int16")
         if pcm.ndim > 1:
             pcm = pcm[:, 0]
+        return pcm, int(sr)
+
+    with ThreadPoolExecutor(max_workers=dl_workers) as ex:
+        decoded = list(ex.map(_fetch, blobs))
+    pcm_parts, entries, sample_rate = [], [], 8000
+    for b, (pcm, sr) in zip(blobs, decoded):
+        sample_rate = sr
         pcm_parts.append(pcm)
         entries.append({"name": b.name.split("/")[-1],
                         "captured_ms": ts_ms_from_name(b.name),
                         "samples": int(len(pcm))})
-    sample_rate = sr
     pcm = np.concatenate(pcm_parts) if pcm_parts else np.zeros(0, dtype=np.int16)
 
     buf = io.BytesIO()

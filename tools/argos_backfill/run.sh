@@ -22,14 +22,16 @@ WORK="$(mktemp)"
 TOTAL=$(wc -l < "$WORK" | tr -d ' ')
 echo "$TOTAL units -> $PARALLEL workers; log: $LOG"
 
-# One migrate_unit.py per line. --hour passed only when present (hourly segments).
-# A unit failure logs FAIL and is retried on the next run (idempotent).
+# One migrate_unit.py per line. xargs runs:  bash -c 'SCRIPT' <station> <date> [hour]
+# so inside the script $0=station, $1=date, $2=hour (no `set --` re-split).
+# --hour passed only when present (hourly segments). A unit failure logs FAIL and
+# is retried on the next run (idempotent).
 < "$WORK" xargs -P "$PARALLEL" -L1 bash -c '
-  set -- $0
-  if [ -n "${3:-}" ]; then
-    '"$PY"' '"$HERE"'/migrate_unit.py --station "$1" --date "$2" --hour "$3"
+  st="$0"; dt="${1:-}"; hr="${2:-}"
+  if [ -n "$hr" ]; then
+    '"$PY"' '"$HERE"'/migrate_unit.py --station "$st" --date "$dt" --hour "$hr"
   else
-    '"$PY"' '"$HERE"'/migrate_unit.py --station "$1" --date "$2"
+    '"$PY"' '"$HERE"'/migrate_unit.py --station "$st" --date "$dt"
   fi
 ' 2>&1 | tee "$LOG"
 
