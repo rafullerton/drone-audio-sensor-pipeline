@@ -44,7 +44,9 @@ class DetectionPublisher:
             b"ae_drone_score": g(b"ae_drone_score"),
             b"ae_peak": g(b"ae_peak"),
             b"ae_seconds_over": g(b"ae_seconds_over"),
-            b"validator": b"ganon-v4",
+            b"validator": getattr(result, "validator_name", "ganon-v4").encode(),
+            # Field keys kept as ganon_* for detections-schema compat (admin/
+            # review read them); they now carry the active validator's score/detail.
             b"ganon_correlation": repr(result.correlation).encode(),
             b"ganon_detail": result.detail.encode(),
             b"confirmed": b"1",

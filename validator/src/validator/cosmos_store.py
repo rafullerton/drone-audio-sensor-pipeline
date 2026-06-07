@@ -79,7 +79,7 @@ class CosmosDetectionStore:
             "ae_drone_score": f(b"ae_drone_score"),
             "ae_peak": f(b"ae_peak"),
             "ae_seconds_over": f(b"ae_seconds_over"),
-            "validator": "ganon-v4",
+            "validator": getattr(result, "validator_name", "ganon-v4"),
             "ganon_correlation": result.correlation,
             "ganon_detail": result.detail,
             "confirmed": True,

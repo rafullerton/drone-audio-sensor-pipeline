@@ -80,13 +80,22 @@ class SileroVADVoice:
     """Silero VAD (ONNX, onnxruntime) — fast speech-activity gate.
 
     Runs the streaming VAD over the burst in fixed frames (512 samples @ 16 kHz,
-    256 @ 8 kHz), carrying the model's recurrent state across frames, and returns
-    the **peak** per-frame speech probability — so a burst with any speech window
-    scores high (voice/PII) while drone/ambient audio scores low (forwarded)."""
+    256 @ 8 kHz), carrying the model's recurrent state across frames.
+
+    Score = **sustained** speech, NOT peak. The longest run of consecutive frames
+    above ``frame_threshold`` is measured in seconds and normalized by
+    ``speech_ref_seconds`` (capped at 1.0). Human speech is sustained (runs of
+    seconds), while tonal machine noise — a stationary drone's propeller, a fan —
+    produces only short harmonic spikes that briefly cross the per-frame
+    threshold. Peak-probability scoring tripped on those spikes and DROPPED real
+    drones (measured: drone 0.51 peak but <0.3 s run; speech ~2.2 s run); the
+    sustained metric separates them cleanly. Drop when score >= the gate threshold
+    (default 0.5 → ~0.5 s of continuous speech)."""
 
     name = "silero-vad"
 
-    def __init__(self, model_path: str, target_rate: int = 16000) -> None:
+    def __init__(self, model_path: str, target_rate: int = 16000,
+                 frame_threshold: float = 0.5, speech_ref_seconds: float = 1.0) -> None:
         import onnxruntime as ort
 
         opts = ort.SessionOptions()
@@ -99,38 +108,47 @@ class SileroVADVoice:
         # Silero supports 16 kHz (512-sample frames) and 8 kHz (256-sample).
         self._sr = 16000 if target_rate >= 12000 else 8000
         self._win = 512 if self._sr == 16000 else 256
+        self._frame_threshold = frame_threshold
+        self._speech_ref = max(1e-6, speech_ref_seconds)
+        self._frame_seconds = self._win / self._sr
         self._inputs = {i.name for i in self._sess.get_inputs()}
-        log.info("Silero VAD loaded: %s (sr=%d, frame=%d, inputs=%s)",
-                 model_path, self._sr, self._win, sorted(self._inputs))
+        log.info("Silero VAD loaded: %s (sr=%d, frame=%d, frame_thr=%.2f, ref=%.2fs, inputs=%s)",
+                 model_path, self._sr, self._win, frame_threshold, speech_ref_seconds,
+                 sorted(self._inputs))
 
     def _from_score(self, s: float) -> VoiceResult:
         return VoiceResult(s, "voice" if s >= 0.5 else "non_voice")
 
-    def _peak_speech(self, pcm16: np.ndarray, sr: int) -> float:
+    def _sustained_speech(self, pcm16: np.ndarray, sr: int) -> float:
+        """Longest consecutive speech run (seconds) / speech_ref, capped at 1.0."""
         if pcm16.size < self._win:
             return 0.0
         x = _resample(pcm16, sr, self._sr).astype(np.float32) / 32768.0
         state = np.zeros((2, 1, 128), dtype=np.float32)
         sr_t = np.array(self._sr, dtype=np.int64)
-        peak = 0.0
+        longest = cur = 0
         n = (len(x) // self._win) * self._win
         for i in range(0, n, self._win):
             feed = {"input": x[i:i + self._win].reshape(1, -1).astype(np.float32),
                     "state": state, "sr": sr_t}
             out = self._sess.run(None, {k: v for k, v in feed.items() if k in self._inputs})
-            peak = max(peak, float(np.asarray(out[0]).reshape(-1)[0]))
+            prob = float(np.asarray(out[0]).reshape(-1)[0])
             if len(out) > 1:
                 state = np.asarray(out[1], dtype=np.float32)
-            if peak >= 0.999:
-                break
-        return peak
+            if prob >= self._frame_threshold:
+                cur += 1
+                longest = max(longest, cur)
+            else:
+                cur = 0
+        run_seconds = longest * self._frame_seconds
+        return min(1.0, run_seconds / self._speech_ref)
 
     def score(self, pcm16: np.ndarray, sample_rate: int) -> VoiceResult:
-        return self._from_score(self._peak_speech(pcm16, sample_rate))
+        return self._from_score(self._sustained_speech(pcm16, sample_rate))
 
     def score_batch(self, items: list[tuple[np.ndarray, int]]) -> list[VoiceResult]:
         # VAD is per-burst cheap; the loop is the batch.
-        return [self._from_score(self._peak_speech(pcm, sr)) for pcm, sr in items]
+        return [self._from_score(self._sustained_speech(pcm, sr)) for pcm, sr in items]
 
 
 class AstVoice:
@@ -225,7 +243,9 @@ def build_voice(cfg):
 
     if backend == "silero":
         try:
-            return SileroVADVoice(cfg.voice.silero_path, cfg.voice.target_rate)
+            return SileroVADVoice(cfg.voice.silero_path, cfg.voice.target_rate,
+                                  cfg.voice.silero_frame_threshold,
+                                  cfg.voice.silero_speech_ref_seconds)
         except Exception as e:
             if mode == "real":
                 raise RuntimeError(f"VOICE_BACKEND=silero but VAD load failed: {e}")

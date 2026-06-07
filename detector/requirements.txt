@@ -3,6 +3,12 @@ redis>=5.0
 numpy>=1.26,<2.3
 soundfile>=0.12
 av>=12.0
-# Kilo Lani (spectrogram CNN). TF 2.21 bundles keras 3.14 — the version the Kilo
-# .keras was saved with (older keras can't deserialize it). CPU-only.
+# Kilo Lani (spectrogram CNN) + Angels Envy (YAMNet head). TF 2.21 bundles keras
+# 3.14 — the version the Kilo .keras was saved with (older keras can't deserialize
+# it). CPU-only.
 tensorflow-cpu==2.21.0
+# Angels Envy (primary): YAMNet from TF Hub (baked into the image at build, loaded
+# offline at runtime) + the trained head. tf-keras shims YAMNet's Keras-2
+# SavedModel under TF 2.21 / Keras 3 (else "No module named 'tf_keras'").
+tensorflow-hub>=0.16
+tf-keras

@@ -1,7 +1,10 @@
-# Ganon validator service. Python 3.11+.
+# Validator service. Python 3.11+.
 redis>=5.0
-numpy>=1.26
+numpy>=1.26,<2.3
 soundfile>=0.12
+# Kilo Lani validator (default backend) — same spectrogram CNN as the detector.
+# TF 2.21 / keras 3.14 (the version the Kilo .keras was saved with). CPU-only.
+tensorflow-cpu==2.21.0
 # Cosmos detections store (Firestore parity) — only needed when
 # VALIDATOR_COSMOS_ENABLED=true; imported lazily so local/mock runs don't
 # require them.

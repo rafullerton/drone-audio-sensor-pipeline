@@ -21,22 +21,31 @@ from .base import FrameScore, resample_to
 
 log = logging.getLogger("detector.angels_envy")
 
-_YAMNET_HANDLE = "https://tfhub.dev/google/yamnet/1"
+# YAMNet handle. In Azure Gov there's no tfhub.dev egress, so the image bakes
+# YAMNet at build and points DETECTOR_YAMNET_PATH at the local SavedModel dir;
+# hub.load() then loads it fully offline. Falls back to the public URL locally.
+_YAMNET_URL = "https://tfhub.dev/google/yamnet/1"
+
+
+def _yamnet_handle() -> str:
+    p = os.environ.get("DETECTOR_YAMNET_PATH", "").strip()
+    if p and os.path.isdir(p):
+        return p
+    return _YAMNET_URL
 
 
 class AngelsEnvy:
     name = "angels-envy"
 
     def __init__(self, model_path: str, target_rate: int = 16000) -> None:
-        import tensorflow as tf  # noqa: F401  (validate availability early)
+        import tensorflow as tf
         import tensorflow_hub as hub
 
         self._target_rate = target_rate
-        self._yamnet = hub.load(_YAMNET_HANDLE)
-        import tensorflow as tf
-
+        handle = _yamnet_handle()
+        self._yamnet = hub.load(handle)
         self._head = tf.keras.models.load_model(model_path)
-        log.info("Angels Envy loaded: head=%s rate=%d", model_path, target_rate)
+        log.info("Angels Envy loaded: yamnet=%s head=%s rate=%d", handle, model_path, target_rate)
 
     def score(self, pcm16: np.ndarray, sample_rate: int) -> FrameScore:
         return self.score_batch([(pcm16, sample_rate)])[0]

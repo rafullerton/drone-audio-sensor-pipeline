@@ -75,10 +75,10 @@ resource "azurerm_container_app" "detector" {
         name        = "DETECTOR_REDIS_URL"
         secret_name = "redis-url"
       }
-      # Kilo Lani wants 8 kHz -> read the resampler's audio_bursts_8k stream.
+      # AE (YAMNet, 16k) reads audio_bursts; Kilo (8k) reads audio_bursts_8k.
       env {
         name  = "DETECTOR_SOURCE_STREAM"
-        value = "audio_bursts_8k"
+        value = var.detector_primary_model == "kilo" ? "audio_bursts_8k" : "audio_bursts"
       }
       env {
         name  = "DETECTOR_PRIMARY_MODEL"
@@ -88,10 +88,10 @@ resource "azurerm_container_app" "detector" {
         name  = "DETECTOR_PRIMARY_MODE"
         value = "auto"
       }
-      # Kilo's native per-clip threshold (gate fires on seconds-over-threshold).
+      # Gate fires on seconds-over-threshold. AE native cut 0.5; Kilo 0.35.
       env {
         name  = "DETECTOR_THRESHOLD"
-        value = "0.35"
+        value = var.detector_primary_model == "kilo" ? "0.35" : "0.5"
       }
       env {
         name  = "DETECTOR_MODEL_NAME"
@@ -177,14 +177,20 @@ resource "azurerm_container_app" "validator" {
       name   = "validator"
       image  = local.validator_image
       cpu    = 1.0
+      # 2Gi holds TF 2.21 + the Kilo CNN (verified); candidates are low-volume.
       memory = "2Gi"
       env {
         name        = "VALIDATOR_REDIS_URL"
         secret_name = "redis-url"
       }
-      # Real Ganon: the vendored argos-ganon template matcher (see the validator
-      # Dockerfile). wrap.py bridges to the {wav}/{out} contract. Falls back to
-      # the autocorrelation mock if GANON_CMD is cleared.
+      # Stage-2 backend: kilo (default, Kilo Lani CNN confirming the AE first pass)
+      # | ganon (independent template matcher) | mock.
+      env {
+        name  = "VALIDATOR_BACKEND"
+        value = var.validator_backend
+      }
+      # Ganon (selectable via VALIDATOR_BACKEND=ganon): vendored argos-ganon
+      # template matcher; wrap.py bridges to the {wav}/{out} contract.
       env {
         name  = "VALIDATOR_GANON_MODE"
         value = var.validator_ganon_mode

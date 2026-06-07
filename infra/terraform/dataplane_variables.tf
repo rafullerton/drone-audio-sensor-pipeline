@@ -114,8 +114,14 @@ variable "detector_image" {
 # Primary detector model: "kilo" (Kilo Lani spectrogram CNN, 8 kHz) or
 # "angels-envy" (YAMNet head, 16 kHz). Drives the detector env + scale stream.
 variable "detector_primary_model" {
-  type    = string
-  default = "kilo"
+  description = "Stage-1 detector: angels-envy (YAMNet head, 16k, fast first pass) or kilo (Kilo Lani CNN, 8k). AE is now the first pass; Kilo moved to the validator."
+  type        = string
+  default     = "angels-envy"
+}
+variable "validator_backend" {
+  description = "Stage-2 validator: kilo (default, Kilo Lani CNN confirming the AE first pass) | ganon (independent argos template matcher) | mock."
+  type        = string
+  default     = "kilo"
 }
 variable "validator_image" {
   type    = string

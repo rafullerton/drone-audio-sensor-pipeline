@@ -31,6 +31,21 @@ class RedisConfig:
 
 
 @dataclass
+class KiloConfig:
+    """Kilo Lani validator (stage 2). Same spectrogram CNN as the detector's
+    primary; here it confirms AE first-pass candidates. mu/sigma/method/threshold
+    match the deployed Kilo numerics (native per-clip threshold 0.35, mean-over-
+    windows)."""
+
+    model_path: str = field(default_factory=lambda: _env("KILO_MODEL_PATH", "models/Kilo_Lani_v9_APR202026.keras"))
+    threshold: float = field(default_factory=lambda: _env_float("KILO_THRESHOLD", 0.35))
+    mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
+    sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
+    method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
+    target_rate: int = field(default_factory=lambda: _env_int("KILO_TARGET_RATE", 8000))
+
+
+@dataclass
 class GanonConfig:
     # auto (real if a command is configured, else mock) / real / mock.
     mode: str = field(default_factory=lambda: _env("GANON_MODE", "auto"))
@@ -69,9 +84,14 @@ class CosmosConfig:
 @dataclass
 class Config:
     redis: RedisConfig = field(default_factory=RedisConfig)
+    # Validator backend: kilo (default, Kilo Lani CNN) | ganon (argos template
+    # matcher) | mock. Kilo confirms the AE first pass; ganon stays selectable as
+    # the independent-modality second opinion (revert without rebuild).
+    backend: str = field(default_factory=lambda: _env("BACKEND", "kilo"))
+    kilo: KiloConfig = field(default_factory=KiloConfig)
     ganon: GanonConfig = field(default_factory=GanonConfig)
     cosmos: CosmosConfig = field(default_factory=CosmosConfig)
-    # Ganon is CPU-heavy; cap how many validations run at once per replica.
-    # Scale OUT via more replicas (KEDA on candidate backlog), not up.
+    # Heavy validations are bounded per replica; scale OUT via more replicas
+    # (KEDA on candidate backlog), not up.
     max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 2))
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))

@@ -38,12 +38,12 @@ Government**.
                                                 │
         ┌───────────────────────────────────────┼───────────────────────────────┐
         │ group "resampler"                      │ group "archiver"              │ group "detector"
-        ▼                                        ▼                               ▼ (reads audio_bursts_8k)
-   audio_bursts_8k (8k)                  Azure Blob (hourly FLAC,         detector = Kilo Lani (spectrogram CNN, 8 kHz)
-   (kept 16k for future)                 sim/ + prod/ tiered lifecycle)   gate fires ──▶ Redis: detection_candidates
+        ▼                                        ▼                               ▼ (reads audio_bursts 16k)
+   audio_bursts_8k (8k)                  Azure Blob (hourly FLAC,         detector = Angels Envy (YAMNet head, 16 kHz, fast first pass)
+   (for Kilo validator)                  sim/ + prod/ tiered lifecycle)   gate fires ──▶ Redis: detection_candidates
                                                                                 │ group "validator"
                                                                                 ▼
-                                                              validator = Ganon v4 (spectrogram template-match, CPU-heavy)
+                                                              validator = Kilo Lani (spectrogram CNN, 8 kHz; Ganon selectable)
                                                               confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT──▶ sink (drop|file|tak)
                                                                         └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
 ```
@@ -54,9 +54,13 @@ N replicas) forwards only non-voice bursts to `audio_bursts`. Voice bursts are
 XDEL'd from Redis (+ an audio-free `voice_suppressed` audit) so human speech is
 **never archived or scored**. Everything downstream still reads `audio_bursts`,
 unchanged. The gate is **Silero VAD** (ONNX via onnxruntime, no torch): ~17
-ms/burst on CPU (~290 sensors/replica), voice_score = peak per-frame speech
-probability, drop at `>= 0.5`. Verified live: real speech → dropped, drone/
-ambient/tones/silence → forwarded. (The dir is still named `ast_filter` for the
+ms/burst on CPU (~290 sensors/replica). voice_score = **sustained** speech
+(longest run of consecutive speech frames, in seconds, normalized; default ref
+1.0 s), NOT peak — **peak-probability dropped real drones** (a stationary drone's
+propeller harmonics peak ~0.5 for a single frame; speech sustains ~2 s). Drop at
+`>= 0.5` ⇒ ~0.5 s of continuous speech. Verified: real speech (run ~2.2 s) →
+dropped; drones/fan/tones (runs ≤0.3 s) → forwarded; full cascade confirms a real
+drone after the gate. (The dir is still named `ast_filter` for the
 original AST transformer it replaced; `VOICE_BACKEND=ast`/`mock` still selectable,
 but the lean image ships only Silero. Real phones go through HTTPS `ingest`, same
 schema.)
@@ -73,11 +77,11 @@ schema.)
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ **deployed** (`:v2`, writing to Blob) |
-| `detector/` | **Kilo Lani** primary (spectrogram CNN, 8 kHz) + seconds-over gate | `audio_bursts_8k` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:kilo-v1`, TF-CPU 2.21 + Kilo Lani CNN; batches windows natively). Angels Envy (YAMNet head) selectable via `DETECTOR_PRIMARY_MODEL=angels-envy` |
-| `validator/` | **Ganon v4** validation (real argos-ganon template matcher); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:real-v1`) |
+| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:ae-v1`, TF 2.21; YAMNet baked offline). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
+| `validator/` | **Kilo Lani** validation (spectrogram CNN, 8 kHz, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:kilo-v2`, TF 2.21). Ganon template-matcher selectable via `VALIDATOR_BACKEND=ganon` |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard: Status (detections), **Sensors (audio-delivery liveness)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v12`, HTTPS; Sensors page + IoT Hub registry) |
-| `review/` | QST-analog operator UI (spectrogram/signatures/map) | Redis + Cosmos | Python/FastAPI | ✅ **deployed** (`:v3`, HTTPS) |
+| `admin/` | operator dashboard: Status (detections), **Sensors (audio-delivery liveness)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v13`, HTTPS; detections windowed by `_ts`, voice-audit excluded) |
+| `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
 
@@ -164,24 +168,31 @@ lags by however far behind `ast_filter` is — see the backlog caveat in Status)
 
 ## Key decisions (the "why")
 
-- **Two-stage cascade.** The primary detector (cheap/fast) proposes candidates;
-  Ganon v4 (different modality — spectrogram template-match) validates on native
-  audio. Independent modality = real second opinion, not a correlated re-vote.
-  Proven: drones confirm (~0.84 corr), forced noise false-positives get
-  vetoed (~0.008 corr → 0 detections).
-- **Ganon is decoupled** because it's CPU-heavy/slow: separate service, bounded
-  per-replica concurrency, KEDA-scales out on `detection_candidates` backlog —
-  detector throughput is never coupled to Ganon latency.
-- **Primary detector = Kilo Lani** (the deployed Argos spectrogram CNN), set by
-  `DETECTOR_PRIMARY_MODEL=kilo`. It wants **8 kHz** input, so the detector reads
-  the resampler's `audio_bursts_8k` stream directly (no upsample). Native per-clip
-  threshold **0.35**, mean-over-windows. Unlike YAMNet it's a plain CNN, so
-  `score_batch` stacks every 0.96 s window of every burst into ONE `model()` call
-  (the sublinear/batched path). Reimplemented faithfully in
-  `detector/models/kilo.py`; `kilo_selftest.py` gates the build by matching the
-  original `run_inference` exactly (drone clip 0.85061). **Angels Envy** (YAMNet
-  embeddings + clean trained head, 16 kHz) remains selectable via
-  `DETECTOR_PRIMARY_MODEL=angels-envy` (falls back to `audio_bursts_8k`+upsample).
+- **Two-stage cascade = AE first pass → Kilo validator.** Stage 1 **Angels Envy**
+  (YAMNet head, ~27 ms/burst) is the cheap high-recall gate on every burst; the
+  gate fires a candidate, and stage 2 **Kilo Lani** (the Argos spectrogram CNN)
+  confirms on native audio. Verified end to end: a Shaw-distribution drone flows
+  AE (`ae≈0.93`) → Kilo (`corr 0.54–0.88`) → **CONFIRMED**; ambient/birds/phone
+  noise that AE flags get vetoed by Kilo (`corr≈0`). **Tradeoff (know this):**
+  both stages are learned CNNs, so Kilo is a *more correlated* second opinion than
+  the **Ganon** template-matcher it replaced (a genuinely independent modality).
+  Ganon stays selectable as the independent check via `VALIDATOR_BACKEND=ganon`.
+- **Kilo validator is decoupled** (CPU-heavy/slow vs AE): separate service,
+  bounded per-replica concurrency, KEDA-scales out on `detection_candidates`
+  backlog — AE throughput is never coupled to Kilo latency. Kilo wants **clean
+  8 kHz**: it **anti-alias downsamples** the 16 kHz candidate with scipy
+  `resample_poly` (naive linear interp aliases and tanks a real drone to ~0).
+  Native threshold **0.35**, mean-over-windows.
+- **Why AE first / Kilo second:** AE (26.8 ms/burst) benchmarked ~30% cheaper than
+  Kilo (38.3 ms) — both ~0.05–0.08 vCPU-s/burst, far below the old cost-model
+  guess. Running cheap AE on every burst and the pricier Kilo only on candidates
+  is the cheaper ordering. **Primary detector = `angels-envy`**
+  (`DETECTOR_PRIMARY_MODEL`); it reads `audio_bursts` (16 kHz native for YAMNet).
+  **YAMNet is baked into the image** at build (no tfhub.dev egress at runtime;
+  `DETECTOR_YAMNET_PATH`) + needs `tf-keras` under TF 2.21. Kilo Lani stays baked
+  + selectable as the detector (`DETECTOR_PRIMARY_MODEL=kilo`, reads
+  `audio_bursts_8k`); `detector/kilo_selftest.py` still gates the build
+  (drone clip 0.85061).
 - **Storage:** audio is memory-only by default. The `archiver` optionally keeps
   hourly FLAC in Blob with a tiered lifecycle — `sim/` → Cold then **delete at
   ~48h** (cost proof, no spend); `prod/` → Hot→Cool(1d)→Archive(30d). Hourly
@@ -255,9 +266,11 @@ ever paid when you deliberately pull audio back for re-processing.
 
 ## Conventions
 
-- **Model names:** every model gets a cool name. Primary detector =
-  **Kilo Lani** (deployed; spectrogram CNN); **Angels Envy (AE)** (YAMNet head)
-  is the selectable alternate. Validator = **Ganon** (argos-ganon, `../argos-ganon`).
+- **Model names:** every model gets a cool name. Voice gate = **Silero VAD**.
+  First-pass detector = **Angels Envy (AE)** (YAMNet head; deployed); **Kilo Lani**
+  (spectrogram CNN) is now the **validator** (and the selectable alternate
+  detector). **Ganon** (argos-ganon, `../argos-ganon`) is the selectable
+  independent-modality validator (`VALIDATOR_BACKEND=ganon`).
 - **`origin` tag** on every burst + IoT Hub device twin: `device` (phones),
   `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge).
   Simulator data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob
@@ -399,40 +412,57 @@ Spectrogram Tool"; reverse-engineered in `../qst-extracted`). One FastAPI app
 serves a static SPA **and** its `/api/*` **and** a live WebSocket — QST's
 single-process monolith shape — reading the **Redis** data plane for live audio
 and **Cosmos** for detections + signatures. The browser does the FFT; the server
-never computes spectra. Three capabilities:
+never computes spectra.
 
-- **Live spectral streaming** — `GET /api/ws/live?device_id=&site=` taps
-  `audio_bursts_8k` and **pushes raw FLAC bursts**; the browser decodes + FFTs
-  them into a rolling tail (QST's `live_tail_incremental`). The tap is an
-  **ephemeral `XREAD` from `$`**, never a consumer group, so it can't steal/ACK
-  bursts from `detector`/`archiver`. Audio stays memory-only.
-- **Signature library** — `GET/POST/DELETE /api/signatures`. The one piece of
-  **app-owned, durable, mutable** state (why QST needs SQL). Cosmos container
-  `signatures`, partition `/site`, **no TTL** (signatures persist — unlike the
-  TTL'd `detections` container). Reuses the shared managed identity
-  (`drone-audio-ingest-id`; Cosmos Data Contributor is account-scoped). Label
-  vocabulary (`signalType`/`sourceType`) served from `/api/config/label-fields`.
+**Pages / capabilities:**
+- **Live** — `GET /api/ws/live?device_id=&site=` taps `audio_bursts_8k`, pushes
+  raw FLAC; the browser decodes + FFTs into a rolling tail. The tap is an
+  ephemeral `XREAD` (never a consumer group, can't steal bursts). Robustness:
+  **backfill on connect** (replays the recent buffered tail via `XREVRANGE`, so
+  the canvas fills instantly + masks scale-to-zero cold starts), **browser
+  auto-reconnect**, a **timeout-resilient loop** (catches Azure Redis
+  blocked-read timeouts so a quiet device doesn't kill the feed), and a
+  "last burst Xs ago" indicator.
+- **Multi** — pick N devices → a grid of independent live spectrograms (one WS
+  tap each). Picker lists devices from the **`sensors:audio` heartbeat**
+  (audio-delivery liveness, same source as admin's Sensors page) — NOT IoT Hub
+  `connection_state`, which wrongly marks bridge-fed Shaw sensors offline.
+- **Availability** (`/api/availability`) — audio coverage across **Live (Redis)
+  / Hot / Cool / Archive**, each independent, with a device filter. Live from a
+  Redis tail scan; **Hot** from a blob list (online, exact); **Cool/Archive**
+  from the Cosmos **`audio_catalog`**, tier age-derived from `written_at_ms`
+  (no blob walk, no Archive rehydration).
+- **Time-window audio** — `GET /api/audio?device_id=&start_ms=&end_ms=` returns
+  the bursts ingested in the window (audio base64; the browser stitches). QST's
+  `/stream/audio` analog, recent (Redis) tier, keyed on **ingestion** time
+  (replayed audio carries historical capture timestamps). Blob-archive tier TBD.
+- **Signature library** — `GET/POST/DELETE /api/signatures`. The **6 QST
+  reference signatures are seeded in-memory** from a baked file
+  (`src/review/seed/signatures.json`) — the cost fix: GCP QST's always-on Cloud
+  SQL becomes serverless Cosmos + an in-memory seed, so reference reads cost $0;
+  net-new analyst signatures persist to Cosmos `signatures` (no TTL).
 - **Detection browse / map / timeseries** — `/api/detections[/facets]`,
-  `/api/map/detections[/timeseries]` over the `detections` store (Redis local,
-  Cosmos prod). **Open tension:** that container's ~1 h TTL means browse/map only
-  sees the last hour — a real history view needs a longer-retention container or
-  a bumped TTL (a data-layer decision, unresolved).
+  `/api/map/*`. Windowed by Cosmos write time **`_ts`** (NOT `captured_ms` —
+  replayed audio's historical capture time hid everything; NOT `confirmed_ms` —
+  only ~60% of docs carry it), 24 h window, and **excludes the voice-gate audit**
+  (`kind=voice` / `model_name=ast`) so only drone detections show. **`admin`
+  carries the identical fix** on its Status page; the voice gate itself is
+  untouched.
 
-**Deploy.** `infra/terraform/review.tf` is an external HTTPS Container App
-(mirrors `admin`) carrying the `redis-url` secret (for the live tap) +
-`REVIEW_COSMOS_*`. It defaults to **`min_replicas = 1`** (not scale-to-zero) so
-the live WebSocket isn't dropped by idle-down; set `review_min_replicas=0` for
-REST-only use. Image via the CI matrix (`review` added to
-`.github/workflows/build-images.yml`) or
-`az acr build -r <acr> -t review:v1 ../../review`, then
-`terraform apply -var="review_image=$ACR/review:v1"`. Output: `review_url`.
-Config env prefix is **`REVIEW_`** (`src/review/` layout; mock/local-by-default:
-Redis detections + in-memory signatures, no Azure dependency).
+**Deploy.** `infra/terraform/review.tf` — external HTTPS Container App carrying
+the `redis-url` + `blob-conn` (storage list; the shared MI has no Storage role)
+secrets + `REVIEW_COSMOS_*`. **`min_replicas = 0` (scale-to-zero)** — backfill +
+auto-reconnect make the WS safe through a cold start, so idle ≈ $1/yr. Un-hashed
+SPA assets carry `Cache-Control: no-cache` so a redeploy is actually picked up.
+Roll images out-of-band (`az containerapp update --image`); the image is
+`ignore_changes`. Config prefix **`REVIEW_`**; mock/local-by-default (Redis +
+in-memory signatures). NOTE: several runtime env (`REVIEW_DEVICES_SOURCE=heartbeat`,
+`REVIEW_BLOB_CONNECTION_STRING`, catalog container) are set **out-of-band, not yet
+in `review.tf`** — drift to reconcile.
 
-**Status:** ✅ **deployed** (`review:v3`, HTTPS, Cosmos-connected, HTTP 200).
-Live tap of `audio_bursts_8k` is wired but currently dry (no cloud resampler
-yet). Production SPA should become a Vite/React build fronted by Static Web Apps
-/ CDN rather than served `no-store` through the API as QST does.
+**Status:** ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero). Live tap is hot
+(cloud resampler deployed). Production SPA should still become a Vite/React build
+fronted by Static Web Apps / CDN rather than served through the API.
 
 ## Deployed footprint (sizing / cost basis)
 

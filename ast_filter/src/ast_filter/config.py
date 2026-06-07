@@ -81,6 +81,12 @@ class VoiceConfig:
     backend: str = field(default_factory=lambda: _env("VOICE_BACKEND", "silero"))
     # Silero VAD ONNX model, baked into the image (no runtime download).
     silero_path: str = field(default_factory=lambda: _env("SILERO_PATH", "/app/models/silero_vad.onnx"))
+    # Silero per-frame speech cut, and the seconds of *sustained* speech that =
+    # score 1.0. The gate measures the longest continuous speech run so tonal
+    # machine noise (drone props, fans) — short harmonic spikes — isn't mistaken
+    # for speech. Drop threshold 0.5 ⇒ ~0.5 s sustained speech.
+    silero_frame_threshold: float = field(default_factory=lambda: _env_float("VOICE_FRAME_THRESHOLD", 0.5))
+    silero_speech_ref_seconds: float = field(default_factory=lambda: _env_float("VOICE_SPEECH_REF_SECONDS", 1.0))
     # AST checkpoint (only used when backend=ast): HF id or local dir.
     model_path: str = field(default_factory=lambda: _env("MODEL_PATH", "MIT/ast-finetuned-audioset-10-10-0.4593"))
     target_rate: int = field(default_factory=lambda: _env_int("TARGET_RATE", 16000))
