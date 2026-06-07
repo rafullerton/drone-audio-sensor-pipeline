@@ -38,9 +38,10 @@ class RedisStreamDetectionRepo:
         await self._client.ping()
         log.info("detections from redis stream %s", self._cfg.detections_stream)
 
-    async def recent(self) -> list[dict]:
+    async def recent(self, window_seconds: int | None = None) -> list[dict]:
         assert self._client is not None
-        cutoff = int((time.time() - self._cfg.recent_window_seconds) * 1000)
+        w = self._cfg.recent_window_seconds if window_seconds is None else window_seconds
+        cutoff = int((time.time() - w) * 1000) if w and w > 0 else 0  # 0 = all time
         # newest-first, bounded
         entries = await self._client.xrevrange(
             self._cfg.detections_stream, count=self._cfg.recent_limit
@@ -48,7 +49,7 @@ class RedisStreamDetectionRepo:
         out: list[dict] = []
         for _id, f in entries:
             ts = int(f.get("confirmed_ms") or f.get("captured_ms") or 0)
-            if ts and ts < cutoff:
+            if cutoff and ts and ts < cutoff:
                 continue
             d = dict(f)
             d["captured_ms"] = int(f.get("captured_ms") or 0)
@@ -57,17 +58,20 @@ class RedisStreamDetectionRepo:
             d["lon"] = _f(f.get("lon"))
             d["ae_peak"] = _f(f.get("ae_peak"))
             d["ae_drone_score"] = _f(f.get("ae_drone_score"))
-            d["ganon_correlation"] = _f(f.get("ganon_correlation"))
+            # validator correlation: Kilo writes the legacy ganon_correlation field;
+            # read kilo_correlation too for a clean cutover if it's renamed.
+            d["validator"] = f.get("validator") or ""
+            d["ganon_correlation"] = _f(f.get("kilo_correlation") or f.get("ganon_correlation"))
             out.append(d)
         return out
 
-    async def recent_voice(self) -> list[dict]:
+    async def recent_voice(self, window_seconds: int | None = None) -> list[dict]:
         # Voice removals aren't on the detections stream (they go to Cosmos +
         # voice_suppressed); nothing to surface from the local/redis source.
         return []
 
-    async def count_recent(self) -> int:
-        return len(await self.recent())
+    async def count_recent(self, window_seconds: int | None = None) -> int:
+        return len(await self.recent(window_seconds))
 
     async def close(self) -> None:
         if self._client is not None:
@@ -94,51 +98,60 @@ class CosmosDetectionRepo:
         self._container = db.get_container_client(self._cfg.cosmos_container)
         log.info("detections from cosmos %s/%s", self._cfg.cosmos_database, self._cfg.cosmos_container)
 
-    async def recent(self) -> list[dict]:
-        cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
-        # Window by confirmed_ms (when detected), not captured_ms (when the audio
-        # was recorded) — Shaw/QST audio lags minutes-to-hours, so captured_ms
-        # under-counts the last hour. Drone detections only (exclude kind=voice).
-        query = (
-            "SELECT * FROM c WHERE c.confirmed_ms >= @cutoff "
-            "AND (NOT IS_DEFINED(c.kind) OR c.kind != 'voice') "
-            "ORDER BY c.confirmed_ms DESC OFFSET 0 LIMIT @limit"
-        )
-        params = [
-            {"name": "@cutoff", "value": cutoff},
-            {"name": "@limit", "value": self._cfg.recent_limit},
+    async def recent(self, window_seconds: int | None = None) -> list[dict]:
+        # Window by Cosmos write time (_ts, epoch SECONDS) — when the detection was
+        # confirmed — NOT captured_ms (replayed Shaw/QST audio carries historical
+        # capture timestamps that hide it) and NOT confirmed_ms (only ~60% of docs
+        # carry it). _ts is always present. Drone detections only: exclude the AST
+        # voice-gate audit (kind=voice / model_name=ast); the voice gate is left
+        # untouched, we just keep its privacy records out of the detections view.
+        # window_seconds: None -> config default; <=0 -> all time (no cutoff).
+        w = self._cfg.recent_window_seconds if window_seconds is None else window_seconds
+        clauses = [
+            "(NOT IS_DEFINED(c.kind) OR c.kind != 'voice')",
+            "(NOT IS_DEFINED(c.model_name) OR c.model_name != 'ast')",
         ]
+        params = [{"name": "@limit", "value": self._cfg.recent_limit}]
+        if w and w > 0:
+            clauses.insert(0, "c._ts >= @cutoff")
+            params.append({"name": "@cutoff", "value": int(time.time() - w)})
+        query = (
+            f"SELECT * FROM c WHERE {' AND '.join(clauses)} "
+            "ORDER BY c._ts DESC OFFSET 0 LIMIT @limit"
+        )
         out: list[dict] = []
         async for item in self._container.query_items(query=query, parameters=params):
             out.append(item)
         return out
 
-    async def recent_voice(self) -> list[dict]:
+    async def recent_voice(self, window_seconds: int | None = None) -> list[dict]:
         """Voice removals recorded as kind=voice detections (the AST gate writes
-        these; they never go to TAK)."""
-        cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
+        these; they never go to TAK). window_seconds: None -> default; <=0 -> all."""
+        w = self._cfg.recent_window_seconds if window_seconds is None else window_seconds
+        clauses = ["c.kind = 'voice'"]
+        params = [{"name": "@limit", "value": self._cfg.recent_limit}]
+        if w and w > 0:
+            clauses.append("(c.confirmed_ms >= @cutoff OR c.captured_ms >= @cutoff)")
+            params.append({"name": "@cutoff", "value": (time.time() - w) * 1000})
         query = (
-            "SELECT * FROM c WHERE c.kind = 'voice' "
-            "AND (c.confirmed_ms >= @cutoff OR c.captured_ms >= @cutoff) "
+            f"SELECT * FROM c WHERE {' AND '.join(clauses)} "
             "ORDER BY c.confirmed_ms DESC OFFSET 0 LIMIT @limit"
         )
-        params = [
-            {"name": "@cutoff", "value": cutoff},
-            {"name": "@limit", "value": self._cfg.recent_limit},
-        ]
         out: list[dict] = []
         async for item in self._container.query_items(query=query, parameters=params):
             out.append(item)
         return out
 
-    async def count_recent(self) -> int:
-        """Exact count of drone detections confirmed in the window (excl. voice)."""
-        cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
-        query = (
-            "SELECT VALUE COUNT(1) FROM c WHERE c.confirmed_ms >= @cutoff "
-            "AND (NOT IS_DEFINED(c.kind) OR c.kind != 'voice')"
-        )
-        params = [{"name": "@cutoff", "value": cutoff}]
+    async def count_recent(self, window_seconds: int | None = None) -> int:
+        """Exact count of drone detections in the window (excl. voice). Uses _ts
+        (always present) so it matches recent(). window_seconds <=0 -> all time."""
+        w = self._cfg.recent_window_seconds if window_seconds is None else window_seconds
+        clauses = ["(NOT IS_DEFINED(c.kind) OR c.kind != 'voice')"]
+        params = []
+        if w and w > 0:
+            clauses.insert(0, "c._ts >= @cutoff")
+            params.append({"name": "@cutoff", "value": int(time.time() - w)})
+        query = f"SELECT VALUE COUNT(1) FROM c WHERE {' AND '.join(clauses)}"
         async for n in self._container.query_items(query=query, parameters=params):
             return int(n)
         return 0

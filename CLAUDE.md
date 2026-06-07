@@ -81,7 +81,7 @@ schema.)
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:ae-v1`, TF 2.21; YAMNet baked offline). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
 | `validator/` | **Kilo Lani** validation (spectrogram CNN, 8 kHz, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:kilo-v2`, TF 2.21). Ganon template-matcher selectable via `VALIDATOR_BACKEND=ganon` |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard: Status (detections), **Sensors (audio-delivery liveness)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v13`, HTTPS; detections windowed by `_ts`, voice-audit excluded) |
+| `admin/` | operator dashboard: Status (detections, **selectable window day/month/all**, detector-agnostic "Validator corr"), **Sensors (audio-delivery liveness — no battery/temp)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v13`, HTTPS; detections windowed by `_ts`, voice-audit excluded) |
 | `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -202,10 +202,10 @@ lags by however far behind `ast_filter` is — see the backlog caveat in Status)
   store or rehydrating Archive — see **Audio archive — storage & lookup** below.
 - **Detections store:** mirrored to **Cosmos DB serverless with native,
   per-origin TTL** — Firestore parity, for the admin's recent-detections view.
-  **Real-device detections kept 30 days; simulator (`origin=sim`) detections
-  expire fast (1h)** so test runs don't accumulate. The validator sets a per-doc
-  TTL by origin; the container default is the 30-day prod value. Best-effort
-  write; never blocks the alert.
+  **Real-device detections kept 1 year (`cosmos_prod_ttl_seconds`=31536000);
+  simulator (`origin=sim`) detections expire fast (1h)** so test runs don't
+  accumulate. The validator sets a per-doc TTL by origin; the container default
+  is the 1-year prod value. Best-effort write; never blocks the alert.
 - **TAK sink:** defaults to **`drop`** (builds + logs CoT, no network) until a
   TAK endpoint exists. `file` and mutual-TLS `tak` sinks are built and ready.
 - **Identity:** managed identities everywhere (passwordless). One user-assigned

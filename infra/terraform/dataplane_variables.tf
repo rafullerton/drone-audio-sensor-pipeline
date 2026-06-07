@@ -177,9 +177,9 @@ variable "cosmos_sim_ttl_seconds" {
 }
 
 variable "cosmos_prod_ttl_seconds" {
-  description = "TTL for real-device detection docs + the container default. 2592000 = 30 days."
+  description = "TTL for real-device detection docs + the container default. 31536000 = 365 days (1 year)."
   type        = number
-  default     = 2592000
+  default     = 31536000
 }
 
 # --- Admin dashboard ---

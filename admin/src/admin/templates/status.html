@@ -1,31 +1,45 @@
 {% extends "base.html" %}
 {% block title %}Status · Drone Sensor Admin{% endblock %}
 {% block content %}
+<section class="window-bar">
+    <span class="muted">Window:</span>
+    {% for w in windows %}
+    <a class="winbtn {{ 'active' if w == window else '' }}" href="/?window={{ w }}">{{ {'day':'Day','month':'Month','all':'All'}[w] }}</a>
+    {% endfor %}
+</section>
+
 <section>
-    <h2>Drone detections <span class="muted">({{ det_total }} / last hour)</span></h2>
+    <h2>Drone detections <span class="muted">({{ det_total }} / {{ window_label }})</span></h2>
     {% if detections %}
+    {% if det_total > det_shown %}<p class="muted">Showing newest {{ det_shown }} of {{ det_total }}.</p>{% endif %}
     <table>
         <thead><tr>
-            <th>Time</th><th>Device</th><th>Site</th><th>AE peak</th><th>Ganon corr</th><th>Model</th>
+            <th>Time</th><th>Device</th><th>Site</th><th>Model</th><th>Model peak</th><th>Validator</th><th>Validator corr</th>
         </tr></thead>
         <tbody>
         {% for x in detections %}
+        {# detector-agnostic correlation: prefer kilo_correlation, fall back to ganon_correlation,
+           then a generic validator_correlation — works across whichever stage-2 detector is wired. #}
+        {% set corr = (x.kilo_correlation if (x.kilo_correlation is defined and x.kilo_correlation is not none)
+                       else (x.ganon_correlation if (x.ganon_correlation is defined and x.ganon_correlation is not none)
+                       else x.validator_correlation)) %}
         <tr>
             <td>{{ (x.confirmed_ms or x.captured_ms) | ms }}</td>
             <td>{{ x.device_id }}</td>
             <td>{{ x.site or '—' }}</td>
-            <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is defined and x.ae_peak is not none else '—' }}</td>
-            <td>{{ '%.2f'|format(x.ganon_correlation) if x.ganon_correlation is defined and x.ganon_correlation is not none else '—' }}</td>
             <td>{{ x.model_name }}/{{ x.model_version }}</td>
+            <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is defined and x.ae_peak is not none else '—' }}</td>
+            <td>{{ x.validator or '—' }}</td>
+            <td>{{ '%.2f'|format(corr) if corr is defined and corr is not none else '—' }}</td>
         </tr>
         {% endfor %}
         </tbody>
     </table>
-    {% else %}<p class="empty">No drone detections in the last hour.</p>{% endif %}
+    {% else %}<p class="empty">No drone detections in the {{ window_label }}.</p>{% endif %}
 </section>
 
 <section>
-    <h2>Voice removed <span class="muted">({{ voice_total }} / last hour — not sent to TAK)</span></h2>
+    <h2>Voice removed <span class="muted">({{ voice_total }} / {{ window_label }} — not sent to TAK)</span></h2>
     {% if voice %}
     <table>
         <thead><tr>
@@ -43,6 +57,6 @@
         {% endfor %}
         </tbody>
     </table>
-    {% else %}<p class="empty">No voice removed in the last hour.</p>{% endif %}
+    {% else %}<p class="empty">No voice removed in the {{ window_label }}.</p>{% endif %}
 </section>
 {% endblock %}

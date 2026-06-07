@@ -86,18 +86,28 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:
             return JSONResponse({"ready": False, "error": str(e)}, status_code=503)
 
+    # Status detection window: selectable day / month / all.
+    WINDOWS = {"day": 86400, "month": 2592000, "all": 0}
+    WINDOW_LABELS = {"day": "last 24h", "month": "last 30 days", "all": "all time"}
+
     @app.get("/", response_class=HTMLResponse)
-    async def status_page(request: Request):
+    async def status_page(request: Request, window: str = "day"):
         _resolve_user(request, cfg)
-        dets = await detections.recent()
-        voice = await detections.recent_voice()
+        if window not in WINDOWS:
+            window = "day"
+        secs = WINDOWS[window]
+        dets = await detections.recent(secs)
+        voice = await detections.recent_voice(secs)
+        det_total = await detections.count_recent(secs)
         return templates.TemplateResponse(
             request,
             "status.html",
             {
-                "detections": dets[:100], "det_total": len(dets),
+                "detections": dets[:100], "det_total": det_total, "det_shown": len(dets[:100]),
                 "voice": voice[:100], "voice_total": len(voice), "cfg": cfg,
-                "det_last_hour": len(dets),
+                "window": window, "windows": list(WINDOWS.keys()),
+                "window_label": WINDOW_LABELS[window],
+                "det_last_hour": await detections.count_recent(),
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
