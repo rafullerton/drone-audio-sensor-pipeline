@@ -1,0 +1,5 @@
+.venv/
+backfill.env
+sa.json
+*.log
+__pycache__/

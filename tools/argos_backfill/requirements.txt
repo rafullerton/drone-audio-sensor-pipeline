@@ -1,0 +1,6 @@
+# Argos GCP -> Azure backfill worker deps (Python 3.11+).
+google-cloud-storage>=2.16
+azure-storage-blob>=12.19
+azure-cosmos>=4.5
+soundfile>=0.12
+numpy>=1.26
