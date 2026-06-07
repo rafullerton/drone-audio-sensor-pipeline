@@ -36,6 +36,23 @@ def _fmt_ms(v) -> str:
     return datetime.fromtimestamp(v / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
+def _fmt_dur(v) -> str:
+    """Human duration from seconds: '3s', '1m 28s', '1h 28m'. — if missing/negative."""
+    try:
+        s = int(round(float(v)))
+    except (TypeError, ValueError):
+        return "—"
+    if s < 0:
+        return "—"
+    if s < 60:
+        return f"{s}s"
+    m, sec = divmod(s, 60)
+    if m < 60:
+        return f"{m}m {sec}s"
+    h, m = divmod(m, 60)
+    return f"{h}h {m}m"
+
+
 def _resolve_user(request: Request, cfg: Config) -> str:
     # Container Apps Easy Auth (Entra) sets this header.
     email = request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME")
@@ -53,6 +70,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     sensors = SensorsRepo(cfg)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
+    templates.env.filters["dur"] = _fmt_dur
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

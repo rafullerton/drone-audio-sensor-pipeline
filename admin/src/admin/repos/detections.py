@@ -121,6 +121,12 @@ class CosmosDetectionRepo:
         )
         out: list[dict] = []
         async for item in self._container.query_items(query=query, parameters=params):
+            # Pipeline latency: capture -> stored (Cosmos _ts, epoch seconds).
+            # For real-time sources this is processing latency (seconds); for
+            # replayed Shaw/QST audio it's the replay/cursor lag (minutes-hours).
+            cap, ts = item.get("captured_ms"), item.get("_ts")
+            if cap and ts:
+                item["latency_s"] = int(ts) - int(cap) / 1000.0
             out.append(item)
         return out
 

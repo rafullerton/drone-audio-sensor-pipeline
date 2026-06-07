@@ -14,7 +14,7 @@
     {% if det_total > det_shown %}<p class="muted">Showing newest {{ det_shown }} of {{ det_total }}.</p>{% endif %}
     <table>
         <thead><tr>
-            <th>Time</th><th>Device</th><th>Site</th><th>Model</th><th>Model peak</th><th>Validator</th><th>Validator corr</th>
+            <th>Time</th><th title="capture → stored (pipeline latency / replay lag)">Latency</th><th>Device</th><th>Site</th><th>Model</th><th>Model peak</th><th>Validator</th><th>Validator corr</th>
         </tr></thead>
         <tbody>
         {% for x in detections %}
@@ -25,6 +25,7 @@
                        else x.validator_correlation)) %}
         <tr>
             <td>{{ (x.confirmed_ms or x.captured_ms) | ms }}</td>
+            <td>{{ x.latency_s | dur }}</td>
             <td>{{ x.device_id }}</td>
             <td>{{ x.site or '—' }}</td>
             <td>{{ x.model_name }}/{{ x.model_version }}</td>
