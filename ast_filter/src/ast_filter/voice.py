@@ -1,15 +1,18 @@
-"""Voice / speech detection — the AST stage.
+"""Voice / speech detection — the gate stage.
 
-`VoiceDetector.score(pcm16, sr) -> VoiceResult` returns a voice probability in
-[0,1]. The real detector is the Audio Spectrogram Transformer (AST, AudioSet
-classes), summing the speech-family classes; torch + the checkpoint are heavy
-and optional, so it's imported lazily and the factory falls back to the mock.
+`score(pcm16, sr) -> VoiceResult` returns a voice probability in [0,1]; the
+pipeline drops bursts scoring >= the configured threshold.
 
-The mock is a transparent heuristic, NOT a speech classifier: it scores the
-fraction of spectral energy in the human-speech band (300-3400 Hz). Band-limited
-speech scores high; broadband/low-rumble drone audio scores lower. Conservative
-by design (high default threshold) so it doesn't strip drone bursts — wire the
-real AST model for production-grade filtering.
+Backends (``AST_VOICE_BACKEND``):
+- **silero** (default): Silero VAD — a ~2 MB ONNX speech-activity detector run
+  via onnxruntime, no torch. Single-digit milliseconds per 5 s burst on CPU
+  (~100-1000x cheaper than AST), so one small replica covers the whole fleet.
+  This is the production gate. voice_score = peak speech probability over the
+  burst's frames (any speech window flags the burst as voice/PII).
+- **ast**: the original Audio Spectrogram Transformer (AudioSet) — accurate but
+  ~2.5 vCPU-s/burst (the old cost driver). Kept selectable for comparison; needs
+  torch + transformers + the checkpoint, which the lean image no longer ships.
+- **mock**: transparent heuristic (speech-band energy ratio), no model.
 """
 
 from __future__ import annotations
@@ -58,15 +61,76 @@ class MockVoice:
 _VOICE_KEYWORDS = ("speech", "conversation", "narration", "babbling", "whispering")
 
 
-def _resample_to_16k(pcm16: np.ndarray, src_rate: int) -> np.ndarray:
-    if src_rate == 16000 or pcm16.size == 0:
+def _resample(pcm16: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
+    if src_rate == dst_rate or pcm16.size == 0:
         return pcm16
     x = pcm16.astype(np.float32)
-    n = int(round(len(x) * 16000 / src_rate))
+    n = int(round(len(x) * dst_rate / src_rate))
     return np.interp(
         np.linspace(0.0, 1.0, n, endpoint=False),
         np.linspace(0.0, 1.0, len(x), endpoint=False), x,
     ).astype(np.int16)
+
+
+def _resample_to_16k(pcm16: np.ndarray, src_rate: int) -> np.ndarray:
+    return _resample(pcm16, src_rate, 16000)
+
+
+class SileroVADVoice:
+    """Silero VAD (ONNX, onnxruntime) — fast speech-activity gate.
+
+    Runs the streaming VAD over the burst in fixed frames (512 samples @ 16 kHz,
+    256 @ 8 kHz), carrying the model's recurrent state across frames, and returns
+    the **peak** per-frame speech probability — so a burst with any speech window
+    scores high (voice/PII) while drone/ambient audio scores low (forwarded)."""
+
+    name = "silero-vad"
+
+    def __init__(self, model_path: str, target_rate: int = 16000) -> None:
+        import onnxruntime as ort
+
+        opts = ort.SessionOptions()
+        # One burst is tiny; avoid oversubscribing threads across replicas.
+        opts.intra_op_num_threads = 1
+        opts.inter_op_num_threads = 1
+        self._sess = ort.InferenceSession(
+            model_path, sess_options=opts, providers=["CPUExecutionProvider"]
+        )
+        # Silero supports 16 kHz (512-sample frames) and 8 kHz (256-sample).
+        self._sr = 16000 if target_rate >= 12000 else 8000
+        self._win = 512 if self._sr == 16000 else 256
+        self._inputs = {i.name for i in self._sess.get_inputs()}
+        log.info("Silero VAD loaded: %s (sr=%d, frame=%d, inputs=%s)",
+                 model_path, self._sr, self._win, sorted(self._inputs))
+
+    def _from_score(self, s: float) -> VoiceResult:
+        return VoiceResult(s, "voice" if s >= 0.5 else "non_voice")
+
+    def _peak_speech(self, pcm16: np.ndarray, sr: int) -> float:
+        if pcm16.size < self._win:
+            return 0.0
+        x = _resample(pcm16, sr, self._sr).astype(np.float32) / 32768.0
+        state = np.zeros((2, 1, 128), dtype=np.float32)
+        sr_t = np.array(self._sr, dtype=np.int64)
+        peak = 0.0
+        n = (len(x) // self._win) * self._win
+        for i in range(0, n, self._win):
+            feed = {"input": x[i:i + self._win].reshape(1, -1).astype(np.float32),
+                    "state": state, "sr": sr_t}
+            out = self._sess.run(None, {k: v for k, v in feed.items() if k in self._inputs})
+            peak = max(peak, float(np.asarray(out[0]).reshape(-1)[0]))
+            if len(out) > 1:
+                state = np.asarray(out[1], dtype=np.float32)
+            if peak >= 0.999:
+                break
+        return peak
+
+    def score(self, pcm16: np.ndarray, sample_rate: int) -> VoiceResult:
+        return self._from_score(self._peak_speech(pcm16, sample_rate))
+
+    def score_batch(self, items: list[tuple[np.ndarray, int]]) -> list[VoiceResult]:
+        # VAD is per-burst cheap; the loop is the batch.
+        return [self._from_score(self._peak_speech(pcm, sr)) for pcm, sr in items]
 
 
 class AstVoice:
@@ -146,18 +210,38 @@ def _torch_available() -> bool:
 
 
 def build_voice(cfg):
-    """Factory: real AST when mode allows and torch+transformers are present,
-    else the mock heuristic. `mode`: auto / real / mock."""
+    """Factory. `mode`: auto / real / mock. `backend`: silero (default) / ast.
+
+    mock        -> heuristic, no model.
+    silero      -> Silero VAD (ONNX); the production gate. Falls back to mock in
+                   `auto` mode if it can't load; raises in `real` mode.
+    ast         -> Audio Spectrogram Transformer (needs torch+transformers, not
+                   in the lean image).
+    """
     mode = cfg.voice.mode
     if mode == "mock":
         return MockVoice()
+    backend = (cfg.voice.backend or "silero").lower()
 
-    can_real = _torch_available()
-    if mode == "real" and not can_real:
-        raise RuntimeError("VOICE_MODE=real but torch/transformers unavailable")
-    if can_real:
+    if backend == "silero":
         try:
-            return AstVoice(cfg.voice.model_path, cfg.voice.target_rate)
+            return SileroVADVoice(cfg.voice.silero_path, cfg.voice.target_rate)
         except Exception as e:
-            log.warning("AST model load failed (%s); using mock", e)
+            if mode == "real":
+                raise RuntimeError(f"VOICE_BACKEND=silero but VAD load failed: {e}")
+            log.warning("Silero VAD load failed (%s); using mock", e)
+            return MockVoice()
+
+    if backend == "ast":
+        can_real = _torch_available()
+        if mode == "real" and not can_real:
+            raise RuntimeError("VOICE_BACKEND=ast but torch/transformers unavailable")
+        if can_real:
+            try:
+                return AstVoice(cfg.voice.model_path, cfg.voice.target_rate)
+            except Exception as e:
+                log.warning("AST model load failed (%s); using mock", e)
+        return MockVoice()
+
+    log.warning("unknown VOICE_BACKEND=%r; using mock", backend)
     return MockVoice()

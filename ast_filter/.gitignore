@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+# Local test artifact — the Silero VAD .onnx is baked into the image at build
+# time (see Dockerfile), not stored in the repo.
+models/

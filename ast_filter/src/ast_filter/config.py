@@ -1,14 +1,21 @@
 """AST voice-filter configuration. Env prefix ``AST_``.
 
-The filter is the sole consumer of the pre-filter ingress stream
-(``audio_bursts_raw``) and forwards only non-voice bursts to ``audio_bursts``,
-the stream the detector / archiver / resampler consume. Voice bursts are XDEL'd
-from Redis (and audited, audio-free) so they are never archived or AE-scored.
+The filter consumes the pre-filter ingress stream (``audio_bursts_raw``) as a
+Redis consumer group and forwards only non-voice bursts to ``audio_bursts``, the
+stream the detector / archiver / resampler consume. Voice bursts are XDEL'd from
+Redis (and audited, audio-free) so they are never archived or AE-scored.
+
+The group (``ast``) may run **multiple replicas**: each gets a unique consumer
+name (default = hostname) so Redis distributes new entries across them — this is
+the throughput lever when the gate falls behind the fleet's arrival rate. Each
+stream entry is delivered to exactly one consumer, so the per-entry XACK+XDEL is
+still safe with N replicas.
 """
 
 from __future__ import annotations
 
 import os
+import socket
 from dataclasses import dataclass, field
 
 
@@ -36,7 +43,9 @@ class RedisConfig:
     audit_stream: str = field(default_factory=lambda: _env("AUDIT_STREAM", "voice_suppressed"))
     audit_maxlen: int = field(default_factory=lambda: _env_int("AUDIT_MAXLEN", 1000))
     group: str = field(default_factory=lambda: _env("GROUP", "ast"))
-    consumer: str = field(default_factory=lambda: _env("CONSUMER", "ast-1"))
+    # Unique per replica so the consumer group distributes work across replicas.
+    # Container Apps gives each replica a distinct hostname; AST_CONSUMER overrides.
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", f"ast-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 10))
     # Per-device audio-delivery heartbeat hashes. The AST gate sees EVERY burst
@@ -66,15 +75,18 @@ class CosmosConfig:
 
 @dataclass
 class VoiceConfig:
-    # auto = real AST model if torch + transformers are present, else mock.
+    # auto = load the backend, fall back to mock on failure; real = require it.
     mode: str = field(default_factory=lambda: _env("VOICE_MODE", "auto"))
-    # HF model id (baked into the image; loaded from the offline cache) or a
-    # local dir. The canonical Audio Spectrogram Transformer AudioSet checkpoint.
+    # silero (default, fast ONNX VAD) | ast (heavy transformer) | (mock via mode).
+    backend: str = field(default_factory=lambda: _env("VOICE_BACKEND", "silero"))
+    # Silero VAD ONNX model, baked into the image (no runtime download).
+    silero_path: str = field(default_factory=lambda: _env("SILERO_PATH", "/app/models/silero_vad.onnx"))
+    # AST checkpoint (only used when backend=ast): HF id or local dir.
     model_path: str = field(default_factory=lambda: _env("MODEL_PATH", "MIT/ast-finetuned-audioset-10-10-0.4593"))
     target_rate: int = field(default_factory=lambda: _env_int("TARGET_RATE", 16000))
-    # Flag a burst as voice when the voice score >= this. Conservative default so
-    # the gate doesn't strip drone/ambient bursts; tune with the real model.
-    threshold: float = field(default_factory=lambda: _env_float("VOICE_THRESHOLD", 0.85))
+    # Flag a burst as voice when the score >= this. 0.5 is the standard Silero
+    # speech-probability cut; raise to be more permissive (drop less).
+    threshold: float = field(default_factory=lambda: _env_float("VOICE_THRESHOLD", 0.5))
 
 
 @dataclass

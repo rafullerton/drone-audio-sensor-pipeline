@@ -1,14 +1,16 @@
 """AST voice-filter pipeline: the gate ahead of AE + the archiver.
 
-Sole consumer of the pre-filter ingress stream. Per burst:
+Consumer-group reader of the pre-filter ingress stream (one or more replicas).
+Per burst:
   1. decode the audio (codec-aware; tolerant of phone FLAC)
   2. score voice with the AST stage
   3. VOICE  -> XDEL the burst from Redis (audio gone before archive/AE) and
               write an audio-FREE audit record; never forward
      CLEAN  -> XADD the burst unchanged to the fan-out stream the detector /
               archiver / resampler read
-  4. XACK + XDEL the source entry (we are the only consumer, so prune the
-     ingress stream as we go)
+  4. XACK + XDEL the source entry — each entry is delivered to exactly one
+     consumer in the group, so pruning the ingress stream as we go is safe even
+     with multiple replicas.
 """
 
 from __future__ import annotations
@@ -52,8 +54,9 @@ class AstFilter:
                 raise
         await self._cosmos.connect()
         log.info(
-            "ast filter up: voice=%s %s -> %s (drop voice >= %.2f)",
+            "ast filter up: voice=%s %s -> %s (drop voice >= %.2f) group=%s consumer=%s",
             self._voice.name, rc.source_stream, rc.sink_stream, self._cfg.voice.threshold,
+            rc.group, rc.consumer,
         )
 
     async def _heartbeat(self, fields: dict) -> None:

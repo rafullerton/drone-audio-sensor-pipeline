@@ -1,36 +1,36 @@
-# AST voice-filter — long-running Container App (no ingress).
+# Voice-filter — long-running Container App (no ingress).
 #
-# Real Audio Spectrogram Transformer (AudioSet) voice detector. The model is
-# baked into the image (downloaded at build) and loaded from the offline HF
-# cache at runtime — no egress dependency. Forwards non-voice bursts to
-# audio_bursts and drops voice bursts (XDEL + kind=voice Cosmos record).
-FROM python:3.11-slim
+# Silero VAD (ONNX) speech-activity gate run on CPU via onnxruntime — no torch.
+# The ~2 MB model is baked into the image (no runtime download). Forwards
+# non-voice bursts to audio_bursts and drops voice bursts (XDEL + kind=voice
+# Cosmos record). ~100-1000x cheaper per burst than the old AST transformer, so
+# one small replica covers the whole fleet.
 
+# --- stage 1: grab the versioned Silero VAD ONNX from the pip package ---
+# --no-deps: we only want the bundled .onnx data file, not torch/onnxruntime.
+FROM python:3.11-slim AS vad
+RUN pip install --no-cache-dir --no-deps "silero-vad>=5,<6"
+# Locate the bundled .onnx via the filesystem (importing the package needs torch).
+RUN onnx="$(find / -name silero_vad.onnx 2>/dev/null | head -1)" \
+    && test -n "$onnx" \
+    && mkdir -p /m && cp "$onnx" /m/silero_vad.onnx \
+    && ls -l /m/silero_vad.onnx
+
+# --- stage 2: lean runtime (onnxruntime only) ---
+FROM python:3.11-slim
 WORKDIR /app
 
-# torch needs libgomp (OpenMP); the slim base omits it, so `import torch` fails
-# and transformers reports "PyTorch not found".
+# onnxruntime CPU needs libgomp (OpenMP).
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
-
-# CPU-only torch + torchaudio first (the AST feature extractor uses torchaudio
-# for filterbank features; the default wheels bundle CUDA and are multi-GB).
-# torch >= 2.4 — current transformers disables PyTorch on older versions.
-RUN pip install --no-cache-dir torch==2.4.1 torchaudio==2.4.1 --index-url https://download.pytorch.org/whl/cpu
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Bake the AST checkpoint into the image's HF cache (no runtime download).
-ARG AST_MODEL=MIT/ast-finetuned-audioset-10-10-0.4593
-RUN python -c "from transformers import ASTForAudioClassification, AutoFeatureExtractor; \
-    AutoFeatureExtractor.from_pretrained('${AST_MODEL}'); \
-    ASTForAudioClassification.from_pretrained('${AST_MODEL}')"
-
+COPY --from=vad /m/silero_vad.onnx /app/models/silero_vad.onnx
 COPY src/ ./src/
 
 ENV PYTHONPATH=/app/src
-# Use the baked cache only; never reach huggingface.co at runtime.
-ENV HF_HUB_OFFLINE=1
-ENV TRANSFORMERS_OFFLINE=1
+ENV AST_VOICE_BACKEND=silero
+ENV AST_SILERO_PATH=/app/models/silero_vad.onnx
 CMD ["python", "-m", "ast_filter.main"]

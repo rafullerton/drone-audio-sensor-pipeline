@@ -1,4 +1,4 @@
-# AST voice-filter service. Python 3.11+.
+# Voice-filter service. Python 3.11+.
 redis>=5.0
 numpy>=1.26
 soundfile>=0.12
@@ -8,7 +8,9 @@ av>=12.0
 azure-cosmos>=4.5
 azure-identity>=1.15
 aiohttp>=3.9
-# Real Audio Spectrogram Transformer (AudioSet). torch+torchaudio CPU wheels are
-# installed separately in the Dockerfile. Pinned to a pair known-good with torch
-# 2.4.1 — newer transformers reaches for torch>=2.6 attrs (float8_e8m0fnu).
-transformers==4.44.2
+# Silero VAD inference — tiny ONNX model run on CPU (no torch). The .onnx is
+# baked into the image (see Dockerfile). ~100-1000x cheaper/burst than AST.
+onnxruntime>=1.17
+# NOTE: the AST backend (torch + torchaudio + transformers) is no longer
+# installed — the lean image ships Silero only. To run VOICE_BACKEND=ast, restore
+# those deps (see git history) and rebuild.

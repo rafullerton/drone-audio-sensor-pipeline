@@ -48,24 +48,27 @@ Government**.
                                                                         └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
 ```
 
-**Voice/PII gate (AST):** producers (ingest, simulator) write to
-`audio_bursts_raw`; the **`ast_filter`** service is its sole consumer and
-forwards only non-voice bursts to `audio_bursts`. Voice bursts are XDEL'd from
-Redis (+ an audio-free `voice_suppressed` audit) so human speech is **never
-archived or AE-scored**. Everything downstream still reads `audio_bursts`,
-unchanged. (Mock heuristic today — band-energy ratio — so it over-flags
-narrowband/phone audio; threshold defaults high, 0.995, until the real AST model
-is wired. Real phones still go through HTTPS `ingest`, which XADDs the same
+**Voice/PII gate (Silero VAD):** producers (ingest, simulator) write to
+`audio_bursts_raw`; the **`ast_filter`** service (a Redis consumer group, may run
+N replicas) forwards only non-voice bursts to `audio_bursts`. Voice bursts are
+XDEL'd from Redis (+ an audio-free `voice_suppressed` audit) so human speech is
+**never archived or scored**. Everything downstream still reads `audio_bursts`,
+unchanged. The gate is **Silero VAD** (ONNX via onnxruntime, no torch): ~17
+ms/burst on CPU (~290 sensors/replica), voice_score = peak per-frame speech
+probability, drop at `>= 0.5`. Verified live: real speech → dropped, drone/
+ambient/tones/silence → forwarded. (The dir is still named `ast_filter` for the
+original AST transformer it replaced; `VOICE_BACKEND=ast`/`mock` still selectable,
+but the lean image ships only Silero. Real phones go through HTTPS `ingest`, same
 schema.)
 
 ## Components (each is its own dir + service)
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` | **AST voice/PII gate**: drops voice; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:v4`, real AST AudioSet model) |
+| `ast_filter/` | **voice/PII gate**: drops human speech; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:silero-v1`, **Silero VAD** ONNX, ~17 ms/burst; replaced AST transformer) |
 | `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
-| `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | 🟡 **code complete, staged OFF** (`webcam_bridge_enabled=false`; **live path tested locally** — real audio → 16k FLAC → ingest) |
+| `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ✅ **deployed** (`drone-audio-webcam-bridge`, `webcam-bridge:v2`, `webcam_bridge_enabled=true`); pulls real Panama-feeder audio → ingest, confirmed in `sensors:audio` heartbeat |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
@@ -101,6 +104,63 @@ JSON envelope; clients use `decode_responses=False`).
 `detections` (lightweight, no audio): `detection_id, device_id, captured_ms,
 site, lat, lon, model_name, model_version, ae_*, validator, ganon_correlation,
 confirmed, confirmed_ms`.
+
+## Adding an audio feeder (the generic pattern)
+
+Any audio source — a phone, an SDR, a pull API, a public webcam, a file replay —
+becomes a sensor by doing exactly one thing: **POST 5-second FLAC bursts to the
+`ingest` HTTP endpoint** with the burst headers. ingest XADDs to
+`audio_bursts_raw`, and from there the burst is indistinguishable from a phone's:
+AST voice gate → `audio_bursts` → resampler/archiver/detector → validator → TAK +
+Cosmos. You write *only* the source→bursts adapter; the whole cascade is reused.
+Two reference feeders to copy: **`shaw_bridge/`** (pull API: QST windows) and
+**`webcam_bridge/`** (live stream: yt-dlp→ffmpeg). Steps:
+
+1. **Produce bursts.** Decode your source to **mono PCM**, chop into **5 s**
+   chunks, encode each as **FLAC** (`soundfile`, `PCM_16`). 16 kHz is
+   phone-native and ideal (the Angels-Envy detector path wants 16 k; the
+   resampler makes 8 k for Kilo). Any rate works — set `x-sample-rate` honestly
+   and the resampler handles it — but resample to 16 k in the feeder if you can.
+
+2. **POST each burst** to `https://<ingest-fqdn>/v1/bursts`, body = raw FLAC
+   bytes, `Content-Type: application/octet-stream`, with headers:
+   `x-device-id` (your sensor id), `x-seq`, `x-captured-ms` (epoch ms),
+   `x-sample-rate`, `x-duration-ms` (5000), `x-codec: flac`, `x-origin` (your
+   fleet tag — see below), `x-site`, `x-lat`, `x-lon` (+ `x-session-id` optional;
+   `Authorization: Bearer <token>` only if `INGEST_AUTH_TOKEN` is set — it isn't
+   today). Reuse `webcam_bridge/.../ingest_client.py` verbatim. A 2xx = XADDed.
+
+3. **Pick an `origin` tag** for the fleet (`device`/`sim`/`argos`/`webcam`
+   exist). Non-`sim` origins get the prod 30-day Cosmos TTL; use `sim` if you
+   want detections to self-expire in ~1 h.
+
+4. **Define the IoT sensor(s)** (management-plane visibility — identity, twin
+   tag, SoH, C2D). Copy `scripts/register_sensors.py`: it `az iot hub
+   device-identity create` + twins `{origin, environment, fleet}`. The data path
+   flows **without** this (no allowlist anywhere), but register so the device
+   shows in admin/registry and can take commands. Bridge runs `MGMT_MODE=local`
+   (logs SoH) until you mount the per-device `.conn` and flip to `iothub`.
+
+5. **Deploy as a Container App.** Copy `infra/terraform/webcam_bridge.tf`: a
+   no-ingress app, **count-gated on an `_enabled` bool** (staged off by default),
+   `min=max=1` (one process drives the roster — never scale out), the user
+   identity + ACR admin-cred fallback, and `lifecycle.ignore_changes` on the
+   image. Build with `az acr build -r droneaudioacrmchmr -t <name>:v1 ./<dir>`,
+   then **targeted apply** (`-target=azurerm_container_app.<name>
+   -var=<name>_enabled=true -var=<name>_image=...`) so the count-gated Shaw
+   bridge isn't destroyed. Roll new images out-of-band with
+   `az containerapp update --image` (TF ignores image changes). Like
+   `shaw_bridge`, feeders are **not** in the CI matrix — build manually.
+
+**Gotchas** (learned from `webcam_bridge`): make the source read **non-blocking**
+with a stall timeout + reconnect (a hung input must surface + recover, not block
+forever); **capture child-process stderr** (yt-dlp/ffmpeg failures are otherwise
+invisible); log a periodic burst **heartbeat** so steady state is observable;
+verify the source actually carries audio (the SeeJH Jackson Hole cam streams a
+muted track). For YouTube specifically, `yt-dlp` needs `--hls-use-mpegts` +
+`--extractor-args youtube:player_client=android_vr` to dodge PO-token segment
+403s. Confirm flow end-to-end via the admin `sensors:audio` heartbeat (note: it
+lags by however far behind `ast_filter` is — see the backlog caveat in Status).
 
 ## Key decisions (the "why")
 
@@ -303,18 +363,30 @@ Still open:
   baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
   a release `signingConfig` + an APK Blob container.
 - **`webcam_bridge`** (public-webcam live audio → ingest, `origin=webcam`,
-  yt-dlp+ffmpeg → 16 kHz FLAC) is **code-complete but staged OFF**
-  (`webcam_bridge_enabled=false`). **Live path verified locally** end-to-end:
-  real webcam audio → 16 kHz mono FLAC bursts → ingest (the synthetic mock path
-  too); a cloud apply is still unverified. Two roster feeds: `WEBCAM-JACKSON-HOLE`
-  (SeeJH Town Square — the requested one, but its audio track is **dead silent
-  ~-90 dB**, so it's useless for a detection test) and `WEBCAM-PANAMA-FEEDER`
-  (Cornell fruit feeder — **confirmed live audio**, use this one). yt-dlp needs
-  `--hls-use-mpegts` + `--extractor-args youtube:player_client=android_vr`
-  (`WEBCAM_YTDLP_CLIENT`, default set) — the default web/tv clients hit PO-token
-  segment **403s**. Register IoT Hub devices with
-  `webcam_bridge/scripts/register_sensors.py`. Not in the CI matrix (build via
+  yt-dlp+ffmpeg → 16 kHz FLAC) is **DEPLOYED** (`drone-audio-webcam-bridge`,
+  `webcam-bridge:v2`, applied via `-target` so the count-gated Shaw bridge was
+  untouched). IoT device `WEBCAM-PANAMA-FEEDER` registered (`origin=webcam`).
+  Confirmed end-to-end: real Panama-feeder audio → 16 kHz FLAC → ingest →
+  `audio_bursts_raw` → `sensors:audio` heartbeat. Roster ships one feed
+  (`WEBCAM-PANAMA-FEEDER`, Cornell fruit feeder — **confirmed live audio**); the
+  originally-requested SeeJH `WEBCAM-JACKSON-HOLE` was **dropped** (audio track
+  dead silent ~-90 dB). yt-dlp needs `--hls-use-mpegts` + `--extractor-args
+  youtube:player_client=android_vr` (`WEBCAM_YTDLP_CLIENT`, default set) — other
+  clients hit PO-token segment 403s. Not in the CI matrix (build via
   `az acr build`, like `shaw_bridge`).
+- **Voice gate throughput — RESOLVED (Silero VAD).** The old AST transformer was
+  ~2.5 vCPU-s/burst (~0.3-0.5 burst/s/replica), so on 1 replica it fell ~33 min
+  behind and `audio_bursts_raw` (`maxlen=2000`) trimmed bursts before processing
+  (silent loss). Replaced with **Silero VAD** (`ast-filter:silero-v1`, ONNX/
+  onnxruntime, no torch): **~17 ms/burst, ~59 burst/s/replica (~290 sensors)**.
+  Backlog cleared from ~33 min to ~0 in under a minute; service right-sized to
+  **0.5 vCPU / 1Gi / min=1** (was 2/4Gi/min4). The fleet-wide audio-loss risk and
+  the ~30-min new-sensor lag are gone. The two scaling fixes from the AST era
+  remain in place and still correct: per-replica unique consumer names
+  (`AST_CONSUMER`=hostname) so the group distributes if KEDA scales out, and the
+  `var.ast_filter_min_replicas` knob. (KEDA still uses a PEL trigger, not lag —
+  irrelevant now that one replica has ~150x headroom; revisit only if a much
+  heavier gate returns. Redis-7 `lagCount` note still applies for other streams.)
 - **No git remote** configured — commits are local on `main`.
 - **QST creds live OUTSIDE this repo** at `../yamnet-drone-detector/.env`
   (`QST_*`); they are NOT committed. Pass them at `terraform apply` for the Shaw
@@ -369,7 +441,7 @@ running 24/7; `max` is the KEDA ceiling under load.
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| ast-filter | 2.0 | 4Gi | 1 | 6 | REAL AST (torch) |
+| ast-filter | 0.5 | 1Gi | 1 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst; was 2.0/4Gi/min4 for AST) |
 | detector | 2.0 | 4Gi | 1 | 6 | REAL Kilo Lani (TF-CPU spectrogram CNN, 8 kHz) |
 | validator | 1.0 | 2Gi | 1 | 4 | REAL Ganon (scipy/skimage) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
@@ -382,10 +454,11 @@ running 24/7; `max` is the KEDA ceiling under load.
 | simulator | 0.5 | 1Gi | — | — | staged OFF (count=0) |
 | webcam-bridge | 0.5 | 1Gi | — | — | staged OFF (enabled=false); 1 thread/feed, yt-dlp+ffmpeg |
 
-Always-on baseline (sum of `min` replicas): **~7.75 vCPU + ~15.5 GiB** running
-24/7 — dominated by the two real-model services (ast-filter + detector, 2 vCPU /
-4Gi each). KEDA scales these out on burst/backlog, so real cost > baseline under
-load.
+Always-on baseline (sum of `min` replicas): **~6.5 vCPU + ~13.5 GiB** running
+24/7. Since the voice gate moved to Silero VAD (0.5 vCPU / 1Gi), the **detector**
+(Kilo Lani, 2 vCPU / 4Gi) is now the lone heavy always-on service and the next
+per-burst cost target. KEDA scales the consumers out on burst/backlog, so real
+cost > baseline under load.
 
 Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.

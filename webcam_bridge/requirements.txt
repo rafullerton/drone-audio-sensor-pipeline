@@ -1,0 +1,6 @@
+# Webcam live-audio bridge: YouTube audio -> Azure ingest + IoT Hub. Python 3.11/3.12.
+azure-iot-device>=2.13,<3
+numpy>=1.26
+soundfile>=0.12
+yt-dlp>=2024.1
+# ffmpeg is a system package (see Dockerfile); ingest uses stdlib urllib.

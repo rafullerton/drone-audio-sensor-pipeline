@@ -60,7 +60,11 @@ resource "azurerm_container_app" "ast_filter" {
   }
 
   template {
-    min_replicas = 1
+    # Silero VAD is ~17 ms/burst, so a single small replica clears ~59 bursts/s
+    # (~290 sensors). min=1 is ample for the current fleet; KEDA still scales out
+    # toward max on PEL pressure. (The old AST transformer needed min=4 just to
+    # keep up — see git history; that backlog/loss problem is gone with VAD.)
+    min_replicas = var.ast_filter_min_replicas
     max_replicas = var.ast_filter_max_replicas
 
     container {
@@ -86,6 +90,11 @@ resource "azurerm_container_app" "ast_filter" {
       env {
         name  = "AST_VOICE_MODE"
         value = "auto"
+      }
+      # silero (default, fast ONNX VAD) | ast (heavy transformer, deps not in image).
+      env {
+        name  = "AST_VOICE_BACKEND"
+        value = "silero"
       }
       env {
         name  = "AST_VOICE_THRESHOLD"
@@ -154,25 +163,31 @@ variable "ast_filter_image" {
   default = ""
 }
 
+variable "ast_filter_min_replicas" {
+  description = "Always-on voice-gate consumers. With Silero VAD (~17 ms/burst) one small replica covers ~290 sensors, so 1 is ample; KEDA scales out toward max on PEL pressure. (Was 4 for the slow AST transformer.)"
+  type        = number
+  default     = 1
+}
+
 variable "ast_filter_max_replicas" {
   type    = number
   default = 6
 }
 
 variable "ast_filter_cpu" {
-  description = "vCPU for the AST filter. Real AST inference is CPU-heavy; 2.0 keeps per-burst latency low."
+  description = "vCPU for the voice filter. Silero VAD (ONNX, no torch) is light; 0.5 handles the current fleet with headroom. (Was 2.0 for the AST transformer.)"
   type        = number
-  default     = 2.0
+  default     = 0.5
 }
 
 variable "ast_filter_memory" {
-  description = "Memory for the AST filter. torch + the AST checkpoint need headroom."
+  description = "Memory for the voice filter. Silero VAD + onnxruntime is small; 1Gi is plenty. (Was 4Gi for torch + the AST checkpoint.)"
   type        = string
-  default     = "4Gi"
+  default     = "1Gi"
 }
 
 variable "ast_voice_threshold" {
-  description = "Drop a burst as voice when its voice score >= this (0-1). 0.5 with the real AST model (after window-tiling, clear speech scores high) cleanly separates speech from drone/environmental audio. Raise for more conservative PII removal."
+  description = "Drop a burst as voice when its score >= this (0-1). 0.5 is the standard Silero VAD speech-probability cut (clear speech ~0.99, drone/ambient/tones <0.15). Raise for more conservative PII removal (drop less)."
   type        = number
   default     = 0.5
 }
