@@ -134,6 +134,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def sensors_page(request: Request):
         _resolve_user(request, cfg)
         sensor_list = await sensors.list_sensors()
+        # Join SoH from the IoT Hub device twins (phones report battery/temp/RSSI;
+        # Argos sensors have none). Best-effort — never block the liveness view.
+        try:
+            soh_by_id = {d["device_id"]: d for d in await devices.list_devices()}
+        except Exception as e:  # pragma: no cover
+            log.warning("sensors SoH join failed: %s", e)
+            soh_by_id = {}
+        for s in sensor_list:
+            d = soh_by_id.get(s["device_id"]) or {}
+            s["battery_percent"] = d.get("battery_percent")
+            s["battery_temp_c"] = d.get("battery_temp_c")
+            s["charging"] = d.get("charging")
+            s["cell_rssi_dbm"] = d.get("cell_rssi_dbm")
         counts = {
             "online": sum(1 for s in sensor_list if s["online"] == "online"),
             "stale": sum(1 for s in sensor_list if s["online"] == "stale"),
