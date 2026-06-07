@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import signal
 
 from .batcher import Batcher
 from .blobstore import BlobStore
+from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
 from .packager import HourBucket, package
@@ -33,11 +35,13 @@ class Archiver:
         self._consumer = StreamConsumer(cfg)
         self._batcher = Batcher(cfg)
         self._blob = BlobStore(cfg)
+        self._catalog = AudioCatalog(cfg)
 
     async def start(self) -> None:
         await self._consumer.connect()
-        # Blob SDK is sync; connect off the event loop.
+        # Blob + Cosmos SDKs are sync; connect off the event loop.
         await asyncio.to_thread(self._blob.connect)
+        await asyncio.to_thread(self._catalog.connect)
         log.info(
             "archiver up: window=%ss container=%s",
             self._cfg.batch.window_seconds,
@@ -49,13 +53,25 @@ class Archiver:
             if not bucket.bursts:
                 continue
             flac, manifest = await asyncio.to_thread(package, bucket)
-            await asyncio.to_thread(
+            manifest_bytes = json.dumps(manifest, indent=2).encode()
+            blob_path = await asyncio.to_thread(
                 self._blob.write_hour,
                 origin=bucket.origin,
                 device_id=bucket.device_id,
                 hour_key=bucket.hour_key,
                 flac=flac,
-                manifest=manifest,
+                manifest=manifest_bytes,
+                site=bucket.site,
+            )
+            # Index the hour in the Cosmos catalog (best-effort; the audio is
+            # already durably written + about to be acked regardless).
+            await asyncio.to_thread(
+                self._catalog.upsert,
+                manifest,
+                blob_path=blob_path,
+                origin=bucket.origin,
+                flac_tier=self._blob.upload_tier_for(bucket.origin),
+                size_bytes=len(flac),
             )
             await self._consumer.ack(bucket.msg_ids)
             log.info(
@@ -83,6 +99,7 @@ class Archiver:
         await self._flush(self._batcher.pop_all())
         await self._consumer.close()
         await asyncio.to_thread(self._blob.close)
+        await asyncio.to_thread(self._catalog.close)
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:

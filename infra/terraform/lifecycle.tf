@@ -27,6 +27,26 @@ resource "azurerm_storage_management_policy" "audio" {
     }
   }
 
+  # ---- MANIFESTS: always-online metadata ----
+  # Per-hour manifest JSON lives under its own prefix so the audio's archive
+  # lifecycle never touches it. Tier to Cool at 1 day (cheap) but NEVER to
+  # Archive — these are read to answer "what audio exists" without rehydrating
+  # the FLAC. Tiny (~1 KB each), so Cool-forever is negligible and never blocks.
+  rule {
+    name    = "manifests-cool-keep-online"
+    enabled = true
+    filters {
+      prefix_match = ["${var.container_name}/${var.manifest_prefix}"]
+      blob_types   = ["blockBlob"]
+    }
+    actions {
+      base_blob {
+        tier_to_cool_after_days_since_modification_greater_than = 1
+        # No tier_to_archive / delete: stay online indefinitely.
+      }
+    }
+  }
+
   # ---- PRODUCTION audio: the optimized model ----
   # Hot (on write) -> Cool at 1 day -> Archive at >=30 days (respecting Cool's
   # 30-day floor so no early-deletion penalty), optional delete at retention.

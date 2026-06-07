@@ -49,6 +49,12 @@ variable "prod_prefix" {
   default     = "prod"
 }
 
+variable "manifest_prefix" {
+  description = "Blob prefix for per-hour manifest JSON. Separate from audio so the archive lifecycle never tiers it — manifests stay online (Cool) for rehydration-free lookups."
+  type        = string
+  default     = "manifests"
+}
+
 variable "sim_cold_after_days" {
   description = "Days before simulator audio tiers to Cold. 0 = next lifecycle run."
   type        = number

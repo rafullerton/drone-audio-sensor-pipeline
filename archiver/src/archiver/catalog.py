@@ -1,0 +1,104 @@
+"""Cosmos audio catalog — the fast "what audio exists" index.
+
+One small doc per hourly FLAC blob (the same manifest the packager builds, plus
+the blob path / size / tier / write time). This is the lookup mechanism so
+availability checks never walk the blob store or rehydrate Archive:
+
+  - "what do we have for device X in window Y?"  -> range query on this catalog
+  - "is hour H online or in Archive?"            -> derive from `written_at_ms`
+    + the fixed lifecycle policy (Hot <1d, Cool 1-30d, Archive >30d), or read
+    the `tier_at_write` / an Event-Grid-synced field — no blob call at all.
+
+The blob store stays the source of truth for the AUDIO; this is the index for
+metadata. Best-effort: a Cosmos hiccup must never drop the archive write, so
+upsert failures are logged and swallowed.
+
+Passwordless: the archiver's managed identity (DefaultAzureCredential +
+AZURE_CLIENT_ID) holds account-scoped Cosmos Data Contributor. The SDK is sync
+and imported lazily so the archiver runs locally (catalog disabled) without
+azure-cosmos installed; the caller drives it via asyncio.to_thread.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+
+log = logging.getLogger("archiver.catalog")
+
+
+class AudioCatalog:
+    def __init__(self, cfg) -> None:
+        self._cfg = cfg.catalog
+        self._client = None
+        self._container = None
+        self._credential = None
+        self._active = False
+
+    def connect(self) -> None:
+        if not self._cfg.enabled or not self._cfg.endpoint:
+            log.info("audio catalog disabled")
+            return
+        from azure.cosmos import CosmosClient
+        from azure.identity import DefaultAzureCredential
+
+        self._credential = DefaultAzureCredential()
+        self._client = CosmosClient(self._cfg.endpoint, credential=self._credential)
+        db = self._client.get_database_client(self._cfg.database)
+        self._container = db.get_container_client(self._cfg.container)
+        self._active = True
+        log.info(
+            "audio catalog connected: %s/%s/%s",
+            self._cfg.endpoint, self._cfg.database, self._cfg.container,
+        )
+
+    def upsert(self, manifest: dict, *, blob_path: str, origin: str,
+               flac_tier: str, size_bytes: int) -> None:
+        """Index one hourly blob. id = blob_path (stable, unique); partition by
+        device_id so a device's timeline is a single-partition range query."""
+        if not self._active:
+            return
+        now_ms = int(time.time() * 1000)
+        # hour = "YYYY/MM/DD/HH" -> a sortable hour key for range queries.
+        hour = manifest.get("hour", "")
+        # Cosmos doc ids may not contain / \ ? #. blob_path has slashes, so use a
+        # safe, still-unique id (slashes -> '_'); keep the real path as a field.
+        doc_id = blob_path.translate({ord(c): "_" for c in "/\\?#"})
+        doc = {
+            "id": doc_id,                          # safe id; blob_path kept below
+            "device_id": manifest.get("device_id"),  # partition key
+            "origin": origin,
+            "site": manifest.get("site"),
+            "hour": hour,
+            "hour_key": hour.replace("/", ""),     # "YYYYMMDDHH" for BETWEEN queries
+            "blob_path": blob_path,
+            "size_bytes": size_bytes,
+            "sample_rate": manifest.get("sample_rate"),
+            "duration_s": manifest.get("duration_s"),
+            "burst_count": manifest.get("burst_count"),
+            "first_captured_ms": manifest.get("first_captured_ms"),
+            "last_captured_ms": manifest.get("last_captured_ms"),
+            # Availability oracle: tier the blob was written at + when it was
+            # written. Current tier is a pure function of (written_at_ms, policy);
+            # consumers derive Hot/Cool/Archive without a blob call. An optional
+            # Event-Grid BlobTierChanged sync can overwrite `tier` for exactness.
+            "tier_at_write": flac_tier,
+            "tier": flac_tier,
+            "written_at_ms": now_ms,
+        }
+        # sim docs self-expire with their blobs (~48h); prod docs persist.
+        if origin == "sim" and self._cfg.sim_ttl_seconds > 0:
+            doc["ttl"] = self._cfg.sim_ttl_seconds
+        try:
+            self._container.upsert_item(doc)
+        except Exception as e:  # pragma: no cover - best effort
+            log.warning("catalog upsert failed for %s: %s", blob_path, e)
+
+    def close(self) -> None:
+        if self._client is not None:
+            try:
+                self._client.close()
+            except Exception:
+                pass
+        self._client = self._container = self._credential = None
+        self._active = False

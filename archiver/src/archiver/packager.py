@@ -9,7 +9,6 @@ hourly file is auditable and gaps are visible.
 from __future__ import annotations
 
 import io
-import json
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -89,8 +88,9 @@ def _decode_with_ffmpeg(blob: bytes) -> np.ndarray:
     return np.concatenate(chunks).astype(np.int16) if chunks else np.zeros(0, dtype=np.int16)
 
 
-def package(bucket: HourBucket) -> tuple[bytes, bytes]:
-    """Return (hourly_flac_bytes, manifest_json_bytes)."""
+def package(bucket: HourBucket) -> tuple[bytes, dict]:
+    """Return (hourly_flac_bytes, manifest_dict). The caller serializes the
+    manifest for the sibling JSON blob and feeds the same dict to the catalog."""
     ordered = sorted(bucket.bursts, key=lambda b: (b.captured_ms, b.seq))
     pcm_parts: list[np.ndarray] = []
     entries = []
@@ -125,4 +125,4 @@ def package(bucket: HourBucket) -> tuple[bytes, bytes]:
         "hourly_flac_bytes": len(flac_bytes),
         "bursts": entries,
     }
-    return flac_bytes, json.dumps(manifest, indent=2).encode()
+    return flac_bytes, manifest

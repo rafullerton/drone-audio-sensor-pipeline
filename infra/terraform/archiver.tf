@@ -87,11 +87,38 @@ resource "azurerm_container_app" "archiver" {
       }
       env {
         name  = "ARCHIVER_SIM_PREFIX"
-        value = "sim"
+        value = var.sim_prefix
       }
       env {
         name  = "ARCHIVER_PROD_PREFIX"
-        value = "prod"
+        value = var.prod_prefix
+      }
+      # Manifests under their own prefix (kept online; never archived).
+      env {
+        name  = "ARCHIVER_MANIFEST_PREFIX"
+        value = var.manifest_prefix
+      }
+      # Cosmos audio catalog (passwordless via the shared managed identity).
+      env {
+        name  = "ARCHIVER_CATALOG_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "ARCHIVER_CATALOG_COSMOS_ENDPOINT"
+        value = azurerm_cosmosdb_account.detections.endpoint
+      }
+      env {
+        name  = "ARCHIVER_CATALOG_COSMOS_DATABASE"
+        value = azurerm_cosmosdb_sql_database.main.name
+      }
+      env {
+        name  = "ARCHIVER_CATALOG_COSMOS_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.audio_catalog.name
+      }
+      # DefaultAzureCredential selects this user-assigned identity.
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.ingest.client_id
       }
     }
   }

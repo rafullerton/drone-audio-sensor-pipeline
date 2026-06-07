@@ -65,6 +65,7 @@ schema.)
 | `ast_filter/` | **AST voice/PII gate**: drops voice; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:v4`, real AST AudioSet model) |
 | `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull) |
+| `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | 🟡 **code complete, staged OFF** (`webcam_bridge_enabled=false`; **live path tested locally** — real audio → 16k FLAC → ingest) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
@@ -124,7 +125,9 @@ confirmed, confirmed_ms`.
 - **Storage:** audio is memory-only by default. The `archiver` optionally keeps
   hourly FLAC in Blob with a tiered lifecycle — `sim/` → Cold then **delete at
   ~48h** (cost proof, no spend); `prod/` → Hot→Cool(1d)→Archive(30d). Hourly
-  batching (not per-burst blobs) keeps transaction cost negligible.
+  batching (not per-burst blobs) keeps transaction cost negligible. Lookups are
+  served by a Cosmos **audio catalog** + blob index tags, never by walking the
+  store or rehydrating Archive — see **Audio archive — storage & lookup** below.
 - **Detections store:** mirrored to **Cosmos DB serverless with native,
   per-origin TTL** — Firestore parity, for the admin's recent-detections view.
   **Real-device detections kept 30 days; simulator (`origin=sim`) detections
@@ -137,14 +140,69 @@ confirmed, confirmed_ms`.
   identity (`drone-audio-ingest-id`) holds AcrPull + Cosmos Data Contributor and
   is reused by all Container Apps.
 
+## Audio archive — storage & lookup
+
+The archiver writes the audio once and indexes it three ways so you can always
+answer "what audio do we have, and is it online?" **without walking the blob
+store or paying Archive rehydration**.
+
+**Blob layout** (container `audio`):
+```
+prod/<device>/<YYYY>/<MM>/<DD>/<HH>.flac           # AUDIO — Hot→Cool(1d)→Archive(30d)
+sim/<device>/<YYYY>/<MM>/<DD>/<HH>.flac            # AUDIO — Cold then delete ~48h
+manifests/<prefix>/<device>/<...>/<HH>.manifest.json   # METADATA — Cool, NEVER archived
+```
+The manifest lives under a **separate `manifests/` prefix** with its own
+lifecycle rule (`manifests-cool-keep-online`): tier to Cool at 1 day but **no
+archive, no delete**. This is deliberate — the audio's `prod/` archive rule can't
+exclude a blob by suffix, so a sibling `prod/.../HH.manifest.json` would tier to
+Archive with the FLAC and need rehydration to read. Keeping manifests on their
+own prefix keeps per-hour metadata permanently online (they're ~1 KB each).
+
+**Three lookup mechanisms** (content stays the blob's job; these are the index):
+
+1. **Cosmos `audio_catalog`** (primary) — the archiver upserts one small doc per
+   hourly FLAC: `id = <container>/<prefix>/<device>/<hour>.flac`, partition
+   `/device_id`, with `hour_key` (`YYYYMMDDHH`), `blob_path`, `size_bytes`,
+   `duration_s`, `burst_count`, `first/last_captured_ms`, `site`,
+   `tier_at_write`, `tier`, `written_at_ms`. "What do we have for device X in
+   window Y" is a single-partition range query on `hour_key` — milliseconds, no
+   blob I/O. No container `default_ttl`; sim docs carry a per-doc `ttl` so they
+   expire with their ~48h blobs. Writer reuses the shared identity's
+   account-scoped Cosmos Data Contributor role.
+2. **Blob index tags** (native fallback) — each FLAC is tagged
+   `origin / device / day / site`. `Find Blobs by Tags` answers "what exists"
+   across **any tier incl. Archive** with **no rehydration**, even if Cosmos is
+   rebuilt or drifts. (Index tags are settable even on already-archived blobs.)
+3. **Sibling manifest JSON** — the auditable per-burst detail (seq/timestamp/
+   samples), online via the `manifests/` prefix.
+
+**Availability (online vs needs-rehydration), fastest first:**
+- **Derive from age — zero I/O.** Tier is a pure function of `written_at_ms` +
+  the fixed policy (`<1d` Hot, `1–30d` Cool, `>30d` Archive). The catalog carries
+  `written_at_ms`, so consumers compute current tier with no blob call.
+- **Catalog `tier` field**, optionally kept exact by an Event Grid
+  `Microsoft.Storage.BlobTierChanged` subscription (for manual re-tiers /
+  in-flight rehydrations). *(Hook not wired yet — age-derivation is the default.)*
+- **Native** `Find Blobs by Tags` / `List Blobs` — no rehydration, but O(n);
+  the rebuild/audit path, not the hot path.
+
+**Key fact:** in Azure, blob **metadata/properties/tags are readable on
+Archive-tier blobs with no rehydration** — only downloading the FLAC *content*
+triggers rehydration (hours + per-GB fee). So every "what / where / which tier"
+question is a cheap transaction op or a Cosmos query; Archive retrieval is only
+ever paid when you deliberately pull audio back for re-processing.
+
 ## Conventions
 
 - **Model names:** every model gets a cool name. Primary detector =
   **Kilo Lani** (deployed; spectrogram CNN); **Angels Envy (AE)** (YAMNet head)
   is the selectable alternate. Validator = **Ganon** (argos-ganon, `../argos-ganon`).
-- **`origin` tag** on every burst + IoT Hub device twin: `sim` vs `device`.
+- **`origin` tag** on every burst + IoT Hub device twin: `device` (phones),
+  `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge).
   Simulator data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob
-  prefix, short Cosmos TTL) for the cheap self-deleting lifecycle.
+  prefix, short Cosmos TTL) for the cheap self-deleting lifecycle. Non-`sim`
+  origins (incl. `webcam`) get the prod 30-day Cosmos TTL.
 - **Simulator audio sources** (precedence): `data/sim_clips/` sample-clip replay
   > `real_clip_dir` > synthetic. **Sample-clip replay** is the realistic default:
   each device randomly picks one long `.wav` (the 1-hour 8 kHz Shaw replay clips
@@ -181,7 +239,7 @@ Run the simulator (`dronesim.main`), then each consumer with
 managed identity, Cosmos (serverless + TTL), IoT Hub + DPS, a Container Apps
 environment, and all apps — `ingest` (HTTPS), `detector`/`validator`/
 `tak_publisher` (internal, KEDA redis-streams scalers), `admin`/`review` (HTTPS),
-`simulator` + `shaw_bridge` (internal, 1 replica each). Flow:
+`simulator` + `shaw_bridge` + `webcam_bridge` (internal, 1 replica each). Flow:
 
 ```bash
 export ARM_ENVIRONMENT=usgovernment ARM_SUBSCRIPTION_ID=90801063-ff19-42e4-ac07-e840b1368264
@@ -244,6 +302,19 @@ Still open:
 - **Phone DPS path 401s** — phones use a **direct IoT Hub connection string**
   baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
   a release `signingConfig` + an APK Blob container.
+- **`webcam_bridge`** (public-webcam live audio → ingest, `origin=webcam`,
+  yt-dlp+ffmpeg → 16 kHz FLAC) is **code-complete but staged OFF**
+  (`webcam_bridge_enabled=false`). **Live path verified locally** end-to-end:
+  real webcam audio → 16 kHz mono FLAC bursts → ingest (the synthetic mock path
+  too); a cloud apply is still unverified. Two roster feeds: `WEBCAM-JACKSON-HOLE`
+  (SeeJH Town Square — the requested one, but its audio track is **dead silent
+  ~-90 dB**, so it's useless for a detection test) and `WEBCAM-PANAMA-FEEDER`
+  (Cornell fruit feeder — **confirmed live audio**, use this one). yt-dlp needs
+  `--hls-use-mpegts` + `--extractor-args youtube:player_client=android_vr`
+  (`WEBCAM_YTDLP_CLIENT`, default set) — the default web/tv clients hit PO-token
+  segment **403s**. Register IoT Hub devices with
+  `webcam_bridge/scripts/register_sensors.py`. Not in the CI matrix (build via
+  `az acr build`, like `shaw_bridge`).
 - **No git remote** configured — commits are local on `main`.
 - **QST creds live OUTSIDE this repo** at `../yamnet-drone-detector/.env`
   (`QST_*`); they are NOT committed. Pass them at `terraform apply` for the Shaw
@@ -309,6 +380,7 @@ running 24/7; `max` is the KEDA ceiling under load.
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | |
 | admin | 0.5 | 1Gi | 0 | 2 | scale-to-zero |
 | simulator | 0.5 | 1Gi | — | — | staged OFF (count=0) |
+| webcam-bridge | 0.5 | 1Gi | — | — | staged OFF (enabled=false); 1 thread/feed, yt-dlp+ffmpeg |
 
 Always-on baseline (sum of `min` replicas): **~7.75 vCPU + ~15.5 GiB** running
 24/7 — dominated by the two real-model services (ast-filter + detector, 2 vCPU /

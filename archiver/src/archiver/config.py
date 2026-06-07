@@ -45,6 +45,27 @@ class BlobConfig:
     # needs to live ~48h); prod lands Hot/Cool and the lifecycle ages it.
     sim_upload_tier: str = field(default_factory=lambda: _env("SIM_UPLOAD_TIER", "Cold"))
     prod_upload_tier: str = field(default_factory=lambda: _env("PROD_UPLOAD_TIER", "Hot"))
+    # Manifests live under a SEPARATE prefix so the FLAC's archive lifecycle
+    # (which matches prod/ and sim/) never tiers them. They stay online forever
+    # (Cool) so per-hour metadata is readable without rehydrating the audio.
+    manifest_prefix: str = field(default_factory=lambda: _env("MANIFEST_PREFIX", "manifests"))
+    manifest_tier: str = field(default_factory=lambda: _env("MANIFEST_TIER", "Cool"))
+
+
+@dataclass
+class CatalogConfig:
+    """Cosmos audio catalog — one queryable doc per hourly FLAC blob. The fast
+    'what audio exists, where, which tier' index so availability checks never
+    walk the blob store or touch Archive. Passwordless (managed identity via
+    DefaultAzureCredential + AZURE_CLIENT_ID). Disabled if no endpoint."""
+
+    enabled: bool = field(default_factory=lambda: _env("CATALOG_ENABLED", "true").lower() == "true")
+    endpoint: str = field(default_factory=lambda: _env("CATALOG_COSMOS_ENDPOINT", ""))
+    database: str = field(default_factory=lambda: _env("CATALOG_COSMOS_DATABASE", "drone"))
+    container: str = field(default_factory=lambda: _env("CATALOG_COSMOS_CONTAINER", "audio_catalog"))
+    # Sim catalog docs self-expire (their blobs delete at ~48h); prod docs
+    # persist as long as the audio (no TTL). 0 => no per-doc TTL.
+    sim_ttl_seconds: int = field(default_factory=lambda: _env_int("CATALOG_SIM_TTL_SECONDS", 172800))
 
 
 @dataclass
@@ -62,4 +83,5 @@ class Config:
     redis: RedisConfig = field(default_factory=RedisConfig)
     blob: BlobConfig = field(default_factory=BlobConfig)
     batch: BatchConfig = field(default_factory=BatchConfig)
+    catalog: CatalogConfig = field(default_factory=CatalogConfig)
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
