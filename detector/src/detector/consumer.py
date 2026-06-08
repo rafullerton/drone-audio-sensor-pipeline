@@ -74,6 +74,7 @@ class Burst:
     origin: str
     seq: int
     captured_ms: int
+    received_ms: int
     sample_rate: int
     duration_ms: int
     site: str
@@ -157,6 +158,7 @@ class StreamConsumer:
             origin=f.get(b"origin", b"device").decode(),
             seq=int(f[b"seq"]),
             captured_ms=int(f[b"captured_ms"]),
+            received_ms=int(f.get(b"received_ms", b"0") or b"0"),
             sample_rate=sr_hint or sr,
             duration_ms=int(f.get(b"duration_ms", b"5000")),
             site=f.get(b"site", b"").decode(),

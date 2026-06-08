@@ -82,6 +82,11 @@ class RedisStreamDetectionRepo:
 class CosmosDetectionRepo:
     source = "cosmos"
 
+    # Device-vs-server clock skew this large or more is treated as a bad/absent
+    # capture stamp (blank latency) rather than real-time; within it, a negative
+    # latency is phone clock skew on a live detection and shows as ~0s.
+    _SKEW_TOL_S = 300.0
+
     def __init__(self, cfg) -> None:
         self._cfg = cfg
         self._client = None
@@ -121,12 +126,27 @@ class CosmosDetectionRepo:
         )
         out: list[dict] = []
         async for item in self._container.query_items(query=query, parameters=params):
-            # Pipeline latency: capture -> stored (Cosmos _ts, epoch seconds).
-            # For real-time sources this is processing latency (seconds); for
-            # replayed Shaw/QST audio it's the replay/cursor lag (minutes-hours).
-            cap, ts = item.get("captured_ms"), item.get("_ts")
-            if cap and ts:
-                item["latency_s"] = int(ts) - int(cap) / 1000.0
+            # Two latencies to "detection made" (confirmed_ms; fall back to the
+            # Cosmos store time _ts for older docs without confirmed_ms):
+            #   sensor-detect = captured_ms (DEVICE clock) -> detect. End-to-end
+            #     real-world latency; for replayed Shaw/QST audio it's the replay
+            #     lag (captured_ms is the historical recording time). Device clocks
+            #     run a few seconds ahead, so live phones compute a small NEGATIVE
+            #     value — clamp skew within tolerance to 0 (else "—").
+            #   data-detect = received_ms (SERVER clock, stamped at ingest) ->
+            #     detect. Skew-free in-cloud processing time (voice gate queue + AE
+            #     + candidate queue + validator). Absent for pre-received_ms docs.
+            ts = item.get("_ts")
+            detect_ms = item.get("confirmed_ms") or (int(ts) * 1000 if ts else None)
+            cap, rcv = item.get("captured_ms"), item.get("received_ms")
+            if cap and detect_ms:
+                sd = (int(detect_ms) - int(cap)) / 1000.0
+                if sd < 0:
+                    sd = 0.0 if sd > -self._SKEW_TOL_S else None
+                if sd is not None:
+                    item["sensor_detect_s"] = sd
+            if rcv and detect_ms:
+                item["data_detect_s"] = max(0.0, (int(detect_ms) - int(rcv)) / 1000.0)
             out.append(item)
         return out
 

@@ -1,4 +1,4 @@
-"""Publishes AE candidates to the candidates stream for the Ganon validator.
+"""Publishes AE candidates to the candidates stream for the Kilo validator.
 
 A candidate carries the AE evidence AND the native audio (FLAC), so the
 validator can re-analyze the original signal rather than trust AE. Volume is
@@ -43,6 +43,7 @@ class CandidatePublisher:
             b"origin": burst.origin.encode(),
             b"seq": str(burst.seq).encode(),
             b"captured_ms": str(burst.captured_ms).encode(),
+            b"received_ms": str(burst.received_ms).encode(),
             b"sample_rate": str(burst.sample_rate).encode(),
             b"duration_ms": str(burst.duration_ms).encode(),
             b"site": burst.site.encode(),

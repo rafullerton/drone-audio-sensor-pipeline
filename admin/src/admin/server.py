@@ -37,10 +37,12 @@ def _fmt_ms(v) -> str:
 
 
 def _fmt_dur(v) -> str:
-    """Human duration from seconds: '3s', '1m 28s', '1h 28m'. — if missing/negative."""
+    """Human duration from seconds: '3s', '1m 28s', '1h 28m'. — if missing/negative.
+    Catches broadly (incl. Jinja Undefined for a field absent on the doc) so a
+    missing latency never 500s the page."""
     try:
         s = int(round(float(v)))
-    except (TypeError, ValueError):
+    except Exception:
         return "—"
     if s < 0:
         return "—"

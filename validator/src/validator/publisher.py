@@ -27,7 +27,7 @@ class DetectionPublisher:
 
     async def publish(self, *, candidate_fields: dict, result) -> bytes:
         assert self._client is not None
-        # Carry the AE evidence through and add Ganon's verdict.
+        # Carry the AE evidence through and add the validator's verdict.
         def g(k: bytes, default: bytes = b"") -> bytes:
             return candidate_fields.get(k, default)
 
@@ -36,6 +36,7 @@ class DetectionPublisher:
             b"device_id": g(b"device_id"),
             b"seq": g(b"seq"),
             b"captured_ms": g(b"captured_ms"),
+            b"received_ms": g(b"received_ms"),
             b"site": g(b"site"),
             b"lat": g(b"lat"),
             b"lon": g(b"lon"),
@@ -44,7 +45,7 @@ class DetectionPublisher:
             b"ae_drone_score": g(b"ae_drone_score"),
             b"ae_peak": g(b"ae_peak"),
             b"ae_seconds_over": g(b"ae_seconds_over"),
-            b"validator": getattr(result, "validator_name", "ganon-v4").encode(),
+            b"validator": getattr(result, "validator_name", "kilo").encode(),
             # Field keys kept as ganon_* for detections-schema compat (admin/
             # review read them); they now carry the active validator's score/detail.
             b"ganon_correlation": repr(result.correlation).encode(),

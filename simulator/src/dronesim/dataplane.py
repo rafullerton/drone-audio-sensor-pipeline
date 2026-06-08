@@ -26,6 +26,7 @@ string metadata without base64 inflation.
 from __future__ import annotations
 
 import logging
+import time
 
 import redis.asyncio as aioredis
 
@@ -69,6 +70,9 @@ class RedisDataPlane:
             b"codec": b"flac",
             b"duration_ms": str(duration_ms).encode(),
             b"captured_ms": str(captured_ms).encode(),
+            # Cloud-receipt stamp (server clock) for the data-detect latency —
+            # the simulator XADDs directly, so it stamps its own emit time.
+            b"received_ms": str(int(time.time() * 1000)).encode(),
             b"lat": repr(latitude).encode(),
             b"lon": repr(longitude).encode(),
             b"site": site_label.encode(),

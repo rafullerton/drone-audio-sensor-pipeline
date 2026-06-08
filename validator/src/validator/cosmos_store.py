@@ -66,6 +66,10 @@ class CosmosDetectionStore:
             "seq": s(b"seq"),
             "origin": origin,
             "captured_ms": f(b"captured_ms"),
+            # Cloud-receipt time (server clock, stamped at ingest). received_ms ->
+            # confirmed_ms = skew-free in-cloud "data-detect" latency; captured_ms
+            # (device clock) -> confirmed_ms = "sensor-detect" latency.
+            "received_ms": f(b"received_ms"),
             # When the detection was CONFIRMED (now), not when the audio was
             # recorded. The admin derives device liveness from this — captured_ms
             # lags badly for QST/Shaw pulls (cursor minutes behind real time),
@@ -79,7 +83,7 @@ class CosmosDetectionStore:
             "ae_drone_score": f(b"ae_drone_score"),
             "ae_peak": f(b"ae_peak"),
             "ae_seconds_over": f(b"ae_seconds_over"),
-            "validator": getattr(result, "validator_name", "ganon-v4"),
+            "validator": getattr(result, "validator_name", "kilo"),
             "ganon_correlation": result.correlation,
             "ganon_detail": result.detail,
             "confirmed": True,

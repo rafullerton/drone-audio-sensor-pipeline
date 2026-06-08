@@ -1,6 +1,6 @@
-"""Validator pipeline: consume candidate -> Ganon validate -> confirm.
+"""Validator pipeline: consume candidate -> Kilo validate -> confirm.
 
-Ganon is CPU-heavy, so validations run in a bounded thread pool (Semaphore +
+The validator is CPU-heavy, so validations run in a bounded thread pool (Semaphore +
 to_thread); excess candidates wait rather than overwhelm the replica. Scale OUT
 with more replicas (KEDA on candidate backlog) for more throughput.
 
@@ -16,7 +16,7 @@ import logging
 from .config import Config
 from .consumer import Candidate, CandidateConsumer
 from .cosmos_store import CosmosDetectionStore
-from .ganon import build_validator, decode_flac
+from .backends import build_validator, decode_flac
 from .publisher import DetectionPublisher
 
 log = logging.getLogger("validator")
@@ -28,7 +28,7 @@ class Validator:
         self._consumer = CandidateConsumer(cfg)
         self._publisher = DetectionPublisher(cfg)
         self._cosmos = CosmosDetectionStore(cfg)
-        self._ganon = build_validator(cfg)
+        self._validator = build_validator(cfg)
         self._sem = asyncio.Semaphore(cfg.max_concurrency)
         self._confirmed = 0
         self._rejected = 0
@@ -38,15 +38,15 @@ class Validator:
         await self._publisher.connect()
         await self._cosmos.connect()
         log.info(
-            "validator up: ganon=%s max_concurrency=%d cosmos=%s",
-            self._ganon.name, self._cfg.max_concurrency, self._cfg.cosmos.enabled,
+            "validator up: backend=%s max_concurrency=%d cosmos=%s",
+            self._validator.name, self._cfg.max_concurrency, self._cfg.cosmos.enabled,
         )
 
     async def _validate(self, cand: Candidate) -> None:
         try:
             pcm, sr = decode_flac(cand.flac)
-            async with self._sem:  # bound heavy Ganon work
-                result = await asyncio.to_thread(self._ganon.validate, pcm, sr)
+            async with self._sem:  # bound heavy validator work
+                result = await asyncio.to_thread(self._validator.validate, pcm, sr)
             dev = cand.fields.get(b"device_id", b"?").decode()
             did = cand.fields.get(b"detection_id", b"?").decode()[:8]
             if result.confirmed:

@@ -9,6 +9,7 @@ archiver, detector) works identically whether the burst came from a real phone
 from __future__ import annotations
 
 import logging
+import time
 
 import redis.asyncio as aioredis
 
@@ -58,6 +59,10 @@ class RedisSink:
             b"codec": (codec or "flac").encode(),
             b"duration_ms": str(duration_ms).encode(),
             b"captured_ms": str(captured_ms).encode(),
+            # Cloud-receipt timestamp (server clock) — the start of "data-detect"
+            # latency. captured_ms is the DEVICE clock; received_ms is ours, so
+            # received_ms -> confirmed_ms is skew-free in-cloud processing time.
+            b"received_ms": str(int(time.time() * 1000)).encode(),
             b"lat": (repr(latitude) if latitude is not None else "").encode(),
             b"lon": (repr(longitude) if longitude is not None else "").encode(),
             b"site": site_label.encode(),

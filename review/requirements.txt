@@ -6,6 +6,10 @@ redis>=5.0
 # signatures), but the Azure image runs with REVIEW_DETECTIONS_SOURCE=cosmos.
 azure-cosmos>=4.5         # detections + signatures containers
 azure-identity>=1.15      # managed-identity / DefaultAzureCredential
+azure-storage-blob>=12.19 # Availability page: list audio archive blobs + tiers
+pyjwt[crypto]>=2.8        # auth scaffold: Keycloak JWT verify (keycloak mode only; lazy import)
+soundfile>=0.12           # /api/audio?format=wav: decode FLAC bursts → one WAV
+numpy>=1.24               # (soundfile companion) concat PCM
 
 # Async transport for azure.cosmos.aio / azure.identity.aio (FastAPI lifespan).
 aiohttp>=3.9

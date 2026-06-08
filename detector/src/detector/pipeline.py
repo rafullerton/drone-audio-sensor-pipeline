@@ -8,7 +8,7 @@ Loop per burst:
      window
   5. ack the source message
 
-Ganon is NOT called here — candidates flow to the validator service.
+The validator is NOT called here — candidates flow to the validator service.
 """
 
 from __future__ import annotations

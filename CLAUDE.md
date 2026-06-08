@@ -43,7 +43,7 @@ Government**.
    (for Kilo validator)                  sim/ + prod/ tiered lifecycle)   gate fires ──▶ Redis: detection_candidates
                                                                                 │ group "validator"
                                                                                 ▼
-                                                              validator = Kilo Lani (spectrogram CNN, 8 kHz; Ganon selectable)
+                                                              validator = GANON v4 (template match + TP/FP gate; Kilo selectable)
                                                               confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT──▶ sink (drop|file|tak)
                                                                         └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
 ```
@@ -79,9 +79,9 @@ schema.)
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ **deployed** (`:v2`, writing to Blob) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:ae-v1`, TF 2.21; YAMNet baked offline). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
-| `validator/` | **Kilo Lani** validation (spectrogram CNN, 8 kHz, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:kilo-v2`, TF 2.21). Ganon template-matcher selectable via `VALIDATOR_BACKEND=ganon` |
+| `validator/` | **GANON v4** validation (template match + RandomForest TP/FP gate, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:ganon-v4-v3`, rev --0000019, `VALIDATOR_BACKEND=ganon-v4`; ganon-v4 staged into `/app/ganon_v4_pkg`, run via the **warm in-process GanonDetector ~90 ms/candidate**; sklearn pinned 1.8.0; rejecting AE FPs `corr=0`). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard: Status (detections, **selectable window day/month/all**, **Latency** col = capture→stored, detector-agnostic "Validator corr"), **Sensors (audio-delivery liveness — no battery/temp)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v13`, HTTPS; detections windowed by `_ts`, voice-audit excluded) |
+| `admin/` | operator dashboard: Status (detections, **selectable window day/month/all**, **Latency** col = capture→stored, detector-agnostic "Validator corr"), **Sensors (audio-delivery liveness — no battery/temp)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v18`, HTTPS; detections windowed by `_ts`, voice-audit excluded; Latency clamps phone clock-skew negatives → `0s`) |
 | `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -108,7 +108,9 @@ JSON envelope; clients use `decode_responses=False`).
 `ae_drone_score/ae_peak/ae_seconds_over/ae_over_count` + `audio`.
 `detections` (lightweight, no audio): `detection_id, device_id, captured_ms,
 site, lat, lon, model_name, model_version, ae_*, validator, ganon_correlation,
-confirmed, confirmed_ms`.
+confirmed, confirmed_ms`. (`ganon_correlation`/`ganon_detail` are **legacy field
+names** kept for schema compat — they carry the active validator's (Kilo) score;
+admin/review read `kilo_correlation` OR `ganon_correlation`.)
 
 ## Adding an audio feeder (the generic pattern)
 
@@ -169,21 +171,48 @@ lags by however far behind `ast_filter` is — see the backlog caveat in Status)
 
 ## Key decisions (the "why")
 
-- **Two-stage cascade = AE first pass → Kilo validator.** Stage 1 **Angels Envy**
+- **Two-stage cascade = AE detector → Ganon validator.** Stage 1 **Angels Envy**
   (YAMNet head, ~27 ms/burst) is the cheap high-recall gate on every burst; the
-  gate fires a candidate, and stage 2 **Kilo Lani** (the Argos spectrogram CNN)
-  confirms on native audio. Verified end to end: a Shaw-distribution drone flows
-  AE (`ae≈0.93`) → Kilo (`corr 0.54–0.88`) → **CONFIRMED**; ambient/birds/phone
-  noise that AE flags get vetoed by Kilo (`corr≈0`). **Tradeoff (know this):**
-  both stages are learned CNNs, so Kilo is a *more correlated* second opinion than
-  the **Ganon** template-matcher it replaced (a genuinely independent modality).
-  Ganon stays selectable as the independent check via `VALIDATOR_BACKEND=ganon`.
+  gate fires a candidate, and stage 2 **GANON v4** confirms on the candidate
+  audio. Ganon is a **genuinely independent modality** (spectrogram template match
+  + a RandomForest TP/FP gate) vs the YAMNet detector — real agreement, not a
+  correlated CNN-on-CNN re-vote. On phone-mic clips it separates cleanly (drone
+  `corr≈0.70` vs ambient/webcam `0.000`).
+- **The validator IS the standalone GANON v4 service.** Stage 2 lives in its own
+  repo (`jwehlen-cell/ganon-v4`) and deploys as its own Redis-consuming Container
+  App: consumes `detection_candidates`, runs GANON v4 (8 kHz/float32 matcher,
+  `GANON_MATCH_DTYPE=float64` to reproduce original numerics; RandomForest TP/FP
+  gate), emits confirmed `detections` + Cosmos. **Kilo Lani** (the Argos
+  spectrogram CNN) is the **selectable alternate *detector*** (own repo
+  `kilo-lani`), NOT the production validator — as a validator it's a *more
+  correlated* CNN-on-CNN second opinion and false-fired on phone ambient (scored
+  0.49-0.94) where Ganon cleanly rejects. The leftover `validator/` Python service
+  (Kilo + mock) is a fallback, superseded by the ganon-v4 service.
+- **Separable components live in their own private repos (de-vendor + pull).**
+  Each proprietary/reusable piece is its own `jwehlen-cell` repo, not vendored in
+  this monorepo: **`ganon-v4`** (template matcher → standalone Redis service),
+  **`kilo-lani`** (the Kilo model `.keras` + self-contained `kilo_lani.py`; a
+  model/library used by BOTH detector and validator), **`qst-client`** (the QST
+  Keycloak/audio client; a library used by `shaw_bridge`). All three are
+  **private** (Ganon/QST are third-party/ENSCO; Kilo is the proprietary Argos
+  model). The build is meant to **pull** these at deploy rather than bundle them.
+  **Status (2026-06-08):** Ganon already removed from this repo; the kilo-lani +
+  qst-client repos exist + are populated, but their copies are **still vendored
+  here** — de-vendoring + wiring the detector/validator/shaw_bridge builds to pull
+  them is the pending follow-on. See Pointers for the repo URLs.
 - **Kilo validator is decoupled** (CPU-heavy/slow vs AE): separate service,
   bounded per-replica concurrency, KEDA-scales out on `detection_candidates`
   backlog — AE throughput is never coupled to Kilo latency. Kilo wants **clean
   8 kHz**: it **anti-alias downsamples** the 16 kHz candidate with scipy
   `resample_poly` (naive linear interp aliases and tanks a real drone to ~0).
-  Native threshold **0.35**, mean-over-windows.
+  **Live numerics (≠ the native 0.35): `VALIDATOR_KILO_NORM=per_clip_mean`,
+  `METHOD=mean`, `THRESHOLD=0.55`.** Fixed `mu=-14` was Argos-sensor calibrated
+  and scored ~0 on the hotter live/phone audio, so we center each clip on its own
+  log-power mean. `method=max` over-fired (lone ambient windows hit ~0.94);
+  `mean` + 0.55 rejects phone ambient (mean tops ~0.49) and a sustained drone
+  clears it. Tune live via `containerapp update --set-env-vars` — **the prefix is
+  `VALIDATOR_KILO_*`; bare `KILO_*` is silently ignored** (config reads the
+  `VALIDATOR_` namespace). Terraform `workers.tf` + `config.py` defaults pin these.
 - **Why AE first / Kilo second:** AE (26.8 ms/burst) benchmarked ~30% cheaper than
   Kilo (38.3 ms) — both ~0.05–0.08 vCPU-s/burst, far below the old cost-model
   guess. Running cheap AE on every burst and the pricier Kilo only on candidates
@@ -287,8 +316,10 @@ ever paid when you deliberately pull audio back for re-processing.
 - **Model names:** every model gets a cool name. Voice gate = **Silero VAD**.
   First-pass detector = **Angels Envy (AE)** (YAMNet head; deployed); **Kilo Lani**
   (spectrogram CNN) is now the **validator** (and the selectable alternate
-  detector). **Ganon** (argos-ganon, `../argos-ganon`) is the selectable
-  independent-modality validator (`VALIDATOR_BACKEND=ganon`).
+  detector) — its model + inference are the **`jwehlen-cell/kilo-lani`** repo.
+  **GANON v4** (independent-modality template matcher + TP/FP gate) is the
+  **validator** (stage 2), running as its own standalone Redis service from
+  **`jwehlen-cell/ganon-v4`**. The **QST** client lives in **`jwehlen-cell/qst-client`**.
 - **`origin` tag** on every burst + IoT Hub device twin: `device` (phones),
   `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge).
   Simulator data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob
@@ -302,9 +333,9 @@ ever paid when you deliberately pull audio back for re-processing.
   demand (never loads the full hour). Ground truth logs `<file>@<offset>s`; the
   per-file `*.ground_truth.json` has the real event slots. WAVs are gitignored
   (large); place them in `data/sim_clips/`.
-- **Mock-by-default models.** detector/validator run with mock AE/Ganon (no
-  TensorFlow/Ganon runtime) so the cascade is testable locally; set
-  `PRIMARY_MODE=real` / `GANON_MODE=real`+`GANON_CMD` with real artifacts.
+- **Mock-by-default models.** detector/validator run with a mock AE/Kilo (no
+  TensorFlow runtime) so the cascade is testable locally; set `PRIMARY_MODE=real`
+  (detector) / `VALIDATOR_BACKEND=kilo` with real artifacts.
 - Python services: `src/<pkg>/` layout, env config prefixed per service
   (`SIM_`, `INGEST_`, `DETECTOR_`, `VALIDATOR_`, `TAKPUB_`, `ADMIN_`,
   `ARCHIVER_`, `RESAMPLER_`). Run with `PYTHONPATH=src python -m <pkg>.main`.
@@ -398,11 +429,13 @@ candidates → validator **CONFIRMED** → **Cosmos (201)** → admin/review. Io
 registered; the Shaw bridge live-pulls QST audio for the active SH stations.
 
 Still open:
-- **ML cascade is now REAL** (AST voice + Kilo Lani detector + Ganon validator). Earlier note (mock models) no longer applies
-  (`auto` mode). Detector ships the Kilo Lani `.keras` baked in the image
-  (`DETECTOR_PRIMARY_MODEL=kilo`); swap to Angels Envy with the `.keras` from
-  `../yamnet-drone-detector/models/` + `DETECTOR_PRIMARY_MODEL=angels-envy`.
-  Build a new image tag, `az containerapp update --image`, set `*_MODE=real`.
+- **ML cascade is REAL: Silero voice → Angels Envy detector → GANON v4 validator.**
+  The **detector primary is Angels Envy** (`DETECTOR_PRIMARY_MODEL=angels-envy`,
+  `detector:ae-v1`, reads `audio_bursts` 16 kHz); Kilo Lani is the selectable
+  alternate detector (`DETECTOR_PRIMARY_MODEL=kilo`, reads `audio_bursts_8k`). The
+  **validator is GANON v4** (`VALIDATOR_BACKEND=ganon-v4`); Kilo + mock stay
+  selectable. Swap models by building a new image tag + `az containerapp update
+  --image` + the relevant `*_MODE`/`BACKEND` env.
 - **resampler + archiver** have proven code but **no cloud Container App yet**
   (so `audio_bursts_8k` for the review live-tap isn't being produced in cloud).
 - **TAK** sink is `drop` (no endpoint yet).
@@ -434,7 +467,17 @@ Still open:
   `var.ast_filter_min_replicas` knob. (KEDA still uses a PEL trigger, not lag —
   irrelevant now that one replica has ~150x headroom; revisit only if a much
   heavier gate returns. Redis-7 `lagCount` note still applies for other streams.)
-- **No git remote** configured — commits are local on `main`.
+- **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
+  private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
+  this repo; kilo-lani + qst-client created/populated. **Pending:** de-vendor the
+  Kilo model+inference and `qst.py` from this tree and wire detector/validator/
+  shaw_bridge builds to **pull** them; stand up the ganon-v4 **standalone service**
+  (Dockerfile + Redis consumer + TF container app); cut the live validator over to
+  a Ganon-free Kilo image. See the Key-decisions bullet + Pointers.
+- **This working repo has no git remote** — commits are local on `main`. A
+  **scrubbed snapshot** (Ganon + QST stripped, single fresh commit, no history)
+  was published to **`jwehlen-cell/drone-audio-sensor-azure` (private)**; it's an
+  intentionally divergent snapshot, not a mirror of this tree.
 - **QST creds live OUTSIDE this repo** at `../yamnet-drone-detector/.env`
   (`QST_*`); they are NOT committed. Pass them at `terraform apply` for the Shaw
   bridge (see Pointers).
@@ -518,18 +561,22 @@ running 24/7; `max` is the KEDA ceiling under load.
 | webcam-bridge | 0.5 | 1Gi | 1 | 1 | deployed (enabled=true); 1 thread/feed, yt-dlp+ffmpeg |
 | simulator | 0.5 | 1Gi | — | — | staged OFF (count=0) |
 
-Always-on baseline (sum of `min` replicas): **~5.25 vCPU + ~10.5 GiB** running
-24/7. After the Silero gate + the AE/Kilo cascade swap + right-sizing (detector
-2/4→1/2, validator 1/2→0.5/1, both measured well under), **no service is heavy
-anymore** — all hot-path models are measured cheap (Silero 0.017, AE 0.054, Kilo
-0.08 vCPU-s/burst). Compute is no longer the cost driver; see `docs/COST_MODEL.md`.
-KEDA scales consumers out on burst/backlog above this baseline.
+Always-on baseline (sum of `min` replicas): **~4.75 vCPU + ~9.5 GiB** running
+24/7 — **live-confirmed 2026-06-07** from the deployed state (`review` and
+`admin` are min=0 / scale-to-zero; `simulator` off). After the Silero gate + the
+AE/Kilo cascade swap + right-sizing (detector 2/4→1/2, validator 1/2→0.5/1, both
+measured well under), **no service is heavy anymore** — all hot-path models are
+measured cheap (Silero 0.017, AE 0.054, Kilo 0.08 vCPU-s/burst). Compute is no
+longer the cost driver; see `docs/COST_MODEL.md`. KEDA scales consumers out on
+burst/backlog above this baseline (observed 2026-06-07: validator at 3 replicas
+on candidate backlog even at ~10 devices — the rest at min).
 
 Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.
 - **Cosmos DB** serverless — billed per RU consumed + stored GB (low: TTL'd
   detections + tiny signatures).
-- **IoT Hub** **S1 × 1 unit** (~400k msgs/day/unit; SoH @ 60s for the fleet).
+- **IoT Hub** **S1 × 1 unit** (~400k msgs/day/unit; SoH @ 60s; covers ~278
+  sensors/unit). DPS not deployed; a separate **F1 (free)** sim hub also exists.
 - **Storage** Standard_LRS, Hot + tiered lifecycle (sim→Cold→delete 48h;
   prod→Hot→Cool→Archive) — small, hourly-batched FLAC.
 - **ACR** Basic.
@@ -550,25 +597,36 @@ cheap — Silero+AE+Kilo); **archive is the only term that grows with time**
 (`prod` kept forever, `Hot→Cool→Archive`). Chart: `Cost_Projection_Azure.svg`
 (+ `.png`) — one panel per fleet, three lines (Compute / Archive / Total).
 
+Recalculated bottom-up 2026-06-07 and **validated against the live deployment**
+(baseline 4.75 vCPU; IoT S1×1; Redis C1; Log Analytics ~0.3 GB/day ≈ $30/mo at
+10 devices; archive ~0 GB so far). Gov ~list, +25% uplift.
+
 | Sensors | Compute/mo (flat) | Archive/mo @12 / @36 | **Total/mo: yr-1 → 3-yr** | Annual yr-1 / yr-3 run-rate |
 |--:|--:|--:|--:|--:|
-| 10   | $195   | $20 / $50       | **$460 → $490**     | $5.4k / $5.8k |
-| 100  | $415   | $215 / $505     | **$900 → $1,190**   | $10k / $13k |
-| 300  | $900   | $640 / $1,510   | **$1,800 → $2,670** | $19k / $30k |
-| 500  | $1,385 | $1,065 / $2,520 | **$2,700 → $4,150** | $28k / $46k |
-| 1000 | $2,600 | $2,130 / $5,035 | **$5,000 → $7,900** | $52k / $87k |
+| 10   | $175   | $20 / $45       | **$390 → $415**     | $4.6k / $4.9k |
+| 100  | $360   | $185 / $435     | **$850 → $1,100**   | $9.5k / $13k |
+| 300  | $765   | $550 / $1,310   | **$1,900 → $2,660** | $21k / $30k |
+| 500  | $1,170 | $915 / $2,180   | **$2,920 → $4,190** | $32k / $47k |
+| 1000 | $2,185 | $1,830 / $4,355 | **$5,540 → $8,070** | $60k / $90k |
 
-The month-12 totals match `docs/COST_MODEL.md`'s steady figures; the 3-yr column
-adds archive accumulation (its lever #2). Year-1 annual is *below* 12× the steady
-monthly because archive ramps from ~$0 — the spend grows into the steady rate.
-Archive overtakes compute at ≥300 sensors past ~2–3 yr; below ~100 sensors Total
-is nearly flat over time. The lever is `prod_delete_after_days` — cap it and the
-archive line flattens, making Total constant.
+Compute = baseline idle + measured per-sensor (≈0.02 vCPU/sensor); flat in time.
+Platform (Redis · IoT Hub · Cosmos · ACR · Log Analytics, ~$200–1,500/mo) is the
+gap between Total and Compute+Archive. **Archive is the only term that grows with
+time** (prod kept forever); it overtakes compute at ≥300 sensors past ~2 yr,
+while below ~100 sensors Total is nearly flat. Year-1 annual is *below* 12× the
+steady monthly because archive ramps from ~$0. Biggest swing is **Log Analytics
+verbosity** (validated low — ~$30/mo — at current load, but per-sensor at scale
+is the fuzziest line); the retention lever is `prod_delete_after_days` — cap it
+and the archive line flattens, making Total constant.
 
 ## Pointers
 
 - GCP reference (read-only): `../drone-audio-sensor`
-- Ganon (validator modality): `../argos-ganon`
+- **Component repos (all private `jwehlen-cell`):**
+  - GANON v4 (independent-modality service): `ganon-v4` (`../ganon-v4`)
+  - Kilo Lani (model `.keras` + `kilo_lani.py` inference; used by detector + validator): `kilo-lani`
+  - QST client (Keycloak + audio endpoints; used by shaw_bridge): `qst-client`
+  - This repo, scrubbed snapshot (Ganon+QST stripped, single commit): `drone-audio-sensor-azure` (private)
 - YAMNet / Angels Envy training + model artifacts: `../yamnet-drone-detector`
 - **QST (Shaw) creds** (Keycloak client-credentials, NOT in this repo):
   `../yamnet-drone-detector/.env` — `QST_KC_URL/REALM/CLIENT_ID/CLIENT_SECRET/

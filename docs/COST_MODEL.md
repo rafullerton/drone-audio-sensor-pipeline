@@ -54,10 +54,17 @@ Both ML models are ~30–40× cheaper than the previous model's guess.
 | archiver | 0.5 | 1 | 13 | 39 |
 | shaw-bridge | 0.5 | 1 | 13 | 39 |
 | webcam-bridge | 0.5 | 1 | 13 | 39 |
-| review (min=1, live WS) | 0.5 | 1 | 13 | 39 |
+| review (scale-to-zero, min=0) | — | — | 0 | 0 |
 | tak-publisher | 0.25 | 0.5 | 7 | 20 |
 | admin | 0 (scale-to-zero) | — | 0 | 0 |
-| **always-on total** | **5.25 vCPU** | **10.5 GiB** | **~$137** | **~$411** |
+| **always-on total** | **4.75 vCPU** | **9.5 GiB** | **~$125** | **~$375** |
+
+> **Live-validated 2026-06-07** (`az`, MCHMR/Gov): deployed footprint matches —
+> always-on baseline **4.75 vCPU / 9.5 GiB** (`review`+`admin` min=0, `simulator`
+> off); **IoT Hub S1×1** (+ free F1 sim hub), **10 registered devices**; Redis
+> **C1**; Storage LRS Hot, **archive ~0 GB so far**; **Log Analytics ~0.2–0.35
+> GB/day (~$30/mo Gov)** — modest, not a runaway at current load. KEDA observed
+> scaling `validator` to 3 replicas on candidate backlog even at ~10 devices.
 
 Right-sizing (detector 2/4→1/2 after AE measured ~1.1 GiB; validator 1/2→0.5/1
 after Kilo measured ~0.44 GiB) cut the always-on baseline ~⅓ from the Kilo/Ganon

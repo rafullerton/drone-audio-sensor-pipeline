@@ -3,7 +3,7 @@
 Pulls a **public live webcam with an audio track** (a YouTube live stream),
 decodes its audio to **16 kHz mono**, chops it into **5-second FLAC bursts**, and
 POSTs each to the Azure **ingest** tagged `origin=webcam` — the *identical* data
-path a real phone uses. Downstream (AST voice gate → Kilo Lani detector → Ganon
+path a real phone uses. Downstream (AST voice gate → Kilo Lani detector → Kilo
 validator → TAK / Cosmos) treats a webcam burst exactly like a phone burst.
 
 This is the Shaw bridge pattern (`../shaw_bridge`) with the QST API swapped for

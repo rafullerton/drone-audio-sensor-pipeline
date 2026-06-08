@@ -2,7 +2,7 @@
 
 Ported from the GCP tak_publisher; ``build_event`` reads the Azure detection
 schema (the Redis ``detections`` stream fields) and carries both the AE evidence
-and the Ganon verdict into the CoT remarks.
+and the validator verdict into the CoT remarks.
 """
 
 from __future__ import annotations
@@ -78,7 +78,9 @@ def build_event(detection: dict, cot) -> CotEvent | None:
 
     ae_score = _safe_float(detection.get("ae_drone_score")) or 0.0
     ae_peak = _safe_float(detection.get("ae_peak")) or 0.0
-    ganon_corr = _safe_float(detection.get("ganon_correlation"))
+    # The detections-schema field is still named ganon_correlation for compat; it
+    # carries the active validator's (Kilo) score.
+    validator_corr = _safe_float(detection.get("ganon_correlation"))
     model_name = detection.get("model_name", "")
     model_version = detection.get("model_version", "")
 
@@ -94,8 +96,8 @@ def build_event(detection: dict, cot) -> CotEvent | None:
         f"Drone audio detection from {device_id}",
         f"AE peak={ae_peak:.2f} score={ae_score:.2f}",
     ]
-    if ganon_corr is not None:
-        remarks_parts.append(f"Ganon corr={ganon_corr:.2f}")
+    if validator_corr is not None:
+        remarks_parts.append(f"Validator corr={validator_corr:.2f}")
     remarks_parts.append(f"model={model_name}/{model_version}")
     if site_label:
         remarks_parts.append(f"site={site_label}")

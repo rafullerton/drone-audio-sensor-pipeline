@@ -12,9 +12,7 @@ from .pipeline import amain
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="validator", description=__doc__)
     p.add_argument("--redis-url")
-    p.add_argument("--ganon-mode", choices=["auto", "real", "mock"])
-    p.add_argument("--ganon-cmd")
-    p.add_argument("--confirm-correlation", type=float)
+    p.add_argument("--backend", choices=["kilo", "mock"])
     p.add_argument("--max-concurrency", type=int)
     p.add_argument("--log-level")
     return p.parse_args(argv)
@@ -23,12 +21,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def _apply(cfg: Config, args: argparse.Namespace) -> None:
     if args.redis_url:
         cfg.redis.url = args.redis_url
-    if args.ganon_mode:
-        cfg.ganon.mode = args.ganon_mode
-    if args.ganon_cmd:
-        cfg.ganon.cmd = args.ganon_cmd
-    if args.confirm_correlation is not None:
-        cfg.ganon.confirm_correlation = args.confirm_correlation
+    if args.backend:
+        cfg.backend = args.backend
     if args.max_concurrency is not None:
         cfg.max_concurrency = args.max_concurrency
     if args.log_level:

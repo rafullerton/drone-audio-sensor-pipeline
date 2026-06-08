@@ -25,7 +25,7 @@ class Config:
     detections_source: str = field(default_factory=lambda: _env("DETECTIONS_SOURCE", "redis"))
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
-    recent_window_seconds: int = field(default_factory=lambda: _env_int("RECENT_WINDOW_SECONDS", 3600))
+    recent_window_seconds: int = field(default_factory=lambda: _env_int("RECENT_WINDOW_SECONDS", 86400))
     recent_limit: int = field(default_factory=lambda: _env_int("RECENT_LIMIT", 200))
 
     cosmos_endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))

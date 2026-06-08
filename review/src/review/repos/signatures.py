@@ -20,6 +20,7 @@ a "shift" box and label fields::
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 import uuid
@@ -144,7 +145,62 @@ class CosmosSignatureRepo:
         self._client = self._container = self._credential = None
 
 
+class SeededSignatureRepo:
+    """Overlays a baked, read-only reference set (loaded in-memory from a seed
+    JSON) on top of a mutable backend.
+
+    The reference signatures (imported from QST) are served entirely from memory
+    — they never touch the database. That is the cost fix: GCP QST ran an
+    always-on Cloud SQL instance largely to hold these few reference rows; here
+    they cost nothing, and the backend (serverless Cosmos) is only written/read
+    for net-new analyst signatures. Reference rows are read-only (can't delete).
+    """
+
+    def __init__(self, backend, seed_path: str) -> None:
+        self._backend = backend
+        self._seed_path = seed_path
+        self._seed: dict[str, dict] = {}
+
+    @property
+    def source(self) -> str:
+        return f"{self._backend.source}+seed({len(self._seed)})"
+
+    async def connect(self) -> None:
+        await self._backend.connect()
+        try:
+            with open(self._seed_path) as f:
+                for rec in json.load(f):
+                    rec["_readonly"] = True
+                    self._seed[rec["id"]] = rec
+            log.info("loaded %d reference signatures from seed (in-memory, no DB cost)", len(self._seed))
+        except FileNotFoundError:
+            log.info("no signature seed at %s — backend only", self._seed_path)
+
+    async def list(self, site: str | None = None) -> list[dict]:
+        backend = await self._backend.list(site=site)
+        backend_ids = {b["id"] for b in backend}
+        seed = [s for s in self._seed.values()
+                if (not site or s.get("site") == site) and s["id"] not in backend_ids]
+        return sorted(backend + seed, key=lambda s: s.get("created_ms") or 0, reverse=True)
+
+    async def get(self, sig_id: str) -> dict | None:
+        return (await self._backend.get(sig_id)) or self._seed.get(sig_id)
+
+    async def upsert(self, doc: dict) -> dict:
+        # Net-new signatures always persist to the backend (never the seed).
+        return await self._backend.upsert(doc)
+
+    async def delete(self, sig_id: str) -> bool:
+        if sig_id in self._seed and not await self._backend.get(sig_id):
+            return False  # reference signatures are read-only
+        return await self._backend.delete(sig_id)
+
+    async def close(self) -> None:
+        await self._backend.close()
+
+
 def build_signature_repo(cfg):
-    if cfg.signatures_source == "cosmos":
-        return CosmosSignatureRepo(cfg)
-    return MemorySignatureRepo(cfg)
+    backend = CosmosSignatureRepo(cfg) if cfg.signatures_source == "cosmos" else MemorySignatureRepo(cfg)
+    if getattr(cfg, "signatures_seed", ""):
+        return SeededSignatureRepo(backend, cfg.signatures_seed)
+    return backend

@@ -3,7 +3,7 @@
 The detector is the *fast* stage: it scores every burst with the clean Angels
 Envy head and applies the smoothing/suppression gate. When the gate fires it
 publishes a **candidate** (audio + AE evidence) to the candidates stream — it
-does NOT run Ganon. Ganon validation is a separate, CPU-heavy service
+does NOT run the validator. Kilo validation is a separate, CPU-heavy service
 (``validator/``) so the slow second opinion never stalls ingestion.
 """
 
@@ -37,7 +37,7 @@ class RedisConfig:
     consumer: str = field(default_factory=lambda: _env("CONSUMER", "detector-1"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 10))
-    # AE candidates (audio + evidence) go here for the Ganon validator to pick
+    # AE candidates (audio + evidence) go here for the Kilo validator to pick
     # up. Low volume — only bursts that pass the AE gate land here.
     candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
     candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 5000))

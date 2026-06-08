@@ -10,12 +10,15 @@ tensorflow-cpu==2.21.0
 # require them.
 azure-cosmos>=4.5
 azure-identity>=1.15
-# Real Ganon v4 validation shells out to the argos-ganon CLI (its own
-# scipy/skimage/template-bank deps); configure via VALIDATOR_GANON_CMD. The
-# mock validator (autocorrelation harmonicity) needs only the above.
-
 # Async transport for azure.cosmos.aio / azure.identity.aio.
 aiohttp>=3.9
-# Real Ganon (argos-ganon) — spectrogram template matching.
+# Anti-alias downsample for Kilo (resample_poly). The mock validator
+# (autocorrelation harmonicity) needs only numpy.
 scipy>=1.11
+# GANON v4 validator (production backend, VALIDATOR_BACKEND=ganon-v4): spectrogram
+# template match (scikit-image) + RandomForest TP/FP gate (scikit-learn/joblib).
+# Pin scikit-learn to the version the TP/FP model was trained with (avoids the
+# InconsistentVersionWarning / unpickle risk).
 scikit-image>=0.22
+scikit-learn==1.8.0
+joblib>=1.3

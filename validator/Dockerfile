@@ -1,19 +1,20 @@
-# Validator (stage 2). Default backend: Kilo Lani spectrogram CNN, which confirms
-# the AE first pass; the Kilo .keras is baked from models/ (TF 2.21). Ganon (the
-# argos template matcher vendored at /app/ganon_pkg) stays selectable via
-# VALIDATOR_BACKEND=ganon + GANON_CMD — the independent-modality second opinion.
-# Mock (autocorrelation) is the no-model fallback.
+# Validator (stage 2). Production backend: **GANON v4** (independent-modality
+# template match + RandomForest TP/FP gate), staged from the ganon-v4 repo into
+# /app/ganon_v4_pkg and run as the validator. Kilo Lani (spectrogram CNN, baked
+# .keras) stays selectable via VALIDATOR_BACKEND=kilo; mock (autocorrelation) is
+# the no-model fallback.
 FROM python:3.11-slim
 WORKDIR /app
-# libgomp for TF / scipy / scikit-image numerical kernels.
+# libgomp for TF / scipy / scikit-image / scikit-learn numerical kernels.
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY models/ ./models/
-COPY ganon_pkg/ ./ganon_pkg/
+COPY ganon_v4_pkg/ ./ganon_v4_pkg/
 COPY src/ ./src/
 ENV PYTHONPATH=/app/src
-ENV VALIDATOR_BACKEND=kilo
+ENV VALIDATOR_BACKEND=ganon-v4
+ENV VALIDATOR_GANON_V4_ROOT=/app/ganon_v4_pkg
 ENV VALIDATOR_KILO_MODEL_PATH=/app/models/Kilo_Lani_v9_APR202026.keras
 CMD ["python", "-m", "validator.main"]

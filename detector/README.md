@@ -4,7 +4,7 @@ The fast primary. Scores every 5-second burst off the Redis `audio_bursts`
 stream with the **clean Angels Envy** head (YAMNet embeddings + trained binary
 head), applies a seconds-over-threshold gate with per-device suppression, and
 publishes **candidates** (audio + AE evidence) to `detection_candidates`. It does
-**not** run Ganon — that's the separate, CPU-heavy `validator/` service, so the
+**not** run the validator — that's the separate, CPU-heavy `validator/` service, so the
 slow second opinion never stalls ingestion.
 
 ```

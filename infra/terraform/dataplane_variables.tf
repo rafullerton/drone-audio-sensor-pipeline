@@ -119,7 +119,7 @@ variable "detector_primary_model" {
   default     = "angels-envy"
 }
 variable "validator_backend" {
-  description = "Stage-2 validator: kilo (default, Kilo Lani CNN confirming the AE first pass) | ganon (independent argos template matcher) | mock."
+  description = "Stage-2 validator: kilo (default, Kilo Lani CNN confirming the AE first pass) | mock. The independent template matcher runs as its own service."
   type        = string
   default     = "kilo"
 }
@@ -223,10 +223,4 @@ variable "detector_memory" {
   description = "Memory for the detector. TF + YAMNet peak ~1.1 GiB measured; 2Gi (the valid pair for cpu=1.0) gives headroom."
   type        = string
   default     = "2Gi"
-}
-
-variable "validator_ganon_mode" {
-  description = "Ganon validator mode: real (argos-ganon template matcher, vendored in the image), mock (autocorrelation), or auto (real if GANON_CMD set)."
-  type        = string
-  default     = "real"
 }

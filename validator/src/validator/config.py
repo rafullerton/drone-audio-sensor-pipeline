@@ -44,28 +44,29 @@ class KiloConfig:
     model_path: str = field(default_factory=lambda: _env("KILO_MODEL_PATH", "models/Kilo_Lani_v9_APR202026.keras"))
     # per_clip_mean normalization (default) makes Kilo level-invariant — fixed
     # mu=-14 was calibrated to Argos-sensor levels and scored ~0 on the hotter
-    # live pipeline audio. With per-clip centering, drone clips fire (max) while
-    # noise stays ~0; threshold 0.2 / method=max captures the marginal but
-    # discriminated drone score. Set KILO_NORM=fixed to restore the original.
+    # live pipeline audio. With per-clip centering a drone scores well while
+    # ambient stays low. Set KILO_NORM=fixed to restore the original.
     norm: str = field(default_factory=lambda: _env("KILO_NORM", "per_clip_mean"))  # per_clip_mean|fixed
-    threshold: float = field(default_factory=lambda: _env_float("KILO_THRESHOLD", 0.2))
+    # method=mean + thr=0.55: phone ambient mean-over-windows tops ~0.49 so it's
+    # rejected, while a SUSTAINED drone clears 0.55. method=max over-fired on lone
+    # spurious windows (ambient max reached ~0.94). Terraform pins these too.
+    threshold: float = field(default_factory=lambda: _env_float("KILO_THRESHOLD", 0.55))
     mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
     sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
-    method: str = field(default_factory=lambda: _env("KILO_METHOD", "max"))  # mean|max
+    method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
     target_rate: int = field(default_factory=lambda: _env_int("KILO_TARGET_RATE", 8000))
 
 
 @dataclass
-class GanonConfig:
-    # auto (real if a command is configured, else mock) / real / mock.
-    mode: str = field(default_factory=lambda: _env("GANON_MODE", "auto"))
-    # Command template for the real Ganon CLI; {wav} and {out} are substituted
-    # with the burst WAV path and a JSON output path. e.g.:
-    #   "python /opt/argos-ganon/ganon_cli.py --wav {wav} --json {out}"
-    cmd: str = field(default_factory=lambda: _env("GANON_CMD", ""))
-    timeout_s: float = field(default_factory=lambda: _env_float("GANON_TIMEOUT_S", 20.0))
-    # Minimum template correlation for Ganon to confirm.
-    confirm_correlation: float = field(default_factory=lambda: _env_float("GANON_CONFIRM_CORRELATION", 0.5))
+class GanonV4Config:
+    """GANON v4 validator (production stage 2). Runs the warm in-process
+    GanonDetector from the ganon-v4 package staged at pkg_root; configs/templates/
+    model live there too (paths are resolved relative to pkg_root)."""
+
+    pkg_root: str = field(default_factory=lambda: _env("GANON_V4_ROOT", "/app/ganon_v4_pkg"))
+    config: str = field(default_factory=lambda: _env("GANON_V4_CONFIG", "ganon_config_8.2s.json"))
+    detection_config: str = field(default_factory=lambda: _env("GANON_V4_DET_CONFIG", "drone_8.2WAV.json"))
+    template_bank: str = field(default_factory=lambda: _env("GANON_V4_BANK", "templates_drones_2temps.npz"))
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -94,12 +95,14 @@ class CosmosConfig:
 @dataclass
 class Config:
     redis: RedisConfig = field(default_factory=RedisConfig)
-    # Validator backend: kilo (default, Kilo Lani CNN) | ganon (argos template
-    # matcher) | mock. Kilo confirms the AE first pass; ganon stays selectable as
-    # the independent-modality second opinion (revert without rebuild).
+    # Validator backend: kilo (default, Kilo Lani CNN) | mock. Kilo confirms the
+    # AE first pass. The independent-modality template matcher (GANON) is no
+    # longer a backend here — it runs as its own standalone Redis service.
     backend: str = field(default_factory=lambda: _env("BACKEND", "kilo"))
     kilo: KiloConfig = field(default_factory=KiloConfig)
-    ganon: GanonConfig = field(default_factory=GanonConfig)
+    ganon_v4: GanonV4Config = field(default_factory=GanonV4Config)
+    # Confidence the mock fallback needs to confirm (no-model local dev).
+    mock_confirm_correlation: float = field(default_factory=lambda: _env_float("MOCK_CONFIRM_CORRELATION", 0.5))
     cosmos: CosmosConfig = field(default_factory=CosmosConfig)
     # Heavy validations are bounded per replica; scale OUT via more replicas
     # (KEDA on candidate backlog), not up.

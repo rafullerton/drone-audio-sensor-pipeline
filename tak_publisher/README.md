@@ -39,7 +39,7 @@ PYTHONPATH=src python -m tak_publisher.main --redis-url redis://localhost:6379/0
 
 CoT type/stale/group are configurable (`TAKPUB_COT_*`); defaults match the GCP
 publisher (`a-u-A`, 180 s stale, group `Cyan`). Remarks carry the AE peak/score
-and the Ganon correlation.
+and the Kilo correlation.
 
 ## Layout
 ```

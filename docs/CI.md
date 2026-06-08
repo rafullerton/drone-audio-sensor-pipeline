@@ -56,6 +56,6 @@ running apps, dispatch the workflow with **deploy = true**, or run
 `terraform apply -var="<svc>_image=<acr>.azurecr.us/<svc>:<sha>"`.
 
 For the **detector/validator deploy step to do anything to a real fleet**, the
-images must be the real-model variants (TF + Angels Envy head; Ganon CLI) and
-the apps set `PRIMARY_MODE=real` / `GANON_MODE=real`. The default images run in
-mock mode.
+images must be the real-model variants (TF + Angels Envy head; Kilo Lani CNN) and
+the apps set `PRIMARY_MODE=real` / `VALIDATOR_BACKEND=kilo`. The default images
+run in mock mode.

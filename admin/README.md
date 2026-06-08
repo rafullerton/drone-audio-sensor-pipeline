@@ -13,7 +13,7 @@ cascade's Redis output and runs in production against the Azure-native stores.
 
 ## Pages
 - **`/` Status** — device cards (online/stale/offline by last-seen) + recent
-  detections table (AE peak, Ganon correlation, model).
+  detections table (AE peak, Kilo correlation, model).
 - **`/registered`** — device table with state-transition buttons (active / lost
   / revoked / wipe_requested). `wipe_requested` invokes the IoT Hub `wipe`
   method; others patch the twin desired `state`.

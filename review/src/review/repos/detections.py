@@ -38,7 +38,10 @@ def _normalize(f: dict) -> dict:
     d["lon"] = _f(f.get("lon"))
     d["ae_peak"] = _f(f.get("ae_peak"))
     d["ae_drone_score"] = _f(f.get("ae_drone_score"))
-    d["ganon_correlation"] = _f(f.get("ganon_correlation"))
+    # The validator (now Kilo Lani) writes its score into the legacy
+    # ganon_correlation field; read kilo_correlation too for a clean cutover.
+    d["validator"] = f.get("validator") or ""
+    d["ganon_correlation"] = _f(f.get("kilo_correlation") or f.get("ganon_correlation"))
     return d
 
 
@@ -54,16 +57,22 @@ class RedisStreamDetectionRepo:
         await self._client.ping()
         log.info("detections from redis stream %s", self._cfg.detections_stream)
 
-    async def recent(self) -> list[dict]:
+    async def recent(self, window_seconds=None, start_ms=None, end_ms=None) -> list[dict]:
         assert self._client is not None
-        cutoff = int((time.time() - self._cfg.recent_window_seconds) * 1000)
+        if start_ms is not None and end_ms is not None:
+            lo, hi = int(start_ms), int(end_ms)
+        else:
+            w = window_seconds or self._cfg.recent_window_seconds
+            lo, hi = int((time.time() - w) * 1000), None
         entries = await self._client.xrevrange(
             self._cfg.detections_stream, count=self._cfg.recent_limit
         )
         out: list[dict] = []
         for _id, f in entries:
             ts = int(f.get("confirmed_ms") or f.get("captured_ms") or 0)
-            if ts and ts < cutoff:
+            if ts and ts < lo:
+                continue
+            if hi is not None and ts and ts > hi:
                 continue
             out.append(_normalize(f))
         return out
@@ -93,20 +102,35 @@ class CosmosDetectionRepo:
         self._container = db.get_container_client(self._cfg.cosmos_container)
         log.info("detections from cosmos %s/%s", self._cfg.cosmos_database, self._cfg.cosmos_container)
 
-    async def recent(self) -> list[dict]:
-        cutoff = (time.time() - self._cfg.recent_window_seconds) * 1000
-        query = (
-            "SELECT * FROM c WHERE c.captured_ms >= @cutoff "
-            "ORDER BY c.captured_ms DESC OFFSET 0 LIMIT @limit"
-        )
-        params = [
-            {"name": "@cutoff", "value": cutoff},
-            {"name": "@limit", "value": self._cfg.recent_limit},
-        ]
+    async def recent(self, window_seconds=None, start_ms=None, end_ms=None) -> list[dict]:
+        # Filter/order by Cosmos write time (_ts, epoch SECONDS) — i.e. when the
+        # detection was confirmed — NOT captured_ms. Replayed audio (Shaw) carries
+        # historical capture timestamps, so a captured_ms window hides freshly
+        # confirmed detections. The doc has no confirmed_ms; _ts is the real-time
+        # signal. Exclude the AST voice-gate audit (model_name="ast"/kind="voice").
+        voice = ('AND (NOT IS_DEFINED(c.model_name) OR c.model_name != "ast") '
+                 'AND (NOT IS_DEFINED(c.kind) OR c.kind != "voice") ')
+        if start_ms is not None and end_ms is not None:
+            where = "c._ts >= @lo AND c._ts <= @hi "
+            params = [{"name": "@lo", "value": int(start_ms / 1000)},
+                      {"name": "@hi", "value": int(end_ms / 1000)}]
+        else:
+            w = window_seconds or self._cfg.recent_window_seconds
+            where = "c._ts >= @cutoff "
+            params = [{"name": "@cutoff", "value": int(time.time() - w)}]
+        params.append({"name": "@limit", "value": self._cfg.recent_limit})
+        query = f"SELECT * FROM c WHERE {where}{voice}ORDER BY c._ts DESC OFFSET 0 LIMIT @limit"
         out: list[dict] = []
         async for item in self._container.query_items(query=query, parameters=params):
             out.append(_normalize(item))
         return out
+
+    async def total(self) -> int:
+        """Total docs in the container (no window) — confirms the validator is
+        actually writing detections to Cosmos."""
+        async for n in self._container.query_items(query="SELECT VALUE COUNT(1) FROM c"):
+            return int(n)
+        return 0
 
     async def close(self) -> None:
         if self._client is not None:

@@ -1,4 +1,4 @@
-# Worker services: detector (AE), validator (Ganon), tak_publisher.
+# Worker services: detector (AE), validator (Kilo Lani), tak_publisher.
 #
 # These are internal Container Apps — Redis-stream consumers with NO ingress.
 # KEDA scales each on its input stream's backlog (pending entries for the app's
@@ -6,8 +6,8 @@
 # scales out on candidate backlog, and tak_publisher tracks the detections
 # stream. Default sink for tak_publisher is "drop" (no TAK endpoint yet).
 #
-# Real models: swap the image (TF + Angels Envy head for the detector; Ganon CLI
-# for the validator) and set PRIMARY_MODE=real / GANON_MODE=real + GANON_CMD.
+# Real models: swap the image (TF + Angels Envy head for the detector; Kilo Lani
+# CNN for the validator) and set PRIMARY_MODE=real.
 
 locals {
   detector_image      = var.detector_image != "" ? var.detector_image : var.worker_placeholder_image
@@ -124,7 +124,7 @@ resource "azurerm_container_app" "detector" {
   }
 }
 
-# ---------- validator (Ganon v4) — CPU-heavy ----------
+# ---------- validator (Kilo Lani) — CPU-heavy ----------
 resource "azurerm_container_app" "validator" {
   name                         = "drone-audio-validator"
   container_app_environment_id = azurerm_container_app_environment.env.id
@@ -184,21 +184,25 @@ resource "azurerm_container_app" "validator" {
         name        = "VALIDATOR_REDIS_URL"
         secret_name = "redis-url"
       }
-      # Stage-2 backend: kilo (default, Kilo Lani CNN confirming the AE first pass)
-      # | ganon (independent template matcher) | mock.
+      # Stage-2 backend: kilo (default, Kilo Lani CNN confirming the AE first
+      # pass) | mock. The independent template matcher runs as its own service.
       env {
         name  = "VALIDATOR_BACKEND"
         value = var.validator_backend
       }
-      # Ganon (selectable via VALIDATOR_BACKEND=ganon): vendored argos-ganon
-      # template matcher; wrap.py bridges to the {wav}/{out} contract.
+      # Kilo numerics. per_clip_mean norm makes Kilo level-invariant (fixed mu=-14
+      # was Argos-sensor calibrated and scored ~0 on the hotter live/phone audio).
+      # method=mean + thr=0.55 rejects phone ambient (mean tops ~0.49) while a
+      # SUSTAINED drone clears it; method=max over-fired on single spurious
+      # windows. Tunable here without a rebuild via `containerapp update
+      # --set-env-vars` (note the VALIDATOR_ prefix — bare KILO_* is ignored).
       env {
-        name  = "VALIDATOR_GANON_MODE"
-        value = var.validator_ganon_mode
+        name  = "VALIDATOR_KILO_METHOD"
+        value = "mean"
       }
       env {
-        name  = "VALIDATOR_GANON_CMD"
-        value = "python /app/ganon_pkg/wrap.py --wav {wav} --out {out}"
+        name  = "VALIDATOR_KILO_THRESHOLD"
+        value = "0.55"
       }
       # Cosmos detections store (Firestore parity). DefaultAzureCredential uses
       # the user-assigned identity selected by AZURE_CLIENT_ID.
@@ -232,7 +236,7 @@ resource "azurerm_container_app" "validator" {
       }
     }
 
-    # Scale sooner (small pending count) — Ganon is slow, so spread candidates
+    # Scale sooner (small pending count) — the validator is slow, so spread candidates
     # across replicas rather than queueing them behind one.
     custom_scale_rule {
       name             = "candidate-backlog"
