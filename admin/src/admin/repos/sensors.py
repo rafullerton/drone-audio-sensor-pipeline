@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import logging
+
+from ..site import normalize_site
 import time
 
 log = logging.getLogger("admin.sensors")
@@ -54,14 +56,22 @@ class SensorsRepo:
             except (TypeError, ValueError):
                 m = {}
             last_ms = int(m.get("last_ms") or 0)
+            bursts = int(counts.get(dev, 0) or 0)
+            online = _online(last_ms, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds)
+            # Prune stray one-off test senders: offline AND a tiny lifetime burst
+            # count. Real sensors deliver thousands; a manual ingest probe (e.g.
+            # WEBCAM-PROBE-0x) leaves a handful and a heartbeat that never expires.
+            thr = self._cfg.stray_prune_min_bursts
+            if thr > 0 and online == "offline" and bursts < thr:
+                continue
             out.append({
                 "device_id": dev,
-                "site": m.get("site", ""),
+                "site": normalize_site(m.get("site", ""), dev, m.get("origin", "")),
                 "origin": m.get("origin", ""),
                 "sample_rate": m.get("sample_rate", ""),
-                "bursts": int(counts.get(dev, 0) or 0),
+                "bursts": bursts,
                 "last_audio_ms": last_ms,
-                "online": _online(last_ms, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds),
+                "online": online,
             })
         return sorted(out, key=lambda d: d["device_id"])
 

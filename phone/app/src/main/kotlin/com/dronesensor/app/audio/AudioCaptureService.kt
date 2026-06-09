@@ -30,6 +30,7 @@ import com.dronesensor.app.setup.ConnectivityMonitor
 import com.dronesensor.app.setup.ConnectivityWatchdog
 import com.dronesensor.app.stream.AudioUploader
 import com.dronesensor.app.stream.StreamMetrics
+import com.dronesensor.app.time.TimeSync
 import com.dronesensor.app.stream.StreamState
 import com.dronesensor.app.update.OtaUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +48,7 @@ class AudioCaptureService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var producer: AudioFrameProducer? = null
+    private var timeSync: TimeSync? = null
     private var uploader: AudioUploader? = null
     private var iotHub: IotHubManager? = null
     private var ota: OtaUpdater? = null
@@ -72,11 +74,16 @@ class AudioCaptureService : Service() {
         if (producer == null) {
             val config = AppConfig.get(this)
             val loc = LocationProvider(this)
+            // WiFi-only SNTP time correction (hourly) — WiFi-only phones get no
+            // cellular NITZ, so their RTC drifts. nowMs() stamps each burst with
+            // corrected time on WiFi, raw device clock on cellular.
+            val ts = TimeSync(this).also { it.start() }
             val p = AudioFrameProducer(
                 context = this,
                 sampleRateHz = config.sampleRateHz,
                 frameDurationMs = config.burstDurationMs,   // 5-second bursts
                 queueCapacity = config.maxLocalQueueBursts,
+                clock = ts::nowMs,
             )
             val up = AudioUploader(this, p, loc)
 
@@ -93,6 +100,7 @@ class AudioCaptureService : Service() {
             val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
 
             producer = p
+            timeSync = ts
             uploader = up
             iotHub = hub
             ota = otaUpdater
@@ -182,12 +190,14 @@ class AudioCaptureService : Service() {
         uploader?.stop()
         iotHub?.stop()
         producer?.stop()
+        timeSync?.stop()
         locationProvider?.stop()
         connectivityWatchdog = null
         connectivityMonitor = null
         healthReporter = null
         watchdog = null
         producer = null
+        timeSync = null
         uploader = null
         iotHub = null
         ota = null

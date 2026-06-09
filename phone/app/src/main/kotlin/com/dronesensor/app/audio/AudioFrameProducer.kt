@@ -33,7 +33,11 @@ class AudioFrameProducer(
     private val context: Context,
     private val sampleRateHz: Int,
     private val frameDurationMs: Int,
-    queueCapacity: Int
+    queueCapacity: Int,
+    // Burst-capture wall clock. Defaults to the device clock; the service injects
+    // TimeSync.nowMs() so WiFi-only phones (no cellular NITZ, drifting RTC) get a
+    // corrected timestamp.
+    private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
 
     private val frameSamples: Int = sampleRateHz * frameDurationMs / 1000
@@ -102,7 +106,7 @@ class AudioFrameProducer(
                     }
                     val frame = CapturedFrame(
                         sequenceNumber = sequence++,
-                        captureTimestampMs = System.currentTimeMillis(),
+                        captureTimestampMs = clock(),
                         sampleRateHz = sampleRateHz,
                         pcm16Mono = buffer.copyOf()
                     )

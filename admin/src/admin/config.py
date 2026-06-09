@@ -40,6 +40,11 @@ class Config:
     # ---- dashboard tuning (SoH cadence is 60s, so thresholds are 3x/10x) ----
     stale_warning_seconds: int = field(default_factory=lambda: _env_int("STALE_WARNING_SECONDS", 180))
     stale_offline_seconds: int = field(default_factory=lambda: _env_int("STALE_OFFLINE_SECONDS", 600))
+    # Hide stray one-off test senders from the Sensors page: a device that is
+    # OFFLINE *and* has delivered fewer than this many lifetime bursts (real
+    # sensors send thousands; a manual ingest probe a handful, e.g. WEBCAM-PROBE).
+    # Their Redis heartbeat lingers forever otherwise. 0 = never prune.
+    stray_prune_min_bursts: int = field(default_factory=lambda: _env_int("STRAY_PRUNE_MIN_BURSTS", 100))
     # Per-device audio-delivery heartbeat hashes (written by the AST gate). The
     # Sensors page reads these — liveness from delivered audio, not detections.
     heartbeat_hash: str = field(default_factory=lambda: _env("HEARTBEAT_HASH", "sensors:audio"))

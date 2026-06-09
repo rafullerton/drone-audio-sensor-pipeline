@@ -16,6 +16,8 @@ import time
 
 import redis.asyncio as aioredis
 
+from ..site import normalize_site
+
 log = logging.getLogger("admin.detections")
 
 
@@ -147,6 +149,7 @@ class CosmosDetectionRepo:
                     item["sensor_detect_s"] = sd
             if rcv and detect_ms:
                 item["data_detect_s"] = max(0.0, (int(detect_ms) - int(rcv)) / 1000.0)
+            item["site"] = normalize_site(item.get("site"), item.get("device_id"), item.get("origin"))
             out.append(item)
         return out
 

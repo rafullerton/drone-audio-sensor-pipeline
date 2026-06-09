@@ -16,6 +16,8 @@ on first real run (not exercised in this environment).
 from __future__ import annotations
 
 import logging
+
+from ..site import normalize_site
 import time
 
 log = logging.getLogger("admin.devices")
@@ -55,7 +57,7 @@ class LocalDeviceRepo:
             if cur is None or ts > cur["last_seen_ms"]:
                 by_device[dev] = {
                     "device_id": dev,
-                    "site": d.get("site", ""),
+                    "site": normalize_site(d.get("site", ""), dev, d.get("origin", "device")),
                     "lat": d.get("lat"),
                     "lon": d.get("lon"),
                     "state": "active",
@@ -127,7 +129,7 @@ class IoTHubDeviceRepo:
                 temp_dc = reported.get("batteryTemperatureDeciC")
                 out.append({
                     "device_id": t.device_id,
-                    "site": reported.get("site", ""),
+                    "site": normalize_site(reported.get("site", ""), t.device_id, tags.get("origin", "")),
                     "lat": loc.get("lat"),
                     "lon": loc.get("lon"),
                     "state": reported.get("state", "active"),
