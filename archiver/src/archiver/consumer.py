@@ -48,6 +48,8 @@ class StreamConsumer:
             site=fields.get(b"site", b"").decode(),
             flac=fields[b"audio"],
             codec=fields.get(b"codec", b"flac").decode(errors="replace"),
+            is_voice=fields.get(b"is_voice", b"0") == b"1",
+            voice_score=float(fields.get(b"voice_score", b"0") or b"0"),
         )
 
     async def read(self) -> list[tuple[bytes, Burst]]:

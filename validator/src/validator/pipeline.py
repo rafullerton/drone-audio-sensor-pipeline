@@ -49,16 +49,24 @@ class Validator:
                 result = await asyncio.to_thread(self._validator.validate, pcm, sr)
             dev = cand.fields.get(b"device_id", b"?").decode()
             did = cand.fields.get(b"detection_id", b"?").decode()[:8]
+            # Per-candidate audio fingerprint — sr/samples/RMS surface capture
+            # differences between sensors (e.g. one phone quiet, wrong rate, or
+            # clipped) when a confirm/reject looks anomalous.
+            import numpy as np
+            x = np.asarray(pcm, dtype=np.float32)
+            rms = float(np.sqrt(np.mean(x * x))) if x.size else 0.0
+            codec = cand.fields.get(b"codec", b"?").decode()
+            aud = f"sr={sr} n={getattr(pcm, 'size', 0)} rms={rms:.0f} codec={codec}"
             if result.confirmed:
                 await self._publisher.publish(candidate_fields=cand.fields, result=result)
                 await self._cosmos.write(cand.fields, result)  # Firestore-parity store
                 self._confirmed += 1
-                log.info("CONFIRMED %s dev=%s corr=%.3f (%d/%d)", did, dev,
-                         result.correlation, self._confirmed, self._confirmed + self._rejected)
+                log.info("CONFIRMED %s dev=%s corr=%.3f %s (%d/%d)", did, dev,
+                         result.correlation, aud, self._confirmed, self._confirmed + self._rejected)
             else:
                 self._rejected += 1
-                log.info("rejected  %s dev=%s corr=%.3f %s (AE false positive)",
-                         did, dev, result.correlation, result.detail)
+                log.info("rejected  %s dev=%s corr=%.3f %s %s (AE false positive)",
+                         did, dev, result.correlation, result.detail, aud)
         except Exception as e:
             log.error("validation failed for %s: %s", cand.msg_id, e)
         finally:

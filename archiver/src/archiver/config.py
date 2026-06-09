@@ -63,6 +63,9 @@ class CatalogConfig:
     endpoint: str = field(default_factory=lambda: _env("CATALOG_COSMOS_ENDPOINT", ""))
     database: str = field(default_factory=lambda: _env("CATALOG_COSMOS_DATABASE", "drone"))
     container: str = field(default_factory=lambda: _env("CATALOG_COSMOS_CONTAINER", "audio_catalog"))
+    # Detections container (same DB) — read at archive time to decide whether to
+    # keep a voice burst (a confirmed detection within the suppression window).
+    detections_container: str = field(default_factory=lambda: _env("DETECTIONS_COSMOS_CONTAINER", "detections"))
     # Sim catalog docs self-expire (their blobs delete at ~48h); prod docs
     # persist as long as the audio (no TTL). 0 => no per-doc TTL.
     sim_ttl_seconds: int = field(default_factory=lambda: _env_int("CATALOG_SIM_TTL_SECONDS", 172800))
@@ -76,6 +79,10 @@ class BatchConfig:
     window_seconds: int = field(default_factory=lambda: _env_int("WINDOW_SECONDS", 3600))
     max_open_seconds: int = field(default_factory=lambda: _env_int("MAX_OPEN_SECONDS", 3900))
     flush_check_seconds: float = field(default_factory=lambda: _env_float("FLUSH_CHECK_SECONDS", 30.0))
+    # Voice-suppression window: a voice-tagged burst is kept only if a confirmed
+    # detection lands within ±this many seconds (same device). Also delays flush
+    # by this much so a just-after detection has time to land before we decide.
+    suppression_seconds: int = field(default_factory=lambda: _env_int("VOICE_SUPPRESSION_SECONDS", 60))
 
 
 @dataclass

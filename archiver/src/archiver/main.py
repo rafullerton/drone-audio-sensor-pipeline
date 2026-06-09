@@ -48,9 +48,44 @@ class Archiver:
             self._cfg.blob.container,
         )
 
+    def _strip_voice(self, bucket: HourBucket) -> int:
+        """Drop voice-tagged bursts that have NO confirmed detection within the
+        suppression window (same device). Non-voice bursts, and voice bursts near
+        a confirmed detection, are kept. Mutates bucket.bursts; msg_ids stay intact
+        so every burst (kept or stripped) is still acked. Returns the strip count."""
+        if not any(b.is_voice for b in bucket.bursts):
+            return 0
+        import bisect
+        sup_ms = self._cfg.batch.suppression_seconds * 1000
+        caps = [b.captured_ms for b in bucket.bursts]
+        det = sorted(self._catalog.confirmed_detection_ms(
+            bucket.device_id, min(caps) - sup_ms, max(caps) + sup_ms))
+
+        def near(ms: int) -> bool:
+            i = bisect.bisect_left(det, ms - sup_ms)
+            return i < len(det) and det[i] <= ms + sup_ms
+
+        kept, stripped = [], 0
+        for b in bucket.bursts:
+            if b.is_voice and not near(b.captured_ms):
+                stripped += 1
+            else:
+                kept.append(b)
+        bucket.bursts = kept
+        return stripped
+
     async def _flush(self, buckets: list[HourBucket]) -> None:
         for bucket in buckets:
             if not bucket.bursts:
+                continue
+            stripped = await asyncio.to_thread(self._strip_voice, bucket)
+            if not bucket.bursts:
+                # Whole bucket was voice with no detection — nothing to archive,
+                # but still ack so the (stripped) entries don't redeliver.
+                await self._consumer.ack(bucket.msg_ids)
+                log.info("flushed %s %s: 0 kept, %d voice stripped (acked %d)",
+                         bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
+                         stripped, len(bucket.msg_ids))
                 continue
             flac, manifest = await asyncio.to_thread(package, bucket)
             manifest_bytes = json.dumps(manifest, indent=2).encode()
@@ -75,10 +110,11 @@ class Archiver:
             )
             await self._consumer.ack(bucket.msg_ids)
             log.info(
-                "flushed %s %s: %d bursts -> %d B (acked %d)",
+                "flushed %s %s: %d bursts (%d voice stripped) -> %d B (acked %d)",
                 bucket.origin,
                 f"{bucket.device_id}/{bucket.hour_key}",
                 len(bucket.bursts),
+                stripped,
                 len(flac),
                 len(bucket.msg_ids),
             )

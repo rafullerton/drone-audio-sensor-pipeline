@@ -28,6 +28,10 @@ def _hour_key(bucket_start_s: int, window_seconds: int) -> str:
 class Batcher:
     def __init__(self, cfg) -> None:
         self._window = cfg.batch.window_seconds
+        # Hold a bucket an extra suppression-window past its end before flushing,
+        # so a drone detection arriving up to suppression_seconds after a late
+        # voice burst has landed in Cosmos before we decide to keep or strip it.
+        self._grace = cfg.batch.suppression_seconds
         self._buckets: dict[tuple[str, int], HourBucket] = {}
 
     def add(self, b: Burst, msg_id: bytes | None = None) -> None:
@@ -50,7 +54,7 @@ class Batcher:
         now_s = now_s if now_s is not None else time.time()
         due = []
         for key, bucket in list(self._buckets.items()):
-            if now_s >= key[1] + self._window:
+            if now_s >= key[1] + self._window + self._grace:
                 due.append(bucket)
                 del self._buckets[key]
         return due

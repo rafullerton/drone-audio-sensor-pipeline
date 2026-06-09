@@ -25,6 +25,11 @@ class Burst:
     site: str
     flac: bytes
     codec: str = "flac"
+    # Voice gate now TAGS (doesn't strip). The archiver strips a voice burst only
+    # if no confirmed detection lands within the suppression window — see
+    # main._strip_voice.
+    is_voice: bool = False
+    voice_score: float = 0.0
 
 
 @dataclass

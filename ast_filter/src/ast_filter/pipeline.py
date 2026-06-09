@@ -124,12 +124,21 @@ class AstFilter:
 
     async def _act(self, fields: dict, result) -> None:
         rc = self._cfg.redis
-        # Score failure -> fail safe by forwarding (don't silently drop audio).
-        if result is not None and result.voice_score >= self._cfg.voice.threshold:
-            # Voice: never forward. Record a kind=voice DETECTION in Cosmos +
-            # an audio-free audit entry — but NEVER on the `detections` stream,
-            # so TAK never sees it. (The source entry is XDEL'd by the caller.)
-            self._dropped += 1
+        # TAG, don't strip. The gate no longer drops voice: it tags every burst
+        # with voice_score/is_voice and forwards ALL of them, so the drone
+        # detector still scores audio Silero mislabels as voice. The ARCHIVER does
+        # the actual PII strip — it drops a voice burst from the Hot blob only if
+        # NO confirmed detection lands within the suppression window. Redis is
+        # memory-only (never disk), so transit there is fine; the blob is the
+        # persistent surface, and that's where voice-without-a-detection is removed.
+        out = dict(fields)
+        is_voice = result is not None and result.voice_score >= self._cfg.voice.threshold
+        if result is not None:
+            out[b"voice_score"] = repr(result.voice_score).encode()
+            out[b"is_voice"] = b"1" if is_voice else b"0"
+        if is_voice:
+            self._dropped += 1  # now "flagged" — kept in Redis, maybe stripped at archive
+            # Observability only (never on the `detections` stream, so TAK never sees it).
             await self._cosmos.write_voice(fields, result.voice_score, self._voice.name)
             audit = {k: v for k, v in fields.items() if k != _AUDIO_FIELD}
             audit[b"voice_score"] = repr(result.voice_score).encode()
@@ -139,14 +148,13 @@ class AstFilter:
             )
             dev = fields.get(b"device_id", b"?").decode(errors="replace")
             log.info(
-                "DROP voice dev=%s score=%.3f (%d/%d dropped)",
+                "FLAG voice dev=%s score=%.3f (forwarded; strip at archive) (%d/%d)",
                 dev, result.voice_score, self._dropped, self._seen,
             )
-            return
 
-        # Clean: forward the burst unchanged to the fan-out stream.
+        # Forward ALL bursts (voice-tagged) to the fan-out stream.
         await self._r.xadd(
-            rc.sink_stream, fields, maxlen=rc.sink_maxlen, approximate=True
+            rc.sink_stream, out, maxlen=rc.sink_maxlen, approximate=True
         )
 
     async def close(self) -> None:

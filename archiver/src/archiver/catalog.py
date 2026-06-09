@@ -32,6 +32,7 @@ class AudioCatalog:
         self._cfg = cfg.catalog
         self._client = None
         self._container = None
+        self._detections = None
         self._credential = None
         self._active = False
 
@@ -46,11 +47,35 @@ class AudioCatalog:
         self._client = CosmosClient(self._cfg.endpoint, credential=self._credential)
         db = self._client.get_database_client(self._cfg.database)
         self._container = db.get_container_client(self._cfg.container)
+        self._detections = db.get_container_client(self._cfg.detections_container)
         self._active = True
         log.info(
-            "audio catalog connected: %s/%s/%s",
+            "audio catalog connected: %s/%s/%s (detections=%s)",
             self._cfg.endpoint, self._cfg.database, self._cfg.container,
+            self._cfg.detections_container,
         )
+
+    def confirmed_detection_ms(self, device_id: str, lo_ms: int, hi_ms: int) -> list[int]:
+        """captured_ms of CONFIRMED drone detections for a device in [lo, hi]
+        (single-partition on /device_id; excludes the voice audit). Used to decide
+        whether to keep a voice-tagged burst at archive time. Best-effort: on any
+        error returns [] (which, for a voice burst, means strip — fail-closed/PII-safe)."""
+        if not self._active or self._detections is None:
+            return []
+        query = (
+            "SELECT c.captured_ms FROM c WHERE c.device_id=@d AND c.confirmed=true "
+            "AND c.captured_ms>=@lo AND c.captured_ms<=@hi "
+            "AND (NOT IS_DEFINED(c.kind) OR c.kind!='voice')"
+        )
+        params = [{"name": "@d", "value": device_id},
+                  {"name": "@lo", "value": lo_ms}, {"name": "@hi", "value": hi_ms}]
+        try:
+            return [int(r["captured_ms"]) for r in self._detections.query_items(
+                query=query, parameters=params, partition_key=device_id)
+                if r.get("captured_ms") is not None]
+        except Exception as e:  # noqa: BLE001
+            log.warning("detections lookup failed for %s: %s", device_id, e)
+            return []
 
     def upsert(self, manifest: dict, *, blob_path: str, origin: str,
                flac_tier: str, size_bytes: int) -> None:
@@ -100,5 +125,5 @@ class AudioCatalog:
                 self._client.close()
             except Exception:
                 pass
-        self._client = self._container = self._credential = None
+        self._client = self._container = self._detections = self._credential = None
         self._active = False
