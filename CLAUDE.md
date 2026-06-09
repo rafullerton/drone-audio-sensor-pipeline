@@ -48,40 +48,42 @@ Government**.
                                                                         └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
 ```
 
-**Voice/PII gate (Silero VAD):** producers (ingest, simulator) write to
-`audio_bursts_raw`; the **`ast_filter`** service (a Redis consumer group, may run
-N replicas) forwards only non-voice bursts to `audio_bursts`. Voice bursts are
-XDEL'd from Redis (+ an audio-free `voice_suppressed` audit) so human speech is
-**never archived or scored**. Everything downstream still reads `audio_bursts`,
-unchanged. The gate is **Silero VAD** (ONNX via onnxruntime, no torch): ~17
-ms/burst on CPU (~290 sensors/replica). voice_score = **sustained** speech
-(longest run of consecutive speech frames, in seconds, normalized; default ref
-1.0 s), NOT peak — **peak-probability dropped real drones** (a stationary drone's
-propeller harmonics peak ~0.5 for a single frame; speech sustains ~2 s). Drop at
-`>= 0.5` ⇒ ~0.5 s of continuous speech. Verified: real speech (run ~2.2 s) →
-dropped; drones/fan/tones (runs ≤0.3 s) → forwarded; full cascade confirms a real
-drone after the gate. (The dir is still named `ast_filter` for the
-original AST transformer it replaced; `VOICE_BACKEND=ast`/`mock` still selectable,
-but the lean image ships only Silero. Real phones go through HTTPS `ingest`, same
-schema.)
+**Voice/PII gate (Silero VAD) — TAG, don't strip; strip at archive:** producers
+(ingest, simulator) write to `audio_bursts_raw`; the **`ast_filter`** service (a
+Redis consumer group, may run N replicas) scores voice and forwards **EVERY**
+burst to `audio_bursts` **tagged** with `voice_score`/`is_voice` — it no longer
+drops anything. This is deliberate: a sustained drone tone can fool Silero into a
+sustained-speech run, and the old XDEL gate was **dropping real drones as voice**
+before they could be detected. Now the detector/validator see all audio, so a
+mislabeled drone still gets detected. **PII is enforced at archive instead:** the
+`archiver` strips a voice-tagged burst from the Hot blob unless a **confirmed
+detection** lands within ±60 s on that device (`VOICE_SUPPRESSION_SECONDS`, same
+window). Redis is memory-only (never disk), so transit there is fine; the blob is
+the persistent surface and that's where voice-without-a-detection is removed. The
+gate is **Silero VAD** (ONNX via onnxruntime, no torch): ~17 ms/burst on CPU (~290
+sensors/replica). voice_score = **sustained** speech (longest run of consecutive
+speech frames / `VOICE_SPEECH_REF_SECONDS`, capped 1.0), flag at `>= 0.5`. (Dir is
+still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
+`mock` still selectable, lean image ships only Silero. Real phones go through HTTPS
+`ingest`, same schema. Startup banner still says "drop voice" — cosmetic; it tags.)
 
 ## Components (each is its own dir + service)
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` | **voice/PII gate**: drops human speech; per-device audio heartbeat; voice→Cosmos `kind=voice` (not TAK) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:silero-v1`, **Silero VAD** ONNX, ~17 ms/burst; replaced AST transformer) |
+| `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:tag-v1`, **Silero VAD** ONNX, ~17 ms/burst; strip moved to archiver) |
 | `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=30` for catch-up headroom — window==poll drifted live stations hours behind) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ✅ **deployed** (`drone-audio-webcam-bridge`, `webcam-bridge:v2`, `webcam_bridge_enabled=true`); pulls real Panama-feeder audio → ingest, confirmed in `sensors:audio` heartbeat |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
-| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix | `audio_bursts` → Blob | Python | ✅ **deployed** (`:v2`, writing to Blob) |
+| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **strips voice-tagged bursts unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container) | `audio_bursts` → Blob | Python | ✅ **deployed** (`archiver:voice-v1`, writing to Blob) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:ae-v1`, TF 2.21; YAMNet baked offline). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
 | `validator/` | **GANON v4** validation (template match + RandomForest TP/FP gate, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:ganon-v4-v3`, rev --0000019, `VALIDATOR_BACKEND=ganon-v4`; ganon-v4 staged into `/app/ganon_v4_pkg`, run via the **warm in-process GanonDetector ~90 ms/candidate**; sklearn pinned 1.8.0; rejecting AE FPs `corr=0`). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard: Status (detections, **selectable window day/month/all**, **Latency** col = capture→stored, detector-agnostic "Validator corr"), **Sensors (audio-delivery liveness — no battery/temp)**, Registered | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v18`, HTTPS; detections windowed by `_ts`, voice-audit excluded; Latency clamps phone clock-skew negatives → `0s`) |
+| `admin/` | operator dashboard: Status (detections, window day/month/all, **two latencies — Sensor→Detect & Data→Detect, sub-2 s in ms**), **Sensors** (audio liveness; **stray one-off senders pruned**), Registered; **sites grouping (Patrick · Shaw · R&D) via read-time `site.py` normalization** | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v24`, HTTPS) |
 | `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -101,16 +103,21 @@ schema.)
 
 `audio_bursts` (one entry = one 5 s burst; written by ingest + simulator):
 `device_id, session_id, seq, sample_rate, codec, duration_ms, captured_ms,
-lat, lon, site, origin, audio` — **`audio` is raw FLAC bytes** (no base64, no
-JSON envelope; clients use `decode_responses=False`).
+received_ms, lat, lon, site, origin, audio` — **`audio` is raw FLAC bytes** (no
+base64, no JSON envelope; clients use `decode_responses=False`). **`received_ms`**
+is stamped by ingest (SERVER clock) — paired with `confirmed_ms` it gives a
+skew-free in-cloud latency; `captured_ms` is the DEVICE clock. `is_voice`/
+`voice_score` are added by ast_filter.
 
 `audio_bursts_8k`: same + `source_rate`. `detection_candidates`: burst fields +
 `ae_drone_score/ae_peak/ae_seconds_over/ae_over_count` + `audio`.
 `detections` (lightweight, no audio): `detection_id, device_id, captured_ms,
-site, lat, lon, model_name, model_version, ae_*, validator, ganon_correlation,
-confirmed, confirmed_ms`. (`ganon_correlation`/`ganon_detail` are **legacy field
-names** kept for schema compat — they carry the active validator's (Kilo) score;
-admin/review read `kilo_correlation` OR `ganon_correlation`.)
+received_ms, site, lat, lon, model_name, model_version, ae_*, validator,
+ganon_correlation, confirmed, confirmed_ms`. (`ganon_correlation`/`ganon_detail`
+are **legacy field names** kept for schema compat — they carry the active
+validator's score; admin/review read `kilo_correlation` OR `ganon_correlation`.)
+Admin shows two latencies to `confirmed_ms`: **Sensor→Detect** (`captured_ms`,
+device clock, skew-clamped) and **Data→Detect** (`received_ms`, skew-free in-cloud).
 
 ## Adding an audio feeder (the generic pattern)
 
@@ -321,10 +328,22 @@ ever paid when you deliberately pull audio back for re-processing.
   **validator** (stage 2), running as its own standalone Redis service from
   **`jwehlen-cell/ganon-v4`**. The **QST** client lives in **`jwehlen-cell/qst-client`**.
 - **`origin` tag** on every burst + IoT Hub device twin: `device` (phones),
-  `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge).
-  Simulator data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob
-  prefix, short Cosmos TTL) for the cheap self-deleting lifecycle. Non-`sim`
-  origins (incl. `webcam`) get the prod 30-day Cosmos TTL.
+  `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge — now
+  set to `sim` via `WEBCAM_ORIGIN=sim`, treated as R&D test gear). Simulator/sim
+  data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob prefix,
+  short Cosmos TTL) for the cheap self-deleting lifecycle; other origins get the
+  prod TTL.
+- **Sites (admin only).** The raw `site` field is a per-device label, so the GCP
+  "sites" grouping is recreated at read time in the admin (`admin/site.py`):
+  SH/Shaw→`Shaw`, Patrick phones→`Patrick`, webcam/sim→`R&D`. Covers historical +
+  live with no producer/twin change; review/QST left on "all". The Sensors page
+  also prunes stray one-off test senders (offline + < `STRAY_PRUNE_MIN_BURSTS`).
+- **Phone capture.** Mic opened **UNPROCESSED** (raw — no Samsung AGC/NS that
+  ducked level + made a drone read as voice), fallback to MIC. **`TimeSync`**
+  corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular
+  NITZ so the RTC drifts seconds; an hourly SNTP query (WiFi only; on cellular
+  trust the system clock) provides a monotonic-based corrected `nowMs()`. Current
+  OTA: **Gen 3.15** (`versionCode 15`).
 - **Simulator audio sources** (precedence): `data/sim_clips/` sample-clip replay
   > `real_clip_dir` > synthetic. **Sample-clip replay** is the realistic default:
   each device randomly picks one long `.wav` (the 1-hour 8 kHz Shaw replay clips
