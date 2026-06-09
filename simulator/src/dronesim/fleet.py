@@ -93,8 +93,10 @@ class Fleet:
             self._gt.flush()
         sample_mode = any(isinstance(r, dict) and r.get("label") == "sample" for r in results)
         n_drone = sum(decisions)
+        n_inject = sum(1 for r in results if isinstance(r, dict) and r.get("source") == "positive-inject")
         if sample_mode:
-            log.info("cycle %d: %d bursts (sample-clip replay)", self._cycle, len(tasks))
+            extra = f" [{n_inject} positive-inject]" if n_inject else ""
+            log.info("cycle %d: %d bursts (sample-clip replay)%s", self._cycle, len(tasks), extra)
         else:
             log.info(
                 "cycle %d: %d bursts (%d drone, %d noise)%s",

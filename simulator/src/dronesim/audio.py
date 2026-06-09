@@ -181,6 +181,7 @@ class BurstSynth:
         self._py = random.Random(seed)
         self._clips = ClipLibrary(cfg.audio.real_clip_dir)
         self.last_source = ""
+        self.last_label = ""
 
         self._sample: SampleClipPlayer | None = None
         sd = cfg.audio.sample_clip_dir
@@ -203,20 +204,35 @@ class BurstSynth:
     def burst(self, *, drone: bool) -> bytes:
         n = self._cfg.burst_samples
         sr = self._cfg.audio.sample_rate
-        # Sample-clip replay takes precedence: stream the chosen file
-        # sequentially and ignore the drone/noise schedule — the file carries
-        # its own labeled events (real drones + AE false positives).
+        # Positive injection (takes precedence over ambient replay): when the
+        # fleet schedules a drone AND a real positive-clip library is present,
+        # emit a real 16 kHz drone segment. This is the ONLY path that produces
+        # *confirmable* detections — the baked-in sample_clip replay is 8 kHz
+        # Shaw ambient whose embedded events don't fire the 16 kHz detector
+        # (blade-pass harmonics above the 4 kHz Nyquist are gone). Injection
+        # rate is governed by drone_mode/drone_prob, so keep drone_prob low
+        # (e.g. ~0.0014 at a 5 s cadence ≈ 1 positive/sensor/hour).
+        if drone and self._clips.available:
+            sig = self._clips.random_burst(n, sr, self._py)
+            # Mix a noise floor under the positive so it isn't unnaturally clean.
+            sig = sig + white_noise(n, self._cfg.audio.noise_dbfs - 6, self._np)
+            self.last_source = "positive-inject"
+            self.last_label = "drone"
+            return encode_flac(to_int16(sig), sr)
+        # Ambient: sample-clip replay streams the chosen file sequentially and
+        # ignores the drone/noise schedule — the file carries its own labeled
+        # events (real drones + AE false positives), all 8 kHz Shaw ambient.
         if self._sample is not None:
             pcm, offset_s = self._sample.next_clip()
             self.last_source = f"{self._sample.name}@{offset_s:.0f}s"
+            self.last_label = "sample"
             return encode_flac(pcm, sr)
         if drone:
-            if self._clips.available:
-                sig = self._clips.random_burst(n, sr, self._py)
-            else:
-                sig = synthetic_drone(n, sr, self._np)
+            sig = synthetic_drone(n, sr, self._np)
             # Mix a noise floor under the positive so it isn't unnaturally clean.
             sig = sig + white_noise(n, self._cfg.audio.noise_dbfs - 6, self._np)
+            self.last_label = "drone"
         else:
             sig = white_noise(n, self._cfg.audio.noise_dbfs, self._np)
+            self.last_label = "noise"
         return encode_flac(to_int16(sig), sr)

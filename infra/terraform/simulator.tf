@@ -98,14 +98,26 @@ resource "azurerm_container_app" "simulator" {
         name  = "SIM_FLEET_DRONE_MODE"
         value = var.simulator_drone_mode
       }
+      # Per-burst probability a device injects a real 16 kHz drone positive
+      # (random mode). At a 5 s cadence (720 bursts/hr) ~0.0012 ≈ 1 confirmable
+      # detection/sensor/hour — kept low so the load test isn't flooded.
+      env {
+        name  = "SIM_FLEET_DRONE_PROB"
+        value = tostring(var.simulator_drone_prob)
+      }
       env {
         name  = "SIM_ORIGIN"
         value = "sim"
       }
-      # Baked Shaw replay clips (see simulator/Dockerfile).
+      # Baked Shaw replay clips (ambient, 8 kHz) + real 16 kHz drone positives
+      # injected on a scheduled "drone" — see simulator/Dockerfile.
       env {
         name  = "SIM_AUDIO_SAMPLE_CLIP_DIR"
         value = "/app/data/sim_clips"
+      }
+      env {
+        name  = "SIM_AUDIO_REAL_CLIP_DIR"
+        value = "/app/data/sim_positives"
       }
     }
   }
@@ -134,9 +146,15 @@ variable "simulator_fleet_size" {
 }
 
 variable "simulator_drone_mode" {
-  description = "Fleet drone scheduling: round_robin, random, all_noise, all_drone."
+  description = "Fleet drone scheduling: round_robin, random, all_noise, all_drone. Use 'random' with simulator_drone_prob for a bounded positive-injection rate."
   type        = string
-  default     = "round_robin"
+  default     = "random"
+}
+
+variable "simulator_drone_prob" {
+  description = "Per-burst per-device probability of injecting a real drone positive (random mode). ~0.0012 at 5s cadence ≈ 1 confirmable detection/sensor/hour."
+  type        = number
+  default     = 0.0012
 }
 
 output "simulator_app" {

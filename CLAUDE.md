@@ -344,14 +344,23 @@ ever paid when you deliberately pull audio back for re-processing.
   NITZ so the RTC drifts seconds; an hourly SNTP query (WiFi only; on cellular
   trust the system clock) provides a monotonic-based corrected `nowMs()`. Current
   OTA: **Gen 3.15** (`versionCode 15`).
-- **Simulator audio sources** (precedence): `data/sim_clips/` sample-clip replay
-  > `real_clip_dir` > synthetic. **Sample-clip replay** is the realistic default:
-  each device randomly picks one long `.wav` (the 1-hour 8 kHz Shaw replay clips
-  — real ambient + 2 real drones + 6 AE false positives at known slots) and
-  streams it as **sequential 5 s clips, looping**, resampled to 16 kHz; read on
-  demand (never loads the full hour). Ground truth logs `<file>@<offset>s`; the
-  per-file `*.ground_truth.json` has the real event slots. WAVs are gitignored
-  (large); place them in `data/sim_clips/`.
+- **Simulator audio sources** (precedence in `BurstSynth.burst`): **positive
+  injection** (scheduled drone + `real_clip_dir` available) > `sim_clips/`
+  sample-clip replay > synthetic. **Sample-clip replay** is the realistic
+  ambient default: each device randomly picks one long `.wav` (the 1-hour 8 kHz
+  Shaw replay clips — real ambient + 2 real drones + 6 AE false positives at
+  known slots) and streams it as **sequential 5 s clips, looping**, resampled to
+  16 kHz; read on demand. **Positive injection** is the ONLY path that produces
+  *confirmable* detections under load: the 8 kHz replay's embedded drones don't
+  fire the 16 kHz detector (blade-pass harmonics above the 4 kHz Nyquist are
+  gone), so when the fleet schedules a "drone" (`FLEET_DRONE_MODE=random` +
+  `FLEET_DRONE_PROB`) the burst is served from `data/sim_positives/` — real
+  16 kHz USAFA drone clips (Autel 450 / Hunter) baked into the image — instead of
+  the ambient window. At a 5 s cadence, `FLEET_DRONE_PROB≈0.0012` ≈ **1
+  confirmable detection / sensor / hour** (kept low so a load test isn't
+  flooded). Ground truth logs `<file>@<offset>s` for ambient and
+  `positive-inject` for injected drones. WAVs in `data/sim_clips/` are gitignored
+  (large); `data/sim_positives/` clips are baked in.
 - **Mock-by-default models.** detector/validator run with a mock AE/Kilo (no
   TensorFlow runtime) so the cascade is testable locally; set `PRIMARY_MODE=real`
   (detector) / `VALIDATOR_BACKEND=kilo` with real artifacts.

@@ -98,11 +98,12 @@ class SimulatedDevice:
             flac=flac,
             origin=self._cfg.origin,
         )
-        if self._synth.uses_sample_clips:
-            return {"device_id": self._station.device_id, "label": "sample",
-                    "source": self._synth.last_source}
+        # Label/source come from the synth's actual decision: a scheduled drone
+        # may be served as an injected positive even during sample-clip replay,
+        # so trust last_label over uses_sample_clips here.
         return {"device_id": self._station.device_id,
-                "label": "drone" if drone else "noise", "source": ""}
+                "label": self._synth.last_label,
+                "source": self._synth.last_source}
 
     async def send_heartbeat(self) -> None:
         if not self._active:
