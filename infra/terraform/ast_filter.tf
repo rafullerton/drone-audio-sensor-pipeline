@@ -164,9 +164,9 @@ variable "ast_filter_image" {
 }
 
 variable "ast_filter_min_replicas" {
-  description = "Always-on voice-gate consumers. With Silero VAD (~17 ms/burst) one small replica covers ~290 sensors, so 1 is ample; KEDA scales out toward max on PEL pressure. (Was 4 for the slow AST transformer.)"
+  description = "Always-on voice-gate consumers. Silero VAD (~17 ms/burst) means one replica covers ~290 sensors on throughput, but min=2 keeps the data->detect latency tail down: it's the first hop, and a burst landing while the sole replica is mid-VAD would queue behind it (low-but-bursty traffic never trips KEDA). A warm pair absorbs micro-bursts and removes the restart gap. (Was 4 for the slow AST transformer.)"
   type        = number
-  default     = 1
+  default     = 2
 }
 
 variable "ast_filter_max_replicas" {

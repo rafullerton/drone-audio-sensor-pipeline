@@ -71,16 +71,30 @@ class Fleet:
         target = self._cycle % n
         return [i == target for i in range(n)]
 
+    async def _emit_at(self, device, *, drone: bool, delay: float):
+        """Emit one burst after an intra-cycle phase delay (see _run_cycle)."""
+        if delay > 0:
+            await asyncio.sleep(delay)
+        return await device.emit_burst(drone=drone)
+
     async def _run_cycle(self) -> None:
         decisions = self._drone_decisions()
         ts = int(time.time() * 1000)
+        active = [(d, dr) for d, dr in zip(self._devices, decisions) if d.active]
+        # Spread the cycle's bursts evenly across the cadence window instead of
+        # firing all N devices at once. Real sensors are not phase-synchronized;
+        # a synchronized batch arrives at the single-replica voice gate together
+        # and each burst queues behind the others, inflating data->detect latency
+        # in a way staggered real traffic never does. Even spacing -> a steady
+        # ~N/cadence bursts/sec stream.
+        n = len(active)
+        spacing = self._cfg.fleet.cadence_s / n if n else 0.0
         # Each device returns a {device_id, label, source} record (or None /
         # Exception). Ground truth is written from the results so sample-clip
         # replay can log the actual source file + offset, not a synthetic label.
         tasks = [
-            device.emit_burst(drone=drone)
-            for device, drone in zip(self._devices, decisions)
-            if device.active
+            self._emit_at(device, drone=drone, delay=i * spacing)
+            for i, (device, drone) in enumerate(active)
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         errs = [r for r in results if isinstance(r, Exception)]
@@ -92,7 +106,7 @@ class Fleet:
                     self._gt.write(json.dumps({"ts": ts, "cycle": self._cycle, **r}) + "\n")
             self._gt.flush()
         sample_mode = any(isinstance(r, dict) and r.get("label") == "sample" for r in results)
-        n_drone = sum(decisions)
+        n_drone = sum(dr for _, dr in active)
         n_inject = sum(1 for r in results if isinstance(r, dict) and r.get("source") == "positive-inject")
         if sample_mode:
             extra = f" [{n_inject} positive-inject]" if n_inject else ""

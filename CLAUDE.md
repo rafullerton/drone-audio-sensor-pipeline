@@ -361,6 +361,12 @@ ever paid when you deliberately pull audio back for re-processing.
   flooded). Ground truth logs `<file>@<offset>s` for ambient and
   `positive-inject` for injected drones. WAVs in `data/sim_clips/` are gitignored
   (large); `data/sim_positives/` clips are baked in.
+  - **Staggered emission:** `Fleet._run_cycle` spreads each cycle's N bursts
+    evenly across the cadence window (device i waits `i·cadence/N`) instead of
+    XADDing all N at once. Real sensors aren't phase-synchronized; a synchronized
+    batch arrives at the single-replica voice gate together and self-inflates
+    data→detect latency (the injected positive queues behind the ambient bursts).
+    This was why sim detections measured ~1.3–2.7 s vs real phones' ~0.8 s median.
 - **Mock-by-default models.** detector/validator run with a mock AE/Kilo (no
   TensorFlow runtime) so the cascade is testable locally; set `PRIMARY_MODE=real`
   (detector) / `VALIDATOR_BACKEND=kilo` with real artifacts.
@@ -576,9 +582,9 @@ running 24/7; `max` is the KEDA ceiling under load.
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| ast-filter | 0.5 | 1Gi | 1 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst; was 2.0/4Gi/min4 for AST) |
-| detector | 1.0 | 2Gi | 1 | 6 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; was 2/4Gi for Kilo) |
-| validator | 0.5 | 1Gi | 1 | 4 | REAL Kilo Lani (TF, 8 kHz, candidates-only; peak ~0.44Gi; was 1/2Gi for Ganon) |
+| ast-filter | 0.5 | 1Gi | **2** | 6 | REAL Silero VAD (ONNX, ~17 ms/burst; was 2.0/4Gi/min4 for AST). min=2 for the data→detect latency tail (first hop), not throughput |
+| detector | 1.0 | 2Gi | **2** | 6 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; was 2/4Gi for Kilo). min=2 for latency (hot path) |
+| validator | 0.5 | 1Gi | **2** | 4 | REAL Ganon v4 (in-process, 8 kHz, candidates-only; peak ~0.44Gi). min=2 for latency (hot path) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
 | resampler | 0.5 | 1Gi | 1 | 3 | |
 | archiver | 0.5 | 1Gi | 1 | 1 | |
@@ -589,9 +595,12 @@ running 24/7; `max` is the KEDA ceiling under load.
 | webcam-bridge | 0.5 | 1Gi | 1 | 1 | deployed (enabled=true); 1 thread/feed, yt-dlp+ffmpeg |
 | simulator | 0.5 | 1Gi | — | — | staged OFF (count=0) |
 
-Always-on baseline (sum of `min` replicas): **~4.75 vCPU + ~9.5 GiB** running
-24/7 — **live-confirmed 2026-06-07** from the deployed state (`review` and
-`admin` are min=0 / scale-to-zero; `simulator` off). After the Silero gate + the
+Always-on baseline (sum of `min` replicas): was **~4.75 vCPU + ~9.5 GiB**
+(live-confirmed 2026-06-07); **+~2.0 vCPU + ~4 GiB** after bumping the three
+hot-path consumers (ast-filter, detector, validator) from min=1→2 on 2026-06-09
+to hold data→detect <1s (the micro-queue at min=1 produced a >1s tail even on
+real phone traffic; KEDA never tripped because low-but-bursty load doesn't build
+PEL backlog). `review`/`admin` are min=0 / scale-to-zero. After the Silero gate + the
 AE/Kilo cascade swap + right-sizing (detector 2/4→1/2, validator 1/2→0.5/1, both
 measured well under), **no service is heavy anymore** — all hot-path models are
 measured cheap (Silero 0.017, AE 0.054, Kilo 0.08 vCPU-s/burst). Compute is no

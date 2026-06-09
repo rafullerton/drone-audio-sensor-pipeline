@@ -133,16 +133,22 @@ variable "tak_publisher_image" {
 }
 
 variable "detector_min_replicas" {
+  # 2 (not 1): the data->detect path is latency-critical (<1s target). At min=1
+  # a burst arriving while the single replica is mid-inference queues behind it;
+  # low-but-bursty traffic never builds enough PEL backlog to trip KEDA, so the
+  # micro-queue shows up as a >1s tail. A warm second replica absorbs it and
+  # removes the cold-start gap on restart. KEDA still scales out toward max.
   type    = number
-  default = 1
+  default = 2
 }
 variable "detector_max_replicas" {
   type    = number
   default = 6
 }
 variable "validator_min_replicas" {
+  # 2 for the same latency reason as detector_min_replicas (hot path).
   type    = number
-  default = 1
+  default = 2
 }
 variable "validator_max_replicas" {
   type    = number
