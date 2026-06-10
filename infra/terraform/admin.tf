@@ -56,6 +56,13 @@ resource "azurerm_container_app" "admin" {
     name  = "session-secret"
     value = random_password.admin_session_secret.result
   }
+  # Blob shared-key conn string for the Replay tab (GANON over a device's
+  # archived FLACs). Wired straight from the storage account resource — the key
+  # never passes through app code or a person (same pattern as the archiver).
+  secret {
+    name  = "blob-connection-string"
+    value = azurerm_storage_account.audio.primary_connection_string
+  }
   # IoT Hub service conn string for the Registered/Status device registry
   # (DEVICES_SOURCE=iothub). Pass at apply; empty -> falls back to local mode.
   dynamic "secret" {
@@ -90,14 +97,19 @@ resource "azurerm_container_app" "admin" {
 
   template {
     # Scale to zero — the admin UI is human-driven; HTTP ingress wakes it.
+    # max=1 (NOT 2): the Replay tab tracks GANON jobs in-memory, so every request
+    # for a job must hit the same replica — a 2nd replica would 404 the status
+    # polls. cpu/mem bumped (0.5/1Gi -> 2/4Gi): the Replay subprocess runs GANON
+    # over a whole hour of decoded audio (sklearn + models + ~115 MB/hr of float
+    # samples) — at 2Gi the cascade was OOM-killed (exit -9).
     min_replicas = 0
-    max_replicas = 2
+    max_replicas = 1
 
     container {
       name   = "admin"
       image  = local.admin_image
-      cpu    = 0.5
-      memory = "1Gi"
+      cpu    = 2.0
+      memory = "4Gi"
 
       env {
         name  = "ADMIN_DETECTIONS_SOURCE"
@@ -159,6 +171,29 @@ resource "azurerm_container_app" "admin" {
         name  = "AZURE_CLIENT_ID"
         value = azurerm_user_assigned_identity.ingest.client_id
       }
+      # ---- Replay tab: GANON on a device's archived audio ----
+      # Catalog via managed identity (AZURE_CLIENT_ID above); blob via the
+      # shared-key secret; GANON pkg baked at /app/ganon_v4_pkg (Dockerfile).
+      env {
+        name  = "ADMIN_REPLAY_ENABLED"
+        value = tostring(var.admin_replay_enabled)
+      }
+      env {
+        name  = "ADMIN_REPLAY_CATALOG_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.audio_catalog.name
+      }
+      env {
+        name  = "ADMIN_REPLAY_BLOB_CONTAINER"
+        value = "audio"
+      }
+      env {
+        name        = "ADMIN_REPLAY_BLOB_CONNECTION_STRING"
+        secret_name = "blob-connection-string"
+      }
+      env {
+        name  = "ADMIN_REPLAY_GANON_CONFIG"
+        value = "ganon_config_8.2s.json"
+      }
     }
   }
 
@@ -179,6 +214,12 @@ variable "admin_allowed_cidrs" {
   description = "Source CIDRs allowed to reach the admin dashboard ingress (SCIF egress ranges). Empty list = no IP restriction (auth-only). e.g. [\"203.0.113.0/24\"]."
   type        = list(string)
   default     = []
+}
+
+variable "admin_replay_enabled" {
+  description = "Enable the Replay tab (runs GANON over a device's archived audio on demand). Needs the GANON pkg baked into the admin image + blob conn string."
+  type        = bool
+  default     = true
 }
 
 # Local-session cookie signing secret. 64 hex chars of entropy, generated and

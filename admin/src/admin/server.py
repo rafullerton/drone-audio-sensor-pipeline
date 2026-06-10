@@ -19,6 +19,7 @@ from .auth.passwords import policy_error
 from .auth.principal import client_ip
 from .auth.sessions import COOKIE_NAME
 from .config import Config
+from .replay import BACKENDS, ReplayRunner
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
@@ -77,6 +78,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     devices = build_device_repo(cfg, detections)
     sensors = SensorsRepo(cfg)
     auth = Authenticator(cfg)
+    replay = ReplayRunner(cfg)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
     templates.env.filters["dur"] = _fmt_dur
@@ -114,6 +116,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:
             log.error("auth backend unavailable: %s", e)
         yield
+        await replay.close()
         await auth.close()
         await sensors.close()
         await devices.close()
@@ -349,6 +352,52 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def api_devices(request: Request):
         p = await require(request)
         return JSONResponse(filter_by_site(await devices.list_devices(), p))
+
+    # ---- Replay: call GANON on a device's archived audio on demand ---------
+    async def _allowed_replay_devices(principal):
+        return filter_by_site(await replay.list_devices(), principal)
+
+    @app.get("/replay", response_class=HTMLResponse)
+    async def replay_page(request: Request):
+        p = await require(request)
+        devs = await _allowed_replay_devices(p) if replay.enabled else []
+        return templates.TemplateResponse(
+            request, "replay.html",
+            {"cfg": cfg, "principal": p, "devices": devs,
+             "backends": [{"key": k, "label": v["label"]} for k, v in BACKENDS.items()],
+             "replay_enabled": replay.enabled, "max_hours": cfg.replay_max_hours,
+             "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
+             "detections_source": detections.source, "devices_source": devices.source},
+        )
+
+    @app.post("/replay/run")
+    async def replay_run(request: Request, device: str = Form(...),
+                         start_utc: str = Form(...), hours: float = Form(1.0),
+                         backend: str = Form("randomforest")):
+        p = await require(request)
+        if not replay.enabled:
+            raise HTTPException(status_code=503, detail="replay not enabled")
+        allowed = {d["device_id"] for d in await _allowed_replay_devices(p)}
+        if device not in allowed:
+            raise HTTPException(status_code=403, detail="device not in your sites")
+        job = await replay.start(device, start_utc.strip(), hours, backend)
+        log.info("user=%s replay device=%s start=%s hours=%s backend=%s job=%s",
+                 p.email, device, start_utc, hours, backend, job.id)
+        await auth.audit.record(actor=p.email, action="replay", target=device,
+                                detail=f"{start_utc} +{hours}h {backend}", ip=client_ip(request))
+        return JSONResponse({"job_id": job.id})
+
+    @app.get("/replay/status/{job_id}")
+    async def replay_status(request: Request, job_id: str):
+        p = await require(request)
+        job = replay.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="no such job")
+        if not p.sees_all:
+            allowed = {d["device_id"] for d in await _allowed_replay_devices(p)}
+            if job.device not in allowed:
+                raise HTTPException(status_code=403, detail="not your job")
+        return JSONResponse(job.public())
 
     # ---- user administration (admin role only) -------------------------------
     def _sites_from_form(raw: str) -> list[str]:

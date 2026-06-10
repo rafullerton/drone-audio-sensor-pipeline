@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Replay · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section class="panel">
+    <h2>Replay — call GANON on archived audio</h2>
+    {% if not replay_enabled %}
+      <p class="err">Replay is not available (the GANON package isn't staged in this image).</p>
+    {% else %}
+    <p class="hint">Pick a station and a window. GANON pulls that station's hourly
+      audio from the archive, runs the model, and shows every detection here.
+      Keep windows recent (Hot/Cool) and short — capped at {{ max_hours }} h.
+      <strong>GANON processes the full hour(s), so a run takes several minutes</strong>
+      — progress and detections stream in below as it goes. RandomForest is faster;
+      the v6 cascade is heavier.</p>
+    <form id="replay-form" class="replay-form">
+        <label>Station
+            <select name="device" required>
+                {% for d in devices %}<option value="{{ d.device_id }}">{{ d.device_id }} · {{ d.site }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>Start (UTC)
+            <input type="text" name="start_utc" placeholder="2026-06-10T11:00Z" required>
+        </label>
+        <label>Hours
+            <input type="number" name="hours" value="1" min="0.25" max="{{ max_hours }}" step="0.25">
+        </label>
+        <label>Model
+            <select name="backend">
+                {% for b in backends %}<option value="{{ b.key }}">{{ b.label }}</option>{% endfor %}
+            </select>
+        </label>
+        <button type="submit" id="run-btn">Run GANON</button>
+    </form>
+    {% if not devices %}<p class="hint">No stations with archived audio are visible to you yet.</p>{% endif %}
+
+    <div id="replay-status" class="replay-status" style="display:none;"></div>
+    <table class="grid" id="replay-results" style="display:none;">
+        <thead><tr><th>Time / offset</th><th>corr</th><th>prob_tp</th><th>freq band (Hz)</th><th>chunk</th></tr></thead>
+        <tbody></tbody>
+    </table>
+    {% endif %}
+</section>
+
+<script>
+(function () {
+  var form = document.getElementById('replay-form');
+  if (!form) return;
+  var statusEl = document.getElementById('replay-status');
+  var table = document.getElementById('replay-results');
+  var tbody = table.querySelector('tbody');
+  var btn = document.getElementById('run-btn');
+  var timer = null;
+
+  function fmtTime(d) { return d.det_utc || (d.start_seconds != null ? '+' + d.start_seconds + 's' : '—'); }
+
+  function render(job) {
+    var s = 'Job ' + job.id + ' — <strong>' + job.status + '</strong>';
+    if (job.status === 'running') s += ' <span class="spin">…</span>';
+    s += ' · ' + job.device + ' · ' + job.start_utc + ' +' + job.hours + 'h · ' + job.backend;
+    if (job.status !== 'running') s += ' · ' + job.fires + ' detection(s)';
+    if (job.error) s += ' · <span class="bad">' + job.error + '</span>';
+    statusEl.innerHTML = s;
+    statusEl.style.display = 'block';
+    if (job.decisions && job.decisions.length) {
+      tbody.innerHTML = job.decisions.map(function (d) {
+        return '<tr><td>' + fmtTime(d) + '</td><td>' + (d.correlation != null ? d.correlation : '—') +
+          '</td><td>' + (d.prob_tp != null ? d.prob_tp : '—') + '</td><td>' +
+          (d.min_freq_hz != null ? d.min_freq_hz + '–' + d.max_freq_hz : '—') +
+          '</td><td>' + (d.chunk_idx != null ? d.chunk_idx : '—') + '</td></tr>';
+      }).join('');
+      table.style.display = 'table';
+    } else if (job.status === 'done') {
+      tbody.innerHTML = '<tr><td colspan="5">No detections in this window.</td></tr>';
+      table.style.display = 'table';
+    }
+    // Live progress log (always show while running, or on completion if no table).
+    if (job.log_tail && job.log_tail.length && (job.status === 'running' || !job.fires)) {
+      statusEl.innerHTML += '<pre class="logtail">' + job.log_tail.join('\n')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>';
+    }
+  }
+
+  function poll(id) {
+    fetch('/replay/status/' + id).then(function (r) { return r.json(); }).then(function (job) {
+      render(job);
+      if (job.status === 'running') { timer = setTimeout(function () { poll(id); }, 3000); }
+      else { btn.disabled = false; btn.textContent = 'Run GANON'; }
+    }).catch(function () { btn.disabled = false; btn.textContent = 'Run GANON'; });
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (timer) clearTimeout(timer);
+    table.style.display = 'none'; tbody.innerHTML = '';
+    btn.disabled = true; btn.textContent = 'Running…';
+    statusEl.style.display = 'block'; statusEl.innerHTML = 'Starting…';
+    fetch('/replay/run', { method: 'POST', body: new FormData(form) })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { poll(j.job_id); })
+      .catch(function (err) {
+        statusEl.innerHTML = '<span class="bad">Failed to start: ' + err.message + '</span>';
+        btn.disabled = false; btn.textContent = 'Run GANON';
+      });
+  });
+})();
+</script>
+{% endblock %}

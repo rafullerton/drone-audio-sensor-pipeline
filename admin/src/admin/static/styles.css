@@ -79,3 +79,13 @@ body.login { display: flex; min-height: 100vh; align-items: center; justify-cont
 .login-card h1 { font-size: 20px; margin: 0 0 4px; }
 .login-card .sub { color: var(--muted); margin-top: 0; }
 .login-card button { width: 100%; margin-top: 8px; }
+/* replay tab */
+.replay-form { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+.replay-form label { margin: 0; }
+.replay-form input, .replay-form select { width: auto; }
+.replay-status { margin: 16px 0 10px; padding: 10px 14px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; }
+.replay-status .spin { color: var(--yellow); }
+.logtail { margin-top: 10px; max-height: 220px; overflow: auto; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-size: 12px;
+    white-space: pre-wrap; color: var(--muted); }

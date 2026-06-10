@@ -83,7 +83,7 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:ae-v1`, TF 2.21; YAMNet baked offline). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
 | `validator/` | **GANON v4** validation (template match + RandomForest TP/FP gate, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:ganon-v4-v3`, rev --0000019, `VALIDATOR_BACKEND=ganon-v4`; ganon-v4 staged into `/app/ganon_v4_pkg`, run via the **warm in-process GanonDetector ~90 ms/candidate**; sklearn pinned 1.8.0; rejecting AE FPs `corr=0`). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard: Status (detections, window day/month/all, **two latencies — Sensor→Detect & Data→Detect, sub-2 s in ms**), **Sensors** (audio liveness; **stray one-off senders pruned**), Registered; **sites grouping (Patrick · Shaw · R&D) via read-time `site.py` normalization** | Cosmos + Redis (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v24`, HTTPS) |
+| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v29`, HTTPS) |
 | `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -367,6 +367,23 @@ ever paid when you deliberately pull audio back for re-processing.
   deploy image → seed admin → set `admin_require_auth=true`** (flipping first only
   fails safe — UI denies all, CLI still works). `ADMIN_REQUIRE_AUTH` still defaults
   false (R&D open = anonymous admin-all).
+- **Admin Replay tab** (`admin/replay.py`, `templates/replay.html`). "Call GANON
+  on demand": pick a **station + UTC window + model**, and the admin runs the
+  staged `ganon_v4_pkg/ganon_replay.py` as a **background subprocess** that pulls
+  that device's hourly FLACs (catalog via managed identity, blob via the
+  `blob-connection-string` secret wired from the storage-account resource — no
+  key in app code), decodes to 8 kHz, runs GANON, and **streams** decisions
+  (`decisions.jsonl`: corr / prob_tp / freq band / chunk) back to the tab as
+  they're found. Backends: **RandomForest (default, lighter)** or the v6
+  **cascade** (deployed, slower/heavier). GANON is **bundled into the admin
+  image** (`admin/ganon_v4_pkg/`, gitignored — staged like the validator; +
+  sklearn 1.8.0/scipy/scikit-image/soundfile, libgomp1). **GANON detect() runs
+  over a WHOLE hour**, so a run is a multi-minute, memory-heavy batch — hence
+  admin bumped to **cpu 2 / 4 GiB** (cascade OOM-killed at 2 GiB) and **`max=1`**
+  (jobs tracked in-memory, so every poll must hit the same replica; min stays 0).
+  Site-RBAC applies (the station list + run/status are filtered to the caller's
+  sites). Toggle: `ADMIN_REPLAY_ENABLED` / TF `admin_replay_enabled`. Deployed
+  `admin:v29`.
 - **Phone capture.** Mic opened **UNPROCESSED** (raw — no Samsung AGC/NS that
   ducked level + made a drone read as voice), fallback to MIC. **`TimeSync`**
   corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular

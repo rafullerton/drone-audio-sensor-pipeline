@@ -24,6 +24,7 @@ detector/models/
 # GANON v4  -> jwehlen-cell/ganon-v4   (template-match + RF TP/FP gate)
 validator/ganon_v4_pkg/
 validator/src/validator/ganon_v4.py
+admin/ganon_v4_pkg/                    # staged for the admin Replay tab (same source)
 # Kilo Lani -> jwehlen-cell/kilo-lani  (Argos spectrogram-CNN detector)
 detector/src/detector/models/kilo.py
 detector/kilo_selftest.py

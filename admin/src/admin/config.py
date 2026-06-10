@@ -80,6 +80,19 @@ class Config:
     login_window_seconds: int = field(default_factory=lambda: _env_int("LOGIN_WINDOW_SECONDS", 900))
     login_lock_seconds: int = field(default_factory=lambda: _env_int("LOGIN_LOCK_SECONDS", 900))
 
+    # ---- Replay tab (on-demand GANON over a device's archived audio) ----
+    replay_enabled: bool = field(default_factory=lambda: _env_bool("REPLAY_ENABLED", True))
+    replay_pkg_root: str = field(default_factory=lambda: _env("REPLAY_PKG_ROOT", "/app/ganon_v4_pkg"))
+    replay_python: str = field(default_factory=lambda: _env("REPLAY_PYTHON", "python"))
+    replay_catalog_container: str = field(default_factory=lambda: _env("REPLAY_CATALOG_CONTAINER", "audio_catalog"))
+    replay_blob_container: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONTAINER", "audio"))
+    replay_blob_account_url: str = field(default_factory=lambda: _env("REPLAY_BLOB_ACCOUNT_URL", ""))
+    replay_blob_connection_string: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONNECTION_STRING", ""))
+    replay_ganon_config: str = field(default_factory=lambda: _env("REPLAY_GANON_CONFIG", "ganon_config_8.2s.json"))
+    replay_max_hours: float = field(default_factory=lambda: float(_env("REPLAY_MAX_HOURS", "3")))
+    replay_max_concurrent: int = field(default_factory=lambda: _env_int("REPLAY_MAX_CONCURRENT", 2))
+    replay_timeout_s: int = field(default_factory=lambda: _env_int("REPLAY_TIMEOUT_S", 1800))
+
     host: str = field(default_factory=lambda: _env("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8080))
     refresh_seconds: int = field(default_factory=lambda: _env_int("REFRESH_SECONDS", 30))

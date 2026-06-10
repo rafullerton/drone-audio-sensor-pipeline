@@ -6,12 +6,18 @@ WORKDIR /app
 # ca-certificates for the azure-iot-hub SDK (msrest/requests use the system CA
 # store; slim's is incomplete -> "unable to get local issuer certificate" against
 # the Gov IoT Hub endpoint).
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+# ca-certificates (IoT Hub CA, see below) + libgomp1 for scikit-learn/scipy
+# numerical kernels (the Replay tab runs GANON in a subprocess).
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ ./src/
+# GANON package for the Replay tab (de-vendored, staged from ganon-v4 at build —
+# gitignored, same as the validator). ganon_replay.py runs as a subprocess.
+COPY ganon_v4_pkg/ ./ganon_v4_pkg/
 ENV PYTHONPATH=/app/src
+ENV ADMIN_REPLAY_PKG_ROOT=/app/ganon_v4_pkg
 # Point requests/msrest (azure-iot-hub) at the system CA bundle instead of
 # certifi — the Gov IoT Hub chain verifies against the system store (as aiohttp/
 # Cosmos already does) but not the bundled certifi.

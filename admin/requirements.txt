@@ -16,3 +16,14 @@ azure-iot-hub>=2.6        # device registry + connection state (DEVICES_SOURCE=i
 # Async transport for azure.cosmos.aio / azure.identity.aio (FastAPI lifespan).
 aiohttp>=3.9
 six>=1.16                 # azure-iot-hub 2.x imports six.moves (not auto-installed)
+
+# Replay tab — runs the staged ganon_v4_pkg/ganon_replay.py subprocess (GANON over
+# a device's archived audio). GANON runtime deps (mirrors validator, minus TF —
+# Kilo-only); azure-storage-blob to pull the hourly FLACs.
+numpy>=1.26,<2.3
+soundfile>=0.12
+scipy>=1.11
+scikit-image>=0.22
+scikit-learn==1.8.0       # pinned — GANON TP/FP model pickles require this exact version
+joblib>=1.3
+azure-storage-blob>=12.19
