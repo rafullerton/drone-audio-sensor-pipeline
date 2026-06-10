@@ -1,0 +1,6 @@
+# Sim 24h-run scaling monitor (hourly). min replicas=1; flag >1 and data_detect>1s.
+2026-06-09T03:14Z  ast-filter=1  detector=1  validator=1  resampler=1  archiver=1  tak-publisher=1  | data_detect: no confirmed-w/-data_detect in last hour
+2026-06-09T03:45:40Z | sim=v2 running | sim_devices=10 online (494 bursts ea) | replicas ast=1 det=1 val=1 res=1 arc=1 tak=1 (all min) | backlog=none (KEDA at min) | data_detect: no sim detections (clips non-positive) | phone/argos detects flowing normally
+2026-06-09T13:00:25Z | LATENCY FIX deployed: sim v3->v4 (stagger bursts) + ast/det/val min 1->2 | data_detect BEFORE mean=1.78s 3/3>1s | AFTER mean=0.71s max=0.74s 0/2>1s (in line w/ phones ~0.77s) | hot-path replicas ast=2 det=2 val=2
+2026-06-09T20:48:55Z | sim detection retention: validator VALIDATOR_COSMOS_SIM_TTL_SECONDS 3600->172800 (48h) for full 24h-run review; REVERT to 3600 on stop (TF default unchanged)
+2026-06-10T12:03:46Z | FLEET SCALED 10->50 sensors (user request; supersedes midnight stop). sim v4, ~10 bursts/sec | 50/50 online | replicas ast=2 det=2 val=2 res=1 arc=1 tak=1 (mins) | monitoring scale-out + data_detect<1s

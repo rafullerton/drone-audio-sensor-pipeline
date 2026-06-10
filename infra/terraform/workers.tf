@@ -174,8 +174,8 @@ resource "azurerm_container_app" "validator" {
     max_replicas = var.validator_max_replicas
 
     container {
-      name   = "validator"
-      image  = local.validator_image
+      name  = "validator"
+      image = local.validator_image
       # Kilo validator (TF 2.21) peaks ~440 MiB under real candidate load and is
       # only invoked on AE candidates (low volume) -> right-sized to 0.5/1.0Gi.
       cpu    = 0.5
@@ -242,10 +242,10 @@ resource "azurerm_container_app" "validator" {
       name             = "candidate-backlog"
       custom_rule_type = "redis-streams"
       metadata = {
-        host                = local.redis_host
-        port                = tostring(local.redis_port)
-        stream              = "detection_candidates"
-        consumerGroup       = "validator"
+        host          = local.redis_host
+        port          = tostring(local.redis_port)
+        stream        = "detection_candidates"
+        consumerGroup = "validator"
         # Must exceed the validator's read batch_count (8) so a normal in-flight
         # batch doesn't itself trip a scale-up — KEDA was over-scaling to 3
         # replicas at ~4 candidates/min because 5 < 8. 20 only scales out on a
@@ -335,10 +335,10 @@ resource "azurerm_container_app" "tak_publisher" {
       name             = "detections-backlog"
       custom_rule_type = "redis-streams"
       metadata = {
-        host                = local.redis_host
-        port                = tostring(local.redis_port)
-        stream              = "detections"
-        consumerGroup       = "tak-publisher"
+        host          = local.redis_host
+        port          = tostring(local.redis_port)
+        stream        = "detections"
+        consumerGroup = "tak-publisher"
         # Above the tak_publisher read batch_count (16) so an in-flight batch
         # doesn't trip scale-up on its own.
         pendingEntriesCount = "32"

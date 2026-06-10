@@ -140,9 +140,9 @@ variable "simulator_enabled" {
 }
 
 variable "simulator_fleet_size" {
-  description = "Number of virtual devices the simulator drives."
+  description = "Number of virtual devices the simulator drives (one container, N async devices). build_fleet auto-extends the Patrick SFB line; local mgmt mode -> they self-register via the AST audio heartbeat (no IoT Hub)."
   type        = number
-  default     = 10
+  default     = 50
 }
 
 variable "simulator_drone_mode" {
