@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Users · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section class="panel">
+    <h2>Users &amp; access</h2>
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+    <table class="grid">
+        <thead><tr>
+            <th>Email</th><th>Role</th><th>Auth</th><th>Sites</th>
+            <th>Status</th><th>Last login</th><th>Actions</th>
+        </tr></thead>
+        <tbody>
+        {% for u in users %}
+            <tr>
+                <td>{{ u.email }}</td>
+                <td>{{ u.role }}</td>
+                <td>{{ 'local' if u.is_local else 'entra' }}</td>
+                <td>{{ 'all' if '*' in u.allowed_sites else (u.allowed_sites|join(', ') or '—') }}</td>
+                <td>
+                    {% if u.disabled %}<span class="bad">disabled</span>
+                    {% elif u.must_change_pw %}<span class="warn">must change pw</span>
+                    {% else %}<span class="good">active</span>{% endif %}
+                </td>
+                <td>{{ u.last_login_ms|ms }}</td>
+                <td class="actions">
+                    {% if u.is_local %}
+                    <form method="post" action="/users/{{ u.email }}/password" class="inline">
+                        <input type="password" name="password" placeholder="new temp pw" required>
+                        <button type="submit">Reset pw</button>
+                    </form>
+                    {% endif %}
+                    {% if u.email != principal.email %}
+                    <form method="post" action="/users/{{ u.email }}/delete" class="inline"
+                          onsubmit="return confirm('Delete {{ u.email }}?');">
+                        <button type="submit" class="danger">Delete</button>
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+        {% else %}
+            <tr><td colspan="7">No users yet — create one below (or seed via the CLI).</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</section>
+
+<section class="panel narrow">
+    <h2>Add / update user</h2>
+    <p class="hint">Existing email updates that user. Leave password blank to keep the
+    current one. Check <em>Entra</em> for org users (no local password; they sign in via SSO).</p>
+    <form method="post" action="/users/upsert">
+        <label>Email
+            <input type="email" name="email" required>
+        </label>
+        <label>Role
+            <select name="role">
+                {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+            </select>
+        </label>
+        <label>Sites <span class="hint">comma list (e.g. {{ known_sites|join(', ') }}) or <code>*</code> for all</span>
+            <input type="text" name="sites" placeholder="{{ known_sites|join(', ') }}">
+        </label>
+        <label>Password <span class="hint">local users only; ≥14 chars, temporary (user resets on first login)</span>
+            <input type="password" name="password" autocomplete="new-password">
+        </label>
+        <label class="check"><input type="checkbox" name="entra_only" value="1"> Entra user (no local password)</label>
+        <label class="check"><input type="checkbox" name="disabled" value="1"> Disabled</label>
+        <button type="submit">Save user</button>
+    </form>
+</section>
+{% endblock %}

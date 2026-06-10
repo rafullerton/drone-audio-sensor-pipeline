@@ -194,7 +194,7 @@ variable "admin_image" {
   default = ""
 }
 variable "admin_require_auth" {
-  description = "Require an Entra-authenticated caller (Container Apps Easy Auth). False = R&D open."
+  description = "Require a provisioned, enabled user on every admin request (Entra Easy Auth header OR local session cookie). False = R&D open (anonymous = admin-all). Flip to TRUE only AFTER seeding the first admin (python -m admin.seed_admin), or you lock everyone out of the UI (the seed CLI still works — it uses Cosmos directly). See docs/AUTH.md."
   type        = bool
   default     = false
 }

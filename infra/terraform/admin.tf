@@ -48,6 +48,14 @@ resource "azurerm_container_app" "admin" {
     name  = "redis-url"
     value = local.redis_url
   }
+  # Local-session cookie signing key. Generated here (random, kept in TF state —
+  # not in source) so local logins survive restarts; rotating it via taint logs
+  # everyone out. NOT a data key — the users/audit stores use the managed
+  # identity, so this is the only app secret.
+  secret {
+    name  = "session-secret"
+    value = random_password.admin_session_secret.result
+  }
   # IoT Hub service conn string for the Registered/Status device registry
   # (DEVICES_SOURCE=iothub). Pass at apply; empty -> falls back to local mode.
   dynamic "secret" {
@@ -65,6 +73,18 @@ resource "azurerm_container_app" "admin" {
     traffic_weight {
       latest_revision = true
       percentage      = 100
+    }
+    # SCIF compensating control: when admin_allowed_cidrs is non-empty, only
+    # those source ranges reach the dashboard (everything else is denied at the
+    # edge, before the login surface). Empty list = no IP restriction (open to
+    # the internet, gated only by auth). Populate with the SCIF egress CIDRs.
+    dynamic "ip_security_restriction" {
+      for_each = var.admin_allowed_cidrs
+      content {
+        name             = "allow-${ip_security_restriction.key}"
+        ip_address_range = ip_security_restriction.value
+        action           = "Allow"
+      }
     }
   }
 
@@ -117,6 +137,24 @@ resource "azurerm_container_app" "admin" {
         name  = "ADMIN_REQUIRE_AUTH"
         value = tostring(var.admin_require_auth)
       }
+      # Auth stores (credential vault + audit) — same Cosmos account/identity.
+      env {
+        name  = "ADMIN_USERS_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.users.name
+      }
+      env {
+        name  = "ADMIN_AUDIT_CONTAINER"
+        value = azurerm_cosmosdb_sql_container.audit.name
+      }
+      env {
+        name        = "ADMIN_SESSION_SECRET"
+        secret_name = "session-secret"
+      }
+      # HTTPS-only cookie (Container Apps terminates TLS at the edge).
+      env {
+        name  = "ADMIN_COOKIE_SECURE"
+        value = "true"
+      }
       env {
         name  = "AZURE_CLIENT_ID"
         value = azurerm_user_assigned_identity.ingest.client_id
@@ -135,4 +173,17 @@ variable "admin_iothub_connection_string" {
   type        = string
   default     = ""
   sensitive   = true
+}
+
+variable "admin_allowed_cidrs" {
+  description = "Source CIDRs allowed to reach the admin dashboard ingress (SCIF egress ranges). Empty list = no IP restriction (auth-only). e.g. [\"203.0.113.0/24\"]."
+  type        = list(string)
+  default     = []
+}
+
+# Local-session cookie signing secret. 64 hex chars of entropy, generated and
+# kept in TF state (not source). Taint to rotate (logs out all local sessions).
+resource "random_password" "admin_session_secret" {
+  length  = 64
+  special = false
 }

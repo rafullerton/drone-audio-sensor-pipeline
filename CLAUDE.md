@@ -338,6 +338,24 @@ ever paid when you deliberately pull audio back for re-processing.
   SH/Shaw→`Shaw`, Patrick phones→`Patrick`, webcam/sim→`R&D`. Covers historical +
   live with no producer/twin change; review/QST left on "all". The Sensors page
   also prunes stray one-off test senders (offline + < `STRAY_PRUNE_MIN_BURSTS`).
+- **Admin auth + site RBAC** (`admin/auth/`, full runbook `docs/AUTH.md`). Two
+  login paths → one identity: **Entra** Easy Auth (`X-MS-CLIENT-PRINCIPAL-NAME`)
+  for org users, and **local** username/password (Argon2id + signed session
+  cookie) for SCIF operators who can't do Entra MFA. The **`users` Cosmos
+  container** (one doc/email) is both credential vault (local users have a hash;
+  Entra users don't) and authorization map (`role` admin/viewer + `allowed_sites`,
+  `["*"]`=all). Default-deny; cookie carries identity only (role/sites re-read each
+  request so disable is instant). `filter_by_site` filters every site-bearing view
+  (admins bypass). Admin **Users** page + `python -m admin.seed_admin` CLI manage
+  accounts; the CLI bootstraps the first admin using a **time-bound** Entra token
+  (`DefaultAzureCredential`, ~1h) — no standing data keys (the only app secret is
+  `ADMIN_SESSION_SECRET`, a TF `random_password`). Single-factor compensations:
+  ≥14-char policy + forced first-login change, Redis login lockout (5/15 min),
+  `SameSite=Strict` secure cookie, `audit` container (1-yr TTL), and an optional
+  ingress IP allowlist (`admin_allowed_cidrs`, SCIF egress). **Rollout order:
+  deploy image → seed admin → set `admin_require_auth=true`** (flipping first only
+  fails safe — UI denies all, CLI still works). `ADMIN_REQUIRE_AUTH` still defaults
+  false (R&D open = anonymous admin-all).
 - **Phone capture.** Mic opened **UNPROCESSED** (raw — no Samsung AGC/NS that
   ducked level + made a drone read as voice), fallback to MIC. **`TimeSync`**
   corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular

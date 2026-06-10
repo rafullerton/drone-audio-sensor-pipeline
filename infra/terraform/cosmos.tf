@@ -14,9 +14,9 @@ resource "azurerm_cosmosdb_account" "detections" {
   # compute_location to Texas would DESTROY this account and both containers.
   # Compute in Texas writes here cross-region (low-volume detections), the same
   # pattern as the IoT Hub.
-  location            = var.location
-  offer_type          = "Standard"
-  kind                = "GlobalDocumentDB"
+  location   = var.location
+  offer_type = "Standard"
+  kind       = "GlobalDocumentDB"
 
   consistency_policy {
     consistency_level = "Session"
@@ -79,6 +79,33 @@ resource "azurerm_cosmosdb_sql_container" "audio_catalog" {
   partition_key_paths = ["/device_id"]
   # No default_ttl — catalog entries live as long as their FLAC. sim docs carry
   # an explicit per-doc ttl from the archiver.
+}
+
+# Admin auth — the users store (credential vault + email->sites authorization
+# map) and the audit trail. Both written by the admin via the SAME shared
+# managed identity (ingest), which already holds account-scoped Cosmos Data
+# Contributor below, so no extra role grant is needed.
+#
+# users: one doc per email, partition key /id (= email). Durable — NO default_ttl
+# (operators must not silently expire). Tiny, low-RU.
+resource "azurerm_cosmosdb_sql_container" "users" {
+  name                = "users"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/id"]
+  # No default_ttl — user records persist until explicitly removed.
+}
+
+# audit: append-only auth + user-admin events, partition key /actor. default_ttl
+# = 1 year (the app also stamps the same per-doc ttl); old events self-expire.
+resource "azurerm_cosmosdb_sql_container" "audit" {
+  name                = "audit"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/actor"]
+  default_ttl         = 31536000 # 1 year
 }
 
 # Data-plane RBAC (Cosmos-specific, account-scoped — no subscription-level role

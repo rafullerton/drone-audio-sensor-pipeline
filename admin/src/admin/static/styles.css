@@ -43,3 +43,39 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: upp
     padding: 4px 10px; border-radius: 4px; font-size: 12px; }
 .btn:hover { border-color: var(--yellow); }
 .btn.revoked, .btn.wipe_requested { border-color: var(--red); }
+
+/* ---- auth UI ---- */
+.whoami { margin-left: auto; display: flex; align-items: center; gap: 12px;
+    color: var(--muted); font-size: 13px; }
+.whoami strong { color: var(--text); }
+.whoami form.inline { margin: 0; }
+form.inline { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+button { cursor: pointer; border: 1px solid var(--line); background: #233040; color: var(--text);
+    padding: 6px 14px; border-radius: 6px; font-size: 13px; }
+button:hover { border-color: var(--yellow); }
+button.danger { border-color: var(--red); }
+a.lnk { color: var(--yellow); text-decoration: none; }
+input, select { background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 7px 10px; font: inherit; }
+input:focus, select:focus { outline: none; border-color: var(--green); }
+label { display: block; margin: 12px 0; color: var(--muted); }
+label input, label select { display: block; width: 100%; margin-top: 5px; }
+label.check { display: flex; align-items: center; gap: 8px; }
+label.check input { display: inline; width: auto; margin: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 16px 20px; margin-bottom: 20px; }
+.panel.narrow { max-width: 460px; }
+.hint { color: var(--muted); font-size: 12px; }
+.err { color: #ff8a80; background: color-mix(in srgb, var(--red) 18%, var(--panel));
+    border: 1px solid var(--red); padding: 8px 12px; border-radius: 6px; }
+.ok { color: #b9f6ca; background: color-mix(in srgb, var(--green) 18%, var(--panel));
+    border: 1px solid var(--green); padding: 8px 12px; border-radius: 6px; }
+.warn { color: var(--yellow); } .good { color: #b9f6ca; } .bad { color: #ff8a80; }
+.grid td .actions { gap: 8px; }
+/* login / forbidden standalone pages */
+body.login { display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+.login-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 32px; width: 360px; max-width: 92vw; }
+.login-card h1 { font-size: 20px; margin: 0 0 4px; }
+.login-card .sub { color: var(--muted); margin-top: 0; }
+.login-card button { width: 100%; margin-top: 8px; }

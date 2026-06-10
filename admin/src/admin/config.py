@@ -54,9 +54,31 @@ class Config:
     )
 
     # ---- auth ----
-    # When true, requires an Entra-authenticated caller (Container Apps Easy Auth
-    # sets X-MS-CLIENT-PRINCIPAL-NAME). False = R&D, caller logged as anonymous.
+    # When true, every request must resolve to a provisioned, enabled user
+    # (Entra via Easy Auth header, OR a local session cookie). False = R&D: an
+    # unauthenticated caller is treated as an anonymous admin who sees all sites.
     require_auth: bool = field(default_factory=lambda: _env_bool("REQUIRE_AUTH", False))
+
+    # users store (credential vault + email->sites authorization map). Cosmos in
+    # prod (same account/identity as detections); a JSON file for local dev.
+    users_container: str = field(default_factory=lambda: _env("USERS_CONTAINER", "users"))
+    users_file: str = field(default_factory=lambda: _env("USERS_FILE", "/tmp/admin_users.json"))
+    # audit trail of auth + user-admin actions (Cosmos in prod; log-only in dev).
+    audit_container: str = field(default_factory=lambda: _env("AUDIT_CONTAINER", "audit"))
+    audit_ttl_seconds: int = field(default_factory=lambda: _env_int("AUDIT_TTL_SECONDS", 31_536_000))  # 1y
+
+    # Local-session cookie signing secret. MUST be set (Key Vault / env) in prod;
+    # rotating it invalidates all local sessions. The dev fallback is NON-secret.
+    session_secret: str = field(default_factory=lambda: _env("SESSION_SECRET", "dev-insecure-change-me"))
+    session_max_age_seconds: int = field(default_factory=lambda: _env_int("SESSION_MAX_AGE_SECONDS", 28_800))  # 8h
+    session_idle_seconds: int = field(default_factory=lambda: _env_int("SESSION_IDLE_SECONDS", 3_600))  # 1h idle
+    # Secure cookie attributes. cookie_secure=false only for local http dev.
+    cookie_secure: bool = field(default_factory=lambda: _env_bool("COOKIE_SECURE", True))
+
+    # Login throttle / lockout (single-factor SCIF logins need brute-force guard).
+    login_max_failures: int = field(default_factory=lambda: _env_int("LOGIN_MAX_FAILURES", 5))
+    login_window_seconds: int = field(default_factory=lambda: _env_int("LOGIN_WINDOW_SECONDS", 900))
+    login_lock_seconds: int = field(default_factory=lambda: _env_int("LOGIN_LOCK_SECONDS", 900))
 
     host: str = field(default_factory=lambda: _env("HOST", "0.0.0.0"))
     port: int = field(default_factory=lambda: _env_int("PORT", 8080))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,10 +13,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from .auth import Authenticator
+from .auth.models import ALL_SITES, ROLE_ADMIN, ROLE_VIEWER, User
+from .auth.passwords import policy_error
+from .auth.principal import client_ip
+from .auth.sessions import COOKIE_NAME
 from .config import Config
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
+from .site import KNOWN_SITES, filter_by_site, normalize_site
 
 log = logging.getLogger("admin")
 
@@ -59,14 +66,9 @@ def _fmt_dur(v) -> str:
     return f"{h}h {m}m"
 
 
-def _resolve_user(request: Request, cfg: Config) -> str:
-    # Container Apps Easy Auth (Entra) sets this header.
-    email = request.headers.get("X-MS-CLIENT-PRINCIPAL-NAME")
-    if email:
-        return email
-    if not cfg.require_auth:
-        return "anonymous"
-    raise HTTPException(status_code=401, detail="admin requires authenticated access")
+class _AuthChallenge(HTTPException):
+    """401 when no identity (browser -> redirect to /login), distinct from a 403
+    when the caller IS authenticated but not provisioned/authorized."""
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
@@ -74,9 +76,26 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     detections = build_detection_repo(cfg)
     devices = build_device_repo(cfg, detections)
     sensors = SensorsRepo(cfg)
+    auth = Authenticator(cfg)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
     templates.env.filters["dur"] = _fmt_dur
+
+    async def require(request: Request, *, admin: bool = False):
+        """Resolve the authorized Principal or raise. 401 (no identity) ->
+        browser redirect to /login; 403 (authenticated but unauthorized, or
+        viewer hitting an admin route)."""
+        p = await auth.resolve(request)
+        if p is None:
+            if getattr(request.state, "auth_email", None):
+                raise HTTPException(status_code=403, detail="not authorized for this dashboard")
+            raise _AuthChallenge(status_code=401, detail="login required")
+        if admin and not p.is_admin:
+            raise HTTPException(status_code=403, detail="admin role required")
+        return p
+
+    def _is_api(request: Request) -> bool:
+        return request.url.path.startswith("/api/")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -90,13 +109,113 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await sensors.connect()
         except Exception as e:
             log.warning("sensors heartbeat repo unavailable: %s", e)
+        try:
+            await auth.connect()
+        except Exception as e:
+            log.error("auth backend unavailable: %s", e)
         yield
+        await auth.close()
         await sensors.close()
         await devices.close()
         await detections.close()
 
     app = FastAPI(title="Drone Sensor Admin", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+    @app.exception_handler(HTTPException)
+    async def _auth_aware_errors(request: Request, exc: HTTPException):
+        # Browsers get a login redirect on 401 and an HTML page on 403; APIs and
+        # other statuses keep JSON.
+        if not _is_api(request):
+            if exc.status_code == 401:
+                nxt = request.url.path
+                return RedirectResponse(f"/login?next={nxt}", status_code=303)
+            if exc.status_code == 403:
+                return templates.TemplateResponse(
+                    request, "forbidden.html",
+                    {"cfg": cfg, "detail": exc.detail,
+                     "who": getattr(request.state, "auth_email", None)},
+                    status_code=403,
+                )
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+    def _set_session(resp, email: str) -> None:
+        resp.set_cookie(
+            COOKIE_NAME, auth.issue_cookie(email),
+            max_age=cfg.session_max_age_seconds, httponly=True,
+            secure=cfg.cookie_secure, samesite="strict", path="/",
+        )
+
+    # ---- login / logout / account --------------------------------------------
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_form(request: Request, next: str = "/", error: str = ""):
+        # Already authenticated? Skip the form.
+        if await auth.resolve(request) is not None:
+            return RedirectResponse(next or "/", status_code=303)
+        return templates.TemplateResponse(
+            request, "login.html", {"cfg": cfg, "next": next or "/", "error": error},
+        )
+
+    @app.post("/login")
+    async def login_submit(request: Request, email: str = Form(...),
+                           password: str = Form(...), next: str = Form("/")):
+        principal, reason = await auth.login(email, password, client_ip(request))
+        if principal is None:
+            return templates.TemplateResponse(
+                request, "login.html",
+                {"cfg": cfg, "next": next or "/", "error": reason},
+                status_code=401,
+            )
+        dest = "/account/password" if principal.must_change_pw else (next or "/")
+        resp = RedirectResponse(dest, status_code=303)
+        _set_session(resp, principal.email)
+        return resp
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        p = await auth.resolve(request)
+        if p and p.source == "local":
+            await auth.audit.record(actor=p.email, action="logout", ip=client_ip(request))
+        resp = RedirectResponse("/login", status_code=303)
+        resp.delete_cookie(COOKIE_NAME, path="/")
+        return resp
+
+    @app.get("/account/password", response_class=HTMLResponse)
+    async def password_form(request: Request, error: str = ""):
+        p = await require(request)
+        if p.source != "local":
+            raise HTTPException(status_code=400, detail="Entra users change their password in Entra")
+        return templates.TemplateResponse(
+            request, "change_password.html", {"cfg": cfg, "principal": p, "error": error},
+        )
+
+    @app.post("/account/password")
+    async def password_change(request: Request, current: str = Form(...),
+                              new: str = Form(...), confirm: str = Form(...)):
+        p = await require(request)
+        if p.source != "local":
+            raise HTTPException(status_code=400, detail="Entra-managed password")
+        chk, _ = await auth.login(p.email, current, client_ip(request))
+        if chk is None:
+            return templates.TemplateResponse(
+                request, "change_password.html",
+                {"cfg": cfg, "principal": p, "error": "Current password is incorrect."},
+                status_code=400)
+        if new != confirm:
+            return templates.TemplateResponse(
+                request, "change_password.html",
+                {"cfg": cfg, "principal": p, "error": "New passwords do not match."},
+                status_code=400)
+        err = policy_error(new)
+        if err:
+            return templates.TemplateResponse(
+                request, "change_password.html",
+                {"cfg": cfg, "principal": p, "error": f"Password rejected: {err}"},
+                status_code=400)
+        await auth.set_password(p.email, new, actor=p.email, ip=client_ip(request))
+        resp = RedirectResponse("/", status_code=303)
+        _set_session(resp, p.email)  # refresh
+        return resp
 
     @app.get("/healthz")
     async def healthz() -> dict:
@@ -114,32 +233,43 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     WINDOWS = {"day": 86400, "month": 2592000, "all": 0}
     WINDOW_LABELS = {"day": "last 24h", "month": "last 30 days", "all": "all time"}
 
+    def _nav_last_hour(rows_filtered, principal) -> int | None:
+        # Admins see the global DB count (cheap); for a site-scoped viewer that
+        # would leak cross-site volume, so derive it from their filtered rows.
+        return None if principal.sees_all else sum(
+            1 for r in rows_filtered if (r.get("_ts") or 0) >= int(time.time() - 3600)
+        )
+
     @app.get("/", response_class=HTMLResponse)
     async def status_page(request: Request, window: str = "day"):
-        _resolve_user(request, cfg)
+        p = await require(request)
         if window not in WINDOWS:
             window = "day"
         secs = WINDOWS[window]
-        dets = await detections.recent(secs)
+        dets = filter_by_site(await detections.recent(secs), p)
         voice = await detections.recent_voice(secs)
-        det_total = await detections.count_recent(secs)
+        for v in voice:  # recent_voice doesn't normalize; do it so RBAC + UI match
+            v["site"] = normalize_site(v.get("site"), v.get("device_id"), v.get("origin"))
+        voice = filter_by_site(voice, p)
+        det_total = (await detections.count_recent(secs)) if p.sees_all else len(dets)
+        det_last_hour = (await detections.count_recent()) if p.sees_all else _nav_last_hour(dets, p)
         return templates.TemplateResponse(
             request,
             "status.html",
             {
                 "detections": dets[:100], "det_total": det_total, "det_shown": len(dets[:100]),
-                "voice": voice[:100], "voice_total": len(voice), "cfg": cfg,
+                "voice": voice[:100], "voice_total": len(voice), "cfg": cfg, "principal": p,
                 "window": window, "windows": list(WINDOWS.keys()),
                 "window_label": WINDOW_LABELS[window],
-                "det_last_hour": await detections.count_recent(),
+                "det_last_hour": det_last_hour,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
 
     @app.get("/sensors", response_class=HTMLResponse)
     async def sensors_page(request: Request):
-        _resolve_user(request, cfg)
-        sensor_list = await sensors.list_sensors()
+        p = await require(request)
+        sensor_list = filter_by_site(await sensors.list_sensors(), p)
         # Join SoH from the IoT Hub device twins (phones report battery/temp/RSSI;
         # Argos sensors have none). Best-effort — never block the liveness view.
         try:
@@ -163,38 +293,47 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             request,
             "sensors.html",
             {
-                "sensors": sensor_list, "counts": counts, "total": len(sensor_list), "cfg": cfg,
-                "det_last_hour": await detections.count_recent(),
+                "sensors": sensor_list, "counts": counts, "total": len(sensor_list),
+                "cfg": cfg, "principal": p,
+                "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
 
     @app.get("/api/sensors", response_class=JSONResponse)
     async def sensors_api(request: Request):
-        _resolve_user(request, cfg)
-        return JSONResponse({"sensors": await sensors.list_sensors()})
+        p = await require(request)
+        return JSONResponse({"sensors": filter_by_site(await sensors.list_sensors(), p)})
 
     @app.get("/registered", response_class=HTMLResponse)
     async def registered_page(request: Request):
-        _resolve_user(request, cfg)
-        device_list = await devices.list_devices()
+        p = await require(request)
+        device_list = filter_by_site(await devices.list_devices(), p)
         return templates.TemplateResponse(
             request,
             "registered.html",
             {
                 "devices": device_list, "states": STATES,
-                "needs_confirm": NEEDS_CONFIRM, "can_command": devices.can_command, "cfg": cfg,
-                "det_last_hour": await detections.count_recent(),
+                "needs_confirm": NEEDS_CONFIRM, "can_command": devices.can_command,
+                "cfg": cfg, "principal": p,
+                "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
 
     @app.post("/devices/{device_id}/state")
     async def set_state(request: Request, device_id: str, state: str = Form(...)):
-        user = _resolve_user(request, cfg)
+        p = await require(request)
         if state not in STATES:
             raise HTTPException(status_code=400, detail=f"invalid state {state}")
-        log.info("user=%s set_state device=%s state=%s", user, device_id, state)
+        # Site-scope the command: caller must be able to see the device's site.
+        if not p.sees_all:
+            dev = next((d for d in await devices.list_devices() if d["device_id"] == device_id), None)
+            if dev is None or not p.can_see(dev.get("site")):
+                raise HTTPException(status_code=403, detail="device not in your sites")
+        log.info("user=%s set_state device=%s state=%s", p.email, device_id, state)
+        await auth.audit.record(actor=p.email, action="device_state", target=device_id,
+                                detail=state, ip=client_ip(request))
         if state == "wipe_requested":
             await devices.send_command(device_id, "wipe")
         else:
@@ -203,12 +342,84 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/api/detections")
     async def api_detections(request: Request):
-        _resolve_user(request, cfg)
-        return JSONResponse(await detections.recent())
+        p = await require(request)
+        return JSONResponse(filter_by_site(await detections.recent(), p))
 
     @app.get("/api/devices")
     async def api_devices(request: Request):
-        _resolve_user(request, cfg)
-        return JSONResponse(await devices.list_devices())
+        p = await require(request)
+        return JSONResponse(filter_by_site(await devices.list_devices(), p))
+
+    # ---- user administration (admin role only) -------------------------------
+    def _sites_from_form(raw: str) -> list[str]:
+        raw = (raw or "").strip()
+        if raw in ("*", "all"):
+            return [ALL_SITES]
+        return [s.strip() for s in raw.split(",") if s.strip()]
+
+    @app.get("/users", response_class=HTMLResponse)
+    async def users_page(request: Request, error: str = "", notice: str = ""):
+        p = await require(request, admin=True)
+        users = await auth.store.list()
+        return templates.TemplateResponse(
+            request, "users.html",
+            {"cfg": cfg, "principal": p, "users": users, "known_sites": KNOWN_SITES,
+             "roles": [ROLE_ADMIN, ROLE_VIEWER], "error": error, "notice": notice,
+             "detections_source": detections.source, "devices_source": devices.source},
+        )
+
+    @app.post("/users/upsert")
+    async def users_upsert(request: Request, email: str = Form(...), role: str = Form(ROLE_VIEWER),
+                           sites: str = Form(""), password: str = Form(""),
+                           entra_only: str = Form(""), disabled: str = Form("")):
+        p = await require(request, admin=True)
+        email = email.lower().strip()
+        if role not in (ROLE_ADMIN, ROLE_VIEWER):
+            return RedirectResponse("/users?error=invalid+role", status_code=303)
+        is_entra = bool(entra_only)
+        is_disabled = bool(disabled)
+        # Self-protection: an admin can't lock themselves out.
+        if email == p.email and (is_disabled or role != ROLE_ADMIN):
+            return RedirectResponse("/users?error=cannot+demote+or+disable+yourself", status_code=303)
+        pw_hash = None
+        must_change = False
+        if not is_entra and password:
+            err = policy_error(password)
+            if err:
+                return RedirectResponse(f"/users?error=password+rejected:+{err.replace(' ', '+')}",
+                                        status_code=303)
+            from .auth.passwords import hash_password
+            pw_hash = hash_password(password)
+            must_change = True  # admin-set password is temporary; user resets it
+        user = User(email=email, role=role, allowed_sites=_sites_from_form(sites),
+                    password_hash=pw_hash, disabled=is_disabled, must_change_pw=must_change)
+        await auth.upsert_user(user, actor=p.email, ip=client_ip(request))
+        return RedirectResponse("/users?notice=saved+" + email, status_code=303)
+
+    @app.post("/users/{email}/password")
+    async def users_reset_password(request: Request, email: str, password: str = Form(...)):
+        p = await require(request, admin=True)
+        err = policy_error(password)
+        if err:
+            return RedirectResponse(f"/users?error=password+rejected:+{err.replace(' ', '+')}",
+                                    status_code=303)
+        target = await auth.store.get(email)
+        if target is None:
+            return RedirectResponse("/users?error=no+such+user", status_code=303)
+        from .auth.passwords import hash_password
+        target.password_hash = hash_password(password)
+        target.must_change_pw = (email.lower() != p.email)  # force change unless resetting own
+        await auth.upsert_user(target, actor=p.email, ip=client_ip(request))
+        await auth.audit.record(actor=p.email, action="password_reset", target=email,
+                                ip=client_ip(request))
+        return RedirectResponse("/users?notice=password+reset+" + email, status_code=303)
+
+    @app.post("/users/{email}/delete")
+    async def users_delete(request: Request, email: str):
+        p = await require(request, admin=True)
+        if email.lower() == p.email:
+            return RedirectResponse("/users?error=cannot+delete+yourself", status_code=303)
+        await auth.delete_user(email, actor=p.email, ip=client_ip(request))
+        return RedirectResponse("/users?notice=deleted+" + email, status_code=303)
 
     return app
