@@ -1,31 +1,33 @@
 """Fleet fixtures — the simulated sensor stations.
 
-Default layout: ten stations ~500 m apart along the shoreline at Patrick SFB
-(Cocoa Beach, FL), matching the operational test geometry. ``build_fleet``
-trims or extends to the requested size, generating extra stations along the
-same line.
+For load testing the cloud pipeline, ``build_fleet`` spreads the requested
+number of devices across **10 US bases**, ringing each base with a small grid of
+sensors (deterministic jitter, ~km-scale spread) so they don't stack on one
+point. Each device's ``site_label`` is its base name; lat/lon is the jittered
+position. Simulator bursts carry ``origin=sim`` so the archiver skips them (no
+blob churn) and the admin groups them as R&D — load-test gear, not real sensors.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-_BASE = (
-    ("DRONE-SENSOR-001", 28.2150, -80.6005, "Patrick SFB coast - south boundary"),
-    ("DRONE-SENSOR-002", 28.2200, -80.6005, "Patrick SFB coast - south"),
-    ("DRONE-SENSOR-003", 28.2250, -80.6005, "Patrick SFB coast - south central"),
-    ("DRONE-SENSOR-004", 28.2300, -80.6005, "Patrick SFB coast - central"),
-    ("DRONE-SENSOR-005", 28.2350, -80.6005, "Patrick SFB coast - central"),
-    ("DRONE-SENSOR-006", 28.2400, -80.6005, "Patrick SFB coast - central north"),
-    ("DRONE-SENSOR-007", 28.2450, -80.6005, "Patrick SFB coast - north central"),
-    ("DRONE-SENSOR-008", 28.2500, -80.6005, "Patrick SFB coast - north"),
-    ("DRONE-SENSOR-009", 28.2550, -80.6005, "Patrick SFB coast - north"),
-    ("DRONE-SENSOR-010", 28.2600, -80.6005, "Patrick SFB coast - north boundary"),
+# 10 US military bases (name, lat, lon). Assorted across the country so the fleet
+# maps to a realistic CONUS spread rather than one coastline.
+_BASES = (
+    ("Patrick SFB",          28.2350,  -80.6100),
+    ("Eglin AFB",            30.4830,  -86.5250),
+    ("Shaw AFB",             33.9730,  -80.4700),
+    ("Fort Liberty",         35.1390,  -79.0060),
+    ("Wright-Patterson AFB", 39.8260,  -84.0480),
+    ("Fort Cavazos",         31.1390,  -97.7760),
+    ("Nellis AFB",           36.2360, -115.0340),
+    ("Edwards AFB",          34.9050, -117.8830),
+    ("Hill AFB",             41.1240, -111.9730),
+    ("JB Lewis-McChord",     47.1080, -122.5780),
 )
-
-# ~0.0050 deg latitude between stations in the base layout (~550 m).
-_LAT_STEP = 0.0050
-_LON = -80.6005
+_GRID = 8           # devices per row in a base's ring before wrapping
+_STEP = 0.012       # ~1.2 km per grid step (so a ring spans a few km)
 
 
 @dataclass(frozen=True)
@@ -37,18 +39,16 @@ class Station:
 
 
 def build_fleet(size: int) -> list[Station]:
-    """Return ``size`` stations. Reuses the base layout, then continues the
-    north-south line for any stations beyond the first ten."""
+    """Return ``size`` stations spread across the 10 bases (round-robin), each
+    jittered onto a small grid around its base so positions are distinct."""
     if size <= 0:
         raise ValueError("fleet size must be positive")
+    n = len(_BASES)
     stations: list[Station] = []
     for i in range(size):
-        if i < len(_BASE):
-            dev, lat, lon, site = _BASE[i]
-        else:
-            dev = f"DRONE-SENSOR-{i + 1:03d}"
-            lat = _BASE[-1][1] + (i - len(_BASE) + 1) * _LAT_STEP
-            lon = _LON
-            site = f"Patrick SFB coast - extended {i + 1:03d}"
-        stations.append(Station(dev, lat, lon, site))
+        name, blat, blon = _BASES[i % n]
+        k = i // n  # this device's index among the sensors at this base
+        lat = blat + ((k % _GRID) - _GRID / 2) * _STEP
+        lon = blon + ((k // _GRID) - _GRID / 2) * _STEP
+        stations.append(Station(f"DRONE-SENSOR-{i + 1:03d}", round(lat, 5), round(lon, 5), name))
     return stations

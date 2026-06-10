@@ -93,6 +93,13 @@ resource "azurerm_container_app" "archiver" {
         name  = "ARCHIVER_PROD_PREFIX"
         value = var.prod_prefix
       }
+      # Origins to NEVER archive (acked + dropped, no blob/catalog write). The
+      # 500-sensor simulator (origin=sim) would otherwise churn the blob store;
+      # detection still runs on its bursts, only the archive write is skipped.
+      env {
+        name  = "ARCHIVER_SKIP_ORIGINS"
+        value = var.archiver_skip_origins
+      }
       # Manifests under their own prefix (kept online; never archived).
       env {
         name  = "ARCHIVER_MANIFEST_PREFIX"

@@ -49,6 +49,12 @@ variable "prod_prefix" {
   default     = "prod"
 }
 
+variable "archiver_skip_origins" {
+  description = "Comma-separated origins the archiver NEVER archives (acked + dropped). Set 'sim' so the 500-sensor load test doesn't churn the blob store; detection still runs."
+  type        = string
+  default     = "sim"
+}
+
 variable "manifest_prefix" {
   description = "Blob prefix for per-hour manifest JSON. Separate from audio so the archive lifecycle never tiers it — manifests stay online (Cool) for rehydration-free lookups."
   type        = string

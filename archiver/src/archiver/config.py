@@ -92,3 +92,9 @@ class Config:
     batch: BatchConfig = field(default_factory=BatchConfig)
     catalog: CatalogConfig = field(default_factory=CatalogConfig)
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
+    # Origins whose audio is NEVER archived (acked + dropped, no blob/catalog) —
+    # e.g. high-volume load-test simulators. Comma-separated. Detection still runs;
+    # only the archive write is skipped.
+    skip_origins: frozenset = field(
+        default_factory=lambda: frozenset(
+            o.strip() for o in _env("SKIP_ORIGINS", "").split(",") if o.strip()))

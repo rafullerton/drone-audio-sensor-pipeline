@@ -122,9 +122,16 @@ class Archiver:
     async def run(self, stop: asyncio.Event) -> None:
         last_flush_check = 0.0
         loop = asyncio.get_running_loop()
+        skip = self._cfg.skip_origins
         while not stop.is_set():
+            skipped = []
             for msg_id, burst in await self._consumer.read():
-                self._batcher.add(burst, msg_id)
+                if burst.origin in skip:
+                    skipped.append(msg_id)  # ack + drop: never archived (e.g. sim load test)
+                else:
+                    self._batcher.add(burst, msg_id)
+            if skipped:
+                await self._consumer.ack(skipped)
             now = loop.time()
             if now - last_flush_check >= self._cfg.batch.flush_check_seconds:
                 await self._flush(self._batcher.pop_due())

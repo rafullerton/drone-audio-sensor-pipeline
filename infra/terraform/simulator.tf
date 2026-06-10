@@ -69,10 +69,13 @@ resource "azurerm_container_app" "simulator" {
     max_replicas = 1
 
     container {
-      name   = "simulator"
-      image  = local.simulator_image
-      cpu    = 0.5
-      memory = "1Gi"
+      name  = "simulator"
+      image = local.simulator_image
+      # 2 vCPU / 4 GiB: at 500 devices the sim must FLAC-encode ~100 bursts/s to
+      # actually drive the load (0.5 vCPU only sufficed for ~50). It generates the
+      # test traffic; the pipeline downstream is what we're stressing.
+      cpu    = 2.0
+      memory = "4Gi"
 
       env {
         name        = "SIM_REDIS_URL"
@@ -140,9 +143,9 @@ variable "simulator_enabled" {
 }
 
 variable "simulator_fleet_size" {
-  description = "Number of virtual devices the simulator drives (one container, N async devices). build_fleet auto-extends the Patrick SFB line; local mgmt mode -> they self-register via the AST audio heartbeat (no IoT Hub)."
+  description = "Number of virtual devices the simulator drives (one container, N async devices). build_fleet spreads them across 10 US bases; local mgmt mode -> they self-register via the AST audio heartbeat (no IoT Hub). origin=sim -> archiver skips them."
   type        = number
-  default     = 50
+  default     = 500
 }
 
 variable "simulator_drone_mode" {
