@@ -58,8 +58,24 @@ class Job:
     decisions: list = field(default_factory=list)
     blobs: int = 0
     fires: int = 0
+    proc_s: float = 0.0          # GANON-reported compute seconds
     error: str = ""
     log_tail: list = field(default_factory=list)
+
+    def metrics(self) -> dict:
+        """Speed/throughput metrics for backend comparison."""
+        wall_s = (self.finished_ms - self.started_ms) / 1000.0 if self.finished_ms else None
+        audio_s = self.blobs * 3600 if self.blobs else None  # ~1 h per hourly blob
+        m = {
+            "wall_s": round(wall_s, 1) if wall_s is not None else None,
+            "compute_s": round(self.proc_s, 1) if self.proc_s else None,
+            "audio_s": audio_s,
+            "fires_per_audio_hr": round(self.fires / (audio_s / 3600), 2) if audio_s else None,
+        }
+        if self.proc_s and audio_s:
+            m["x_realtime"] = round(audio_s / self.proc_s, 1)          # higher = faster
+            m["compute_s_per_audio_min"] = round(self.proc_s / (audio_s / 60.0), 2)
+        return m
 
     def public(self) -> dict:
         return {
@@ -68,6 +84,7 @@ class Job:
             "started_ms": self.started_ms, "finished_ms": self.finished_ms,
             "decisions": self.decisions, "blobs": self.blobs, "fires": self.fires,
             "error": self.error, "log_tail": self.log_tail[-12:],
+            "metrics": self.metrics(),
         }
 
 
@@ -211,7 +228,7 @@ class ReplayRunner:
         the job (log_tail + a running fire count) so the UI isn't a dead spinner."""
         import re
         fire_re = re.compile(r"FIRE .*corr=([\d.]+)\s+prob_tp=(\S+)\s+([\d.]+)-([\d.]+)Hz\s+chunk=(\d+)")
-        done_re = re.compile(r"processed (\d+) blob")
+        done_re = re.compile(r"processed (\d+) blobs?,.*?in ([\d.]+)s")
         assert proc.stdout is not None
         while True:
             raw = await proc.stdout.readline()
@@ -234,6 +251,7 @@ class ReplayRunner:
             md = done_re.search(line)
             if md:
                 job.blobs = int(md.group(1))
+                job.proc_s = float(md.group(2))
         await proc.wait()
 
     async def close(self) -> None:

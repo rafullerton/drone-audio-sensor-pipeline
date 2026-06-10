@@ -59,6 +59,17 @@
     s += ' · ' + job.device + ' · ' + job.start_utc + ' +' + job.hours + 'h · ' + job.backend;
     if (job.status !== 'running') s += ' · ' + job.fires + ' detection(s)';
     if (job.error) s += ' · <span class="bad">' + job.error + '</span>';
+    var m = job.metrics || {};
+    if (job.status === 'done' && (m.compute_s != null || m.wall_s != null)) {
+      var parts = [];
+      if (m.audio_s != null) parts.push((m.audio_s / 3600).toFixed(1) + ' h audio');
+      if (m.compute_s != null) parts.push('compute ' + m.compute_s + ' s');
+      else if (m.wall_s != null) parts.push('wall ' + m.wall_s + ' s');
+      if (m.x_realtime != null) parts.push('<strong>' + m.x_realtime + '× realtime</strong>');
+      if (m.compute_s_per_audio_min != null) parts.push(m.compute_s_per_audio_min + ' s compute / audio-min');
+      if (m.fires_per_audio_hr != null) parts.push(m.fires_per_audio_hr + ' fires/audio-hr');
+      s += '<div class="replay-metrics">⏱ ' + parts.join(' · ') + '</div>';
+    }
     statusEl.innerHTML = s;
     statusEl.style.display = 'block';
     if (job.decisions && job.decisions.length) {

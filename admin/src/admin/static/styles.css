@@ -86,6 +86,9 @@ body.login { display: flex; min-height: 100vh; align-items: center; justify-cont
 .replay-status { margin: 16px 0 10px; padding: 10px 14px; background: var(--panel);
     border: 1px solid var(--line); border-radius: 8px; }
 .replay-status .spin { color: var(--yellow); }
+.replay-metrics { margin-top: 8px; color: var(--muted); font-size: 12px;
+    border-top: 1px solid var(--line); padding-top: 8px; }
+.replay-metrics strong { color: var(--green); }
 .logtail { margin-top: 10px; max-height: 220px; overflow: auto; background: var(--bg);
     border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-size: 12px;
     white-space: pre-wrap; color: var(--muted); }
