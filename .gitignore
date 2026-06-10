@@ -14,5 +14,21 @@ data/sim_clips/*.wav
 simulator/data/
 detector/models/
 
-# GANON v4 — staged from the ganon-v4 repo at build (not vendored in git)
+# --- De-vendored model components ------------------------------------------
+# This is the MODEL-AGNOSTIC pipeline repo: the cascade + simulator + infra,
+# which exercise the whole pipeline regardless of which detector/validator is
+# loaded. Model-specific code is owned by its private component repo and staged
+# onto local disk at build (Docker COPY pulls from disk, gitignore only stops
+# git tracking) — so builds work here, but a fresh clone must stage components.
+#
+# GANON v4  -> jwehlen-cell/ganon-v4   (template-match + RF TP/FP gate)
 validator/ganon_v4_pkg/
+validator/src/validator/ganon_v4.py
+# Kilo Lani -> jwehlen-cell/kilo-lani  (Argos spectrogram-CNN detector)
+detector/src/detector/models/kilo.py
+detector/kilo_selftest.py
+validator/src/validator/kilo_validator.py
+# QST       -> jwehlen-cell/qst-client (Argos QST API client + signatures)
+shaw_bridge/src/shaw_bridge/qst.py
+review/seed/refresh_from_qst.py
+review/seed/qst_signatures_raw.json

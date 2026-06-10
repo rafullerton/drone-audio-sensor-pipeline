@@ -202,11 +202,22 @@ lags by however far behind `ast_filter` is — see the backlog caveat in Status)
   model/library used by BOTH detector and validator), **`qst-client`** (the QST
   Keycloak/audio client; a library used by `shaw_bridge`). All three are
   **private** (Ganon/QST are third-party/ENSCO; Kilo is the proprietary Argos
-  model). The build is meant to **pull** these at deploy rather than bundle them.
-  **Status (2026-06-08):** Ganon already removed from this repo; the kilo-lani +
-  qst-client repos exist + are populated, but their copies are **still vendored
-  here** — de-vendoring + wiring the detector/validator/shaw_bridge builds to pull
-  them is the pending follow-on. See Pointers for the repo URLs.
+  model). The build **pulls** these onto disk rather than bundling them in git.
+  **Status (2026-06-10): DE-VENDORED.** This repo is now the **model-agnostic
+  pipeline** (cascade + simulator + infra) — it tests the whole pipeline
+  regardless of which model is loaded, so it's safe to keep/publish privately.
+  The model-specific files are **gitignored** and staged onto disk at build
+  (Docker `COPY` reads disk; .gitignore only stops git tracking — so builds here
+  still work, but a **fresh clone must run `scripts/stage_components.sh`** to
+  pull them). De-vendored paths (see `.gitignore`): `validator/ganon_v4_pkg/` +
+  `validator/src/validator/ganon_v4.py` (←ganon-v4); `detector/.../models/kilo.py`,
+  `validator/.../kilo_validator.py`, `detector/kilo_selftest.py` (←kilo-lani);
+  `shaw_bridge/.../qst.py`, `review/seed/refresh_from_qst.py`,
+  `review/seed/qst_signatures_raw.json` (←qst-client; signatures are operational
+  data, regenerated not vendored). The pipeline-side adapters were copied into
+  each component repo's `pipeline/` dir (the staging source). All model imports
+  are **lazy** (validator `build_validator`, detector `angels_envy`→`.kilo`) so
+  the de-vendored repo still imports/runs in mock mode.
 - **Kilo validator is decoupled** (CPU-heavy/slow vs AE): separate service,
   bounded per-replica concurrency, KEDA-scales out on `detection_candidates`
   backlog — AE throughput is never coupled to Kilo latency. Kilo wants **clean
