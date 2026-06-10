@@ -150,6 +150,11 @@ variable "validator_min_replicas" {
   type    = number
   default = 2
 }
+variable "ganon_v4_name" {
+  description = "Label stamped on each detection's `validator` field (the GANON version, e.g. ganon-v6). Bump per version — env-driven, no rebuild needed."
+  type        = string
+  default     = "ganon-v6"
+}
 variable "validator_max_replicas" {
   type    = number
   default = 4

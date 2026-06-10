@@ -190,6 +190,15 @@ resource "azurerm_container_app" "validator" {
         name  = "VALIDATOR_BACKEND"
         value = var.validator_backend
       }
+      # Label stamped on each detection's `validator` field so the dashboard shows
+      # which GANON confirmed it. Bump per version (env-driven, no rebuild). NOTE
+      # the VALIDATOR_ prefix — bare GANON_V4_* env is IGNORED by the validator's
+      # config (_env reads VALIDATOR_<name>); same footgun applies to the v6
+      # cascade config (VALIDATOR_GANON_V4_DET_CONFIG / _BANK) when activated.
+      env {
+        name  = "VALIDATOR_GANON_V4_NAME"
+        value = var.ganon_v4_name
+      }
       # Kilo numerics. per_clip_mean norm makes Kilo level-invariant (fixed mu=-14
       # was Argos-sensor calibrated and scored ~0 on the hotter live/phone audio).
       # method=mean + thr=0.55 rejects phone ambient (mean tops ~0.49) while a

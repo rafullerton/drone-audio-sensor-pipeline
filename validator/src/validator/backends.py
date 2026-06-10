@@ -61,7 +61,8 @@ def build_validator(cfg):
         try:
             from .ganon_v4 import GanonV4Validator
             g = cfg.ganon_v4
-            return GanonV4Validator(g.pkg_root, g.config, g.detection_config, g.template_bank)
+            return GanonV4Validator(g.pkg_root, g.config, g.detection_config, g.template_bank,
+                                    name=getattr(g, "name", "ganon-v6"))
         except Exception as e:
             log.warning("GANON v4 validator load failed (%s); falling back to mock", e)
             return MockValidator(cfg.mock_confirm_correlation)
