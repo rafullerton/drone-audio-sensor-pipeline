@@ -82,6 +82,12 @@ class CandidateConsumer:
         if self._client is not None:
             await self._client.xack(self._cfg.candidates_stream, self._cfg.group, msg_id)
 
+    async def ack_batch(self, msg_ids: list[bytes]) -> None:
+        """One XACK for the whole read instead of one per candidate — fewer Redis
+        round-trips (the per-op count is what pins the C1)."""
+        if msg_ids and self._client is not None:
+            await self._client.xack(self._cfg.candidates_stream, self._cfg.group, *msg_ids)
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()

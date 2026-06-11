@@ -91,38 +91,79 @@ class AstFilter:
             except aioredis.TimeoutError:
                 continue
             for _stream, entries in resp or []:
-                # Decode + heartbeat the whole batch, then score it in ONE model
-                # forward (sublinear), then act per burst.
+                if not entries:
+                    continue
+                # Redis is PIPELINED across the whole read: one round-trip for all
+                # heartbeats, one for all forwards, one for all ack+del — instead of
+                # ~5 round-trips per burst (hset+hincrby+xadd+xack+xdel), the flood
+                # that pinned the C1 Redis.
+                all_ids = [msg_id for msg_id, _ in entries]
+                self._seen += len(entries)
+                await self._heartbeat_batch([f for _, f in entries])
                 items = []
                 for msg_id, fields in entries:
-                    self._seen += 1
-                    await self._heartbeat(fields)
                     try:
                         codec = fields.get(b"codec", b"flac").decode(errors="replace")
                         sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
                         pcm, sr = decode_burst(fields.get(_AUDIO_FIELD, b""), codec, sr_hint)
-                        items.append((msg_id, fields, pcm, sr))
+                        items.append((fields, pcm, sr))
                     except Exception as e:
                         log.error("burst %s decode failed: %s", msg_id, e)
-                        await self._r.xack(rc.source_stream, rc.group, msg_id)
-                        await self._r.xdel(rc.source_stream, msg_id)
-                if not items:
-                    continue
-                try:
-                    results = self._voice.score_batch([(p, s) for _, _, p, s in items])
-                except Exception as e:
-                    log.error("batch score failed (%d bursts): %s", len(items), e)
-                    results = [None] * len(items)
-                for (msg_id, fields, _pcm, _sr), result in zip(items, results):
+                if items:
                     try:
-                        await self._act(fields, result)
+                        results = self._voice.score_batch([(p, s) for _, p, s in items])
                     except Exception as e:
-                        log.error("burst %s failed: %s", msg_id, e)
-                    finally:
-                        await self._r.xack(rc.source_stream, rc.group, msg_id)
-                        await self._r.xdel(rc.source_stream, msg_id)
+                        log.error("batch score failed (%d bursts): %s", len(items), e)
+                        results = [None] * len(items)
+                    forwards = []
+                    for (fields, _pcm, _sr), result in zip(items, results):
+                        try:
+                            forwards.append(await self._act(fields, result))
+                        except Exception as e:
+                            log.error("act failed: %s", e)
+                    if forwards:
+                        async with self._r.pipeline(transaction=False) as pipe:
+                            for out in forwards:
+                                pipe.xadd(rc.sink_stream, out, maxlen=rc.sink_maxlen, approximate=True)
+                            await pipe.execute()
+                # Ack + delete the whole read in one round-trip (good + bad).
+                async with self._r.pipeline(transaction=False) as pipe:
+                    pipe.xack(rc.source_stream, rc.group, *all_ids)
+                    pipe.xdel(rc.source_stream, *all_ids)
+                    await pipe.execute()
 
-    async def _act(self, fields: dict, result) -> None:
+    async def _heartbeat_batch(self, fields_list: list[dict]) -> None:
+        """Stamp audio-delivery liveness for the whole read in ONE round-trip
+        (was hset+hincrby per burst). Best-effort — never break the gate."""
+        rc = self._cfg.redis
+        now = int(time.time() * 1000)
+        entries = []
+        for fields in fields_list:
+            dev = fields.get(b"device_id", b"").decode(errors="replace")
+            if not dev:
+                continue
+            meta = json.dumps({
+                "last_ms": now,
+                "site": fields.get(b"site", b"").decode(errors="replace"),
+                "origin": fields.get(b"origin", b"device").decode(errors="replace"),
+                "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
+            })
+            entries.append((dev, meta))
+        if not entries:
+            return
+        try:
+            async with self._r.pipeline(transaction=False) as pipe:
+                for dev, meta in entries:
+                    pipe.hset(rc.heartbeat_hash, dev, meta)
+                    pipe.hincrby(rc.heartbeat_count_hash, dev, 1)
+                await pipe.execute()
+        except Exception as e:  # pragma: no cover
+            log.debug("heartbeat batch failed: %s", e)
+
+    async def _act(self, fields: dict, result) -> dict:
+        """Build the forward record (voice-tagged). Returns it for the caller to
+        XADD in a batched pipeline; the rare voice side-effects (audit + Cosmos)
+        stay inline since voice bursts are uncommon."""
         rc = self._cfg.redis
         # TAG, don't strip. The gate no longer drops voice: it tags every burst
         # with voice_score/is_voice and forwards ALL of them, so the drone
@@ -152,10 +193,9 @@ class AstFilter:
                 dev, result.voice_score, self._dropped, self._seen,
             )
 
-        # Forward ALL bursts (voice-tagged) to the fan-out stream.
-        await self._r.xadd(
-            rc.sink_stream, out, maxlen=rc.sink_maxlen, approximate=True
-        )
+        # Forward ALL bursts (voice-tagged) to the fan-out stream — the caller
+        # XADDs these in one pipelined round-trip for the whole read.
+        return out
 
     async def close(self) -> None:
         await self._cosmos.close()

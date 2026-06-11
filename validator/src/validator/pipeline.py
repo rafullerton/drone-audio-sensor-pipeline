@@ -72,8 +72,7 @@ class Validator:
                           did, dev, result.correlation, result.detail, aud)
         except Exception as e:
             log.error("validation failed for %s: %s", cand.msg_id, e)
-        finally:
-            await self._consumer.ack(cand.msg_id)
+        # ack is batched by run() after the whole read is handled.
 
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
@@ -81,6 +80,9 @@ class Validator:
             if not cands:
                 continue
             await asyncio.gather(*(self._validate(c) for c in cands), return_exceptions=True)
+            # One XACK for the whole read (was one per candidate). Acked after all
+            # verdicts are handled, so a crash still redelivers the unhandled read.
+            await self._consumer.ack_batch([c.msg_id for c in cands])
 
     async def close(self) -> None:
         await self._consumer.close()
