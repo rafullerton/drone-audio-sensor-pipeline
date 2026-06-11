@@ -99,26 +99,19 @@ resource "azurerm_container_app" "detector" {
       }
     }
 
+    # CPU-based autoscaling, NOT redis-streams pendingEntriesCount. The consumers
+    # read BATCH_COUNT=10 and ack promptly, so the pending-entries count can never
+    # reach the threshold (50) no matter how deep the stream LAG -> KEDA was blind
+    # to the backlog and never scaled (latency blew up at high load while replicas
+    # sat at min). The detector is compute-bound (AE inference), so CPU utilization
+    # directly tracks load: overloaded replicas peg CPU -> scale up; idle -> scale
+    # back to the min=2 baseline. This restores the intended elastic design.
     custom_scale_rule {
-      name             = "audio-backlog"
-      custom_rule_type = "redis-streams"
+      name             = "cpu-load"
+      custom_rule_type = "cpu"
       metadata = {
-        host = local.redis_host
-        port = tostring(local.redis_port)
-        # MUST match DETECTOR_SOURCE_STREAM (the stream the detector consumes),
-        # else KEDA watches a stream the detector never reads and never scales
-        # on its real backlog. Was hardcoded audio_bursts_8k (Kilo-era) while AE
-        # reads audio_bursts -> detector never scaled out -> latency blew up at
-        # high load. Now tracks the model like the source stream does.
-        stream              = var.detector_primary_model == "kilo" ? "audio_bursts_8k" : "audio_bursts"
-        consumerGroup       = "detector"
-        pendingEntriesCount = "50"
-        enableTLS           = "true"
-        databaseIndex       = "0"
-      }
-      authentication {
-        secret_name       = "redis-password"
-        trigger_parameter = "password"
+        type  = "Utilization"
+        value = "65"
       }
     }
   }
@@ -250,27 +243,17 @@ resource "azurerm_container_app" "validator" {
       }
     }
 
-    # Scale sooner (small pending count) — the validator is slow, so spread candidates
-    # across replicas rather than queueing them behind one.
+    # CPU-based autoscaling (see detector note). The redis-streams pendingEntries
+    # rule couldn't work here either: batch_count=8 vs threshold=20 means the
+    # pending count never reaches the threshold, so it never scaled on a genuine
+    # candidate backlog. The validator (warm Ganon) is compute-bound, so CPU
+    # tracks load directly.
     custom_scale_rule {
-      name             = "candidate-backlog"
-      custom_rule_type = "redis-streams"
+      name             = "cpu-load"
+      custom_rule_type = "cpu"
       metadata = {
-        host          = local.redis_host
-        port          = tostring(local.redis_port)
-        stream        = "detection_candidates"
-        consumerGroup = "validator"
-        # Must exceed the validator's read batch_count (8) so a normal in-flight
-        # batch doesn't itself trip a scale-up — KEDA was over-scaling to 3
-        # replicas at ~4 candidates/min because 5 < 8. 20 only scales out on a
-        # genuine backlog (>20 pending).
-        pendingEntriesCount = "20"
-        enableTLS           = "true"
-        databaseIndex       = "0"
-      }
-      authentication {
-        secret_name       = "redis-password"
-        trigger_parameter = "password"
+        type  = "Utilization"
+        value = "65"
       }
     }
   }

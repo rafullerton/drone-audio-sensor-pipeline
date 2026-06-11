@@ -133,21 +133,16 @@ resource "azurerm_container_app" "ast_filter" {
       }
     }
 
+    # CPU-based autoscaling (see detector note in workers.tf): batch_count=10 vs
+    # pendingEntriesCount=50 means the pending count never reaches the threshold,
+    # so KEDA never scaled on the audio_bursts_raw backlog. Silero VAD is
+    # compute-bound, so CPU utilization tracks load directly.
     custom_scale_rule {
-      name             = "raw-backlog"
-      custom_rule_type = "redis-streams"
+      name             = "cpu-load"
+      custom_rule_type = "cpu"
       metadata = {
-        host                = local.redis_host
-        port                = tostring(local.redis_port)
-        stream              = "audio_bursts_raw"
-        consumerGroup       = "ast"
-        pendingEntriesCount = "50"
-        enableTLS           = "true"
-        databaseIndex       = "0"
-      }
-      authentication {
-        secret_name       = "redis-password"
-        trigger_parameter = "password"
+        type  = "Utilization"
+        value = "65"
       }
     }
   }

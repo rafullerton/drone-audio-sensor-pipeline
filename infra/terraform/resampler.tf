@@ -83,21 +83,14 @@ resource "azurerm_container_app" "resampler" {
       }
     }
 
+    # CPU-based autoscaling (see detector note in workers.tf) — the pendingEntries
+    # scaler never reached its threshold under prompt-ack consumers.
     custom_scale_rule {
-      name             = "bursts-backlog"
-      custom_rule_type = "redis-streams"
+      name             = "cpu-load"
+      custom_rule_type = "cpu"
       metadata = {
-        host                = local.redis_host
-        port                = tostring(local.redis_port)
-        stream              = "audio_bursts"
-        consumerGroup       = "resampler"
-        pendingEntriesCount = "100"
-        enableTLS           = "true"
-        databaseIndex       = "0"
-      }
-      authentication {
-        secret_name       = "redis-password"
-        trigger_parameter = "password"
+        type  = "Utilization"
+        value = "65"
       }
     }
   }
