@@ -124,6 +124,10 @@ async def _amain(cfg: Config) -> None:
         level=getattr(logging, cfg.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # Pin chatty SDK/HTTP loggers to WARNING (Log Analytics ingestion cost).
+    for _n in ("azure", "azure.core.pipeline.policies.http_logging_policy",
+               "urllib3", "uamqp"):
+        logging.getLogger(_n).setLevel(logging.WARNING)
     r = Resampler(cfg)
     await r.start()
     stop = asyncio.Event()

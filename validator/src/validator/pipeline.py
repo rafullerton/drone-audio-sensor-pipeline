@@ -65,8 +65,11 @@ class Validator:
                          result.correlation, aud, self._confirmed, self._confirmed + self._rejected)
             else:
                 self._rejected += 1
-                log.info("rejected  %s dev=%s corr=%.3f %s %s (AE false positive)",
-                         did, dev, result.correlation, result.detail, aud)
+                # Rejections are high-volume (most candidates are AE false
+                # positives) and already recorded in Cosmos for the dashboard ->
+                # DEBUG. Confirmed detections (rare, valuable) stay at INFO.
+                log.debug("rejected  %s dev=%s corr=%.3f %s %s (AE false positive)",
+                          did, dev, result.correlation, result.detail, aud)
         except Exception as e:
             log.error("validation failed for %s: %s", cand.msg_id, e)
         finally:
@@ -92,6 +95,11 @@ async def amain(cfg: Config) -> None:
         level=getattr(logging, cfg.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # Pin chatty SDK/HTTP loggers to WARNING — per-request lines dominate Log
+    # Analytics ingestion (cost) at scale; app logs keep the configured level.
+    for _n in ("azure", "azure.core.pipeline.policies.http_logging_policy",
+               "urllib3", "uamqp"):
+        logging.getLogger(_n).setLevel(logging.WARNING)
     v = Validator(cfg)
     await v.start()
     stop = asyncio.Event()

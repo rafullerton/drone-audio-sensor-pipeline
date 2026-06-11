@@ -60,7 +60,10 @@ class Detector:
         )
         await self._gate.mark_suppressed(burst.device_id, detection_id)
         self._fired += 1
-        log.info(
+        # Per-candidate is high-volume (one line per fire; AE fires constantly on
+        # busy/ambient audio) -> DEBUG. The confirmed/rejected decision is logged
+        # once downstream by the validator, and counts ride the qdepth emitter.
+        log.debug(
             "candidate %s dev=%s seq=%d ae=%.3f peak=%.3f sec_over=%.1f (total %d)",
             detection_id[:8], burst.device_id, burst.seq, score.drone_score, peak,
             seconds_over, self._fired,
