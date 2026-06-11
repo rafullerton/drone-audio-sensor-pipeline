@@ -10,6 +10,7 @@ does NOT run the validator. Kilo validation is a separate, CPU-heavy service
 from __future__ import annotations
 
 import os
+import socket
 from dataclasses import dataclass, field
 
 
@@ -34,7 +35,11 @@ class RedisConfig:
     source_stream: str = field(default_factory=lambda: _env("SOURCE_STREAM", "audio_bursts"))
     fallback_stream: str = field(default_factory=lambda: _env("FALLBACK_STREAM", "audio_bursts_8k"))
     group: str = field(default_factory=lambda: _env("GROUP", "detector"))
-    consumer: str = field(default_factory=lambda: _env("CONSUMER", "detector-1"))
+    # Unique per replica (= hostname) so the consumer group distributes work
+    # across replicas — exactly like ast-filter. A fixed name made every replica
+    # claim ONE consumer identity, so scaling out did nothing (one effective
+    # worker) and audio_bursts backed up to its cap (~20s) under high load.
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", f"detector-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 10))
     # AE candidates (audio + evidence) go here for the Kilo validator to pick
