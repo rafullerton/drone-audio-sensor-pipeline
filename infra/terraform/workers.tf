@@ -103,9 +103,14 @@ resource "azurerm_container_app" "detector" {
       name             = "audio-backlog"
       custom_rule_type = "redis-streams"
       metadata = {
-        host                = local.redis_host
-        port                = tostring(local.redis_port)
-        stream              = "audio_bursts_8k"
+        host = local.redis_host
+        port = tostring(local.redis_port)
+        # MUST match DETECTOR_SOURCE_STREAM (the stream the detector consumes),
+        # else KEDA watches a stream the detector never reads and never scales
+        # on its real backlog. Was hardcoded audio_bursts_8k (Kilo-era) while AE
+        # reads audio_bursts -> detector never scaled out -> latency blew up at
+        # high load. Now tracks the model like the source stream does.
+        stream              = var.detector_primary_model == "kilo" ? "audio_bursts_8k" : "audio_bursts"
         consumerGroup       = "detector"
         pendingEntriesCount = "50"
         enableTLS           = "true"
