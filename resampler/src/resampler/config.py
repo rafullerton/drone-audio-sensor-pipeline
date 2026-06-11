@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 from dataclasses import dataclass, field
 
 
@@ -22,7 +23,9 @@ class Config:
     # with the archiver or detector).
     source_stream: str = field(default_factory=lambda: _env("SOURCE_STREAM", "audio_bursts"))
     group: str = field(default_factory=lambda: _env("GROUP", "resampler"))
-    consumer: str = field(default_factory=lambda: _env("CONSUMER", "resampler-1"))
+    # Unique per replica (= hostname) so the group distributes work across
+    # replicas — a fixed name meant no parallelism. (Same fix as detector.)
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", f"resampler-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 50))
 

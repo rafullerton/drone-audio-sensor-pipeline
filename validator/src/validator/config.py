@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 from dataclasses import dataclass, field
 
 
@@ -23,7 +24,10 @@ class RedisConfig:
     url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
     group: str = field(default_factory=lambda: _env("GROUP", "validator"))
-    consumer: str = field(default_factory=lambda: _env("CONSUMER", "validator-1"))
+    # Unique per replica (= hostname) so the group distributes candidates across
+    # replicas. A fixed name made all replicas share one consumer identity -> no
+    # parallelism, so scaling the validator did nothing. (Same fix as detector.)
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", f"validator-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 8))
     # Reclaim candidates that were delivered but never acked (a replica crashed/
