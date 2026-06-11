@@ -76,6 +76,54 @@ class StreamConsumer:
         if msg_ids and self._client is not None:
             await self._client.xack(self._cfg.stream_key, self._cfg.group, *msg_ids)
 
+    async def reclaim_orphans(self, min_idle_ms: int, max_total: int = 1_000_000):
+        """Drain stuck pending entries — delivered to a (now-dead) consumer in a
+        prior run and never acked. With ``>`` reads they're never revisited, so
+        the group PEL grew to ~423k and pinned that much Redis metadata.
+
+        Redis 6.0 has no XAUTOCLAIM and does NOT auto-purge PEL refs to trimmed
+        entries, so we do it explicitly: XPENDING (idle > threshold) -> XCLAIM the
+        ones that still exist (return them to be archived/dropped) and XACK the
+        ones that were trimmed away (clear the dangling ref). Returns
+        ``(claimed_bursts, scanned)``.
+        """
+        assert self._client is not None, "connect() first"
+        out: list[tuple[bytes, Burst]] = []
+        scanned = 0
+        while scanned < max_total:
+            # Redis 6.0 has no XPENDING ... IDLE filter — fetch oldest-first and
+            # filter on time_since_delivered client-side. XCLAIM's min-idle IS
+            # supported in 6.0, so it still protects genuinely in-flight entries.
+            pend = await self._client.xpending_range(
+                self._cfg.stream_key, self._cfg.group, min="-", max="+", count=1000)
+            if not pend:
+                break
+            old = [p for p in pend if int(p.get("time_since_delivered", 0)) >= min_idle_ms]
+            if not old:
+                break  # remaining pending are live/recent — leave them to the normal path
+            ids = [p["message_id"] for p in old]
+            scanned += len(ids)
+            claimed = await self._client.xclaim(
+                self._cfg.stream_key, self._cfg.group, self._cfg.consumer, min_idle_ms, ids)
+            existing = set()
+            for msg_id, fields in claimed:
+                # XCLAIM returns (None, None) for entries already trimmed from the
+                # stream — those are the orphans; we clear them by their original
+                # id below. Only real entries have data to archive.
+                if msg_id is None or fields is None:
+                    continue
+                existing.add(msg_id)
+                try:
+                    out.append((msg_id, self._to_burst(fields)))
+                except Exception:  # malformed entry — clear it
+                    await self._client.xack(self._cfg.stream_key, self._cfg.group, msg_id)
+            trimmed = [i for i in ids if i not in existing]
+            if trimmed:  # dangling refs to trimmed entries — purge from PEL by original id
+                await self._client.xack(self._cfg.stream_key, self._cfg.group, *trimmed)
+            if len(old) < len(pend):
+                break  # reached the live boundary (older orphans all handled)
+        return out, scanned
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()

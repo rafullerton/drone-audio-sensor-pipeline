@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Pipeline Status · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section>
+  <h2>Pipeline Status</h2>
+
+  {% set rec = live_rec %}
+  <div class="note {% if rec.level == 'warn' %}err{% elif rec.level == 'watch' %}warn{% else %}ok{% endif %}"
+       style="margin-bottom:18px;">
+    <strong>Recommendation:</strong> {{ rec.text }}
+    <span class="hint"> · live, recomputed each load</span>
+  </div>
+
+  <h2>Backlogs (live)</h2>
+  <table>
+    <thead><tr><th>Stream</th><th>Depth</th><th>% of cap</th><th>Consumers (pending)</th></tr></thead>
+    <tbody>
+      {% for b in backlogs %}
+      <tr>
+        <td>{{ b.stream }}</td>
+        <td>{{ b.xlen }}{% if b.cap %} / {{ b.cap }}{% endif %}</td>
+        <td>{% if b.pct is not none %}<span class="{% if b.pct >= 95 %}bad{% elif b.pct >= 80 %}warn{% else %}good{% endif %}">{{ b.pct }}%</span>{% else %}—{% endif %}</td>
+        <td class="hint">{% for g in b.groups %}{{ g.name }}={{ g.pending }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Servers vs min/max {% if latest %}<span class="hint">— as of {{ latest.ts }}</span>{% endif %}</h2>
+  {% if latest and latest.servers %}
+  <table>
+    <thead><tr><th>App</th><th>Running</th><th>Min</th><th>Max</th><th></th></tr></thead>
+    <tbody>
+      {% for s in latest.servers %}
+      <tr>
+        <td>{{ s.app }}</td>
+        <td>{{ s.replicas }}</td>
+        <td>{{ s.min }}</td>
+        <td>{{ s.max }}</td>
+        <td>{% if s.replicas >= s.max %}<span class="bad">AT MAX</span>{% elif s.replicas > s.min %}<span class="warn">scaled out</span>{% else %}<span class="good">baseline</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if latest.latency %}<p class="hint">data→detect: max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}</p>{% endif %}
+  {% else %}
+  <p class="empty">No operator report yet — server counts appear after the first 30-min report.</p>
+  {% endif %}
+
+  <h2>Operator reports (last {{ reports|length }})</h2>
+  {% if reports %}
+    {% for r in reports %}
+    <div class="panel">
+      <div class="hint">{{ r.ts }}</div>
+      <p>{{ r.summary }}</p>
+      {% if r.rec %}<p class="{% if r.level == 'warn' %}bad{% else %}good{% endif %}"><strong>→ {{ r.rec }}</strong></p>{% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <p class="empty">No reports yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

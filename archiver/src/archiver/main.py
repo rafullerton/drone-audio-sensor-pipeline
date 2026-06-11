@@ -119,23 +119,51 @@ class Archiver:
                 len(bucket.msg_ids),
             )
 
+    def _intake(self, pairs, skip) -> list:
+        """Route (msg_id, burst) pairs: skip-origins are acked+dropped, the rest
+        batched. Returns the msg_ids to ack now (the skipped ones)."""
+        skipped = []
+        for msg_id, burst in pairs:
+            if burst.origin in skip:
+                skipped.append(msg_id)  # ack + drop: never archived (e.g. sim load test)
+            else:
+                self._batcher.add(burst, msg_id)
+        return skipped
+
+    async def _reclaim(self, skip) -> None:
+        """Reclaim orphaned pending entries (the leak) and route them through the
+        same skip/batch path. Idle>60s so live in-flight work is untouched.
+        Best-effort: a reclaim error must never take the archiver down."""
+        try:
+            pairs, scanned = await self._consumer.reclaim_orphans(min_idle_ms=60_000)
+        except Exception as e:  # pragma: no cover
+            log.warning("reclaim failed (continuing): %s", e)
+            return
+        if not scanned:
+            return
+        skipped = self._intake(pairs, skip)
+        if skipped:
+            await self._consumer.ack(skipped)
+        log.info("reclaimed orphaned pending: scanned=%d archived=%d dropped=%d",
+                 scanned, len(pairs) - len(skipped), len(skipped))
+
     async def run(self, stop: asyncio.Event) -> None:
         last_flush_check = 0.0
+        last_reclaim = 0.0
         loop = asyncio.get_running_loop()
         skip = self._cfg.skip_origins
+        await self._reclaim(skip)  # one-time drain of the prior-run PEL leak on startup
         while not stop.is_set():
-            skipped = []
-            for msg_id, burst in await self._consumer.read():
-                if burst.origin in skip:
-                    skipped.append(msg_id)  # ack + drop: never archived (e.g. sim load test)
-                else:
-                    self._batcher.add(burst, msg_id)
+            skipped = self._intake(await self._consumer.read(), skip)
             if skipped:
                 await self._consumer.ack(skipped)
             now = loop.time()
             if now - last_flush_check >= self._cfg.batch.flush_check_seconds:
                 await self._flush(self._batcher.pop_due())
                 last_flush_check = now
+            if now - last_reclaim >= 300.0:  # periodic: catch orphans from crashes/restarts
+                await self._reclaim(skip)
+                last_reclaim = now
 
     async def close(self) -> None:
         log.info("draining open buckets")

@@ -19,6 +19,7 @@ from .auth.passwords import policy_error
 from .auth.principal import client_ip
 from .auth.sessions import COOKIE_NAME
 from .config import Config
+from .pipeline import PipelineStatus
 from .replay import BACKENDS, ReplayRunner
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
@@ -79,6 +80,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     sensors = SensorsRepo(cfg)
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
+    pipeline = PipelineStatus(cfg)
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
     templates.env.filters["dur"] = _fmt_dur
@@ -117,6 +119,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             log.error("auth backend unavailable: %s", e)
         yield
         await replay.close()
+        await pipeline.close()
         await auth.close()
         await sensors.close()
         await devices.close()
@@ -307,6 +310,28 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def sensors_api(request: Request):
         p = await require(request)
         return JSONResponse({"sensors": filter_by_site(await sensors.list_sensors(), p)})
+
+    @app.get("/pipeline", response_class=HTMLResponse)
+    async def pipeline_page(request: Request):
+        p = await require(request)
+        backlogs = await pipeline.backlogs()
+        reports = await pipeline.reports(3)
+        return templates.TemplateResponse(request, "pipeline.html", {
+            "cfg": cfg, "principal": p,
+            "backlogs": backlogs, "reports": reports,
+            "latest": reports[0] if reports else None,
+            "live_rec": pipeline.live_rec(backlogs),
+        })
+
+    @app.post("/api/pipeline/report")
+    async def pipeline_report_ingest(request: Request):
+        # Token-auth (not a browser session): the operator's 30-min cron POSTs the
+        # report here. Distinct from the session-cookie pages.
+        token = request.headers.get("x-report-token")
+        if not cfg.report_token or token != cfg.report_token:
+            raise HTTPException(status_code=401, detail="bad report token")
+        await pipeline.add_report(await request.json())
+        return JSONResponse({"ok": True})
 
     @app.get("/registered", response_class=HTMLResponse)
     async def registered_page(request: Request):
