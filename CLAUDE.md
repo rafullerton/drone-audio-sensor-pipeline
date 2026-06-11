@@ -547,6 +547,51 @@ Still open:
   `var.ast_filter_min_replicas` knob. (KEDA still uses a PEL trigger, not lag —
   irrelevant now that one replica has ~150x headroom; revisit only if a much
   heavier gate returns. Redis-7 `lagCount` note still applies for other streams.)
+- **Scaling + latency at 500 sensors (2026-06-11 session) — READ THIS before scaling.**
+  Hard-won findings from driving the sim to 500:
+  - **Every stream consumer name MUST be per-replica (= hostname).** ast had this;
+    **detector / validator / resampler did NOT** (hard-coded `detector-1` /
+    `validator-1` / `resampler-1`) → all replicas shared ONE consumer identity →
+    the group couldn't distribute → scaling them did nothing (one effective
+    worker), and the streams pinned at their MAXLEN caps. FIXED: all three now key
+    on hostname. If you add a stream consumer, default `CONSUMER` to
+    `f"<name>-{socket.gethostname()}"`.
+  - **The detector gate batches Redis across the read.** Per-burst it was
+    `is_suppressed` (1 RT) + `append` (1 RT) + `XACK` (1 RT) → ~3 round-trips ×
+    100 bursts/s = a round-trip flood that pinned the **C1 Redis** (~1100 ops/s
+    ceiling; CPU only ~20%). `_handle_batch` now pipelines all suppression checks
+    in one RT, all appends in one RT, and acks the whole read in one RT (~5-10×
+    fewer round-trips). Same pattern should be applied to ast-filter + validator.
+  - **The ~1.2s+ latency floor is INFRA, not capacity** (proven: 8 detector
+    replicas == 4; more replicas don't help, they add Redis connection contention
+    and ops/s *drops*). Two causes: (1) **Cosmos is cross-region** — data plane in
+    usgovvirginia, compute in usgovtexas → ~30-40ms per Cosmos round-trip on the
+    validator's confirm path; (2) the **C1 Redis round-trip flood** above. Levers
+    in order: batch Redis (free), **co-locate Cosmos in Texas** (big win — but its
+    account also holds `users`+`signatures`, see below), **C1→P1 Redis** (~$3.5k/yr
+    Gov, last resort).
+  - **CPU-based autoscaling does NOT work for these stages** — they're I/O-bound on
+    Redis, so they sit <65% CPU while the queue backs up; the scaler never fires.
+    The real fix is queue-depth/lag-based scaling (the `qdepth` emitter in
+    `detector/qdepth.py` can feed it). For constant load, just provision the mins.
+  - **Env vCPU budget is tight** — a detector rollout runs old+new together; at
+    high mins that 2× overlap won't schedule → "Degraded / 0/N ready". Keep mins
+    modest; revert band-aid bumps after.
+- **Pipeline Status page** at `/pipeline` on the admin: live Redis backlogs +
+  servers-vs-min/max + the operator's last-3 reports + a cost estimate (Container
+  Apps vs reserved-VM crossover). Reports POST to `/api/pipeline/report` with
+  `ADMIN_REPORT_TOKEN` (set live, NOT yet in admin.tf); Redis-backed store.
+- **Archiver PEL leak — FIXED.** It read `>` only and Redis 6.0 has no XAUTOCLAIM,
+  so entries delivered to dead consumers orphaned in the group PEL (~423k). Added
+  `reclaim_orphans` (XPENDING idle-filtered → XCLAIM existing / XACK trimmed; note
+  XCLAIM returns `(None,None)` for trimmed) on startup + every 5 min.
+- **Cosmos → Texas co-location is QUEUED for a SUPERVISED run.** The detections
+  account also holds durable `users` (admin login creds), `signatures` (QST
+  library), `audio_catalog` — a fresh-account replace drops them. Don't do it
+  unattended; split those containers out or back-up/restore first. The TF change is
+  `location`+`geo_location.location` → `local.compute_location` in cosmos.tf (apps
+  repoint transparently — same name/endpoint). TF state has drifted from live `az`
+  changes, so use scoped `-target`/`-replace`, never a full apply.
 - **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
   private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
   this repo; kilo-lani + qst-client created/populated. **Pending:** de-vendor the

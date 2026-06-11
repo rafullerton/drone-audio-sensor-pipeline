@@ -69,12 +69,48 @@ class Detector:
             seconds_over, self._fired,
         )
 
+    async def _handle_batch(self, bursts, scores) -> None:
+        """Gate the whole read with PIPELINED Redis: one round-trip for all the
+        suppression checks, one for all the score appends — instead of one EXISTS
+        + one append per burst. Cuts the per-burst round-trip flood ~5-10x (that
+        flood, not bandwidth, is what pinned the C1 Redis). Publish/mark-suppressed
+        stay per-fire (rare). Intra-read same-device suppression is best-effort
+        (checked once per read) — acceptable; the validator + next-read window
+        dedupe the rare double-fire."""
+        scored = [(b, sc) for b, sc in zip(bursts, scores) if sc is not None]
+        if not scored:
+            return
+        suppressed = await self._gate.is_suppressed_batch(
+            list({b.device_id for b, _ in scored}))
+        active = [(b, sc) for b, sc in scored if b.device_id not in suppressed]
+        if not active:
+            return
+        buffers = await self._gate.append_batch([
+            {"device_id": b.device_id, "seq": b.seq, "ts_ms": b.captured_ms,
+             "drone_score": sc.drone_score, "frame_s": b.duration_ms / 1000.0}
+            for b, sc in active
+        ])
+        for (b, sc), buf in zip(active, buffers):
+            should_fire, seconds_over, avg, peak, over = self._gate.evaluate(buf)
+            if not should_fire:
+                continue
+            detection_id = uuid.uuid4().hex
+            await self._candidates.publish(
+                detection_id=detection_id, burst=b, drone_score=sc.drone_score,
+                avg=avg, peak=peak, seconds_over=seconds_over, over_count=over)
+            await self._gate.mark_suppressed(b.device_id, detection_id)
+            self._fired += 1
+            log.debug(
+                "candidate %s dev=%s seq=%d ae=%.3f peak=%.3f sec_over=%.1f (total %d)",
+                detection_id[:8], b.device_id, b.seq, sc.drone_score, peak,
+                seconds_over, self._fired)
+
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             bursts = await self._consumer.read()
             if not bursts:
                 continue
-            # ONE batched inference for the whole read, then per-burst gate logic.
+            # ONE batched inference for the whole read.
             try:
                 scores = self._primary.score_batch(
                     [(b.pcm16, b.sample_rate) for b in bursts]
@@ -82,14 +118,12 @@ class Detector:
             except Exception as e:
                 log.error("batch score failed (%d bursts): %s", len(bursts), e)
                 scores = [None] * len(bursts)
-            for b, sc in zip(bursts, scores):
-                try:
-                    if sc is not None:
-                        await self._handle(b, sc)
-                except Exception as e:
-                    log.error("burst %s failed: %s", b.msg_id, e)
-                finally:
-                    await self._consumer.ack([b.msg_id])
+            try:
+                await self._handle_batch(bursts, scores)
+            except Exception as e:
+                log.error("batch gate failed (%d bursts): %s", len(bursts), e)
+            # Ack the whole read in ONE round-trip (was one XACK per burst).
+            await self._consumer.ack([b.msg_id for b in bursts])
 
     async def close(self) -> None:
         await self._consumer.close()

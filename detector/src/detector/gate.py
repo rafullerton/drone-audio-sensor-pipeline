@@ -35,6 +35,41 @@ class Gate:
         assert self._client is not None
         return bool(await self._client.exists(self._suppress_key(device_id)))
 
+    async def is_suppressed_batch(self, device_ids: list[str]) -> set[str]:
+        """One round-trip for the whole read instead of one EXISTS per burst.
+        Returns the subset of device_ids currently suppressed."""
+        assert self._client is not None
+        if not device_ids:
+            return set()
+        async with self._client.pipeline(transaction=False) as pipe:
+            for d in device_ids:
+                pipe.exists(self._suppress_key(d))
+            res = await pipe.execute()
+        return {d for d, exists in zip(device_ids, res) if exists}
+
+    async def append_batch(self, entries: list[dict]) -> list[list[dict]]:
+        """Append every burst's score in ONE round-trip and return each one's
+        resulting buffer. ``entries`` items: device_id, seq, ts_ms, drone_score,
+        frame_s. Commands run in order, so multiple bursts for the same device in
+        a read still accumulate correctly."""
+        assert self._client is not None
+        if not entries:
+            return []
+        async with self._client.pipeline(transaction=False) as pipe:
+            for e in entries:
+                key = self._scores_key(e["device_id"])
+                payload = json.dumps({
+                    "seq": e["seq"], "ts": e["ts_ms"],
+                    "drone": e["drone_score"], "frame_s": e["frame_s"],
+                })
+                pipe.lpush(key, payload)
+                pipe.ltrim(key, 0, self._cfg.score_buffer_size - 1)
+                pipe.expire(key, self._cfg.state_ttl_seconds)
+                pipe.lrange(key, 0, -1)
+            res = await pipe.execute()
+        # 4 results per entry; the lrange (every 4th) is the buffer.
+        return [[json.loads(r) for r in res[i * 4 + 3]] for i in range(len(entries))]
+
     async def append(
         self, device_id: str, *, seq: int, ts_ms: int, drone_score: float, frame_s: float
     ) -> list[dict]:
