@@ -71,7 +71,7 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:tag-v1`, **Silero VAD** ONNX, ~17 ms/burst; strip moved to archiver) |
+| `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:batch50-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; strip moved to archiver) |
 | `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=30` for catch-up headroom — window==poll drifted live stations hours behind) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ✅ **deployed** (`drone-audio-webcam-bridge`, `webcam-bridge:v2`, `webcam_bridge_enabled=true`); pulls real Panama-feeder audio → ingest, confirmed in `sensors:audio` heartbeat |

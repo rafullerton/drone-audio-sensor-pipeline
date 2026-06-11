@@ -47,7 +47,7 @@ class RedisConfig:
     # Container Apps gives each replica a distinct hostname; AST_CONSUMER overrides.
     consumer: str = field(default_factory=lambda: _env("CONSUMER", f"ast-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
-    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 10))
+    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 50))
     # Per-device audio-delivery heartbeat hashes. The AST gate sees EVERY burst
     # (clean or voice), so this is the truest "is the sensor delivering audio"
     # signal — independent of detections or voice-wiping. The admin Sensors page
