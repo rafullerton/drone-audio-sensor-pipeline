@@ -28,6 +28,37 @@ STREAMS = [
 REPORTS_KEY = "pipeline:reports"
 REPORTS_KEEP = 10
 
+# vCPU per replica per app — for the cost estimate off the live provisioned count.
+CPU_PER_APP = {
+    "ast-filter": 0.5, "detector": 1.0, "validator": 0.5, "resampler": 0.5,
+    "archiver": 0.5, "tak-publisher": 0.25, "ingest": 0.5,
+}
+# Rate card (commercial; Gov ~1.3x). Container Apps active vCPU $62.2/mo, mem
+# $7.78/GiB-mo; reserved D8s_v5 ~$170/mo (1-yr) per 8 vCPU + ~$73/mo AKS; ~$120/mo
+# fixed services. Mirrors docs/COST_MODEL.md and the operator's crossover analysis.
+_FIXED_MO = 120.0
+_GOV = 1.3
+
+
+def cost_estimate(servers: list[dict]) -> dict | None:
+    """Annual cost at the CURRENTLY provisioned footprint: Container Apps vs a
+    reserved-VM (AKS) alternative, with the savings (the KEDA-vs-VM crossover)."""
+    if not servers:
+        return None
+    import math
+    vcpu = sum(s["replicas"] * CPU_PER_APP.get(s["app"], 0.5) for s in servers)
+    mem = 2 * vcpu
+    ca_mo = vcpu * 62.2 + mem * 7.78 + _FIXED_MO
+    n_vms = max(1, math.ceil(vcpu / 8))
+    vm_mo = 170 * n_vms + 73 + _FIXED_MO
+    ca = round(ca_mo * 12 * _GOV)
+    vm = round(vm_mo * 12 * _GOV)
+    return {
+        "vcpu": round(vcpu, 2), "n_vms": n_vms,
+        "ca_yr_gov": ca, "vm_yr_gov": vm,
+        "savings_yr_gov": ca - vm, "crossed": vm < ca,
+    }
+
 
 class PipelineStatus:
     def __init__(self, cfg) -> None:

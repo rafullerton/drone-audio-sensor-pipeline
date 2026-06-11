@@ -19,7 +19,7 @@ from .auth.passwords import policy_error
 from .auth.principal import client_ip
 from .auth.sessions import COOKIE_NAME
 from .config import Config
-from .pipeline import PipelineStatus
+from .pipeline import PipelineStatus, cost_estimate
 from .replay import BACKENDS, ReplayRunner
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
@@ -316,11 +316,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         p = await require(request)
         backlogs = await pipeline.backlogs()
         reports = await pipeline.reports(3)
+        latest = reports[0] if reports else None
         return templates.TemplateResponse(request, "pipeline.html", {
             "cfg": cfg, "principal": p,
-            "backlogs": backlogs, "reports": reports,
-            "latest": reports[0] if reports else None,
+            "backlogs": backlogs, "reports": reports, "latest": latest,
             "live_rec": pipeline.live_rec(backlogs),
+            "cost": cost_estimate(latest.get("servers")) if latest else None,
         })
 
     @app.post("/api/pipeline/report")

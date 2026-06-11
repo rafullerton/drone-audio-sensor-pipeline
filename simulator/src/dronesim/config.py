@@ -104,6 +104,11 @@ class FleetConfig:
     drone_prob: float = field(default_factory=lambda: _env_float("FLEET_DRONE_PROB", 0.1))
     # Run for this many seconds then stop (0 = forever).
     duration_s: float = field(default_factory=lambda: _env_float("FLEET_DURATION_S", 0.0))
+    # Spread device startup over this many seconds (0 = all at once). Avoids the
+    # horizontal cold-start spike: a large fleet coming up together hits the
+    # pipeline with full load in the first cycle; ramping the device starts lets
+    # load climb gradually so even a not-fully-warm pipeline absorbs it.
+    startup_ramp_s: float = field(default_factory=lambda: _env_float("FLEET_STARTUP_RAMP_S", 0.0))
     ground_truth_path: str = field(
         default_factory=lambda: _env("FLEET_GROUND_TRUTH", "ground_truth.jsonl")
     )

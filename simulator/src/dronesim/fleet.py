@@ -41,7 +41,22 @@ class Fleet:
         self._devices = [
             SimulatedDevice(self._cfg, st, i, self._data) for i, st in enumerate(stations)
         ]
-        await asyncio.gather(*(d.start() for d in self._devices))
+        ramp = self._cfg.fleet.startup_ramp_s
+        n = len(self._devices)
+        if ramp > 0 and n > 1:
+            # Stagger device starts across the ramp window: device i becomes active
+            # at i*(ramp/n)s, so fleet load climbs from 0 to full over `ramp` rather
+            # than stepping to full in the first cycle (the horizontal cold start).
+            spacing = ramp / n
+
+            async def _ramped_start(idx, dev):
+                await asyncio.sleep(idx * spacing)
+                await dev.start()
+
+            log.info("fleet starting %d devices over a %.0fs ramp", n, ramp)
+            await asyncio.gather(*(_ramped_start(i, d) for i, d in enumerate(self._devices)))
+        else:
+            await asyncio.gather(*(d.start() for d in self._devices))
         if self._cfg.fleet.ground_truth_path:
             self._gt = open(self._cfg.fleet.ground_truth_path, "a", encoding="utf-8")
         if self._devices and self._devices[0].uses_sample_clips:
