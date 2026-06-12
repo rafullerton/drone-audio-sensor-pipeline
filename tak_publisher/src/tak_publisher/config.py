@@ -34,6 +34,11 @@ class RedisConfig:
     consumer: str = field(default_factory=lambda: _env("CONSUMER", f"tak-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 100))
+    # Failed sends sit unacked in this consumer's PEL; '>' reads never revisit
+    # them, so the pipeline re-reads its own PEL (id "0") + reclaims dead
+    # consumers' orphans (XPENDING->XCLAIM, Redis-6.0 safe) on this cadence.
+    redeliver_interval_s: float = field(default_factory=lambda: _env_float("REDELIVER_INTERVAL_S", 60.0))
+    reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 300_000))
 
 
 @dataclass
@@ -57,6 +62,11 @@ class TakConfig:
     ca_cert: str = field(default_factory=lambda: _env("TAK_CA_CERT", ""))
     connect_timeout_s: float = field(default_factory=lambda: _env_float("TAK_CONNECT_TIMEOUT_S", 15.0))
     max_reconnect_delay_s: float = field(default_factory=lambda: _env_float("TAK_MAX_RECONNECT_DELAY_S", 60.0))
+    # Periodic CoT ping. A TAK-server restart kills the socket SILENTLY: the
+    # first write after it "succeeds" into the dead kernel buffer (event acked
+    # + lost). The heartbeat detects the dead peer within seconds and keeps the
+    # session live/visible to the server. 0 disables.
+    heartbeat_seconds: float = field(default_factory=lambda: _env_float("TAK_HEARTBEAT_S", 30.0))
 
 
 @dataclass

@@ -18,17 +18,23 @@ class Dedup:
         self._seen: OrderedDict[str, float] = OrderedDict()
 
     def is_duplicate(self, detection_id: str) -> bool:
+        """Pure check — does NOT mark. Call mark() only after a successful send:
+        marking on check meant a failed-send redelivery looked like a duplicate
+        and was acked without ever reaching the TAK server."""
         if not detection_id:
             return False
-        now = time.monotonic()
-        self._evict(now)
+        self._evict(time.monotonic())
         if detection_id in self._seen:
             self._seen.move_to_end(detection_id)
             return True
-        self._seen[detection_id] = now
+        return False
+
+    def mark(self, detection_id: str) -> None:
+        if not detection_id:
+            return
+        self._seen[detection_id] = time.monotonic()
         if len(self._seen) > self._size:
             self._seen.popitem(last=False)
-        return False
 
     def _evict(self, now: float) -> None:
         cutoff = now - self._window

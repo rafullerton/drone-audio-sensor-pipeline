@@ -85,7 +85,7 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
-| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:batch100-v1`, **sink=tak → FreeTAKServer** since 2026-06-12: plain TCP `drone-audio-fts:8087`, `TAKPUB_TAK_USE_TLS=false`; empty host falls back to drop) |
+| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:fts-hb-v1`, **sink=tak → FreeTAKServer**: plain TCP `drone-audio-fts:8087`, `TAKPUB_TAK_USE_TLS=false`; **30 s CoT ping heartbeat** + **PEL redelivery/reclaim every 60 s** + dedup marks only after a successful send — see Status for the blackhole/redelivery bugs these fix; verified end-to-end with injected test detections) |
 | `infra/terraform/fts.tf` | **FreeTAKServer** (TAK endpoint) + **web UI**: receives CoT from tak_publisher; operator UI external HTTPS (default login admin/password — change it) | CoT TCP 8087 (internal) + REST 19023 → UI :5000 | ghcr images | ✅ **deployed** (`fts/freetakserver` + `fts/ui` imported from ghcr.io/freetakteam into ACR; core = internal TCP ingress + az-YAML-patched 19023 additional port, `ignore_changes=[ingress]`; state EPHEMERAL — see fts.tf header) |
 | `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v32`, HTTPS; Replay tab bundles the GANON v6p pkg — whole-blob replay ~5× faster) |
 | `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v30`, HTTPS, scale-to-zero) |
@@ -577,9 +577,19 @@ Still open:
   hides; login, users, server pages are server-side rendered and work. A real
   fix needs a reverse proxy + UI template override; the widget is cosmetic.
   FTS state is ephemeral (acceptable for CoT relay);
-  default UI login admin/password — change after first login. No real CoT has
-  flowed yet (no confirmed detections since the sim stopped); the TCP session
-  is up and a detection will publish on arrival.
+  default UI login admin/password — change after first login. **CoT verified
+  end-to-end 2026-06-12** with injected test detections — which exposed and
+  fixed two tak_publisher bugs (`tak_publisher:fts-hb-v1`): (1) **TCP
+  blackhole**: after an FTS restart, the FIRST write to the dead socket
+  "succeeds" into the kernel buffer — the event was acked and silently lost;
+  fixed with a **30 s CoT ping heartbeat** (`TAK_HEARTBEAT_S`) that detects the
+  dead peer and reconnects (also keeps the publisher visible to FTS as a live
+  client). (2) **"will redeliver" never redelivered**: `>` reads never revisit
+  unacked PEL entries (the archiver/validator reclaim fix had not landed here)
+  — the pipeline now re-reads its own PEL + XPENDING→XCLAIMs dead consumers'
+  orphans every `REDELIVER_INTERVAL_S` (60 s); dedup marks an id seen only
+  AFTER a successful send, so a redelivered failure isn't dropped as a
+  "duplicate" (mark-on-check would have acked it unsent).
 - **Phone DPS path 401s** — phones use a **direct IoT Hub connection string**
   baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
   a release `signingConfig` + an APK Blob container.

@@ -52,24 +52,38 @@ class TakPublisher:
         ok = await self._sink.send(event.uid, event.to_xml_bytes(), summary)
         if ok:
             self._sent += 1
+            self._dedup.mark(detection_id)  # only a SENT event is a future duplicate
             return True
         # leave unacked for redelivery (e.g. TAK socket down)
         log.warning("sink failed for %s; will redeliver", event.uid)
         return False
 
+    async def _process_batch(self, batch: list[tuple[str, dict]]) -> None:
+        ack_ids: list[str] = []
+        for msg_id, detection in batch:
+            try:
+                if await self._handle(msg_id, detection):
+                    ack_ids.append(msg_id)
+            except Exception as e:
+                log.error("detection %s failed: %s", msg_id, e)
+                ack_ids.append(msg_id)  # ack on hard error so it isn't redelivered forever
+        # One XACK for the whole read instead of one per detection.
+        await self._consumer.ack_many(ack_ids)
+
     async def run(self, stop: asyncio.Event) -> None:
+        import time as _time
+
+        next_maintenance = 0.0  # run immediately on startup
         while not stop.is_set():
-            batch = await self._consumer.read()
-            ack_ids: list[str] = []
-            for msg_id, detection in batch:
-                try:
-                    if await self._handle(msg_id, detection):
-                        ack_ids.append(msg_id)
-                except Exception as e:
-                    log.error("detection %s failed: %s", msg_id, e)
-                    ack_ids.append(msg_id)  # ack on hard error so it isn't redelivered forever
-            # One XACK for the whole read instead of one per detection.
-            await self._consumer.ack_many(ack_ids)
+            if _time.monotonic() >= next_maintenance:
+                # Redeliver our own unacked failures + adopt dead consumers'
+                # orphans — '>' reads never revisit either.
+                await self._process_batch(await self._consumer.read_pending())
+                await self._process_batch(
+                    await self._consumer.reclaim_orphans(self._cfg.redis.reclaim_idle_ms)
+                )
+                next_maintenance = _time.monotonic() + self._cfg.redis.redeliver_interval_s
+            await self._process_batch(await self._consumer.read())
 
     async def close(self) -> None:
         await self._consumer.close()

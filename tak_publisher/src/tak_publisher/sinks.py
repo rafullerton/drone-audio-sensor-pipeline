@@ -78,9 +78,13 @@ class TakSink:
 
     def __init__(self, cfg) -> None:
         self._cfg = cfg.tak
+        self._ping_uid = f"{cfg.cot.uid_prefix}.publisher-ping"
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._delay = 1.0
+        # Serializes connect/write between send() and the heartbeat task.
+        self._lock = asyncio.Lock()
+        self._hb_task: asyncio.Task | None = None
 
     def _ssl_context(self) -> ssl.SSLContext | None:
         if not self._cfg.use_tls:
@@ -95,7 +99,41 @@ class TakSink:
     async def connect(self) -> None:
         if not self._cfg.host:
             raise RuntimeError("TAKPUB_TAK_HOST required for sink=tak")
-        await self._ensure_connected()
+        async with self._lock:
+            await self._ensure_connected()
+        if self._cfg.heartbeat_seconds > 0 and self._hb_task is None:
+            self._hb_task = asyncio.create_task(self._heartbeat_loop())
+
+    def _ping_xml(self) -> bytes:
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(tz=timezone.utc)
+        stale = now + timedelta(seconds=max(2 * self._cfg.heartbeat_seconds, 60.0))
+        fmt = "%Y-%m-%dT%H:%M:%S.%fZ"
+        return (
+            f'<event version="2.0" uid="{self._ping_uid}" type="t-x-c-t" how="m-g" '
+            f'time="{now.strftime(fmt)}" start="{now.strftime(fmt)}" stale="{stale.strftime(fmt)}">'
+            f'<point lat="0.0" lon="0.0" hae="0.0" ce="9999999" le="9999999"/></event>'
+        ).encode()
+
+    async def _heartbeat_loop(self) -> None:
+        """Keep the TAK session live + verified. Without this, a server restart
+        leaves a dead socket whose FIRST write still 'succeeds' (kernel buffer)
+        — the event is acked and silently lost. A failed ping drops the
+        connection so the next write reconnects fresh."""
+        while True:
+            await asyncio.sleep(self._cfg.heartbeat_seconds)
+            try:
+                async with self._lock:
+                    await self._ensure_connected()
+                    assert self._writer is not None
+                    self._writer.write(self._ping_xml() + b"\n")
+                    await self._writer.drain()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.warning("TAK heartbeat failed (%s); dropping connection", e)
+                await self._drop_connection()
 
     async def _ensure_connected(self) -> None:
         if self._writer is not None and not self._writer.is_closing():
@@ -118,10 +156,11 @@ class TakSink:
 
     async def send(self, uid: str, xml: bytes, summary: str) -> bool:
         try:
-            await self._ensure_connected()
-            assert self._writer is not None
-            self._writer.write(xml + b"\n")
-            await self._writer.drain()
+            async with self._lock:
+                await self._ensure_connected()
+                assert self._writer is not None
+                self._writer.write(xml + b"\n")
+                await self._writer.drain()
             log.info("sent CoT %s to TAK", uid)
             return True
         except Exception as e:
@@ -139,6 +178,13 @@ class TakSink:
         self._reader = self._writer = None
 
     async def close(self) -> None:
+        if self._hb_task is not None:
+            self._hb_task.cancel()
+            try:
+                await self._hb_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._hb_task = None
         await self._drop_connection()
 
 
