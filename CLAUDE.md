@@ -669,10 +669,16 @@ Still open:
   TTL, `qst_signatures` /station_name) were never copied. Fixed: containers
   recreated EMPTY on `-tx` (PKs read from the image's code), `COSMOS_ENDPOINT`
   repointed (rev qst--0000007), Cosmos read path verified (login → clean 401).
-  **Data in those three containers is LOST** unless restored via Azure support
-  ticket (~30-day deleted-account backup window): QST logins must be re-seeded
-  (`python -m app.scripts.seed_local_user` inside the qst container via
-  `az containerapp exec`); analyst signatures + audit history gone. Lesson: a
+  **Data in those three containers was lost with the account; recovered
+  2026-06-12 where a source existed:** `qst_users` — `test_qst` (analyst)
+  re-seeded by writing the Argon2id doc directly (the in-app seed CLI needs a
+  TTY `containerapp exec` we couldn't get; login verified 200). `qst_signatures`
+  — the **6 reference signatures restored from this repo's
+  `review/src/review/seed/signatures.json`** via the QST create API (proper
+  lineage/version fields; original ids kept in `legacy_sigid`; the old
+  API_MAP's "DB reports 6 signatures" suggests that was the full prior
+  contents). `qst_audit` history is gone (Azure support restore of the deleted
+  account is the only path, ~30-day window from 2026-06-11). Lesson: a
   data-store migration must inventory CONSUMERS, not just this repo's apps.
 - **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
   private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
