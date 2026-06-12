@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 
 import redis.asyncio as aioredis
@@ -17,10 +18,15 @@ class Candidate:
     flac: bytes
 
 
+def _dec(v) -> str:
+    return v.decode() if isinstance(v, bytes) else v
+
+
 class CandidateConsumer:
     def __init__(self, cfg) -> None:
         self._cfg = cfg.redis
         self._client: aioredis.Redis | None = None
+        self._last_maintenance = 0.0  # monotonic; 0.0 -> run on first read
 
     async def connect(self) -> None:
         self._client = aioredis.from_url(self._cfg.url, decode_responses=False)
@@ -35,37 +41,94 @@ class CandidateConsumer:
         log.info("validator consuming %s (group=%s)", self._cfg.candidates_stream, self._cfg.group)
 
     async def _reclaim(self) -> list[Candidate]:
-        """Claim candidates orphaned by a crashed/restarted replica (delivered
-        but idle > reclaim_idle_ms). The pipeline acks every entry it touches
-        (even on failure), so reclaimed entries can't poison-loop. Entries whose
-        stream data was trimmed away come back empty — ack those to drop them
-        from the PEL."""
-        try:
-            res = await self._client.xautoclaim(
-                self._cfg.candidates_stream, self._cfg.group, self._cfg.consumer,
-                min_idle_time=self._cfg.reclaim_idle_ms, start_id="0-0",
-                count=self._cfg.batch_count,
-            )
-        except Exception as e:  # XAUTOCLAIM unsupported / transient — skip
-            log.debug("xautoclaim skipped: %s", e)
-            return []
-        msgs = res[1] if len(res) > 1 else []
-        deleted = res[2] if len(res) > 2 else []
-        for mid in deleted or []:
-            await self.ack(mid)
+        """Claim candidates orphaned by a crashed/restarted/scaled-down replica
+        (delivered but idle > reclaim_idle_ms) and purge PEL refs to entries the
+        stream has already trimmed.
+
+        Redis 6.0 (the Azure Gov ceiling) has no XAUTOCLAIM and does NOT
+        auto-purge PEL refs to trimmed entries, so this is the explicit
+        XPENDING -> XCLAIM dance (same pattern as the archiver's
+        reclaim_orphans; the old XAUTOCLAIM call here was a silent no-op and
+        the group accumulated hundreds of orphans). XCLAIM's min-idle still
+        protects genuinely in-flight entries. Entries whose data was trimmed
+        come back as (None, None) — those are XACKed by original id to clear
+        the dangling ref."""
         out: list[Candidate] = []
-        for msg_id, f in msgs or []:
-            if f:
+        scanned = 0
+        while scanned < 10_000:
+            # Redis 6.0 has no XPENDING ... IDLE filter — fetch oldest-first and
+            # filter on time_since_delivered client-side.
+            pend = await self._client.xpending_range(
+                self._cfg.candidates_stream, self._cfg.group, min="-", max="+", count=200
+            )
+            if not pend:
+                break
+            old = [p for p in pend if int(p.get("time_since_delivered", 0)) >= self._cfg.reclaim_idle_ms]
+            if not old:
+                break  # remaining pending are live/recent — leave them to their consumers
+            ids = [p["message_id"] for p in old]
+            scanned += len(ids)
+            claimed = await self._client.xclaim(
+                self._cfg.candidates_stream, self._cfg.group, self._cfg.consumer,
+                self._cfg.reclaim_idle_ms, ids,
+            )
+            existing = set()
+            for msg_id, f in claimed:
+                if msg_id is None or f is None:
+                    continue  # trimmed from the stream — cleared below
+                existing.add(msg_id)
                 out.append(Candidate(msg_id=msg_id, fields=f, flac=f.get(b"audio", b"")))
-            else:
-                await self.ack(msg_id)  # data gone -> drop from PEL
-        if out:
-            log.info("reclaimed %d orphaned candidate(s)", len(out))
+            dangling = [i for i in ids if i not in existing]
+            if dangling:
+                await self._client.xack(self._cfg.candidates_stream, self._cfg.group, *dangling)
+            if len(old) < len(pend):
+                break  # reached the live boundary — older orphans all handled
+        if scanned:
+            log.info(
+                "reclaim: scanned=%d revalidating=%d trimmed-purged=%d",
+                scanned, len(out), scanned - len(out),
+            )
         return out
+
+    async def _sweep_dead_consumers(self) -> None:
+        """Delete group consumers left behind by dead replicas. Per-replica
+        hostname consumer names (needed for distribution) mean every
+        restart/scale-down strands a name in the group forever — 188 had
+        accumulated. Only consumers with NO pending entries are removed (the
+        reclaim above empties dead ones first), so nothing is dropped."""
+        cons = await self._client.xinfo_consumers(self._cfg.candidates_stream, self._cfg.group)
+        removed = 0
+        for c in cons:
+            c = {_dec(k): v for k, v in c.items()}
+            name = _dec(c.get("name"))
+            if name == self._cfg.consumer:
+                continue
+            if int(c.get("pending") or 0) == 0 and int(c.get("idle") or 0) >= self._cfg.sweep_idle_ms:
+                await self._client.xgroup_delconsumer(
+                    self._cfg.candidates_stream, self._cfg.group, name
+                )
+                removed += 1
+        if removed:
+            log.info("swept %d dead consumer(s) from group %s", removed, self._cfg.group)
+
+    async def _maintenance(self) -> list[Candidate]:
+        """Reclaim + sweep, on startup then every maintenance_interval_s.
+        Best-effort: a maintenance error must never take the read loop down."""
+        now = time.monotonic()
+        if self._last_maintenance and now - self._last_maintenance < self._cfg.maintenance_interval_s:
+            return []
+        self._last_maintenance = now
+        try:
+            out = await self._reclaim()
+            await self._sweep_dead_consumers()
+            return out
+        except Exception as e:
+            log.warning("PEL maintenance failed (continuing): %s", e)
+            return []
 
     async def read(self) -> list[Candidate]:
         assert self._client is not None
-        out: list[Candidate] = await self._reclaim()
+        out: list[Candidate] = await self._maintenance()
         try:
             resp = await self._client.xreadgroup(
                 self._cfg.group, self._cfg.consumer, {self._cfg.candidates_stream: ">"},

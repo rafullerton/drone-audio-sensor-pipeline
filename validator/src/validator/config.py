@@ -29,11 +29,20 @@ class RedisConfig:
     # parallelism, so scaling the validator did nothing. (Same fix as detector.)
     consumer: str = field(default_factory=lambda: _env("CONSUMER", f"validator-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
-    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 8))
+    # 32 balances Redis round-trip economy against load distribution: 100 let one
+    # replica grab ~10 MB of candidates (and defer its ack seconds) while sibling
+    # replicas idled; 8 was a round-trip per ~1 s of work. Keep it a small
+    # multiple of max_concurrency.
+    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 32))
     # Reclaim candidates that were delivered but never acked (a replica crashed/
     # restarted mid-batch) once they've been idle this long, so they don't sit in
     # the PEL forever (which also inflates the KEDA pending metric -> over-scaling).
     reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 300000))
+    # Dead group consumers (stranded hostnames from restarts/scale-downs) are
+    # deleted once idle this long AND empty; reclaim+sweep run on startup then
+    # every maintenance_interval_s.
+    sweep_idle_ms: int = field(default_factory=lambda: _env_int("SWEEP_IDLE_MS", 900000))
+    maintenance_interval_s: int = field(default_factory=lambda: _env_int("MAINTENANCE_INTERVAL_S", 300))
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
     detections_maxlen: int = field(default_factory=lambda: _env_int("DETECTIONS_MAXLEN", 10000))
 
@@ -114,5 +123,5 @@ class Config:
     cosmos: CosmosConfig = field(default_factory=CosmosConfig)
     # Heavy validations are bounded per replica; scale OUT via more replicas
     # (KEDA on candidate backlog), not up.
-    max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 2))
+    max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 4))
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
