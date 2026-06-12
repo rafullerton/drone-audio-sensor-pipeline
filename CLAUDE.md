@@ -19,13 +19,16 @@ Government**.
 - Terraform: `azurerm` **4.60.0 pinned**, `environment = "usgovernment"`,
   `resource_provider_registrations = "none"` (RG-scoped account can't register
   providers). Set `ARM_ENVIRONMENT=usgovernment` + `ARM_SUBSCRIPTION_ID=<MCHMR>`.
-- **Two-region split.** Data/management/registry/Cosmos/IoT Hub/Log Analytics
-  live in **usgovvirginia** (`var.location`). The **compute plane** — Container
-  Apps environment + Redis — is in **usgovtexas** (`var.compute_location` in
+- **Two-region split.** Management/registry/IoT Hub/Log Analytics/Storage live
+  in **usgovvirginia** (`var.location`). The **compute plane** — Container Apps
+  environment + Redis — is in **usgovtexas** (`var.compute_location` in
   `mchmr.auto.tfvars`) because usgovvirginia AKS capacity repeatedly failed.
-  Cross-region writes (Texas compute → Virginia Cosmos/IoT Hub) are low-volume
-  and fine. **Cosmos/Log Analytics location is force-new** — keep them on
-  `var.location` or an apply destroys/recreates them.
+  **Cosmos is also in usgovtexas** (migrated 2026-06-11 to co-locate with the
+  validator's confirm path; account renamed `drone-audio-detections-mchmr-tx`).
+  Cross-region writes (Texas compute → Virginia IoT Hub/Blob) are low-volume
+  and fine. **Cosmos/Log Analytics location is force-new** — and serverless
+  Cosmos is **single-region**, so relocating Cosmos again means a new account +
+  data copy + app repoint (see Status), never an in-place apply.
 
 ## Pipeline (end to end)
 
@@ -567,12 +570,12 @@ Still open:
     fewer round-trips). Same pattern should be applied to ast-filter + validator.
   - **The ~1.2s+ latency floor is INFRA, not capacity** (proven: 8 detector
     replicas == 4; more replicas don't help, they add Redis connection contention
-    and ops/s *drops*). Two causes: (1) **Cosmos is cross-region** — data plane in
-    usgovvirginia, compute in usgovtexas → ~30-40ms per Cosmos round-trip on the
-    validator's confirm path; (2) the **C1 Redis round-trip flood** above. Levers
-    in order: batch Redis (free), **co-locate Cosmos in Texas** (big win — but its
-    account also holds `users`+`signatures`, see below), **C1→P1 Redis** (~$3.5k/yr
-    Gov, last resort).
+    and ops/s *drops*). Two causes: (1) **Cosmos was cross-region** — data plane
+    was in usgovvirginia, compute in usgovtexas → ~30-40ms per Cosmos round-trip
+    on the validator's confirm path — **RESOLVED 2026-06-11: Cosmos migrated to
+    usgovtexas** (see Status); (2) the **C1 Redis round-trip flood** above.
+    Remaining levers: batch Redis in ast-filter + validator (free), **C1→P1
+    Redis** (~$3.5k/yr Gov, last resort).
   - **CPU-based autoscaling does NOT work for these stages** — they're I/O-bound on
     Redis, so they sit <65% CPU while the queue backs up; the scaler never fires.
     The real fix is queue-depth/lag-based scaling (the `qdepth` emitter in
@@ -606,13 +609,21 @@ Still open:
   one replica hog ~10 MB of candidates + defer acks while siblings idled); admin
   /pipeline now computes per-group **lag** (newest-id minus last-delivered-id, in
   seconds) and alarms on that, never on `%` of cap for grouped streams.
-- **Cosmos → Texas co-location is QUEUED for a SUPERVISED run.** The detections
-  account also holds durable `users` (admin login creds), `signatures` (QST
-  library), `audio_catalog` — a fresh-account replace drops them. Don't do it
-  unattended; split those containers out or back-up/restore first. The TF change is
-  `location`+`geo_location.location` → `local.compute_location` in cosmos.tf (apps
-  repoint transparently — same name/endpoint). TF state has drifted from live `az`
-  changes, so use scoped `-target`/`-replace`, never a full apply.
+- **Cosmos → Texas co-location — DONE (2026-06-11, supervised).** Serverless
+  Cosmos is single-region, so the in-place TF idea was off the table; the move
+  was: new serverless account **`drone-audio-detections-mchmr-tx`** in
+  usgovtexas (same `drone` DB, all 5 containers, same MI role assignment) →
+  bulk + delta data copy (all docs; per-doc `ttl` recomputed against original
+  `_ts` so absolute expiry was preserved; ~7.8k detections, ~2.8k audio_catalog,
+  12 audit; `users`/`signatures` were empty) → the 5 apps' `*_COSMOS_ENDPOINT`
+  env repointed out-of-band (validator/ast-filter/archiver/admin/review, new
+  revisions verified Healthy + fresh writes landing in Texas) → Virginia account
+  `drone-audio-detections-mchmr` deleted. TF reconciled via state surgery
+  (`state rm` old + `state mv` from temp `_tx` names); `cosmos.tf` now pins
+  `local.compute_location` and `mchmr.auto.tfvars` carries the `-tx` name; a
+  targeted cosmos plan is clean. Caveat: copied docs got a fresh Cosmos `_ts`,
+  so `_ts`-windowed views (review/admin recent-detections) show pre-migration
+  docs as written at cutover time — cosmetic, ages out within the 24 h window.
 - **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
   private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
   this repo; kilo-lani + qst-client created/populated. **Pending:** de-vendor the

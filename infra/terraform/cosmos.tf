@@ -10,11 +10,13 @@
 resource "azurerm_cosmosdb_account" "detections" {
   name                = var.cosmos_account_name
   resource_group_name = data.azurerm_resource_group.rg.name
-  # Stays in var.location (usgovvirginia) — region is force-new, so following
-  # compute_location to Texas would DESTROY this account and both containers.
-  # Compute in Texas writes here cross-region (low-volume detections), the same
-  # pattern as the IoT Hub.
-  location   = var.location
+  # Co-located with the compute plane (usgovtexas) since 2026-06-11 — the
+  # validator's confirm path was paying ~30-40 ms cross-region per Cosmos
+  # round-trip when this lived in usgovvirginia. Serverless Cosmos is
+  # single-region, so the move was a NEW account (the "-tx" name) + data copy +
+  # app repoint, not a geo_location change. Region is still force-new: moving it
+  # again means another full migration, never an in-place apply.
+  location   = local.compute_location
   offer_type = "Standard"
   kind       = "GlobalDocumentDB"
 
@@ -22,7 +24,7 @@ resource "azurerm_cosmosdb_account" "detections" {
     consistency_level = "Session"
   }
   geo_location {
-    location          = var.location
+    location          = local.compute_location
     failover_priority = 0
   }
   capabilities {
