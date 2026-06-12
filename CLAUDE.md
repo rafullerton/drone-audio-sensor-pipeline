@@ -567,7 +567,16 @@ Still open:
   app-to-app by BARE APP NAME + exposedPort** — the `.internal.<domain>` FQDN
   times out for raw TCP; (3) the FTS UI **binds** to `FTS_UI_EXPOSED_IP`
   (must be 0.0.0.0, not a FQDN) and needs its SQLite URI pointed at a writable
-  dir (`/tmp`, no volume). FTS state is ephemeral (acceptable for CoT relay);
+  dir (`/tmp`, no volume); (4) `FTS_API_ADDRESS` is likewise the REST API's
+  **bind** address (must be 0.0.0.0 — an app-name value silently kills the
+  19023 listener and every UI login 500s with connection-reset; fixed
+  2026-06-12 same day). KNOWN LIMITATION: the dashboard's live system-status
+  widget runs `io.connect("http://<FTS_IP>:19023")` **from the browser** —
+  unreachable in this topology (internal hostname + would be blocked as mixed
+  content anyway), so that one widget shows a "connection issue" snack and
+  hides; login, users, server pages are server-side rendered and work. A real
+  fix needs a reverse proxy + UI template override; the widget is cosmetic.
+  FTS state is ephemeral (acceptable for CoT relay);
   default UI login admin/password — change after first login. No real CoT has
   flowed yet (no confirmed detections since the sim stopped); the TCP session
   is up and a detection will publish on arrival.

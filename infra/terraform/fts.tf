@@ -125,9 +125,12 @@ resource "azurerm_container_app" "fts" {
         name  = "FTS_USER_ADDRESS"
         value = local.fts_internal_fqdn
       }
+      # BIND address of the REST API (like the UI's FTS_UI_EXPOSED_IP, this is
+      # what the service listens on — an app-name value resolves to the ingress
+      # envoy, the bind fails, and every API call gets connection-reset).
       env {
         name  = "FTS_API_ADDRESS"
-        value = local.fts_internal_fqdn
+        value = "0.0.0.0"
       }
       # The core's internal ZMQ fabric stays inside the one container.
       env {
