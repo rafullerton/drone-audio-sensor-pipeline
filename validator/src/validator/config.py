@@ -82,8 +82,8 @@ class GanonV4Config:
     template_bank: str = field(default_factory=lambda: _env("GANON_V4_BANK", "templates_drones_2temps.npz"))
     # Label stamped onto each detection's `validator` field (and ganon_detail) so
     # the dashboard/detections show WHICH GANON is confirming. Bump per version
-    # (ganon-v6, ganon-v7, ...) — env-driven so no code change/rebuild is needed.
-    name: str = field(default_factory=lambda: _env("GANON_V4_NAME", "ganon-v6"))
+    # (ganon-v6p, ganon-v7, ...) — env-driven so no code change/rebuild is needed.
+    name: str = field(default_factory=lambda: _env("GANON_V4_NAME", "ganon-v6p"))
 
 
 def _env_bool(name: str, default: bool) -> bool:
