@@ -84,9 +84,9 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **strips voice-tagged bursts unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container) | `audio_bursts` → Blob | Python | ✅ **deployed** (`archiver:leak-fix-v3`, writing to Blob) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
-| `validator/` | **GANON v4** validation (template match + RandomForest TP/FP gate, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:b32-reclaim-v1`, `VALIDATOR_BACKEND=ganon-v4`; ganon-v4 staged into `/app/ganon_v4_pkg`, run via the **warm in-process GanonDetector ~90 ms/candidate**; sklearn pinned 1.8.0; rejecting AE FPs `corr=0`; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
+| `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:batch100-v1`, drop sink) |
-| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v31`, HTTPS) |
+| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v32`, HTTPS; Replay tab bundles the GANON v6p pkg — whole-blob replay ~5× faster) |
 | `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v30`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -393,7 +393,9 @@ ever paid when you deliberately pull audio back for re-processing.
   (jobs tracked in-memory, so every poll must hit the same replica; min stays 0).
   Site-RBAC applies (the station list + run/status are filtered to the caller's
   sites). Toggle: `ADMIN_REPLAY_ENABLED` / TF `admin_replay_enabled`. Deployed
-  `admin:v29`.
+  `admin:v32` (bundles GANON **v6p**: fused chunk worker + pad-trim make
+  whole-blob replay ~5× faster and ~40 % lighter on RAM; the 2/4Gi sizing keeps
+  headroom for the cascade backend).
 - **Phone capture.** Mic opened **UNPROCESSED** (raw — no Samsung AGC/NS that
   ducked level + made a drone read as voice), fallback to MIC. **`TimeSync`**
   corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular
@@ -521,7 +523,23 @@ candidates → validator **CONFIRMED** → **Cosmos (201)** → admin/review. Io
 registered; the Shaw bridge live-pulls QST audio for the active SH stations.
 
 Still open:
-- **ML cascade is REAL: Silero voice → Angels Envy detector → GANON v4 validator.**
+- **GANON v6p "Phantom" promoted to cloud (2026-06-12, mid-500-sim).** The
+  validator now runs the **v6 detection science** with the prior v4 perf layer
+  re-ported in the `ganon-v4` repo (STFT pad-trim + fused template+detect chunk
+  worker + in-process no-pool path for single candidates; all byte-identical vs
+  two-pool, validated locally). Rolled out-of-band: `validator:v6p-fused-v1`
+  (revision 0000047 Healthy, old drained, live CONFIRM verified ~60 s after
+  start) + `admin:v32` (Replay bundles the same pkg; whole-blob replay ~5×
+  faster). New detections carry `validator=ganon-v6p`. Knob escape hatches:
+  `GANON_PAD_TRIM=0`, `GANON_FUSED_CHUNKS=0`. NOTE (from the GANON developer):
+  the science is calibrated for **8.2 s windows**; our candidates are 5 s
+  bursts, which scores correctly (verified: same drone corr 5 s 0.69 vs 8.2 s
+  0.67) but with a **less confident TP gate** (ProbTP 0.82 vs 0.98 on the same
+  drone) — marginal candidates near the 0.60 gate may be lost vs an 8.2 s
+  window. Pre-existing pipeline property (not a v6p change); fix would be
+  buffering ~2 bursts per device in the validator. The v6 **HGB cascade remains
+  unvalidated** — RF config stays the production gate.
+- **ML cascade is REAL: Silero voice → Angels Envy detector → GANON v6p validator.**
   The **detector primary is Angels Envy** (`DETECTOR_PRIMARY_MODEL=angels-envy`,
   `detector:reclaim-v1`, reads `audio_bursts` 16 kHz); Kilo Lani is the selectable
   alternate detector (`DETECTOR_PRIMARY_MODEL=kilo`, reads `audio_bursts_8k`). The
