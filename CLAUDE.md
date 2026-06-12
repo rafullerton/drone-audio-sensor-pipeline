@@ -620,10 +620,17 @@ Still open:
   shaw_bridge builds to **pull** them; stand up the ganon-v4 **standalone service**
   (Dockerfile + Redis consumer + TF container app); cut the live validator over to
   a Ganon-free Kilo image. See the Key-decisions bullet + Pointers.
-- **This working repo has no git remote** — commits are local on `main`. A
-  **scrubbed snapshot** (Ganon + QST stripped, single fresh commit, no history)
-  was published to **`jwehlen-cell/drone-audio-sensor-azure` (private)**; it's an
-  intentionally divergent snapshot, not a mirror of this tree.
+- **This IS the canonical repo (2026-06-12): `jwehlen-cell/drone-audio-sensor-pipeline`
+  (private), working copy `~/dev/drone-audio-sensor-pipeline`, origin = GitHub —
+  commit and `git push origin main` normally.** History here is clean (the
+  proprietary Ganon/QST/Kilo paths were filter-repo-scrubbed before this line of
+  history began), so no scrub step is needed for pushes. The OLD working dir
+  `~/dev/drone-audio-sensor-azure` is **RETIRED** (full dirty history, no remote;
+  its `scripts/publish_pipeline.sh` scrub-publisher built this repo and is now
+  historical — do not commit or apply there; its tfstate is renamed `.MOVED-*`).
+  Terraform state + all gitignored operational artifacts (model pkgs, sim clips,
+  tfvars, `.devices/`) were copied here; a fresh clone still runs
+  `scripts/stage_components.sh` to pull model components.
 - **QST creds live OUTSIDE this repo** at `../yamnet-drone-detector/.env`
   (`QST_*`); they are NOT committed. Pass them at `terraform apply` for the Shaw
   bridge (see Pointers).
@@ -781,7 +788,7 @@ and the archive line flattens, making Total constant.
   - GANON v4 (independent-modality service): `ganon-v4` (`../ganon-v4`)
   - Kilo Lani (model `.keras` + `kilo_lani.py` inference; used by detector + validator): `kilo-lani`
   - QST client (Keycloak + audio endpoints; used by shaw_bridge): `qst-client`
-  - This repo, scrubbed snapshot (Ganon+QST stripped, single commit): `drone-audio-sensor-azure` (private)
+  - This repo (canonical, scrub-clean history): `drone-audio-sensor-pipeline` (private); retired local-only predecessor: `~/dev/drone-audio-sensor-azure`
 - YAMNet / Angels Envy training + model artifacts: `../yamnet-drone-detector`
 - **QST (Shaw) creds** (Keycloak client-credentials, NOT in this repo):
   `../yamnet-drone-detector/.env` — `QST_KC_URL/REALM/CLIENT_ID/CLIENT_SECRET/

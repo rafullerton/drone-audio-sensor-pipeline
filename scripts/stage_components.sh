@@ -25,6 +25,8 @@ echo "staging GANON v4 ..."
 # Full package (mirrors validator/Dockerfile COPY ganon_v4_pkg/).
 rsync -a --exclude '.git' --exclude 'pipeline' "$TMP/ganon-v4/" "$ROOT/validator/ganon_v4_pkg/"
 cp "$TMP/ganon-v4/pipeline/validator_ganon_v4.py" "$ROOT/validator/src/validator/ganon_v4.py"
+# The admin bundles the same package for the Replay tab (admin/Dockerfile COPY).
+rsync -a --exclude '.git' --exclude 'pipeline' "$TMP/ganon-v4/" "$ROOT/admin/ganon_v4_pkg/"
 
 echo "staging Kilo Lani ..."
 mkdir -p "$ROOT/detector/models" "$ROOT/validator/models"
