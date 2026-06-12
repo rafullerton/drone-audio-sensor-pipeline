@@ -625,7 +625,7 @@ Still open:
   commit and `git push origin main` normally.** History here is clean (the
   proprietary Ganon/QST/Kilo paths were filter-repo-scrubbed before this line of
   history began), so no scrub step is needed for pushes. The OLD working dir
-  `~/dev/drone-audio-sensor-azure` is **RETIRED** (full dirty history, no remote;
+  `~/dev/archive/drone-audio-sensor-azure` is **RETIRED** (full dirty history, no remote;
   its `scripts/publish_pipeline.sh` scrub-publisher built this repo and is now
   historical — do not commit or apply there; its tfstate is renamed `.MOVED-*`).
   Terraform state + all gitignored operational artifacts (model pkgs, sim clips,
@@ -788,7 +788,7 @@ and the archive line flattens, making Total constant.
   - GANON v4 (independent-modality service): `ganon-v4` (`../ganon-v4`)
   - Kilo Lani (model `.keras` + `kilo_lani.py` inference; used by detector + validator): `kilo-lani`
   - QST client (Keycloak + audio endpoints; used by shaw_bridge): `qst-client`
-  - This repo (canonical, scrub-clean history): `drone-audio-sensor-pipeline` (private); retired local-only predecessor: `~/dev/drone-audio-sensor-azure`
+  - This repo (canonical, scrub-clean history): `drone-audio-sensor-pipeline` (private); retired local-only predecessor: `~/dev/archive/drone-audio-sensor-azure`
 - YAMNet / Angels Envy training + model artifacts: `../yamnet-drone-detector`
 - **QST (Shaw) creds** (Keycloak client-credentials, NOT in this repo):
   `../yamnet-drone-detector/.env` — `QST_KC_URL/REALM/CLIENT_ID/CLIENT_SECRET/
