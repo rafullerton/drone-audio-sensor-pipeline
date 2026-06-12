@@ -663,6 +663,17 @@ Still open:
   targeted cosmos plan is clean. Caveat: copied docs got a fresh Cosmos `_ts`,
   so `_ts`-windowed views (review/admin recent-detections) show pre-migration
   docs as written at cutover time — cosmetic, ages out within the 24 h window.
+  **Post-migration casualty found+fixed 2026-06-12: the standalone `qst` app**
+  (qst:v6, NOT in this repo's TF) still pointed at the deleted Virginia account,
+  and its three QST-only containers (`qst_users` /id, `qst_audit` /actor 1-yr
+  TTL, `qst_signatures` /station_name) were never copied. Fixed: containers
+  recreated EMPTY on `-tx` (PKs read from the image's code), `COSMOS_ENDPOINT`
+  repointed (rev qst--0000007), Cosmos read path verified (login → clean 401).
+  **Data in those three containers is LOST** unless restored via Azure support
+  ticket (~30-day deleted-account backup window): QST logins must be re-seeded
+  (`python -m app.scripts.seed_local_user` inside the qst container via
+  `az containerapp exec`); analyst signatures + audit history gone. Lesson: a
+  data-store migration must inventory CONSUMERS, not just this repo's apps.
 - **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
   private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
   this repo; kilo-lani + qst-client created/populated. **Pending:** de-vendor the
