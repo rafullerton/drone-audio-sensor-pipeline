@@ -75,9 +75,9 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
 | `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:reclaim-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; Redis-6.0 PEL reclaim; strip moved to archiver) |
-| `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | ▶️ **RUNNING 500-sensor stress test** (`simulator:staggered-v1`, 2 vCPU/4Gi, `SIM_FLEET_SIZE=500`, ~100 bursts/s; live-confirmed 2026-06-12). When the test concludes: `simulator_enabled=false`+apply, and revert the hot-path min bumps (see footprint) |
+| `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | ⏹ **staged OFF** (500-sensor test concluded 2026-06-12; app destroyed via `simulator_enabled=false`, hot-path mins reverted to steady state). Image `simulator:staggered-v1` stays in ACR; re-enable with `-var=simulator_enabled=true -var=simulator_image=...` targeted apply |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=30` for catch-up headroom — window==poll drifted live stations hours behind) |
-| `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ✅ **deployed** (`drone-audio-webcam-bridge`, `webcam-bridge:v2`, `webcam_bridge_enabled=true`); pulls real Panama-feeder audio → ingest, confirmed in `sensors:audio` heartbeat |
+| `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`ingest:lat-v1`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:reclaim-v1`) |
@@ -101,8 +101,8 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 - **Data plane → Redis Streams (memory-only).** `audio_bursts` is the hot path.
   TLS-only Azure Cache for Redis, **no persistence (no AOF/RDB)** — audio never
   lands on disk by design. Streams are length-trimmed (`MAXLEN`):
-  `audio_bursts` + `audio_bursts_raw` are **6000** as of 2026-06-11 (raised from
-  2000 for the 1k stress test — ~30 s retention at 200 bursts/s; envs
+  `audio_bursts` + `audio_bursts_raw` are **2000** (reverted 2026-06-12 with the
+  stress-test teardown; they were 6000 during the 500/1k tests — envs
   `AST_SINK_MAXLEN` / `INGEST_REDIS_MAXLEN` / `SIM_REDIS_MAXLEN`; the raw
   producers must agree because the lowest maxlen wins the trim). The cache
   policy is `allkeys-lru`, so a full cache silently evicts whole keys — keep
@@ -554,9 +554,11 @@ Still open:
   baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
   a release `signingConfig` + an APK Blob container.
 - **`webcam_bridge`** (public-webcam live audio → ingest, `origin=webcam`,
-  yt-dlp+ffmpeg → 16 kHz FLAC) is **DEPLOYED** (`drone-audio-webcam-bridge`,
-  `webcam-bridge:v2`, applied via `-target` so the count-gated Shaw bridge was
-  untouched). IoT device `WEBCAM-PANAMA-FEEDER` registered (`origin=webcam`).
+  yt-dlp+ffmpeg → 16 kHz FLAC) is **staged OFF as of 2026-06-12** (app destroyed
+  via `webcam_bridge_enabled=false` targeted apply; `webcam-bridge:v2` stays in
+  ACR — re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=…`).
+  Everything below was verified while deployed and still applies on re-enable.
+  IoT device `WEBCAM-PANAMA-FEEDER` registered (`origin=webcam`).
   Confirmed end-to-end: real Panama-feeder audio → 16 kHz FLAC → ingest →
   `audio_bursts_raw` → `sensors:audio` heartbeat. Roster ships one feed
   (`WEBCAM-PANAMA-FEEDER`, Cornell fruit feeder — **confirmed live audio**); the
@@ -740,38 +742,38 @@ Container Apps (Consumption, usgovtexas). Always-on cost = `min` replicas
 running 24/7; `max` is the scale ceiling under load. **Hot-path consumers now
 scale on CPU utilization 65%, not KEDA redis-streams** (the PEL trigger never
 fired on lag — see the 500-sensor findings); tak-publisher still has the
-redis-streams rule. Table = LIVE config 2026-06-12, which is the **500-sensor
-provisioning** (mins bumped during the run because KEDA won't autoscale these
-stages) — revert the bolded mins when the sim fleet stops.
+redis-streams rule. Table = LIVE config 2026-06-12 **steady-state** (the
+500-sensor test concluded; simulator + webcam-bridge destroyed, mins reverted
+via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.md`).
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| ast-filter | 0.5 | 1Gi | **6** | 14 | REAL Silero VAD (ONNX, ~17 ms/burst). 500-sim provisioning; steady-state min=2 (latency tail). Max 10→14 for the 1k test |
-| detector | 1.0 | 2Gi | **6** | 16 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi). 500-sim provisioning; steady-state min=2. Max 10→16 (was pinned at 10 during the 500 run) |
-| validator | 1.0 | 2Gi | **6** | 12 | REAL Ganon v4 (in-process, 8 kHz, candidates-only; peak ~0.44Gi — mem over-provisioned, 1Gi fine). Live min=6 (drifted up during the 500 run; doc said 2). Max 8→12 |
+| ast-filter | 0.5 | 1Gi | 2 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail |
+| detector | 1.0 | 2Gi | 2 | 6 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi) |
+| validator | 1.0 | 2Gi | 2 | 4 | REAL GANON v6p (in-process, 8 kHz, candidates-only; peak ~0.44Gi — mem over-provisioned, 1Gi fine) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
-| resampler | 0.5 | 1Gi | **3** | 8 | 500-sim provisioning; steady-state min=1. Max 6→8 |
+| resampler | 0.5 | 1Gi | 1 | 3 | |
 | archiver | 0.5 | 1Gi | 1 | 1 | |
 | shaw-bridge | 0.5 | 1Gi | 1 | 1 | |
 | review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | |
 | admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
-| webcam-bridge | 0.5 | 1Gi | 1 | 1 | deployed (enabled=true); 1 thread/feed, yt-dlp+ffmpeg |
-| simulator | 2.0 | 4Gi | 1 | 1 | **stress test: 500 sensors** (~100 bursts/s); **1k ramp planned** (+50/hr — runbook `docs/STRESS_TEST_1K.md`); shut down + revert mins when testing concludes |
+| webcam-bridge | — | — | — | — | ⏹ staged off 2026-06-12 (destroyed; `webcam-bridge:v2` in ACR, re-enable via targeted apply) |
+| simulator | — | — | — | — | ⏹ staged off 2026-06-12 (500-sensor test concluded; `simulator:staggered-v1` in ACR; 1k runbook `docs/STRESS_TEST_1K.md`) |
 
-Always-on baseline (sum of `min` replicas): **~14.75 vCPU pipeline (+2.0 sim)
-under the live 500-sensor provisioning**; the steady-state (small-fleet)
-baseline it should revert to is **~6.75 vCPU + ~13.5 GiB** (the 2026-06-09
-shape: hot-path consumers min=2 to hold data→detect <1s — the micro-queue at
-min=1 produced a >1s tail even on real phone traffic; KEDA never tripped because
-low-but-bursty load doesn't build PEL backlog). `review`/`admin` are min=0 /
-scale-to-zero. After the Silero gate + the AE/Kilo cascade swap, **no service is
-heavy anymore** — all hot-path models are measured cheap (Silero 0.017, AE
-0.054, Kilo 0.08 vCPU-s/burst), though the 500-run showed real compute lands
-~15-25% above the per-burst estimates. Compute is no longer the cost driver; see
-`docs/COST_MODEL.md`. At the 500-sensor footprint the reserved-VM crossover is
-CROSSED (Container Apps ~$16.7k/yr Gov vs ~$8.3k reserved — admin /pipeline
-shows the live estimate).
+Always-on baseline (sum of `min` replicas): **~6.75 vCPU + ~13.5 GiB** (the
+2026-06-09 steady-state shape, restored 2026-06-12: hot-path consumers min=2 to
+hold data→detect <1s — the micro-queue at min=1 produced a >1s tail even on
+real phone traffic; KEDA never tripped because low-but-bursty load doesn't
+build PEL backlog). `review`/`admin` are min=0 / scale-to-zero. After the
+Silero gate + the AE/Kilo cascade swap, **no service is heavy anymore** — all
+hot-path models are measured cheap (Silero 0.017, AE 0.054, Kilo 0.08
+vCPU-s/burst), though the 500-run showed real compute lands ~15-25% above the
+per-burst estimates. Compute is no longer the cost driver; see
+`docs/COST_MODEL.md`. (During the 500-sensor run the footprint was ~14.75 vCPU
++2.0 sim and the reserved-VM crossover was CROSSED — ~$16.7k/yr Gov vs ~$8.3k
+reserved; at steady state Container Apps wins again. admin /pipeline shows the
+live estimate.)
 
 Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.
