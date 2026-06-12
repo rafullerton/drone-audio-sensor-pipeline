@@ -71,20 +71,20 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:batch50-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; strip moved to archiver) |
-| `simulator/` | fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | 💤 **staged, shut down** (`simulator_enabled=false`; `=true`+apply to run) |
+| `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:reclaim-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; Redis-6.0 PEL reclaim; strip moved to archiver) |
+| `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | ▶️ **RUNNING 500-sensor stress test** (`simulator:staggered-v1`, 2 vCPU/4Gi, `SIM_FLEET_SIZE=500`, ~100 bursts/s; live-confirmed 2026-06-12). When the test concludes: `simulator_enabled=false`+apply, and revert the hot-path min bumps (see footprint) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`drone-audio-shaw-bridge`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=30` for catch-up headroom — window==poll drifted live stations hours behind) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ✅ **deployed** (`drone-audio-webcam-bridge`, `webcam-bridge:v2`, `webcam_bridge_enabled=true`); pulls real Panama-feeder audio → ingest, confirmed in `sensors:audio` heartbeat |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
-| `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`:v1`) |
-| `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`:v1`) |
-| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **strips voice-tagged bursts unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container) | `audio_bursts` → Blob | Python | ✅ **deployed** (`archiver:voice-v1`, writing to Blob) |
+| `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`ingest:lat-v1`) |
+| `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:reclaim-v1`) |
+| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **strips voice-tagged bursts unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container) | `audio_bursts` → Blob | Python | ✅ **deployed** (`archiver:leak-fix-v3`, writing to Blob) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
-| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:ae-v1`, TF 2.21; YAMNet baked offline). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
-| `validator/` | **GANON v4** validation (template match + RandomForest TP/FP gate, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:ganon-v4-v3`, rev --0000019, `VALIDATOR_BACKEND=ganon-v4`; ganon-v4 staged into `/app/ganon_v4_pkg`, run via the **warm in-process GanonDetector ~90 ms/candidate**; sklearn pinned 1.8.0; rejecting AE FPs `corr=0`). Kilo + mock selectable |
-| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`:v1`, drop sink) |
-| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v29`, HTTPS) |
-| `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero) |
+| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
+| `validator/` | **GANON v4** validation (template match + RandomForest TP/FP gate, confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:b32-reclaim-v1`, `VALIDATOR_BACKEND=ganon-v4`; ganon-v4 staged into `/app/ganon_v4_pkg`, run via the **warm in-process GanonDetector ~90 ms/candidate**; sklearn pinned 1.8.0; rejecting AE FPs `corr=0`; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
+| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:batch100-v1`, drop sink) |
+| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v31`, HTTPS) |
+| `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v30`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
 
@@ -440,7 +440,9 @@ Run the simulator (`dronesim.main`), then each consumer with
 `infra/terraform/` provisions (into BattleLabAFTAC): Redis, ACR, Log Analytics,
 managed identity, Cosmos (serverless + TTL), IoT Hub + DPS, a Container Apps
 environment, and all apps — `ingest` (HTTPS), `detector`/`validator`/
-`tak_publisher` (internal, KEDA redis-streams scalers), `admin`/`review` (HTTPS),
+`tak_publisher` (internal; live scalers are now **CPU 65%** on the hot-path
+consumers — redis-streams PEL never fired on lag; tak-publisher keeps it),
+`admin`/`review` (HTTPS),
 `simulator` + `shaw_bridge` + `webcam_bridge` (internal, 1 replica each). Flow:
 
 ```bash
@@ -511,13 +513,14 @@ registered; the Shaw bridge live-pulls QST audio for the active SH stations.
 Still open:
 - **ML cascade is REAL: Silero voice → Angels Envy detector → GANON v4 validator.**
   The **detector primary is Angels Envy** (`DETECTOR_PRIMARY_MODEL=angels-envy`,
-  `detector:ae-v1`, reads `audio_bursts` 16 kHz); Kilo Lani is the selectable
+  `detector:reclaim-v1`, reads `audio_bursts` 16 kHz); Kilo Lani is the selectable
   alternate detector (`DETECTOR_PRIMARY_MODEL=kilo`, reads `audio_bursts_8k`). The
   **validator is GANON v4** (`VALIDATOR_BACKEND=ganon-v4`); Kilo + mock stay
   selectable. Swap models by building a new image tag + `az containerapp update
   --image` + the relevant `*_MODE`/`BACKEND` env.
-- **resampler + archiver** have proven code but **no cloud Container App yet**
-  (so `audio_bursts_8k` for the review live-tap isn't being produced in cloud).
+- ~~resampler + archiver have no cloud Container App yet~~ — **both deployed**
+  (`resampler:reclaim-v1` min3, `archiver:leak-fix-v3`); `audio_bursts_8k` is
+  produced in cloud and the review live-tap is hot.
 - **TAK** sink is `drop` (no endpoint yet).
 - **Phone DPS path 401s** — phones use a **direct IoT Hub connection string**
   baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
@@ -577,14 +580,32 @@ Still open:
   - **Env vCPU budget is tight** — a detector rollout runs old+new together; at
     high mins that 2× overlap won't schedule → "Degraded / 0/N ready". Keep mins
     modest; revert band-aid bumps after.
-- **Pipeline Status page** at `/pipeline` on the admin: live Redis backlogs +
-  servers-vs-min/max + the operator's last-3 reports + a cost estimate (Container
-  Apps vs reserved-VM crossover). Reports POST to `/api/pipeline/report` with
-  `ADMIN_REPORT_TOKEN` (set live, NOT yet in admin.tf); Redis-backed store.
+- **Pipeline Status page** at `/pipeline` on the admin: live per-group **lag**
+  (the real keeping-up signal; XLEN/cap is shown but never alarmed for grouped
+  streams — they pin at cap by design) + servers-vs-min/max + the operator's
+  last-3 reports + a cost estimate (Container Apps vs reserved-VM crossover).
+  Reports POST to `/api/pipeline/report` with `ADMIN_REPORT_TOKEN` (set live,
+  NOT yet in admin.tf); Redis-backed store.
 - **Archiver PEL leak — FIXED.** It read `>` only and Redis 6.0 has no XAUTOCLAIM,
   so entries delivered to dead consumers orphaned in the group PEL (~423k). Added
   `reclaim_orphans` (XPENDING idle-filtered → XCLAIM existing / XACK trimmed; note
   XCLAIM returns `(None,None)` for trimmed) on startup + every 5 min.
+- **Validator PEL leak + ghost backlog — FIXED (2026-06-11, `validator:b32-reclaim-v1`
+  + `admin:v31`).** Same XAUTOCLAIM bug as the archiver: the validator's `_reclaim`
+  called XAUTOCLAIM, which doesn't exist on Redis 6.0 — the broad `except` logged it
+  at DEBUG, so reclaim was a **silent no-op in cloud forever**. Combined with
+  per-replica hostname consumer names (correct) + restart churn, the group hit 188
+  dead consumers + 214 permanently-pending orphans. The validator was actually
+  CAUGHT UP — it only *looked* behind because (a) those orphans never drained and
+  (b) the admin /pipeline page alarmed on `XLEN/cap`, and a grouped stream pins at
+  its MAXLEN cap by design (acked entries persist until trim). Fixes: validator
+  `_reclaim` rewritten to the archiver's XPENDING→XCLAIM pattern + a
+  `_sweep_dead_consumers` (XGROUP DELCONSUMER for empty consumers idle >
+  `VALIDATOR_SWEEP_IDLE_MS`, default 15 min), both on startup then every
+  `VALIDATOR_MAINTENANCE_INTERVAL_S` (300); `BATCH_COUNT` default 100→32 (100 let
+  one replica hog ~10 MB of candidates + defer acks while siblings idled); admin
+  /pipeline now computes per-group **lag** (newest-id minus last-delivered-id, in
+  seconds) and alarms on that, never on `%` of cap for grouped streams.
 - **Cosmos → Texas co-location is QUEUED for a SUPERVISED run.** The detections
   account also holds durable `users` (admin login creds), `signatures` (QST
   library), `audio_catalog` — a fresh-account replace drops them. Don't do it
@@ -662,42 +683,48 @@ in-memory signatures). NOTE: several runtime env (`REVIEW_DEVICES_SOURCE=heartbe
 `REVIEW_BLOB_CONNECTION_STRING`, catalog container) are set **out-of-band, not yet
 in `review.tf`** — drift to reconcile.
 
-**Status:** ✅ **deployed** (`review:v19`, HTTPS, scale-to-zero). Live tap is hot
+**Status:** ✅ **deployed** (`review:v30`, HTTPS, scale-to-zero). Live tap is hot
 (cloud resampler deployed). Production SPA should still become a Vite/React build
 fronted by Static Web Apps / CDN rather than served through the API.
 
 ## Deployed footprint (sizing / cost basis)
 
 Container Apps (Consumption, usgovtexas). Always-on cost = `min` replicas
-running 24/7; `max` is the KEDA ceiling under load.
+running 24/7; `max` is the scale ceiling under load. **Hot-path consumers now
+scale on CPU utilization 65%, not KEDA redis-streams** (the PEL trigger never
+fired on lag — see the 500-sensor findings); tak-publisher still has the
+redis-streams rule. Table = LIVE config 2026-06-12, which is the **500-sensor
+provisioning** (mins bumped during the run because KEDA won't autoscale these
+stages) — revert the bolded mins when the sim fleet stops.
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| ast-filter | 0.5 | 1Gi | **2** | 6 | REAL Silero VAD (ONNX, ~17 ms/burst; was 2.0/4Gi/min4 for AST). min=2 for the data→detect latency tail (first hop), not throughput |
-| detector | 1.0 | 2Gi | **2** | 6 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; was 2/4Gi for Kilo). min=2 for latency (hot path) |
-| validator | 0.5 | 1Gi | **2** | 4 | REAL Ganon v4 (in-process, 8 kHz, candidates-only; peak ~0.44Gi). min=2 for latency (hot path) |
+| ast-filter | 0.5 | 1Gi | **6** | 10 | REAL Silero VAD (ONNX, ~17 ms/burst). 500-sim provisioning; steady-state min=2 (latency tail) |
+| detector | 1.0 | 2Gi | **6** | 10 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi). 500-sim provisioning; steady-state min=2 |
+| validator | 1.0 | 2Gi | **2** | 8 | REAL Ganon v4 (in-process, 8 kHz, candidates-only; peak ~0.44Gi — mem over-provisioned, 1Gi fine) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
-| resampler | 0.5 | 1Gi | 1 | 3 | |
+| resampler | 0.5 | 1Gi | **3** | 6 | 500-sim provisioning; steady-state min=1 |
 | archiver | 0.5 | 1Gi | 1 | 1 | |
 | shaw-bridge | 0.5 | 1Gi | 1 | 1 | |
-| review | 0.5 | 1Gi | 1 | 2 | intended scale-to-zero (var=0); live currently min=1 — reconcile |
+| review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | |
-| admin | 0.5 | 1Gi | 0 | 2 | scale-to-zero |
+| admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
 | webcam-bridge | 0.5 | 1Gi | 1 | 1 | deployed (enabled=true); 1 thread/feed, yt-dlp+ffmpeg |
-| simulator | 0.5 | 1Gi | — | — | staged OFF (count=0) |
+| simulator | 2.0 | 4Gi | 1 | 1 | **stress test: 500 sensors** (~100 bursts/s); shut down + revert mins when the test concludes |
 
-Always-on baseline (sum of `min` replicas): was **~4.75 vCPU + ~9.5 GiB**
-(live-confirmed 2026-06-07); **+~2.0 vCPU + ~4 GiB** after bumping the three
-hot-path consumers (ast-filter, detector, validator) from min=1→2 on 2026-06-09
-to hold data→detect <1s (the micro-queue at min=1 produced a >1s tail even on
-real phone traffic; KEDA never tripped because low-but-bursty load doesn't build
-PEL backlog). `review`/`admin` are min=0 / scale-to-zero. After the Silero gate + the
-AE/Kilo cascade swap + right-sizing (detector 2/4→1/2, validator 1/2→0.5/1, both
-measured well under), **no service is heavy anymore** — all hot-path models are
-measured cheap (Silero 0.017, AE 0.054, Kilo 0.08 vCPU-s/burst). Compute is no
-longer the cost driver; see `docs/COST_MODEL.md`. KEDA scales consumers out on
-burst/backlog above this baseline (observed 2026-06-07: validator at 3 replicas
-on candidate backlog even at ~10 devices — the rest at min).
+Always-on baseline (sum of `min` replicas): **~14.75 vCPU pipeline (+2.0 sim)
+under the live 500-sensor provisioning**; the steady-state (small-fleet)
+baseline it should revert to is **~6.75 vCPU + ~13.5 GiB** (the 2026-06-09
+shape: hot-path consumers min=2 to hold data→detect <1s — the micro-queue at
+min=1 produced a >1s tail even on real phone traffic; KEDA never tripped because
+low-but-bursty load doesn't build PEL backlog). `review`/`admin` are min=0 /
+scale-to-zero. After the Silero gate + the AE/Kilo cascade swap, **no service is
+heavy anymore** — all hot-path models are measured cheap (Silero 0.017, AE
+0.054, Kilo 0.08 vCPU-s/burst), though the 500-run showed real compute lands
+~15-25% above the per-burst estimates. Compute is no longer the cost driver; see
+`docs/COST_MODEL.md`. At the 500-sensor footprint the reserved-VM crossover is
+CROSSED (Container Apps ~$16.7k/yr Gov vs ~$8.3k reserved — admin /pipeline
+shows the live estimate).
 
 Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.
