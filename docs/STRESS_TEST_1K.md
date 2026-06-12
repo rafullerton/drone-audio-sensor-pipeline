@@ -80,11 +80,24 @@ curl -s -X POST "https://<admin-fqdn>/api/pipeline/report" \
 3. either way, document every change here + CLAUDE.md in the same session.
 
 **Known walls, in expected order of appearance:**
-1. **Redis C1 ops/s** (~3,200 needed at 1k vs ~1,600 at 500 observed; the
-   500-run plateaued ~1,100 before the detector was batched). Mitigations:
-   pipeline the validator + simulator round-trips (ast_filter + detector are
-   already batched); then scale C1 → C2 (do it at a hold point, not mid-step —
-   scaling a memory-only cache can blip the streams).
+1. **Redis C1 server load** — MEASURED at 500 sensors (Azure Monitor,
+   2026-06-11): serverLoad **avg 40% / peak 58%**, ~1,500 ops/s, read+write
+   ~27 MB/s avg. Linear extrapolation puts 1k at **~80% avg with peaks
+   pinned** — past Azure's ~80% danger zone, so a Redis step IS expected
+   during this ramp, probably around ~700–800 sensors. Decision (2026-06-11):
+   - Free lever first: pipeline the validator + simulator round-trips
+     (ast_filter + detector already batched) — cuts ops ~20–30%.
+   - Scale trigger: **serverLoad sustained > 70%**, or group lag growing while
+     consumer CPU is low, or read+write approaching the C1 bandwidth cap.
+   - When triggered, go **straight to P1 (Premium)**, skipping C2/C3: the
+     C-tier throughput steps are uneven (C2 adds little CPU), C3 costs ≈ P1,
+     and P1 buys dedicated cores (predictable p99 on shared-infra-free
+     hardware), ~3× bandwidth, the clustering path for 2k+, and VNet injection
+     (a likely production-accreditation requirement in Gov anyway). ~$3.5k/yr
+     Gov — ~10% of a 1k-sensor system's run rate, no longer "last resort".
+   - Execute at a ramp HOLD point: scaling a memory-only cache blips the
+     streams (consumers reconnect, ring refills in ~1 min; detections in
+     Cosmos are unaffected). Never mid-step. Confirm Gov P1 pricing first.
 2. **Detector replica ceiling** — if >8 replicas again *drops* ops/s
    (connection contention, seen at 500 pre-batching), the fix is fewer+bigger
    replicas (2 vCPU) or more Redis batching, not more replicas.

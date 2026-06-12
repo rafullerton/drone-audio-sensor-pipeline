@@ -582,7 +582,11 @@ Still open:
     on the validator's confirm path — **RESOLVED 2026-06-11: Cosmos migrated to
     usgovtexas** (see Status); (2) the **C1 Redis round-trip flood** above.
     Remaining levers: batch Redis in ast-filter + validator (free), **C1→P1
-    Redis** (~$3.5k/yr Gov, last resort).
+    Redis** (~$3.5k/yr Gov — no longer "last resort": measured 2026-06-11 at
+    500 sensors the C1 runs serverLoad avg 40%/peak 58%, so 1k extrapolates to
+    ~80%+ = the wall. Decision: skip C2/C3 and go straight to P1 when
+    serverLoad sustains >70% during the 1k ramp — dedicated cores, ~3×
+    bandwidth, clustering path, VNet. Full rule in docs/STRESS_TEST_1K.md.)
   - **CPU-based autoscaling does NOT work for these stages** — they're I/O-bound on
     Redis, so they sit <65% CPU while the queue backs up; the scaler never fires.
     The real fix is queue-depth/lag-based scaling (the `qdepth` emitter in
