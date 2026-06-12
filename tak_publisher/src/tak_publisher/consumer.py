@@ -45,6 +45,11 @@ class DetectionConsumer:
         if self._client is not None:
             await self._client.xack(self._cfg.detections_stream, self._cfg.group, msg_id)
 
+    async def ack_many(self, msg_ids: list[str]) -> None:
+        """Ack a whole batch in one XACK round-trip (XACK takes many ids)."""
+        if self._client is not None and msg_ids:
+            await self._client.xack(self._cfg.detections_stream, self._cfg.group, *msg_ids)
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()

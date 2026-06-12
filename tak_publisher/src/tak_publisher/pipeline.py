@@ -32,18 +32,19 @@ class TakPublisher:
         await self._sink.connect()
         log.info("tak publisher up: sink=%s", self._sink.name)
 
-    async def _handle(self, msg_id: str, detection: dict) -> None:
+    async def _handle(self, msg_id: str, detection: dict) -> bool:
+        """Process one detection. Returns True if the message should be acked
+        (sent / duplicate / dropped), False to leave it unacked for redelivery
+        (e.g. the TAK socket is down). The caller acks the batch in one round-trip."""
         detection_id = detection.get("detection_id", "")
         if self._dedup.is_duplicate(detection_id):
             log.debug("duplicate detection %s; skipping", detection_id)
-            await self._consumer.ack(msg_id)
-            return
+            return True
 
         event = build_event(detection, self._cfg.cot)
         if event is None:
             log.warning("detection %s has no location; dropping (no CoT point)", detection_id)
-            await self._consumer.ack(msg_id)
-            return
+            return True
 
         summary = (
             f"{event.callsign} @ {event.lat:.4f},{event.lon:.4f} :: {event.remarks}"
@@ -51,20 +52,24 @@ class TakPublisher:
         ok = await self._sink.send(event.uid, event.to_xml_bytes(), summary)
         if ok:
             self._sent += 1
-            await self._consumer.ack(msg_id)
-        else:
-            # leave unacked for redelivery (e.g. TAK socket down)
-            log.warning("sink failed for %s; will redeliver", event.uid)
+            return True
+        # leave unacked for redelivery (e.g. TAK socket down)
+        log.warning("sink failed for %s; will redeliver", event.uid)
+        return False
 
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             batch = await self._consumer.read()
+            ack_ids: list[str] = []
             for msg_id, detection in batch:
                 try:
-                    await self._handle(msg_id, detection)
+                    if await self._handle(msg_id, detection):
+                        ack_ids.append(msg_id)
                 except Exception as e:
                     log.error("detection %s failed: %s", msg_id, e)
-                    await self._consumer.ack(msg_id)
+                    ack_ids.append(msg_id)  # ack on hard error so it isn't redelivered forever
+            # One XACK for the whole read instead of one per detection.
+            await self._consumer.ack_many(ack_ids)
 
     async def close(self) -> None:
         await self._consumer.close()

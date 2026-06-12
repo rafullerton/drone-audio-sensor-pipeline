@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 from dataclasses import dataclass, field
 
 
@@ -27,9 +28,12 @@ class RedisConfig:
     url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
     group: str = field(default_factory=lambda: _env("GROUP", "tak-publisher"))
-    consumer: str = field(default_factory=lambda: _env("CONSUMER", "tak-1"))
+    # Unique per replica (= hostname) so the group distributes detections across
+    # replicas if KEDA scales out — a fixed "tak-1" made all replicas share one
+    # consumer identity (same scaling bug fixed in detector/validator/resampler).
+    consumer: str = field(default_factory=lambda: _env("CONSUMER", f"tak-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
-    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 16))
+    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 100))
 
 
 @dataclass
