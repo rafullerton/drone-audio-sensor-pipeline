@@ -693,6 +693,16 @@ Still open:
   contents). `qst_audit` history is gone (Azure support restore of the deleted
   account is the only path, ~30-day window from 2026-06-11). Lesson: a
   data-store migration must inventory CONSUMERS, not just this repo's apps.
+  **Follow-on fix — `qst:v7` (2026-06-12):** the QST map page 500'd on
+  `/api/map/signatures` — `count_signatures_by_station` used a cross-partition
+  `GROUP BY` aggregate, which the **Python Cosmos SDK cannot run** (gateway:
+  "only supports 'VALUE <AggregateFunc>'"). Rewritten to `SELECT VALUE
+  c.station_name` + client-side count. Shipped as an **overlay image** (`FROM
+  qst:v6` + one COPY — the qst app's source tree is NOT on this machine;
+  upstream the patch to wherever that source lives). Note the map's
+  *detections* layers (`/api/map/detections`, `…/timeseries`) return `{}` by
+  design — the azure provider never implemented them (v6 capability gap, not
+  a migration break); detections themselves read fine via `/api/detections`.
 - **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
   private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
   this repo; kilo-lani + qst-client created/populated. **Pending:** de-vendor the
