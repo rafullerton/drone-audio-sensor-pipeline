@@ -718,10 +718,17 @@ Still open:
   "only supports 'VALUE <AggregateFunc>'"). Rewritten to `SELECT VALUE
   c.station_name` + client-side count. Shipped as an **overlay image** (`FROM
   qst:v6` + one COPY — the qst app's source tree is NOT on this machine;
-  upstream the patch to wherever that source lives). Note the map's
-  *detections* layers (`/api/map/detections`, `…/timeseries`) return `{}` by
-  design — the azure provider never implemented them (v6 capability gap, not
-  a migration break); detections themselves read fine via `/api/detections`.
+  upstream the patch to wherever that source lives). **`qst:v8` (same day):**
+  the Metrics/map page was empty because the azure provider never implemented
+  the map detection aggregates (v6 capability gap, not a migration break) —
+  `get_map_detections` + `get_map_detection_timeseries` now implemented on top
+  of `_filtered_detection_docs` (client-side aggregation, same Python-SDK
+  no-GROUP-BY constraint; counts clip at the `detections_scan` cap). Both
+  overlay patches (v7+v8) need **upstreaming to the qst source tree**, which
+  is NOT on this machine. Transient: provider windows filter on `c._ts`, and
+  migrated docs carry a fresh `_ts` (2026-06-11), so map windows include
+  pre-migration events until ~2026-06-18 (bucket timestamps still show true
+  event time).
 - **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
   private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
   this repo; kilo-lani + qst-client created/populated. **Pending:** de-vendor the
