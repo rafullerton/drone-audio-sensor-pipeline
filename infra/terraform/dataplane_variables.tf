@@ -125,9 +125,9 @@ variable "detector_primary_model" {
   default     = "angels-envy"
 }
 variable "validator_backend" {
-  description = "Stage-2 validator: kilo (default, Kilo Lani CNN confirming the AE first pass) | mock. The independent template matcher runs as its own service."
+  description = "Stage-2 validator: ganon-v4 (production — GANON template matcher, in-process) | kilo | mock. Default MUST stay ganon-v4: a targeted apply once reverted the out-of-band live value to kilo (2026-06-12), silently swapping the production validator."
   type        = string
-  default     = "kilo"
+  default     = "ganon-v4"
 }
 variable "validator_image" {
   type    = string
