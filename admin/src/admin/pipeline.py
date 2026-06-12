@@ -16,21 +16,53 @@ import redis.asyncio as aioredis
 
 log = logging.getLogger("admin.pipeline")
 
-# Whole-pipeline streams, in flow order. caps mirror the producers' MAXLEN so we
-# can show "% of cap" (a stream pinned at its cap = downstream can't keep up).
+# Whole-pipeline streams, in flow order. caps mirror the producers' MAXLEN.
+# NOTE: XLEN-at-cap is NOT backlog. Acked entries stay in the stream until the
+# MAXLEN trim, so any stream that has ever seen cap-many entries reads 100% full
+# forever. The signal that a consumer can't keep up is each group's LAG — the
+# time between the newest stream entry and the group's last-delivered entry
+# (both encoded in the entry ids) — computed per group in backlogs().
 STREAMS = [
     ("audio_bursts_raw", None),
     ("audio_bursts", 2000),
-    ("audio_bursts_8k", 2000),
+    ("audio_bursts_8k", 100),
     ("detection_candidates", 5000),
     ("detections", None),
 ]
+# Buffer streams have NO draining consumer group today, so they sit pinned at
+# their (small) cap by design — that's a full ring buffer, not backlog. Don't
+# colour them red or fold them into the backpressure recommendation. audio_bursts_8k
+# only feeds the review Live tap + the selectable Kilo path; revisit if an 8k
+# consumer (Kilo detector) is deployed.
+BUFFER_STREAMS = {"audio_bursts_8k"}
 REPORTS_KEY = "pipeline:reports"
 REPORTS_KEEP = 10
 
+# Live running-replica counts are derived from Redis, NOT the Azure management
+# plane: the admin has no Container Apps read role (this RG has no
+# role-assignment rights), and the page is deliberately Redis-only. Each replica
+# registers a unique hostname consumer in its stage's consumer group, so the
+# count of *active* consumers (idle below SERVER_IDLE_MAX_MS — dead/scaled-down
+# replicas leave stale group entries that age out) ≈ running replicas. min/max
+# are the configured scale bounds: STATIC REFERENCE, update on a scale change
+# (we can't read live scale config without the management plane).
+# min/max reflect the LIVE container-app scale config (read via az 2026-06-11),
+# which has drifted above the Terraform defaults from the 500-sensor session.
+SERVER_GROUPS = [
+    {"app": "ast-filter",    "stream": "audio_bursts_raw",     "group": "ast",           "min": 6, "max": 10},
+    {"app": "detector",      "stream": "audio_bursts",         "group": "detector",      "min": 6, "max": 10},
+    {"app": "resampler",     "stream": "audio_bursts",         "group": "resampler",     "min": 3, "max": 6},
+    {"app": "archiver",      "stream": "audio_bursts",         "group": "archiver",      "min": 1, "max": 1},
+    {"app": "validator",     "stream": "detection_candidates", "group": "validator",     "min": 2, "max": 8},
+    {"app": "tak-publisher", "stream": "detections",           "group": "tak-publisher", "min": 1, "max": 2},
+]
+# A live consumer blocks on XREADGROUP for ~BLOCK_MS (5s) then loops, so its idle
+# stays under ~10s; a dead replica's idle grows unbounded. 30s cleanly separates.
+SERVER_IDLE_MAX_MS = 30_000
+
 # vCPU per replica per app — for the cost estimate off the live provisioned count.
 CPU_PER_APP = {
-    "ast-filter": 0.5, "detector": 1.0, "validator": 0.5, "resampler": 0.5,
+    "ast-filter": 0.5, "detector": 1.0, "validator": 1.0, "resampler": 0.5,
     "archiver": 0.5, "tak-publisher": 0.25, "ingest": 0.5,
 }
 # Rate card (commercial; Gov ~1.3x). Container Apps active vCPU $62.2/mo, mem
@@ -46,7 +78,12 @@ def cost_estimate(servers: list[dict]) -> dict | None:
     if not servers:
         return None
     import math
-    vcpu = sum(s["replicas"] * CPU_PER_APP.get(s["app"], 0.5) for s in servers)
+    # A stage with no active consumers (idle/quiet) still runs at its min, so use
+    # min as the floor when the live count is unknown — don't undercount the cost.
+    def _n(s):
+        r = s.get("replicas")
+        return r if r is not None else s.get("min", 0)
+    vcpu = sum(_n(s) * CPU_PER_APP.get(s["app"], 0.5) for s in servers)
     mem = 2 * vcpu
     ca_mo = vcpu * 62.2 + mem * 7.78 + _FIXED_MO
     n_vms = max(1, math.ceil(vcpu / 8))
@@ -64,30 +101,85 @@ class PipelineStatus:
     def __init__(self, cfg) -> None:
         self._url = cfg.redis_url
         self._client: aioredis.Redis | None = None
+        self._raw: aioredis.Redis | None = None
 
     async def _redis(self) -> aioredis.Redis:
         if self._client is None:
             self._client = aioredis.from_url(self._url, decode_responses=True)
         return self._client
 
+    async def _redis_raw(self) -> aioredis.Redis:
+        # XINFO STREAM replies embed the stream's first/last ENTRIES, and the
+        # audio streams carry raw FLAC bytes — a decode_responses=True client
+        # throws UnicodeDecodeError on them, so backlogs() uses this one.
+        if self._raw is None:
+            self._raw = aioredis.from_url(self._url, decode_responses=False)
+        return self._raw
+
+    @staticmethod
+    def _dec(v):
+        return v.decode() if isinstance(v, bytes) else v
+
+    @classmethod
+    def _id_ms(cls, stream_id) -> int:
+        try:
+            return int(cls._dec(stream_id).split("-")[0])
+        except (ValueError, AttributeError):
+            return 0
+
     async def backlogs(self) -> list[dict]:
-        r = await self._redis()
+        r = await self._redis_raw()
         rows = []
         for stream, cap in STREAMS:
             try:
                 xlen = await r.xlen(stream)
+                info = {self._dec(k): v for k, v in (await r.xinfo_stream(stream)).items()}
             except Exception:
                 continue
+            newest_ms = self._id_ms(info.get("last-generated-id"))
             groups = []
             try:
                 for g in await r.xinfo_groups(stream):
-                    groups.append({"name": g.get("name"), "pending": int(g.get("pending") or 0)})
+                    g = {self._dec(k): v for k, v in g.items()}
+                    # lag = newest entry vs last delivered, by id timestamp. 0 ==
+                    # caught up. This is the real "keeping up" signal (XLEN is a
+                    # ring of already-consumed entries; pending counts orphans).
+                    delivered_ms = self._id_ms(g.get("last-delivered-id"))
+                    lag_s = max(0.0, (newest_ms - delivered_ms) / 1000) if delivered_ms else None
+                    groups.append({
+                        "name": self._dec(g.get("name")),
+                        "pending": int(g.get("pending") or 0),
+                        "lag_s": round(lag_s, 1) if lag_s is not None else None,
+                    })
             except Exception:
                 pass
             rows.append({
                 "stream": stream, "xlen": xlen, "cap": cap,
                 "pct": round(100 * xlen / cap) if cap else None,
                 "groups": groups,
+                "buffer": stream in BUFFER_STREAMS,
+            })
+        return rows
+
+    async def servers(self) -> list[dict]:
+        """Live running-replica count per stage, from active consumers in each
+        stage's Redis group, paired with the configured min/max. Recomputed every
+        page load (same as backlogs), so it updates on refresh rather than going
+        stale between operator reports. replicas=None means the group doesn't
+        exist yet (no traffic) — shown as unknown, not zero."""
+        r = await self._redis()
+        rows = []
+        for spec in SERVER_GROUPS:
+            try:
+                cons = await r.xinfo_consumers(spec["stream"], spec["group"])
+                replicas = sum(
+                    1 for c in cons if int(c.get("idle") or 0) <= SERVER_IDLE_MAX_MS
+                )
+            except Exception:
+                replicas = None  # group/stream not created yet
+            rows.append({
+                "app": spec["app"], "replicas": replicas,
+                "min": spec["min"], "max": spec["max"],
             })
         return rows
 
@@ -107,22 +199,34 @@ class PipelineStatus:
     @staticmethod
     def live_rec(backlogs: list[dict]) -> dict:
         """A simple, always-fresh recommendation from the live depths — so the
-        page says something useful even between operator reports."""
+        page says something useful even between operator reports. Keyed on group
+        LAG, not XLEN/cap: a grouped stream sits pinned at its cap by design
+        (acked entries persist until trim), which used to read as a permanent
+        false 'validator saturated'."""
+        worst = None  # (lag_s, group, stream)
         for b in backlogs:
-            if b["stream"] == "detection_candidates" and (b["pct"] or 0) >= 95:
-                return {"level": "warn", "text": "Candidate stream at cap — validator saturated. Check validator replicas vs max; raise the ceiling if pinned."}
+            for g in b["groups"]:
+                if g.get("lag_s") is not None and (worst is None or g["lag_s"] > worst[0]):
+                    worst = (g["lag_s"], g["name"], b["stream"])
+        if worst and worst[0] >= 60:
+            return {"level": "warn", "text": f"{worst[1]} is {worst[0]:.0f}s behind on {worst[2]} — consumer falling behind. Check its replicas vs max."}
         for b in backlogs:
             for g in b["groups"]:
                 if g["name"] == "archiver" and g["pending"] > 50_000:
                     return {"level": "warn", "text": "Archiver pending very high — likely an ack leak. Check the archiver."}
+        if worst and worst[0] >= 15:
+            return {"level": "watch", "text": f"{worst[1]} is {worst[0]:.0f}s behind on {worst[2]} — watch for backup."}
         for b in backlogs:
+            if b.get("buffer") or b["groups"]:
+                continue  # grouped/buffer streams pin at cap by design — lag covers them
             if b["cap"] and (b["pct"] or 0) >= 80:
                 return {"level": "watch", "text": f"{b['stream']} at {b['pct']}% of cap — watch for downstream backup."}
         return {"level": "ok", "text": "All pipeline streams nominal."}
 
     async def close(self) -> None:
-        if self._client is not None:
-            try:
-                await self._client.aclose()
-            except Exception:
-                pass
+        for c in (self._client, self._raw):
+            if c is not None:
+                try:
+                    await c.aclose()
+                except Exception:
+                    pass

@@ -13,39 +13,36 @@
 
   <h2>Backlogs (live)</h2>
   <table>
-    <thead><tr><th>Stream</th><th>Depth</th><th>% of cap</th><th>Consumers (pending)</th></tr></thead>
+    <thead><tr><th>Stream</th><th>Depth</th><th>Group lag</th><th>Consumers (pending)</th></tr></thead>
     <tbody>
       {% for b in backlogs %}
       <tr>
-        <td>{{ b.stream }}</td>
-        <td>{{ b.xlen }}{% if b.cap %} / {{ b.cap }}{% endif %}</td>
-        <td>{% if b.pct is not none %}<span class="{% if b.pct >= 95 %}bad{% elif b.pct >= 80 %}warn{% else %}good{% endif %}">{{ b.pct }}%</span>{% else %}—{% endif %}</td>
+        <td>{{ b.stream }}{% if b.buffer %} <span class="hint">(buffer)</span>{% endif %}</td>
+        <td>{{ b.xlen }}{% if b.cap %} / {{ b.cap }}{% endif %}{% if b.groups and b.pct is not none and b.pct >= 95 %} <span class="hint">(ring full — normal)</span>{% endif %}</td>
+        <td>{% if b.buffer and not b.groups %}<span class="hint">no consumer (Live tap / Kilo only)</span>{% elif b.groups %}{% for g in b.groups %}{% if g.lag_s is not none %}<span class="{% if g.lag_s >= 60 %}bad{% elif g.lag_s >= 15 %}warn{% else %}good{% endif %}">{{ g.name }} {{ g.lag_s }}s</span>{% else %}<span class="hint">{{ g.name }} —</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}—{% endif %}</td>
         <td class="hint">{% for g in b.groups %}{{ g.name }}={{ g.pending }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
+  <p class="hint">Lag = newest entry vs the group's last-delivered entry (0s = caught up). Depth at cap is NOT backlog — acked entries stay in the stream until the MAXLEN trim, so a grouped stream reads full by design.</p>
 
-  <h2>Servers vs min/max {% if latest %}<span class="hint">— as of {{ latest.ts }}</span>{% endif %}</h2>
-  {% if latest and latest.servers %}
+  <h2>Servers vs min/max <span class="hint">— live, recomputed each load</span></h2>
   <table>
     <thead><tr><th>App</th><th>Running</th><th>Min</th><th>Max</th><th></th></tr></thead>
     <tbody>
-      {% for s in latest.servers %}
+      {% for s in servers %}
       <tr>
         <td>{{ s.app }}</td>
-        <td>{{ s.replicas }}</td>
+        <td>{% if s.replicas is none %}<span class="hint">—</span>{% else %}{{ s.replicas }}{% endif %}</td>
         <td>{{ s.min }}</td>
         <td>{{ s.max }}</td>
-        <td>{% if s.replicas >= s.max %}<span class="bad">AT MAX</span>{% elif s.replicas > s.min %}<span class="warn">scaled out</span>{% else %}<span class="good">baseline</span>{% endif %}</td>
+        <td>{% if s.replicas is none %}<span class="hint">idle / no traffic</span>{% elif s.replicas >= s.max %}<span class="bad">AT MAX</span>{% elif s.replicas > s.min %}<span class="warn">scaled out</span>{% elif s.replicas < s.min %}<span class="warn">below min</span>{% else %}<span class="good">baseline</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  {% if latest.latency %}<p class="hint">data→detect: max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}</p>{% endif %}
-  {% else %}
-  <p class="empty">No operator report yet — server counts appear after the first 30-min report.</p>
-  {% endif %}
+  <p class="hint">Running = active stream consumers (one per replica), idle &lt; 30s. min/max are configured scale bounds (static reference — update on a scale change). A deploy briefly shows both revisions' consumers.{% if latest and latest.latency %} · data→detect (last report): max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}{% endif %}</p>
 
   {% if cost %}
   <h2>Cost estimate <span class="hint">— at the current {{ cost.vcpu }} provisioned vCPU</span></h2>

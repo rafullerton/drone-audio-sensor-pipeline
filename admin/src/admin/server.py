@@ -315,13 +315,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def pipeline_page(request: Request):
         p = await require(request)
         backlogs = await pipeline.backlogs()
+        servers = await pipeline.servers()
         reports = await pipeline.reports(3)
         latest = reports[0] if reports else None
         return templates.TemplateResponse(request, "pipeline.html", {
             "cfg": cfg, "principal": p,
-            "backlogs": backlogs, "reports": reports, "latest": latest,
+            "backlogs": backlogs, "servers": servers, "reports": reports, "latest": latest,
             "live_rec": pipeline.live_rec(backlogs),
-            "cost": cost_estimate(latest.get("servers")) if latest else None,
+            "cost": cost_estimate(servers),
         })
 
     @app.post("/api/pipeline/report")
