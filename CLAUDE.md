@@ -47,7 +47,7 @@ Government**.
                                                                                 │ group "validator"
                                                                                 ▼
                                                               validator = GANON v4 (template match + TP/FP gate; Kilo selectable)
-                                                              confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT──▶ sink (drop|file|tak)
+                                                              confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ FreeTAKServer (+ web UI)
                                                                         └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
 ```
 
@@ -85,7 +85,8 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
-| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:batch100-v1`, drop sink) |
+| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:batch100-v1`, **sink=tak → FreeTAKServer** since 2026-06-12: plain TCP `drone-audio-fts:8087`, `TAKPUB_TAK_USE_TLS=false`; empty host falls back to drop) |
+| `infra/terraform/fts.tf` | **FreeTAKServer** (TAK endpoint) + **web UI**: receives CoT from tak_publisher; operator UI external HTTPS (default login admin/password — change it) | CoT TCP 8087 (internal) + REST 19023 → UI :5000 | ghcr images | ✅ **deployed** (`fts/freetakserver` + `fts/ui` imported from ghcr.io/freetakteam into ACR; core = internal TCP ingress + az-YAML-patched 19023 additional port, `ignore_changes=[ingress]`; state EPHEMERAL — see fts.tf header) |
 | `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v32`, HTTPS; Replay tab bundles the GANON v6p pkg — whole-blob replay ~5× faster) |
 | `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v30`, HTTPS, scale-to-zero) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
@@ -557,7 +558,19 @@ Still open:
 - ~~resampler + archiver have no cloud Container App yet~~ — **both deployed**
   (`resampler:reclaim-v1` min3, `archiver:leak-fix-v3`); `audio_bursts_8k` is
   produced in cloud and the review live-tap is hot.
-- **TAK** sink is `drop` (no endpoint yet).
+- **TAK endpoint — LIVE (2026-06-12): FreeTAKServer + web UI** (`fts.tf`).
+  tak_publisher runs `sink=tak` → plain TCP `drone-audio-fts:8087` (verified
+  "connected to TAK" in its logs; UI login + dashboard verified over HTTPS).
+  Hard-won Container Apps gotchas baked into fts.tf: (1) azurerm 4.60 has no
+  `additionalPortMappings`, so the FTS REST port 19023 is az-YAML-patched out
+  of band with `ignore_changes=[ingress]`; (2) **TCP-ingress apps are reached
+  app-to-app by BARE APP NAME + exposedPort** — the `.internal.<domain>` FQDN
+  times out for raw TCP; (3) the FTS UI **binds** to `FTS_UI_EXPOSED_IP`
+  (must be 0.0.0.0, not a FQDN) and needs its SQLite URI pointed at a writable
+  dir (`/tmp`, no volume). FTS state is ephemeral (acceptable for CoT relay);
+  default UI login admin/password — change after first login. No real CoT has
+  flowed yet (no confirmed detections since the sim stopped); the TCP session
+  is up and a detection will publish on arrival.
 - **Phone DPS path 401s** — phones use a **direct IoT Hub connection string**
   baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
   a release `signingConfig` + an APK Blob container.
@@ -781,13 +794,16 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 | archiver | 0.5 | 1Gi | 1 | 1 | |
 | shaw-bridge | 0.5 | 1Gi | 1 | 1 | |
 | review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
-| tak-publisher | 0.25 | 0.5Gi | 1 | 2 | |
+| tak-publisher | 0.25 | 0.5Gi | 1 | 2 | sink=tak → fts:8087 |
+| fts | 1.0 | 2Gi | 1 | 1 | FreeTAKServer core (TCP 8087 CoT internal + 19023 REST az-patched; stateful, never scale out) |
+| fts-ui | 0.5 | 1Gi | 1 | 1 | FTS web UI, external HTTPS :5000 |
 | admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
 | webcam-bridge | — | — | — | — | ⏹ staged off 2026-06-12 (destroyed; `webcam-bridge:v2` in ACR, re-enable via targeted apply) |
 | simulator | — | — | — | — | ⏹ staged off 2026-06-12 (500-sensor test concluded; `simulator:staggered-v1` in ACR; 1k runbook `docs/STRESS_TEST_1K.md`) |
 
-Always-on baseline (sum of `min` replicas): **~6.75 vCPU + ~13.5 GiB** (the
-2026-06-09 steady-state shape, restored 2026-06-12: hot-path consumers min=2 to
+Always-on baseline (sum of `min` replicas): **~8.25 vCPU + ~16.5 GiB** (the
+2026-06-09 steady-state shape restored 2026-06-12, +1.5 vCPU/3Gi for the
+FreeTAKServer pair added the same day: hot-path consumers min=2 to
 hold data→detect <1s — the micro-queue at min=1 produced a >1s tail even on
 real phone traffic; KEDA never tripped because low-but-bursty load doesn't
 build PEL backlog). `review`/`admin` are min=0 / scale-to-zero. After the

@@ -326,6 +326,20 @@ resource "azurerm_container_app" "tak_publisher" {
         name  = "TAKPUB_SINK"
         value = var.tak_sink
       }
+      # FreeTAKServer CoT endpoint (fts.tf): plain TCP 8087 over the internal
+      # ingress. Empty host (fts_enabled=false) makes the sink fall back to drop.
+      env {
+        name  = "TAKPUB_TAK_HOST"
+        value = var.fts_enabled ? local.fts_internal_fqdn : ""
+      }
+      env {
+        name  = "TAKPUB_TAK_PORT"
+        value = "8087"
+      }
+      env {
+        name  = "TAKPUB_TAK_USE_TLS"
+        value = "false"
+      }
     }
 
     custom_scale_rule {

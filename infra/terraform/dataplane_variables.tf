@@ -175,9 +175,9 @@ variable "tak_publisher_max_replicas" {
 }
 
 variable "tak_sink" {
-  description = "TAK publisher sink: drop (default, no endpoint), file, or tak."
+  description = "TAK publisher sink: tak (default — FreeTAKServer, see fts.tf), file, or drop."
   type        = string
-  default     = "drop"
+  default     = "tak"
 }
 
 # --- Cosmos DB detections store (Firestore parity) ---
