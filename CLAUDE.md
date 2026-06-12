@@ -499,6 +499,14 @@ for a in ingest detector validator tak-publisher admin review; do
   review v19) is **ahead of the committed `.tf`**, so a full apply would *revert*
   them. Land the admin/review `.tf` changes before any apply that touches them;
   until then keep applies targeted to the resource you're changing.
+- **A targeted apply reverts out-of-band env on THAT resource.** Lesson from
+  2026-06-12: the teardown's targeted validator apply silently flipped
+  `VALIDATOR_BACKEND` from the live out-of-band `ganon-v4` back to the stale TF
+  default `kilo` — the production validator ran Kilo for ~2 min before the log
+  line `backend=kilo-lani` gave it away. Before any apply that touches an app,
+  diff its live env (`az containerapp show ... env`) against the `.tf`, and keep
+  TF variable defaults equal to production truth (validator_backend now defaults
+  `ganon-v4`).
 
 CI (`.github/workflows/build-images.yml`) does the `az acr build` matrix via
 OIDC; see `docs/CI.md` for federated-credential setup.
