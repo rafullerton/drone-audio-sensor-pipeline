@@ -62,11 +62,17 @@ class TakConfig:
     ca_cert: str = field(default_factory=lambda: _env("TAK_CA_CERT", ""))
     connect_timeout_s: float = field(default_factory=lambda: _env_float("TAK_CONNECT_TIMEOUT_S", 15.0))
     max_reconnect_delay_s: float = field(default_factory=lambda: _env_float("TAK_MAX_RECONNECT_DELAY_S", 60.0))
-    # Periodic CoT ping. A TAK-server restart kills the socket SILENTLY: the
-    # first write after it "succeeds" into the dead kernel buffer (event acked
-    # + lost). The heartbeat detects the dead peer within seconds and keeps the
-    # session live/visible to the server. 0 disables.
+    # Periodic presence CoT (a real EUD identity, not a bare ping). Two jobs:
+    # (1) a TAK-server restart kills the socket SILENTLY — the first write
+    # after it "succeeds" into the dead kernel buffer (event acked + lost);
+    # the heartbeat detects the dead peer within seconds. (2) presence is what
+    # registers the publisher as a connected client/EUD on the server (bare
+    # t-x-c-t pings don't). 0 disables.
     heartbeat_seconds: float = field(default_factory=lambda: _env_float("TAK_HEARTBEAT_S", 30.0))
+    callsign: str = field(default_factory=lambda: _env("TAK_CALLSIGN", "DRONE-AUDIO-PUBLISHER"))
+    # Where the publisher EUD marker sits on a TAK map (default: Patrick SFB).
+    presence_lat: float = field(default_factory=lambda: _env_float("TAK_PRESENCE_LAT", 28.4889))
+    presence_lon: float = field(default_factory=lambda: _env_float("TAK_PRESENCE_LON", -80.5778))
 
 
 @dataclass

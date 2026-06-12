@@ -78,7 +78,8 @@ class TakSink:
 
     def __init__(self, cfg) -> None:
         self._cfg = cfg.tak
-        self._ping_uid = f"{cfg.cot.uid_prefix}.publisher-ping"
+        # Stable EUD uid for the publisher's presence events.
+        self._ping_uid = f"{cfg.cot.uid_prefix}.publisher"
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._delay = 1.0
@@ -101,34 +102,46 @@ class TakSink:
             raise RuntimeError("TAKPUB_TAK_HOST required for sink=tak")
         async with self._lock:
             await self._ensure_connected()
+            await self._send_presence_locked()
         if self._cfg.heartbeat_seconds > 0 and self._hb_task is None:
             self._hb_task = asyncio.create_task(self._heartbeat_loop())
 
-    def _ping_xml(self) -> bytes:
+    def _presence_xml(self) -> bytes:
+        """A real EUD presence event (what ATAK sends periodically) — registers
+        the publisher as a connected client on the server, with a fixed marker
+        at the configured home point."""
         from datetime import datetime, timedelta, timezone
 
         now = datetime.now(tz=timezone.utc)
-        stale = now + timedelta(seconds=max(2 * self._cfg.heartbeat_seconds, 60.0))
+        stale = now + timedelta(seconds=max(3 * self._cfg.heartbeat_seconds, 120.0))
         fmt = "%Y-%m-%dT%H:%M:%S.%fZ"
         return (
-            f'<event version="2.0" uid="{self._ping_uid}" type="t-x-c-t" how="m-g" '
+            f'<event version="2.0" uid="{self._ping_uid}" type="a-f-G-E-S" how="m-g" '
             f'time="{now.strftime(fmt)}" start="{now.strftime(fmt)}" stale="{stale.strftime(fmt)}">'
-            f'<point lat="0.0" lon="0.0" hae="0.0" ce="9999999" le="9999999"/></event>'
+            f'<point lat="{self._cfg.presence_lat}" lon="{self._cfg.presence_lon}" '
+            f'hae="0.0" ce="9999999" le="9999999"/>'
+            f'<detail><contact callsign="{self._cfg.callsign}" endpoint="*:-1:stcp"/>'
+            f'<__group name="Cyan" role="Team Member"/>'
+            f'<takv device="tak_publisher" platform="drone-audio-pipeline" os="linux" version="1"/>'
+            f"</detail></event>"
         ).encode()
+
+    async def _send_presence_locked(self) -> None:
+        assert self._writer is not None
+        self._writer.write(self._presence_xml() + b"\n")
+        await self._writer.drain()
 
     async def _heartbeat_loop(self) -> None:
         """Keep the TAK session live + verified. Without this, a server restart
         leaves a dead socket whose FIRST write still 'succeeds' (kernel buffer)
-        — the event is acked and silently lost. A failed ping drops the
-        connection so the next write reconnects fresh."""
+        — the event is acked and silently lost. A failed presence drops the
+        connection; the next pass (or send) reconnects fresh."""
         while True:
             await asyncio.sleep(self._cfg.heartbeat_seconds)
             try:
                 async with self._lock:
                     await self._ensure_connected()
-                    assert self._writer is not None
-                    self._writer.write(self._ping_xml() + b"\n")
-                    await self._writer.drain()
+                    await self._send_presence_locked()
             except asyncio.CancelledError:
                 raise
             except Exception as e:
