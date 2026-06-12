@@ -41,11 +41,23 @@ class RedisConfig:
     # worker) and audio_bursts backed up to its cap (~20s) under high load.
     consumer: str = field(default_factory=lambda: _env("CONSUMER", f"detector-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
-    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 10))
+    # 50 (was 100): each burst carries a ~100 KB audio payload, so count=100 lets
+    # one replica grab ~10 MB and defer its ack while the YAMNet inference grinds
+    # through it — hurting distribution across replicas. 50 is a saner middle for
+    # the batched inference.
+    batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 50))
     # AE candidates (audio + evidence) go here for the Kilo validator to pick
     # up. Low volume — only bursts that pass the AE gate land here.
     candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
     candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 5000))
+    # Reclaim/sweep PEL maintenance (Redis-6.0 compatible; same pattern as the
+    # validator). Bursts delivered but never acked (a replica crashed/restarted
+    # mid-batch) are reclaimed once idle this long so they don't sit in the PEL
+    # forever; dead group consumers (stranded hostnames) are swept once empty +
+    # idle. reclaim+sweep run on startup then every maintenance_interval_s.
+    reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 300000))
+    sweep_idle_ms: int = field(default_factory=lambda: _env_int("SWEEP_IDLE_MS", 900000))
+    maintenance_interval_s: int = field(default_factory=lambda: _env_int("MAINTENANCE_INTERVAL_S", 300))
 
 
 @dataclass

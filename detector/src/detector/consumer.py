@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import logging
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -12,6 +13,10 @@ import redis.asyncio as aioredis
 import soundfile as sf
 
 log = logging.getLogger("detector.consumer")
+
+
+def _dec(v) -> str:
+    return v.decode() if isinstance(v, bytes) else v
 
 # Raw-PCM codecs the phone falls back to when its MediaCodec FLAC encoder is
 # unavailable (it sends int16 little-endian mono with codec="" -> "pcm16").
@@ -90,6 +95,7 @@ class StreamConsumer:
         self._cfg = cfg.redis
         self._client: aioredis.Redis | None = None
         self._stream: str = self._cfg.source_stream
+        self._last_maintenance = 0.0  # monotonic; 0.0 -> run on first read
 
     @property
     def stream(self) -> str:
@@ -111,16 +117,101 @@ class StreamConsumer:
                 raise
         log.info("detector consuming %s (group=%s)", self._stream, self._cfg.group)
 
+    async def _reclaim(self) -> list[Burst]:
+        """Claim bursts orphaned by a crashed/restarted/scaled-down replica
+        (delivered but idle > reclaim_idle_ms) and purge PEL refs to entries the
+        stream has already trimmed.
+
+        Redis 6.0 (the Azure Gov ceiling) has no XAUTOCLAIM and does NOT
+        auto-purge PEL refs to trimmed entries, so this is the explicit
+        XPENDING -> XCLAIM dance (same pattern as the validator). XCLAIM's
+        min-idle still protects genuinely in-flight entries. Entries whose data
+        was trimmed come back as (None, None) — those are XACKed by original id
+        to clear the dangling ref. Reclaimed entries are re-decoded into Burst
+        objects; a malformed one is ack-skipped (same as read())."""
+        out: list[Burst] = []
+        scanned = 0
+        while scanned < 10_000:
+            pend = await self._client.xpending_range(
+                self._stream, self._cfg.group, min="-", max="+", count=200
+            )
+            if not pend:
+                break
+            old = [p for p in pend if int(p.get("time_since_delivered", 0)) >= self._cfg.reclaim_idle_ms]
+            if not old:
+                break  # remaining pending are live/recent — leave them to their consumers
+            ids = [p["message_id"] for p in old]
+            scanned += len(ids)
+            claimed = await self._client.xclaim(
+                self._stream, self._cfg.group, self._cfg.consumer,
+                self._cfg.reclaim_idle_ms, ids,
+            )
+            existing = set()
+            for msg_id, f in claimed:
+                if msg_id is None or f is None:
+                    continue  # trimmed from the stream — cleared below
+                existing.add(msg_id)
+                try:
+                    out.append(self._to_burst(msg_id, f))
+                except Exception as e:  # malformed entry — ack-skip it
+                    log.warning("bad reclaimed burst %s: %s", msg_id, e)
+                    await self.ack([msg_id])
+            dangling = [i for i in ids if i not in existing]
+            if dangling:
+                await self._client.xack(self._stream, self._cfg.group, *dangling)
+            if len(old) < len(pend):
+                break  # reached the live boundary — older orphans all handled
+        if scanned:
+            log.info(
+                "reclaim: scanned=%d rescoring=%d trimmed-purged=%d",
+                scanned, len(out), scanned - len(out),
+            )
+        return out
+
+    async def _sweep_dead_consumers(self) -> None:
+        """Delete group consumers left behind by dead replicas. Per-replica
+        hostname consumer names (needed for distribution) mean every
+        restart/scale-down strands a name in the group forever. Only consumers
+        with NO pending entries are removed (the reclaim above empties dead ones
+        first), so nothing is dropped."""
+        cons = await self._client.xinfo_consumers(self._stream, self._cfg.group)
+        removed = 0
+        for c in cons:
+            c = {_dec(k): v for k, v in c.items()}
+            name = _dec(c.get("name"))
+            if name == self._cfg.consumer:
+                continue
+            if int(c.get("pending") or 0) == 0 and int(c.get("idle") or 0) >= self._cfg.sweep_idle_ms:
+                await self._client.xgroup_delconsumer(self._stream, self._cfg.group, name)
+                removed += 1
+        if removed:
+            log.info("swept %d dead consumer(s) from group %s", removed, self._cfg.group)
+
+    async def _maintenance(self) -> list[Burst]:
+        """Reclaim + sweep, on startup then every maintenance_interval_s.
+        Best-effort: a maintenance error must never take the read loop down."""
+        now = time.monotonic()
+        if self._last_maintenance and now - self._last_maintenance < self._cfg.maintenance_interval_s:
+            return []
+        self._last_maintenance = now
+        try:
+            out = await self._reclaim()
+            await self._sweep_dead_consumers()
+            return out
+        except Exception as e:
+            log.warning("PEL maintenance failed (continuing): %s", e)
+            return []
+
     async def read(self) -> list[Burst]:
         assert self._client is not None
+        out: list[Burst] = await self._maintenance()
         try:
             resp = await self._client.xreadgroup(
                 self._cfg.group, self._cfg.consumer, {self._stream: ">"},
                 count=self._cfg.batch_count, block=self._cfg.block_ms,
             )
         except aioredis.TimeoutError:
-            return []
-        out: list[Burst] = []
+            return out
         for _stream, entries in resp or []:
             for msg_id, f in entries:
                 try:

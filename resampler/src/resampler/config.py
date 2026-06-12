@@ -28,10 +28,23 @@ class Config:
     consumer: str = field(default_factory=lambda: _env("CONSUMER", f"resampler-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 50))
+    # Reclaim/sweep PEL maintenance (Redis-6.0 compatible; same pattern as the
+    # validator). Bursts delivered but never acked (a replica crashed/restarted
+    # mid-batch) are reclaimed once idle this long; dead group consumers (stranded
+    # hostnames from restarts/scale-downs) are swept once empty + idle.
+    # reclaim+sweep run on startup then every maintenance_interval_s.
+    reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 300000))
+    sweep_idle_ms: int = field(default_factory=lambda: _env_int("SWEEP_IDLE_MS", 900000))
+    maintenance_interval_s: int = field(default_factory=lambda: _env_int("MAINTENANCE_INTERVAL_S", 300))
 
     # Destination: the 8 kHz stream.
     dest_stream: str = field(default_factory=lambda: _env("DEST_STREAM", "audio_bursts_8k"))
-    dest_maxlen: int = field(default_factory=lambda: _env_int("DEST_MAXLEN", 2000))
+    # Small buffer: nothing drains 8k as a consumer group today (the live detector
+    # is angels-envy on 16 kHz; GANON validates candidates). 8k only feeds the
+    # review Live tap (ephemeral XREVRANGE backfill) and the selectable Kilo path.
+    # 100 bursts ≈ 8 min of tail — plenty for the live spectrogram, no point
+    # holding 2000. Bump back up if an 8k consumer (Kilo detector) is deployed.
+    dest_maxlen: int = field(default_factory=lambda: _env_int("DEST_MAXLEN", 100))
 
     target_rate: int = field(default_factory=lambda: _env_int("TARGET_RATE", 8000))
     quality: str = field(default_factory=lambda: _env("QUALITY", "HQ"))  # soxr: QQ/LQ/MQ/HQ/VHQ

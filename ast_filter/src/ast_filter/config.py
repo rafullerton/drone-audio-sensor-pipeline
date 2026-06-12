@@ -48,6 +48,14 @@ class RedisConfig:
     consumer: str = field(default_factory=lambda: _env("CONSUMER", f"ast-{socket.gethostname()}"))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 50))
+    # Reclaim/sweep PEL maintenance (Redis-6.0 compatible; same pattern as the
+    # validator). Raw bursts delivered but never acked (a replica crashed/
+    # restarted mid-batch) are reclaimed once idle this long; dead group
+    # consumers (stranded hostnames from restarts/scale-downs) are swept once
+    # empty + idle. reclaim+sweep run on startup then every maintenance_interval_s.
+    reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 300000))
+    sweep_idle_ms: int = field(default_factory=lambda: _env_int("SWEEP_IDLE_MS", 900000))
+    maintenance_interval_s: int = field(default_factory=lambda: _env_int("MAINTENANCE_INTERVAL_S", 300))
     # Per-device audio-delivery heartbeat hashes. The AST gate sees EVERY burst
     # (clean or voice), so this is the truest "is the sensor delivering audio"
     # signal — independent of detections or voice-wiping. The admin Sensors page

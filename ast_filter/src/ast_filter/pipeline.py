@@ -29,6 +29,10 @@ from .voice import build_voice
 
 log = logging.getLogger("ast")
 
+
+def _dec(v) -> str:
+    return v.decode() if isinstance(v, bytes) else v
+
 # Burst fields that are metadata (everything except the audio) — copied to the
 # audit record so a dropped voice burst stays observable WITHOUT its audio.
 _AUDIO_FIELD = b"audio"
@@ -42,6 +46,7 @@ class AstFilter:
         self._cosmos = VoiceStore(cfg)
         self._seen = 0
         self._dropped = 0
+        self._last_maintenance = 0.0  # monotonic; 0.0 -> run on first read cycle
 
     async def start(self) -> None:
         rc = self._cfg.redis
@@ -83,6 +88,15 @@ class AstFilter:
         rc = self._cfg.redis
         assert self._r is not None
         while not stop.is_set():
+            # PEL maintenance first: reclaim raw entries orphaned by a crashed/
+            # scaled-down replica and sweep dead consumers. ast is a TAGGER that
+            # forwards EVERY burst, so reclaimed entries are processed through the
+            # IDENTICAL forward path as freshly-read ones (re-score voice + forward
+            # + ack+del) — _process_entries handles both. Best-effort: a
+            # maintenance error never kills the read loop.
+            reclaimed = await self._maintenance()
+            if reclaimed:
+                await self._process_entries(reclaimed)
             try:
                 resp = await self._r.xreadgroup(
                     rc.group, rc.consumer, {rc.source_stream: ">"},
@@ -91,46 +105,136 @@ class AstFilter:
             except aioredis.TimeoutError:
                 continue
             for _stream, entries in resp or []:
-                if not entries:
-                    continue
-                # Redis is PIPELINED across the whole read: one round-trip for all
-                # heartbeats, one for all forwards, one for all ack+del — instead of
-                # ~5 round-trips per burst (hset+hincrby+xadd+xack+xdel), the flood
-                # that pinned the C1 Redis.
-                all_ids = [msg_id for msg_id, _ in entries]
-                self._seen += len(entries)
-                await self._heartbeat_batch([f for _, f in entries])
-                items = []
-                for msg_id, fields in entries:
-                    try:
-                        codec = fields.get(b"codec", b"flac").decode(errors="replace")
-                        sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
-                        pcm, sr = decode_burst(fields.get(_AUDIO_FIELD, b""), codec, sr_hint)
-                        items.append((fields, pcm, sr))
-                    except Exception as e:
-                        log.error("burst %s decode failed: %s", msg_id, e)
-                if items:
-                    try:
-                        results = self._voice.score_batch([(p, s) for _, p, s in items])
-                    except Exception as e:
-                        log.error("batch score failed (%d bursts): %s", len(items), e)
-                        results = [None] * len(items)
-                    forwards = []
-                    for (fields, _pcm, _sr), result in zip(items, results):
-                        try:
-                            forwards.append(await self._act(fields, result))
-                        except Exception as e:
-                            log.error("act failed: %s", e)
-                    if forwards:
-                        async with self._r.pipeline(transaction=False) as pipe:
-                            for out in forwards:
-                                pipe.xadd(rc.sink_stream, out, maxlen=rc.sink_maxlen, approximate=True)
-                            await pipe.execute()
-                # Ack + delete the whole read in one round-trip (good + bad).
+                await self._process_entries(entries)
+
+    async def _process_entries(self, entries: list) -> None:
+        """Voice-score + forward + ack+del a batch of raw (msg_id, fields)
+        entries. Shared by the live read and the reclaim path so a reclaimed
+        burst is handled identically to a freshly-read one."""
+        rc = self._cfg.redis
+        if not entries:
+            return
+        # Redis is PIPELINED across the whole batch: one round-trip for all
+        # heartbeats, one for all forwards, one for all ack+del — instead of
+        # ~5 round-trips per burst (hset+hincrby+xadd+xack+xdel), the flood
+        # that pinned the C1 Redis.
+        all_ids = [msg_id for msg_id, _ in entries]
+        self._seen += len(entries)
+        await self._heartbeat_batch([f for _, f in entries])
+        items = []
+        for msg_id, fields in entries:
+            try:
+                codec = fields.get(b"codec", b"flac").decode(errors="replace")
+                sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
+                pcm, sr = decode_burst(fields.get(_AUDIO_FIELD, b""), codec, sr_hint)
+                items.append((fields, pcm, sr))
+            except Exception as e:
+                log.error("burst %s decode failed: %s", msg_id, e)
+        if items:
+            try:
+                results = self._voice.score_batch([(p, s) for _, p, s in items])
+            except Exception as e:
+                log.error("batch score failed (%d bursts): %s", len(items), e)
+                results = [None] * len(items)
+            forwards = []
+            for (fields, _pcm, _sr), result in zip(items, results):
+                try:
+                    forwards.append(await self._act(fields, result))
+                except Exception as e:
+                    log.error("act failed: %s", e)
+            if forwards:
                 async with self._r.pipeline(transaction=False) as pipe:
-                    pipe.xack(rc.source_stream, rc.group, *all_ids)
-                    pipe.xdel(rc.source_stream, *all_ids)
+                    for out in forwards:
+                        pipe.xadd(rc.sink_stream, out, maxlen=rc.sink_maxlen, approximate=True)
                     await pipe.execute()
+        # Ack + delete the whole batch in one round-trip (good + bad).
+        async with self._r.pipeline(transaction=False) as pipe:
+            pipe.xack(rc.source_stream, rc.group, *all_ids)
+            pipe.xdel(rc.source_stream, *all_ids)
+            await pipe.execute()
+
+    async def _reclaim(self) -> list:
+        """Claim raw bursts orphaned by a crashed/restarted/scaled-down replica
+        (delivered but idle > reclaim_idle_ms) and purge PEL refs to entries the
+        stream has already trimmed. Returns (msg_id, fields) tuples shaped like
+        xreadgroup entries so the caller re-processes them identically.
+
+        Redis 6.0 (the Azure Gov ceiling) has no XAUTOCLAIM and does NOT
+        auto-purge PEL refs to trimmed entries, so this is the explicit
+        XPENDING -> XCLAIM dance (same pattern as the validator). XCLAIM's
+        min-idle still protects genuinely in-flight entries. Entries whose data
+        was trimmed come back as (None, None) — those are XACKed by original id
+        to clear the dangling ref."""
+        rc = self._cfg.redis
+        out: list = []
+        scanned = 0
+        while scanned < 10_000:
+            pend = await self._r.xpending_range(
+                rc.source_stream, rc.group, min="-", max="+", count=200
+            )
+            if not pend:
+                break
+            old = [p for p in pend if int(p.get("time_since_delivered", 0)) >= rc.reclaim_idle_ms]
+            if not old:
+                break  # remaining pending are live/recent — leave them to their consumers
+            ids = [p["message_id"] for p in old]
+            scanned += len(ids)
+            claimed = await self._r.xclaim(
+                rc.source_stream, rc.group, rc.consumer, rc.reclaim_idle_ms, ids,
+            )
+            existing = set()
+            for msg_id, f in claimed:
+                if msg_id is None or f is None:
+                    continue  # trimmed from the stream — cleared below
+                existing.add(msg_id)
+                out.append((msg_id, f))
+            dangling = [i for i in ids if i not in existing]
+            if dangling:
+                await self._r.xack(rc.source_stream, rc.group, *dangling)
+            if len(old) < len(pend):
+                break  # reached the live boundary — older orphans all handled
+        if scanned:
+            log.info(
+                "reclaim: scanned=%d reprocessing=%d trimmed-purged=%d",
+                scanned, len(out), scanned - len(out),
+            )
+        return out
+
+    async def _sweep_dead_consumers(self) -> None:
+        """Delete group consumers left behind by dead replicas. Per-replica
+        hostname consumer names (needed for distribution) mean every
+        restart/scale-down strands a name in the group forever. Only consumers
+        with NO pending entries are removed (the reclaim above empties dead ones
+        first), so nothing is dropped."""
+        rc = self._cfg.redis
+        cons = await self._r.xinfo_consumers(rc.source_stream, rc.group)
+        removed = 0
+        for c in cons:
+            c = {_dec(k): v for k, v in c.items()}
+            name = _dec(c.get("name"))
+            if name == rc.consumer:
+                continue
+            if int(c.get("pending") or 0) == 0 and int(c.get("idle") or 0) >= rc.sweep_idle_ms:
+                await self._r.xgroup_delconsumer(rc.source_stream, rc.group, name)
+                removed += 1
+        if removed:
+            log.info("swept %d dead consumer(s) from group %s", removed, rc.group)
+
+    async def _maintenance(self) -> list:
+        """Reclaim + sweep, on startup then every maintenance_interval_s.
+        Best-effort: a maintenance error must never take the read loop down."""
+        rc = self._cfg.redis
+        now = time.monotonic()
+        if self._last_maintenance and now - self._last_maintenance < rc.maintenance_interval_s:
+            return []
+        self._last_maintenance = now
+        try:
+            out = await self._reclaim()
+            await self._sweep_dead_consumers()
+            return out
+        except Exception as e:
+            log.warning("PEL maintenance failed (continuing): %s", e)
+            return []
 
     async def _heartbeat_batch(self, fields_list: list[dict]) -> None:
         """Stamp audio-delivery liveness for the whole read in ONE round-trip

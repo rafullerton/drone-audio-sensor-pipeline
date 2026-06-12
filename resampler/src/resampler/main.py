@@ -50,10 +50,11 @@ class Resampler:
         new[b"audio"] = flac
         return new
 
-    async def _process(self, msg_id: bytes, fields: dict) -> bytes:
+    async def _process(self, msg_id: bytes, fields: dict) -> tuple[bytes, dict]:
+        # CPU transform ONLY (no publish) — run() batches the XADDs into one
+        # pipelined round-trip via publish_many.
         new_fields = await asyncio.to_thread(self._transform, fields)
-        await self._pump.publish(new_fields)
-        return msg_id
+        return msg_id, new_fields
 
     async def run(self, stop: asyncio.Event) -> None:
         stop_task = asyncio.ensure_future(stop.wait())
@@ -75,15 +76,20 @@ class Resampler:
             results = await asyncio.gather(
                 *(self._process(mid, f) for mid, f in batch), return_exceptions=True
             )
-            acked = [r for r in results if isinstance(r, (bytes, bytearray))]
+            ok = [r for r in results if isinstance(r, tuple)]
             errs = [r for r in results if isinstance(r, Exception)]
             for e in errs:
                 log.error("resample failed (will redeliver): %s", e)
-            await self._pump.ack(acked)
-            self._count += len(acked)
+            # Publish BEFORE ack: a publish failure leaves the entries unacked so
+            # they redeliver. publish_many pipelines all XADDs into one round-trip
+            # (was one XADD per burst — a round-trip flood on the C1 Redis).
+            if ok:
+                await self._pump.publish_many([nf for _, nf in ok])
+                await self._pump.ack([mid for mid, _ in ok])
+            self._count += len(ok)
             log.info(
                 "resampled %d bursts -> %s (total %d)%s",
-                len(acked),
+                len(ok),
                 self._cfg.dest_stream,
                 self._count,
                 f" [{len(errs)} errors]" if errs else "",
