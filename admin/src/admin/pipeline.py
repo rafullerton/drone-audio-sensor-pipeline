@@ -24,7 +24,7 @@ log = logging.getLogger("admin.pipeline")
 # (both encoded in the entry ids) — computed per group in backlogs().
 STREAMS = [
     ("audio_bursts_raw", None),
-    ("audio_bursts", 2000),
+    ("audio_bursts", 6000),  # raised 2000->6000 for the 1k test (~30 s at 200 bursts/s)
     ("audio_bursts_8k", 100),
     ("detection_candidates", 5000),
     ("detections", None),
@@ -46,14 +46,16 @@ REPORTS_KEEP = 10
 # replicas leave stale group entries that age out) ≈ running replicas. min/max
 # are the configured scale bounds: STATIC REFERENCE, update on a scale change
 # (we can't read live scale config without the management plane).
-# min/max reflect the LIVE container-app scale config (read via az 2026-06-11),
-# which has drifted above the Terraform defaults from the 500-sensor session.
+# min/max reflect the LIVE container-app scale config (read via az 2026-06-11,
+# updated for the 1k-sensor stress test: mins held at the 500-run values, maxes
+# raised for ramp headroom — see docs/STRESS_TEST_1K.md). Now also mirrored in
+# mchmr.auto.tfvars, so TF no longer drifts below live.
 SERVER_GROUPS = [
-    {"app": "ast-filter",    "stream": "audio_bursts_raw",     "group": "ast",           "min": 6, "max": 10},
-    {"app": "detector",      "stream": "audio_bursts",         "group": "detector",      "min": 6, "max": 10},
-    {"app": "resampler",     "stream": "audio_bursts",         "group": "resampler",     "min": 3, "max": 6},
+    {"app": "ast-filter",    "stream": "audio_bursts_raw",     "group": "ast",           "min": 6, "max": 14},
+    {"app": "detector",      "stream": "audio_bursts",         "group": "detector",      "min": 6, "max": 16},
+    {"app": "resampler",     "stream": "audio_bursts",         "group": "resampler",     "min": 3, "max": 8},
     {"app": "archiver",      "stream": "audio_bursts",         "group": "archiver",      "min": 1, "max": 1},
-    {"app": "validator",     "stream": "detection_candidates", "group": "validator",     "min": 2, "max": 8},
+    {"app": "validator",     "stream": "detection_candidates", "group": "validator",     "min": 6, "max": 12},
     {"app": "tak-publisher", "stream": "detections",           "group": "tak-publisher", "min": 1, "max": 2},
 ]
 # A live consumer blocks on XREADGROUP for ~BLOCK_MS (5s) then loops, so its idle

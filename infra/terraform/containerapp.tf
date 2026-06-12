@@ -106,6 +106,13 @@ resource "azurerm_container_app" "ingest" {
         name  = "INGEST_REDIS_STREAM"
         value = "audio_bursts_raw"
       }
+      # audio_bursts_raw MAXLEN. Every producer XADDs with its own maxlen and
+      # the LOWEST one wins the trim, so ingest + simulator must agree
+      # (SIM_REDIS_MAXLEN in simulator.tf).
+      env {
+        name  = "INGEST_REDIS_MAXLEN"
+        value = tostring(var.ingest_redis_maxlen)
+      }
 
       # Probes hit the real ingest's /healthz + /readyz. The public placeholder
       # image doesn't serve them, so a readiness probe there never passes and

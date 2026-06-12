@@ -86,6 +86,11 @@ resource "azurerm_container_app" "simulator" {
         name  = "SIM_REDIS_STREAM"
         value = "audio_bursts_raw"
       }
+      # Must match INGEST_REDIS_MAXLEN — the lowest producer maxlen wins the trim.
+      env {
+        name  = "SIM_REDIS_MAXLEN"
+        value = tostring(var.simulator_redis_maxlen)
+      }
       # IoT Hub management is optional for the sim; local mode logs telemetry and
       # still drives the data plane. Set iothub + mount per-device .conn files to
       # light the SIM devices up in the hub.
@@ -146,6 +151,12 @@ variable "simulator_fleet_size" {
   description = "Number of virtual devices the simulator drives (one container, N async devices). build_fleet spreads them across 10 US bases; local mgmt mode -> they self-register via the AST audio heartbeat (no IoT Hub). origin=sim -> archiver skips them."
   type        = number
   default     = 500
+}
+
+variable "simulator_redis_maxlen" {
+  description = "MAXLEN the simulator XADDs onto audio_bursts_raw. Must match ingest_redis_maxlen (lowest producer maxlen wins the trim)."
+  type        = number
+  default     = 2000
 }
 
 variable "simulator_drone_mode" {

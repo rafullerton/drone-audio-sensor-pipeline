@@ -56,7 +56,7 @@ resource "azurerm_container_app" "resampler" {
   }
 
   template {
-    min_replicas = 1
+    min_replicas = var.resampler_min_replicas
     max_replicas = var.resampler_max_replicas
 
     container {
@@ -104,6 +104,11 @@ resource "azurerm_container_app" "resampler" {
 variable "resampler_image" {
   type    = string
   default = ""
+}
+
+variable "resampler_min_replicas" {
+  type    = number
+  default = 1
 }
 
 variable "resampler_max_replicas" {

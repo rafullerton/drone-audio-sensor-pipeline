@@ -87,6 +87,14 @@ resource "azurerm_container_app" "ast_filter" {
         name  = "AST_SINK_STREAM"
         value = "audio_bursts"
       }
+      # audio_bursts MAXLEN: ast_filter is the stream's only producer, so this
+      # IS the cap. Retention = maxlen / burst rate (1k sensors ≈ 200/s → 30 s
+      # at 6000). Keep >= 30 s of headroom so a consumer stall never trims
+      # undelivered bursts. ~25 KB/entry FLAC → 6000 ≈ 150 MB on the C1.
+      env {
+        name  = "AST_SINK_MAXLEN"
+        value = tostring(var.ast_sink_maxlen)
+      }
       env {
         name  = "AST_VOICE_MODE"
         value = "auto"
@@ -167,6 +175,12 @@ variable "ast_filter_min_replicas" {
 variable "ast_filter_max_replicas" {
   type    = number
   default = 6
+}
+
+variable "ast_sink_maxlen" {
+  description = "MAXLEN for audio_bursts (ast_filter is the sole producer). 2000 ≈ 19 s retention at 500 sensors; mchmr.auto.tfvars carries 6000 for the 1k stress test (~30 s at 200 bursts/s)."
+  type        = number
+  default     = 2000
 }
 
 variable "ast_filter_cpu" {

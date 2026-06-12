@@ -100,7 +100,14 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
   pipe for ~100 KB/5 s bursts.
 - **Data plane → Redis Streams (memory-only).** `audio_bursts` is the hot path.
   TLS-only Azure Cache for Redis, **no persistence (no AOF/RDB)** — audio never
-  lands on disk by design. Streams are length-trimmed (`MAXLEN`).
+  lands on disk by design. Streams are length-trimmed (`MAXLEN`):
+  `audio_bursts` + `audio_bursts_raw` are **6000** as of 2026-06-11 (raised from
+  2000 for the 1k stress test — ~30 s retention at 200 bursts/s; envs
+  `AST_SINK_MAXLEN` / `INGEST_REDIS_MAXLEN` / `SIM_REDIS_MAXLEN`; the raw
+  producers must agree because the lowest maxlen wins the trim). The cache
+  policy is `allkeys-lru`, so a full cache silently evicts whole keys — keep
+  used_memory < 70% and `evicted_keys` at 0 (`scripts/redis_stream_check.py`
+  checks both, plus per-group lag and trim-outran-delivery drops).
 
 ## Redis stream schemas (the contracts)
 
@@ -717,18 +724,18 @@ stages) — revert the bolded mins when the sim fleet stops.
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| ast-filter | 0.5 | 1Gi | **6** | 10 | REAL Silero VAD (ONNX, ~17 ms/burst). 500-sim provisioning; steady-state min=2 (latency tail) |
-| detector | 1.0 | 2Gi | **6** | 10 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi). 500-sim provisioning; steady-state min=2 |
-| validator | 1.0 | 2Gi | **2** | 8 | REAL Ganon v4 (in-process, 8 kHz, candidates-only; peak ~0.44Gi — mem over-provisioned, 1Gi fine) |
+| ast-filter | 0.5 | 1Gi | **6** | 14 | REAL Silero VAD (ONNX, ~17 ms/burst). 500-sim provisioning; steady-state min=2 (latency tail). Max 10→14 for the 1k test |
+| detector | 1.0 | 2Gi | **6** | 16 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi). 500-sim provisioning; steady-state min=2. Max 10→16 (was pinned at 10 during the 500 run) |
+| validator | 1.0 | 2Gi | **6** | 12 | REAL Ganon v4 (in-process, 8 kHz, candidates-only; peak ~0.44Gi — mem over-provisioned, 1Gi fine). Live min=6 (drifted up during the 500 run; doc said 2). Max 8→12 |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
-| resampler | 0.5 | 1Gi | **3** | 6 | 500-sim provisioning; steady-state min=1 |
+| resampler | 0.5 | 1Gi | **3** | 8 | 500-sim provisioning; steady-state min=1. Max 6→8 |
 | archiver | 0.5 | 1Gi | 1 | 1 | |
 | shaw-bridge | 0.5 | 1Gi | 1 | 1 | |
 | review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | |
 | admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
 | webcam-bridge | 0.5 | 1Gi | 1 | 1 | deployed (enabled=true); 1 thread/feed, yt-dlp+ffmpeg |
-| simulator | 2.0 | 4Gi | 1 | 1 | **stress test: 500 sensors** (~100 bursts/s); shut down + revert mins when the test concludes |
+| simulator | 2.0 | 4Gi | 1 | 1 | **stress test: 500 sensors** (~100 bursts/s); **1k ramp planned** (+50/hr — runbook `docs/STRESS_TEST_1K.md`); shut down + revert mins when testing concludes |
 
 Always-on baseline (sum of `min` replicas): **~14.75 vCPU pipeline (+2.0 sim)
 under the live 500-sensor provisioning**; the steady-state (small-fleet)
