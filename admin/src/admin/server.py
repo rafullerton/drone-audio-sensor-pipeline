@@ -22,6 +22,7 @@ from .config import Config
 from .pipeline import PipelineStatus, cost_estimate
 from .replay import BACKENDS, ReplayRunner
 from .repos.catalog import CatalogRepo, live_coverage
+from .repos.cot import CotReceivedRepo
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
@@ -92,6 +93,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     devices = build_device_repo(cfg, detections)
     sensors = SensorsRepo(cfg)
     catalog = CatalogRepo(cfg)
+    cot = CotReceivedRepo(cfg)
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
     pipeline = PipelineStatus(cfg)
@@ -143,7 +145,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await catalog.connect()
         except Exception as e:
             log.warning("audio catalog unavailable (%s); Availability degraded", e)
+        try:
+            await cot.connect()
+        except Exception as e:
+            log.warning("cot_received reader unavailable (%s); TAK tab degraded", e)
         yield
+        await cot.close()
         await catalog.close()
         await replay.close()
         await pipeline.close()
@@ -339,6 +346,28 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             {"cfg": cfg, "principal": p, "detections": dets, "det_total": total,
              "det_shown": len(dets), "window": window, "windows": list(WINDOWS.keys()),
              "window_label": WINDOW_LABELS[window], "map_points": pts, "map_cfg": map_cfg,
+             "detections_source": detections.source, "devices_source": devices.source},
+        )
+
+    @app.get("/tak", response_class=HTMLResponse)
+    async def tak_page(request: Request):
+        p = await require(request)
+        events = await cot.recent(200)
+        pts = []
+        for e in events:
+            try:
+                lat, lon = float(e.get("lat") or ""), float(e.get("lon") or "")
+            except (TypeError, ValueError):
+                continue
+            if lat or lon:
+                pts.append({"lat": lat, "lon": lon, "uid": e.get("uid"),
+                            "callsign": e.get("callsign"), "t": int(e.get("received_ms") or 0)})
+        map_cfg = {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
+                   "lat": cfg.map_default_lat, "lon": cfg.map_default_lon, "zoom": cfg.map_default_zoom}
+        return templates.TemplateResponse(
+            request, "tak.html",
+            {"cfg": cfg, "principal": p, "events": events, "evt_count": len(events),
+             "map_points": pts, "map_cfg": map_cfg, "cot_stream": cfg.cot_stream,
              "detections_source": detections.source, "devices_source": devices.source},
         )
 

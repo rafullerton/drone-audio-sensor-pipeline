@@ -85,9 +85,10 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). 🟡 **Triple Oak (RMS floor) in code, NOT yet rolled** — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS` (default −50), `model_version=triple-oak`; see Status |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
-| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=drop (2026-06-13)** — builds + logs CoT, no network (FreeTAKServer removed; `tak_sink=drop`, `TAKPUB_TAK_HOST=""`). The heartbeat/PEL-redelivery/dedup logic from the `fts-hb` image is retained; re-point to a real TAK endpoint by setting `TAKPUB_TAK_HOST` + `tak_sink=tak` |
+| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=tak → `tak_receiver`** (2026-06-13) — sends CoT over internal TCP to the test receiver (`TAKPUB_TAK_HOST=drone-audio-tak-receiver`); heartbeat/PEL-redelivery/dedup retained. Set `tak_sink=drop` to log-only |
+| `tak_receiver/` | **CoT test receiver**: asyncio TCP server, parses newline-delimited CoT from tak_publisher → Redis `cot_received` (shown in admin **TAK** tab). NOT a real TAK server (no relay/EUD mgmt) | TCP 8087 (internal) → Redis `cot_received` | Python | ✅ **deployed** (`tak-receiver:v1`, `tak_receiver.tf`, internal TCP ingress, min=max=1) — replaces the removed FreeTAKServer for transport testing |
 | ~~`infra/terraform/fts.tf`~~ | **REMOVED 2026-06-13** — FreeTAKServer core + web UI deleted (apps, `fts.tf`, `fts_proxy/` nginx sidecar, `fts_*` vars, TF state). It was external + open (default admin/password, ephemeral state, broken status widget) and unused (no real TAK client ever connected). tak_publisher reverted to `drop`. | — | — | ❌ **deleted** |
-| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:tabs-v1`, HTTPS; Detections + Availability ported from `review/` behind admin auth + site-RBAC 2026-06-13 to retire the open review surface; Replay tab bundles the GANON v6p pkg) |
+| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), **TAK** (received CoT from `tak_receiver` — table + map, transport diagnostic), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:tak-tab-v1`, HTTPS; Detections/Availability/TAK behind admin auth + site-RBAC; Detections + Availability ported from the retired `review/`; Replay bundles the GANON v6p pkg) |
 | ~~`review/`~~ | **RETIRED 2026-06-13** — QST-analog operator UI was external + **unauthenticated** (open detection data + audio); deleted. Its **Detections + Availability** views moved into the authenticated `admin/`. Live spectrogram / Multi grid / signatures / time-window audio were NOT ported (removed with the app). Code in git history. | — | — | ❌ **deleted** (app, code, `review.tf`, CI matrix, TF state all removed) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -594,8 +595,17 @@ Still open:
 - ~~resampler + archiver have no cloud Container App yet~~ — **both deployed**
   (`resampler:reclaim-v1` min3, `archiver:leak-fix-v3`); `audio_bursts_8k` is
   produced in cloud and the review live-tap is hot.
-- **TAK endpoint — REMOVED 2026-06-13. tak_publisher reverted to `sink=drop`**
-  (builds + logs CoT, no network). FreeTAKServer (core + web UI), `fts.tf`, the
+- **TAK — FreeTAKServer REMOVED 2026-06-13, replaced by a lightweight test
+  receiver (`tak_receiver/`).** tak_publisher runs `sink=tak` →
+  `drone-audio-tak-receiver:8087` (internal TCP); the receiver parses
+  newline-delimited CoT → Redis `cot_received` → admin **TAK** tab (table +
+  map). Verified end-to-end: the publisher's `a-f-G-E-S` presence heartbeat
+  lands in the tab within ~30 s. This is a transport diagnostic, NOT a real TAK
+  server (no relay, no EUD mgmt, no ATAK client). Set `tak_sink=drop` to
+  log-only, or `tak_receiver_enabled=false` to remove the receiver. Below: the
+  original FTS removal note + historical FreeTAKServer setup, for reference.
+- **(removed) FreeTAKServer + web UI** — tak_publisher had `sink=tak`. FTS
+  (core + web UI), `fts.tf`, the
   `fts_proxy/` nginx sidecar, the `fts_*` vars, and the TF state were all
   deleted. Why: external + open (default admin/password, ephemeral state, the
   status widget never worked) and **never actually used** — no real ATAK/WinTAK
@@ -890,6 +900,7 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 | review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | sink=tak → fts:8087 |
 | ~~fts / fts-ui~~ | — | — | — | — | **REMOVED 2026-06-13** (FreeTAKServer core + UI deleted; ~−1.75 vCPU / −3.5 GiB off the baseline) |
+| tak-receiver | 0.25 | 0.5Gi | 1 | 1 | CoT test receiver (internal TCP 8087 → Redis `cot_received`); replaces FTS for transport testing |
 | admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
 | webcam-bridge | — | — | — | — | ⏹ staged off 2026-06-12 (destroyed; `webcam-bridge:v2` in ACR, re-enable via targeted apply) |
 | simulator | — | — | — | — | ⏹ staged off 2026-06-12 (500-sensor test concluded; `simulator:staggered-v1` in ACR; 1k runbook `docs/STRESS_TEST_1K.md`) |

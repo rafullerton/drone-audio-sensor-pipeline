@@ -96,6 +96,8 @@ class Config:
     # scan (bounded — each burst carries ~100 KB of FLAC, so this caps page-load I/O).
     live_stream: str = field(default_factory=lambda: _env("LIVE_STREAM", "audio_bursts"))
     live_scan: int = field(default_factory=lambda: _env_int("LIVE_SCAN", 500))
+    # TAK tab: the Redis stream the tak_receiver XADDs parsed CoT events to.
+    cot_stream: str = field(default_factory=lambda: _env("COT_STREAM", "cot_received"))
     # Detections map: raster tile URL (Leaflet is vendored locally; markers plot
     # even if tiles are egress-blocked). Point at a Gov/internal tile server in a
     # SCIF. Center/zoom seed the view before fitting to markers.

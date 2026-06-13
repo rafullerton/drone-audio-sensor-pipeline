@@ -175,9 +175,9 @@ variable "tak_publisher_max_replicas" {
 }
 
 variable "tak_sink" {
-  description = "TAK publisher sink: drop (default — build + log CoT, no network; FreeTAKServer was removed 2026-06-13), file, or tak (set TAKPUB_TAK_HOST when a real TAK endpoint exists)."
+  description = "TAK publisher sink: tak (default — sends CoT to the test receiver tak_receiver.tf, shown in the admin TAK tab), file, or drop (build + log only, no network). FreeTAKServer was removed 2026-06-13."
   type        = string
-  default     = "drop"
+  default     = "tak"
 }
 
 # --- Cosmos DB detections store (Firestore parity) ---

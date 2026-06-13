@@ -326,12 +326,13 @@ resource "azurerm_container_app" "tak_publisher" {
         name  = "TAKPUB_SINK"
         value = var.tak_sink
       }
-      # TAK CoT endpoint host. FreeTAKServer was REMOVED 2026-06-13, so this is
-      # empty and the sink defaults to "drop" (build + log CoT, no network). Set
-      # a host + tak_sink=tak when a real TAK endpoint exists again.
+      # TAK CoT endpoint host. FreeTAKServer was removed 2026-06-13; this now
+      # points at the lightweight test receiver (tak_receiver.tf) over the
+      # internal TCP ingress (bare app name + exposedPort 8087). Received CoT
+      # shows in the admin "TAK" tab. Set tak_sink=drop (or "") to silence.
       env {
         name  = "TAKPUB_TAK_HOST"
-        value = ""
+        value = var.tak_receiver_enabled ? "drone-audio-tak-receiver" : ""
       }
       env {
         name  = "TAKPUB_TAK_PORT"

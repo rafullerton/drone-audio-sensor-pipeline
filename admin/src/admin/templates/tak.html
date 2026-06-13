@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}TAK · Drone Sensor Admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block content %}
+<div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap">
+  <section class="panel" style="flex:3 1 520px; min-width:0; overflow:hidden">
+    <h2>TAK — received CoT <span class="muted">({{ evt_count }} recent)</span></h2>
+    <p class="hint">CoT events the <code>tak_receiver</code> parsed off the wire from
+        <code>tak_publisher</code> (sink=tak) — a transport diagnostic, newest first
+        from the Redis <code>{{ cot_stream }}</code> stream. Presence heartbeats
+        (<code>a-f-G-E-S</code>) confirm the publisher is connected even with no detections.</p>
+    {% if events %}
+    <div style="overflow-x:auto; max-width:100%">
+    <table class="grid">
+        <thead><tr>
+            <th>Received</th><th>Callsign</th><th>Type</th><th>UID</th>
+            <th>Lat</th><th>Lon</th><th>Remarks</th>
+        </tr></thead>
+        <tbody>
+        {% for e in events %}
+            <tr>
+                <td>{{ (e.received_ms | int) | ms }}</td>
+                <td>{{ e.callsign or '—' }}</td>
+                <td>{{ e.type or '—' }}</td>
+                <td>{{ e.uid or '—' }}</td>
+                <td>{{ e.lat or '—' }}</td>
+                <td>{{ e.lon or '—' }}</td>
+                <td>{{ e.remarks or '—' }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}<p class="empty">No CoT received yet. Confirm <code>tak_publisher</code> is on
+        <code>sink=tak</code> pointed at <code>drone-audio-tak-receiver:8087</code>.</p>{% endif %}
+  </section>
+
+  <section class="panel" style="flex:1 1 320px; min-width:300px; overflow:hidden">
+    <h2>Map <span class="muted">({{ map_points|length }} located)</span></h2>
+    <div id="takmap" style="height:560px; border-radius:8px; background:#0d1117"></div>
+  </section>
+</div>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+  (function () {
+    var PTS = {{ map_points | tojson }};
+    var MC = {{ map_cfg | tojson }};
+    var map = L.map('takmap').setView([MC.lat, MC.lon], MC.zoom);
+    L.tileLayer(MC.tile_url, { attribution: MC.attribution, maxZoom: 19 }).addTo(map);
+    var layer = L.featureGroup().addTo(map);
+    PTS.forEach(function (p) {
+      var m = L.circleMarker([p.lat, p.lon],
+        { radius: 6, color: '#1A73E8', fillColor: '#4285F4', fillOpacity: 0.85, weight: 1 });
+      var t = p.t ? new Date(p.t).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '—';
+      m.bindPopup('<strong>' + (p.callsign || p.uid || '?') + '</strong><br>' + (p.uid || '') + '<br>' + t);
+      layer.addLayer(m);
+    });
+    if (PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+  })();
+</script>
+{% endblock %}
