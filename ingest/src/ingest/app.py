@@ -34,7 +34,10 @@ def _f(value: str | None) -> float | None:
 
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or Config()
-    app = FastAPI(title="drone-audio-ingest", version="0.1.0")
+    # Public endpoint — don't advertise the schema. openapi_url=None also disables
+    # the /docs + /redoc UIs that render from it.
+    app = FastAPI(title="drone-audio-ingest", version="0.1.0",
+                  openapi_url=None, docs_url=None, redoc_url=None)
     sink = RedisSink(cfg)
     app.state.cfg = cfg
     app.state.sink = sink
