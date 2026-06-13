@@ -13,6 +13,8 @@
 # Build context is the simulator/ dir; stage the clips into ./data/sim_clips
 # first (see scripts / the deploy step) — they live at the repo root otherwise.
 FROM python:3.11-slim
+# Security: pull the latest patched base packages (OS-level CVEs).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt .

@@ -5,6 +5,8 @@
 # tagged origin=argos — same data path as a real phone. Management is optional
 # (SHAW_MGMT_MODE=local logs telemetry; iothub needs per-device .conn files).
 FROM python:3.11-slim
+# Security: pull the latest patched base packages (OS-level CVEs).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY requirements.txt .

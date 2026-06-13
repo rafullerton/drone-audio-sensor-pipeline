@@ -4,6 +4,8 @@
 # .keras) stays selectable via VALIDATOR_BACKEND=kilo; mock (autocorrelation) is
 # the no-model fallback.
 FROM python:3.11-slim
+# Security: pull the latest patched base packages (OS-level CVEs).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # libgomp for TF / scipy / scikit-image / scikit-learn numerical kernels.
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \

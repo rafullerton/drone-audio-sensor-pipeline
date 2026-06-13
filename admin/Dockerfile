@@ -2,6 +2,8 @@
 # devices; set ADMIN_DETECTIONS_SOURCE=cosmos + ADMIN_DEVICES_SOURCE=iothub for
 # prod (add azure-cosmos/azure-identity/azure-iot-hub to requirements).
 FROM python:3.11-slim
+# Security: pull the latest patched base packages (OS-level CVEs).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # ca-certificates for the azure-iot-hub SDK (msrest/requests use the system CA
 # store; slim's is incomplete -> "unable to get local issuer certificate" against

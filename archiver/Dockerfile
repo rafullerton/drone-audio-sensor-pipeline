@@ -5,6 +5,8 @@
 # the Terraform storage lifecycle rules key off. Single replica: the hourly
 # batcher must own the stream so it produces one file per device-hour.
 FROM python:3.11-slim
+# Security: pull the latest patched base packages (OS-level CVEs).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

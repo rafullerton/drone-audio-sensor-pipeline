@@ -6,6 +6,8 @@
 # Management is optional (WEBCAM_MGMT_MODE=local logs telemetry; iothub needs
 # per-device .conn files).
 FROM python:3.11-slim
+# Security: pull the latest patched base packages (OS-level CVEs).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 # ffmpeg for decode/resample; yt-dlp is pip-installed (kept current via the image rebuild).
 RUN apt-get update \

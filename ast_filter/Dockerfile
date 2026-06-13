@@ -18,6 +18,8 @@ RUN onnx="$(find / -name silero_vad.onnx 2>/dev/null | head -1)" \
 
 # --- stage 2: lean runtime (onnxruntime only) ---
 FROM python:3.11-slim
+# Security: pull the latest patched base packages (OS-level CVEs).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 # onnxruntime CPU needs libgomp (OpenMP).
