@@ -2,8 +2,8 @@
 FROM python:3.11-slim
 # Security: pull the latest patched base packages (OS-level CVEs).
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
-# Security: patch build tooling (clears pip/setuptools/wheel/jaraco language CVEs).
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel
+# Security: patch build tooling (clears pip/wheel/jaraco.context language CVEs).
+RUN pip install --no-cache-dir --upgrade pip wheel jaraco.context
 
 WORKDIR /app
 COPY requirements.txt .
