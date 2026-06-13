@@ -22,12 +22,16 @@ log = logging.getLogger("admin.pipeline")
 # forever. The signal that a consumer can't keep up is each group's LAG — the
 # time between the newest stream entry and the group's last-delivered entry
 # (both encoded in the entry ids) — computed per group in backlogs().
+# caps MIRROR the producers' live MAXLEN env (the admin can't read them — no
+# mgmt-plane role) — keep in sync by hand on a maxlen change. Reverted to
+# steady-state 2026-06-12 (the 1k-test bumps to 6000/raw were rolled back with
+# the teardown). detections is small (no audio) so it rides a high 10k cap.
 STREAMS = [
-    ("audio_bursts_raw", None),
-    ("audio_bursts", 6000),  # raised 2000->6000 for the 1k test (~30 s at 200 bursts/s)
-    ("audio_bursts_8k", 100),
-    ("detection_candidates", 5000),
-    ("detections", None),
+    ("audio_bursts_raw", 2000),       # ingest INGEST_REDIS_MAXLEN / sim SIM_REDIS_MAXLEN
+    ("audio_bursts", 2000),           # ast-filter AST_SINK_MAXLEN
+    ("audio_bursts_8k", 2000),        # resampler DEST_MAXLEN (raised 100->2000 for the Live tap)
+    ("detection_candidates", 5000),   # detector CANDIDATES_MAXLEN
+    ("detections", 10000),            # validator DETECTIONS_MAXLEN (tiny entries, no audio)
 ]
 # Buffer streams have NO draining consumer group today, so they sit pinned at
 # their (small) cap by design — that's a full ring buffer, not backlog. Don't
@@ -46,16 +50,16 @@ REPORTS_KEEP = 10
 # replicas leave stale group entries that age out) ≈ running replicas. min/max
 # are the configured scale bounds: STATIC REFERENCE, update on a scale change
 # (we can't read live scale config without the management plane).
-# min/max reflect the LIVE container-app scale config (read via az 2026-06-11,
-# updated for the 1k-sensor stress test: mins held at the 500-run values, maxes
-# raised for ramp headroom — see docs/STRESS_TEST_1K.md). Now also mirrored in
-# mchmr.auto.tfvars, so TF no longer drifts below live.
+# min/max reflect the LIVE container-app scale config (read via az 2026-06-13 at
+# STEADY STATE — the 1k-stress-test bumps were reverted with the teardown). A
+# STATIC REFERENCE: update on a scale change (the admin can't read live scale
+# config without the management plane).
 SERVER_GROUPS = [
-    {"app": "ast-filter",    "stream": "audio_bursts_raw",     "group": "ast",           "min": 6, "max": 14},
-    {"app": "detector",      "stream": "audio_bursts",         "group": "detector",      "min": 6, "max": 16},
-    {"app": "resampler",     "stream": "audio_bursts",         "group": "resampler",     "min": 3, "max": 8},
-    {"app": "archiver",      "stream": "audio_bursts",         "group": "archiver",      "min": 1, "max": 1},
-    {"app": "validator",     "stream": "detection_candidates", "group": "validator",     "min": 6, "max": 12},
+    {"app": "ast-filter",    "stream": "audio_bursts_raw",     "group": "ast",           "min": 2, "max": 6},
+    {"app": "detector",      "stream": "audio_bursts",         "group": "detector",      "min": 2, "max": 6},
+    {"app": "resampler",     "stream": "audio_bursts",         "group": "resampler",     "min": 1, "max": 3},
+    {"app": "archiver",      "stream": "audio_bursts",         "group": "archiver",      "min": 1, "max": 2},
+    {"app": "validator",     "stream": "detection_candidates", "group": "validator",     "min": 2, "max": 4},
     {"app": "tak-publisher", "stream": "detections",           "group": "tak-publisher", "min": 1, "max": 2},
 ]
 # A live consumer blocks on XREADGROUP for ~BLOCK_MS (5s) then loops, so its idle

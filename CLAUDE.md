@@ -33,22 +33,26 @@ Government**.
 ## Pipeline (end to end)
 
 ```
- phones / simulator
+ phones / simulator / bridges (shaw, webcam)
    │  16 kHz audio, 5-second FLAC bursts
    ├── management ──▶ Azure IoT Hub (identity/DPS, SoH telemetry 60s, C2D commands, twin config + OTA)
    │
-   └── data: HTTPS POST ──▶ ingest ──XADD──▶ Redis: audio_bursts (16k, memory-only)
+   └── data: HTTPS POST ──▶ ingest ──XADD──▶ Redis: audio_bursts_raw (memory-only)
+                                                │ group "voice_filter" (Silero VAD voice TAGGER — tags is_voice/voice_score, drops nothing)
+                                                ▼
+                                          Redis: audio_bursts (16k, memory-only)
                                                 │
         ┌───────────────────────────────────────┼───────────────────────────────┐
         │ group "resampler"                      │ group "archiver"              │ group "detector"
         ▼                                        ▼                               ▼ (reads audio_bursts 16k)
-   audio_bursts_8k (8k)                  Azure Blob (hourly FLAC,         detector = Angels Envy (YAMNet head, 16 kHz, fast first pass)
-   (for Kilo validator)                  sim/ + prod/ tiered lifecycle)   gate fires ──▶ Redis: detection_candidates
-                                                                                │ group "validator"
-                                                                                ▼
-                                                              validator = GANON v4 (template match + TP/FP gate; Kilo selectable)
-                                                              confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ FreeTAKServer (+ web UI)
-                                                                        └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 30d)  ──▶ admin + review
+   audio_bursts_8k (8k)                  Azure Blob (hourly FLAC,         detector = Angels Envy Triple Oak (YAMNet head, 16 kHz,
+   (for Kilo validator)                  sim/ + prod/ tiered lifecycle;   −50 dBFS RMS floor, fast first pass)
+                                         strips voice-tagged bursts       gate fires ──▶ Redis: detection_candidates
+                                         unless confirmed detn ±60 s)            │ group "validator"
+                                                                                 ▼
+                                                              validator = GANON v6p "Phantom" (template match + RF TP/FP gate; Kilo selectable)
+                                                              confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ tak_receiver (admin TAK tab)
+                                                                        └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 1y)  ──▶ admin
 ```
 
 **Voice/PII gate (Silero VAD) — TAG, don't strip; strip at archive:** producers
@@ -74,12 +78,12 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:reclaim-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; Redis-6.0 PEL reclaim; strip moved to archiver) |
+| `ast_filter/` (→ **voice_filter**) | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:reclaim-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; Redis-6.0 PEL reclaim; strip moved to archiver). 🟡 **rename staged (2026-06-13):** `ast_filter.tf` now names the container app **`drone-audio-voice-filter`** + container **`voice-filter`** — force-new, so the **next `terraform apply` renames the container** (build/roll the image as `voice-filter:<tag>`). Source dir, TF vars (`ast_filter_*`), env prefix (`AST_*`), and Redis group (`ast`) deliberately unchanged |
 | `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | ⏹ **staged OFF** (500-sensor test concluded 2026-06-12; app destroyed via `simulator_enabled=false`, hot-path mins reverted to steady state). Image `simulator:staggered-v1` stays in ACR; re-enable with `-var=simulator_enabled=true -var=simulator_image=...` targeted apply |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`shaw-bridge:closerlive-v1`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=15` for catch-up headroom — window==poll drifted live stations hours behind. **2026-06-13 odd-byte fix:** `qst.py fetch_audio` now trims an odd trailing byte before `np.frombuffer(<i2)` and swallows QST 404 as "no audio" — previously every odd-length QST response crashed the pull, was caught as a generic failure, and the cursor skipped the whole window, silently dropping ~half of every active station's audio. **Closer-to-live (same day):** `SHAW_LAG_SECONDS` 45→**20** (freshest burst ~27 s old vs ~55 s); made lossless by a cursor rule that **waits** (doesn't advance) on a partial sub-burst sliver at QST's frontier — cursor only **skips** on a *confirmed-empty* (404/empty) window, holds on a transient error, advances on real bursts. **Paced emission (`shaw-bridge:paced-v1`):** when caught up to the frontier the bridge now spaces each burst's POST ~`burst_seconds` apart (`PACE_EMISSION`/`PACE_MAX_BURSTS`) instead of dumping a poll's worth at once — bursts ARRIVE one-per-5 s like a phone, so the review/QST **Live** spectrogram renders a smooth stream instead of clumps-with-black-gaps; a backlog > `PACE_MAX_BURSTS` still flushes fast so catch-up is never throttled (trailing poll-wait absorbs the pacing time). Costs ~10 s of edge freshness (~40 s vs 27 s) for smoothness) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
-| `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`ingest:lat-v1`) |
+| `ingest/` | HTTPS burst receiver, **per-device bearer auth** | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed REAL-AUTH** (`ingest:perdev-auth-v2`, per-device tokens ENFORCED live 2026-06-13 — see Status) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **strips voice-tagged bursts unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container) | `audio_bursts` → Blob | Python | ✅ **deployed** (`archiver:leak-fix-v3`, writing to Blob) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
@@ -160,8 +164,13 @@ Two reference feeders to copy: **`shaw_bridge/`** (pull API: QST windows) and
    `x-device-id` (your sensor id), `x-seq`, `x-captured-ms` (epoch ms),
    `x-sample-rate`, `x-duration-ms` (5000), `x-codec: flac`, `x-origin` (your
    fleet tag — see below), `x-site`, `x-lat`, `x-lon` (+ `x-session-id` optional;
-   `Authorization: Bearer <token>` only if `INGEST_AUTH_TOKEN` is set — it isn't
-   today). Reuse `webcam_bridge/.../ingest_client.py` verbatim. A 2xx = XADDed.
+   `Authorization: Bearer <token>` — **REQUIRED now** (per-device auth is live, see
+   Status). Your feeder needs a token whose ingest-side owner is either your exact
+   `x-device-id` (per-device, like a phone) or a `PREFIX-*` covering all your
+   `x-device-id`s (gateway, like the Shaw bridge's `ARGOS-SHAW-*`). Reuse
+   `webcam_bridge/.../ingest_client.py` verbatim (it sends the bearer when
+   `INGEST_TOKEN` is set). A 2xx = XADDed; 401 = bad/no token; 403 = token valid
+   but not for that `x-device-id`.
 
 3. **Pick an `origin` tag** for the fleet (`device`/`sim`/`argos`/`webcam`
    exist). Non-`sim` origins get the prod 30-day Cosmos TTL; use `sim` if you
@@ -413,18 +422,25 @@ ever paid when you deliberately pull audio back for re-processing.
   `blob-connection-string` secret wired from the storage-account resource — no
   key in app code), decodes to 8 kHz, runs GANON, and **streams** decisions
   (`decisions.jsonl`: corr / prob_tp / freq band / chunk) back to the tab as
-  they're found. Backends: **RandomForest (default, lighter)** or the v6
-  **cascade** (deployed, slower/heavier). GANON is **bundled into the admin
-  image** (`admin/ganon_v4_pkg/`, gitignored — staged like the validator; +
-  sklearn 1.8.0/scipy/scikit-image/soundfile, libgomp1). **GANON detect() runs
-  over a WHOLE hour**, so a run is a multi-minute, memory-heavy batch — hence
-  admin bumped to **cpu 2 / 4 GiB** (cascade OOM-killed at 2 GiB) and **`max=1`**
-  (jobs tracked in-memory, so every poll must hit the same replica; min stays 0).
-  Site-RBAC applies (the station list + run/status are filtered to the caller's
-  sites). Toggle: `ADMIN_REPLAY_ENABLED` / TF `admin_replay_enabled`. Deployed
-  `admin:v32` (bundles GANON **v6p**: fused chunk worker + pad-trim make
-  whole-blob replay ~5× faster and ~40 % lighter on RAM; the 2/4Gi sizing keeps
-  headroom for the cascade backend).
+  they're found. **Model dropdown:** **Phantom — GANON v6p (production · RF
+  gate)** is the default (backend key `randomforest`, `drone_8.2WAV.json`
+  config); the **v6 cascade** is offered second + flagged heavier. The start time
+  is a **`datetime-local` picker pre-filled to the previous full UTC hour**
+  (`server.py` computes `default_start`, `replay_run` appends `Z` for
+  `ganon_replay.py`). **AE Triple Oak replay is deliberately NOT offered** — the
+  detector runs YAMNet/TF and the admin image carries only the GANON/sklearn
+  stack; bundling TF (~1GB + cold-start hit) was deferred (decided 2026-06-13).
+  GANON is **bundled into the admin image** (`admin/ganon_v4_pkg/`, gitignored —
+  staged like the validator; + sklearn 1.8.0/scipy/scikit-image/soundfile,
+  libgomp1). **GANON detect() runs over a WHOLE hour**, so a run is a
+  multi-minute, memory-heavy batch — hence admin bumped to **cpu 2 / 4 GiB**
+  (cascade OOM-killed at 2 GiB) and **`max=1`** (jobs tracked in-memory, so every
+  poll must hit the same replica; min stays 0). Site-RBAC applies (the station
+  list + run/status are filtered to the caller's sites). Toggle:
+  `ADMIN_REPLAY_ENABLED` / TF `admin_replay_enabled`. Deployed
+  `admin:replay-time-v1` (prev-hour picker + Phantom default; bundles GANON
+  **v6p**: fused chunk worker + pad-trim make whole-blob replay ~5× faster and
+  ~40 % lighter on RAM; the 2/4Gi sizing keeps headroom for the cascade backend).
 - **Phone capture.** Mic opened **UNPROCESSED** (raw — no Samsung AGC/NS that
   ducked level + made a drone read as voice), fallback to MIC. **`TimeSync`**
   corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular
@@ -560,6 +576,29 @@ candidates → validator **CONFIRMED** → **Cosmos (201)** → admin/review. Io
 registered; the Shaw bridge live-pulls QST audio for the active SH stations.
 
 Still open:
+- **Ingest PER-DEVICE auth — ENFORCED LIVE 2026-06-13 (`ingest:perdev-auth-v2`).**
+  Closes the top remaining red-team item (ingest was an open, unauthenticated
+  injection point → fake detections → CoT/archive poisoning). Ingest now reads
+  **`INGEST_AUTH_TOKENS`** = a JSON `{token: owner}` map (secret, env-ref). A
+  token's `owner` is matched against the burst's `x-device-id`: an exact id
+  (per-device, e.g. a phone — a leaked phone token can't spoof another device),
+  or a trailing-`*` **prefix** (gateway scope, e.g. the Shaw bridge's
+  `ARGOS-SHAW-*`); bare `*` = any device (legacy single `INGEST_AUTH_TOKEN` folds
+  in as a `*` token for back-compat). Empty map = auth disabled (dev). Code:
+  `ingest/config.py` (`__post_init__` builds the map) + `app.py`
+  `_check_auth`/`_owner_allows` (constant-time token compare, then 401 unknown /
+  403 wrong-device). **Live tokens:** PHONE-PATRICK-003/004 each have their OWN
+  device-bound token (pushed via IoT Hub **twin desired** `config.ingestToken` —
+  the phone applies it at runtime, no rebuild); shaw-bridge has a gateway token
+  bound to `ARGOS-SHAW-*` (`SHAW_INGEST_TOKEN` secret). Rolled with ZERO feeder
+  drops (all phones + 9 Shaw stations stayed fresh through the flip). Verified:
+  unauth→401, cross-device token→403, correct device→accepted. **Rollback:**
+  `az containerapp update -g BattleLabAFTAC -n drone-audio-ingest --remove-env-vars
+  INGEST_AUTH_TOKENS`. Token secrets generated at rollout (not in repo). NOTE:
+  not yet in `ingest.tf` (set out-of-band as a secret + env) — a full ingest
+  apply would revert auth to OFF; land `INGEST_AUTH_TOKENS` in TF before any such
+  apply, or keep targeted. Simulator is unaffected (writes Redis directly, not
+  ingest); webcam-bridge needs a gateway token before re-enabling.
 - **GANON v6p "Phantom" promoted to cloud (2026-06-12, mid-500-sim).** The
   validator now runs the **v6 detection science** with the prior v4 perf layer
   re-ported in the `ganon-v4` repo (STFT pad-trim + fused template+detect chunk
@@ -897,7 +936,7 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| ast-filter | 0.5 | 1Gi | 2 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail |
+| voice-filter (was ast-filter) | 0.5 | 1Gi | 2 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail. App renamed `drone-audio-voice-filter` on next apply |
 | detector | 1.0 | 2Gi | 2 | 6 | REAL Angels Envy **Triple Oak** (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; −50 dBFS RMS floor) |
 | validator | 0.5 | 1Gi | 2 | 4 | REAL GANON v6p (in-process, 8 kHz, candidates-only; peak ~0.44Gi) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |

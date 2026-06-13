@@ -28,17 +28,20 @@ from dataclasses import dataclass, field
 log = logging.getLogger("admin.replay")
 
 # Detection config + template bank per selectable backend (lives in the pkg).
-# RandomForest first = the dropdown default: it's the lighter/faster gate. The v6
-# cascade is the deployed config but runs heavier (slower + more memory over a
-# whole hour), so it's offered second and flagged.
+# "Phantom" (key `randomforest`) is the PRODUCTION validator config — GANON v6p
+# science with the RF TP/FP gate (the deployed gate; the HGB cascade is
+# unvalidated). It's the dropdown default. The v6 cascade is offered second and
+# flagged: it runs heavier (slower + more memory over a whole hour).
+# NOTE: the keys stay `randomforest`/`cascade` for ganon_replay.py compat; only
+# the operator-facing labels carry the model names.
 BACKENDS = {
     "randomforest": {
-        "label": "GANON RandomForest (faster)",
+        "label": "Phantom — GANON v6p (production · RF gate)",
         "detection_config": "drone_8.2WAV.json",
         "template_bank": "templates_drones_2temps.npz",
     },
     "cascade": {
-        "label": "GANON v6 cascade (deployed — slow/heavy)",
+        "label": "GANON v6 cascade (heavier · unvalidated gate)",
         "detection_config": "cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json",
         "template_bank": "templates_shaw_drones_2temps.npz",
     },
@@ -201,11 +204,20 @@ class ReplayRunner:
                     job.status = "error"
                     job.error = f"timed out after {self._cfg.replay_timeout_s}s"
                     return
-                # Final structured parse from decisions.jsonl (authoritative).
+                # Final structured parse from decisions.jsonl (authoritative WHEN it
+                # has rows). Guard: never let an empty/partial file read WIPE the
+                # decisions we already streamed from stdout FIRE lines — only replace
+                # job.decisions if the file actually parsed some.
                 dpath = os.path.join(out, "decisions.jsonl")
                 if os.path.exists(dpath):
-                    with open(dpath) as fp:
-                        job.decisions = [json.loads(line) for line in fp if line.strip()][:500]
+                    try:
+                        with open(dpath) as fp:
+                            parsed = [json.loads(line) for line in fp if line.strip()]
+                    except Exception as e:  # pragma: no cover - malformed line
+                        log.warning("replay job %s: decisions.jsonl parse failed: %s", job.id, e)
+                        parsed = []
+                    if parsed:
+                        job.decisions = parsed[:500]
                 job.fires = len(job.decisions)
                 if proc.returncode == 0:
                     job.status = "done"

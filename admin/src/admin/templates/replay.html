@@ -10,8 +10,8 @@
       audio from the archive, runs the model, and shows every detection here.
       Keep windows recent (Hot/Cool) and short — capped at {{ max_hours }} h.
       <strong>GANON processes the full hour(s), so a run takes several minutes</strong>
-      — progress and detections stream in below as it goes. RandomForest is faster;
-      the v6 cascade is heavier.</p>
+      — progress and detections stream in below as it goes. <strong>Phantom</strong>
+      (GANON v6p) is the production gate; the v6 cascade is heavier.</p>
     <form id="replay-form" class="replay-form">
         <label>Station
             <select name="device" required>
@@ -19,7 +19,7 @@
             </select>
         </label>
         <label>Start (UTC)
-            <input type="text" name="start_utc" placeholder="2026-06-10T11:00Z" required>
+            <input type="datetime-local" name="start_utc" value="{{ default_start }}" required>
         </label>
         <label>Hours
             <input type="number" name="hours" value="1" min="0.25" max="{{ max_hours }}" step="0.25">
@@ -84,10 +84,13 @@
       tbody.innerHTML = '<tr><td colspan="5">No detections in this window.</td></tr>';
       table.style.display = 'table';
     }
-    // Live progress log (always show while running, or on completion if no table).
-    if (job.log_tail && job.log_tail.length && (job.status === 'running' || !job.fires)) {
-      statusEl.innerHTML += '<pre class="logtail">' + job.log_tail.join('\n')
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>';
+    // Run log — keep it visible AFTER completion too (don't wipe the output the
+    // operator was watching the instant the script finishes).
+    if (job.log_tail && job.log_tail.length) {
+      var lbl = job.status === 'running' ? 'live log' : 'run log';
+      statusEl.innerHTML += '<details class="logtail-wrap"' + (job.status === 'running' ? ' open' : '') +
+        '><summary>' + lbl + '</summary><pre class="logtail">' + job.log_tail.join('\n')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre></details>';
     }
   }
 

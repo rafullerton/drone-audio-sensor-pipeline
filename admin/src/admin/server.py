@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -527,9 +527,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def replay_page(request: Request):
         p = await require(request)
         devs = await _allowed_replay_devices(p) if replay.enabled else []
+        # Default the picker to the previous full UTC hour (datetime-local format,
+        # no zone — the form treats it as UTC and replay_run appends Z).
+        default_start = (datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+                         - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
         return templates.TemplateResponse(
             request, "replay.html",
-            {"cfg": cfg, "principal": p, "devices": devs,
+            {"cfg": cfg, "principal": p, "devices": devs, "default_start": default_start,
              "backends": [{"key": k, "label": v["label"]} for k, v in BACKENDS.items()],
              "replay_enabled": replay.enabled, "max_hours": cfg.replay_max_hours,
              "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
@@ -546,7 +550,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         allowed = {d["device_id"] for d in await _allowed_replay_devices(p)}
         if device not in allowed:
             raise HTTPException(status_code=403, detail="device not in your sites")
-        job = await replay.start(device, start_utc.strip(), hours, backend)
+        # The datetime-local picker yields "YYYY-MM-DDTHH:MM" (no zone, UTC by
+        # convention here); ganon_replay.py wants a trailing Z. Tolerate either.
+        start = start_utc.strip()
+        if start and not start.endswith("Z") and "+" not in start:
+            start += "Z"
+        job = await replay.start(device, start, hours, backend)
         log.info("user=%s replay device=%s start=%s hours=%s backend=%s job=%s",
                  p.email, device, start_utc, hours, backend, job.id)
         await auth.audit.record(actor=p.email, action="replay", target=device,
