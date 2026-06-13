@@ -70,6 +70,14 @@ class PullConfig:
     stations: str = field(default_factory=lambda: _senv("STATIONS", ""))
     # Resample bursts to this rate before sending (0 = keep native, 8 kHz for SH).
     target_rate: int = field(default_factory=lambda: _senv_int("TARGET_RATE", 0))
+    # Paced emission: when caught up to QST's frontier, space each burst's POST
+    # ~burst_seconds apart (instead of dumping a whole poll's worth at once) so
+    # the burst ARRIVES like a real phone — one every 5 s — and the live
+    # spectrogram renders as a smooth stream rather than clumps with black gaps
+    # between polls. Only paces small frontier-sized batches; a backlog larger
+    # than pace_max_bursts is still flushed fast so catch-up is never throttled.
+    pace_emission: bool = field(default_factory=lambda: _senv("PACE_EMISSION", "1") not in ("0", "false", "False"))
+    pace_max_bursts: int = field(default_factory=lambda: _senv_int("PACE_MAX_BURSTS", 6))
 
 
 @dataclass

@@ -71,13 +71,21 @@ class StationBridge:
             return sig, sr
         return self._qst.fetch_audio(self._short, start, end)
 
-    def _emit_bursts(self, pcm: np.ndarray, sr: int, window_start: datetime) -> int:
+    def _emit_bursts(self, pcm: np.ndarray, sr: int, window_start: datetime,
+                     stop: threading.Event | None = None) -> int:
         burst_n = int(self._cfg.pull.burst_seconds * sr)
         if burst_n <= 0 or len(pcm) < burst_n:
             return 0
         target = self._cfg.pull.target_rate
+        total = len(pcm) // burst_n
+        # Pace only a small frontier-sized batch (we're caught up): spacing the
+        # POSTs ~burst_seconds apart makes bursts ARRIVE one-per-5s like a phone,
+        # so the live spectrogram is smooth instead of clumped. A larger backlog
+        # means we're behind — flush it fast to catch up, never throttle.
+        pace = (self._cfg.pull.pace_emission and stop is not None
+                and total <= self._cfg.pull.pace_max_bursts)
         emitted = 0
-        for i in range(len(pcm) // burst_n):
+        for i in range(total):
             chunk = pcm[i * burst_n : (i + 1) * burst_n]
             out_sr = sr
             if target and target != sr:
@@ -95,6 +103,10 @@ class StationBridge:
             if ok:
                 self._frames += 1
                 emitted += 1
+            if pace and i < total - 1:
+                stop.wait(self._cfg.pull.burst_seconds)  # space arrivals ~5 s apart
+                if stop.is_set():
+                    break
         return emitted
 
     def _maybe_telemetry(self) -> None:
@@ -124,13 +136,14 @@ class StationBridge:
                 stop.wait(self._cfg.pull.poll_interval_s)
                 continue
             errored = False
+            cycle_start = time.monotonic()
             try:
                 pcm, sr = self._pull_window(self._cursor, end)
             except Exception as e:
                 log.warning("[%s] pull failed: %s", self.device_id, e)
                 pcm, sr = np.zeros(0, dtype=np.int16), 8000
                 errored = True
-            n = self._emit_bursts(pcm, sr, self._cursor)
+            n = self._emit_bursts(pcm, sr, self._cursor, stop)
             if n:
                 self._cursor += timedelta(seconds=n * self._cfg.pull.burst_seconds)
                 log.info("[%s] +%d bursts (cursor=%s)", self.device_id, n, self._cursor.strftime("%H:%M:%S"))
@@ -147,5 +160,10 @@ class StationBridge:
             else:
                 self._cursor = end  # QST confirmed no audio (404/empty body): real gap, skip
             self._maybe_telemetry()
-            stop.wait(self._cfg.pull.poll_interval_s)
+            # Paced emission already consumed real time spreading the POSTs, so
+            # subtract it from the poll wait — total cadence stays ~poll_interval
+            # (no double-wait that would halve throughput), and a fast catch-up
+            # flush still gets the full poll_interval before the next window.
+            elapsed = time.monotonic() - cycle_start
+            stop.wait(max(0.0, self._cfg.pull.poll_interval_s - elapsed))
         self._mgmt.close()
