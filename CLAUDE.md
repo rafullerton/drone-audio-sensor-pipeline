@@ -83,7 +83,7 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:reclaim-v1`) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **strips voice-tagged bursts unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container) | `audio_bursts` → Blob | Python | ✅ **deployed** (`archiver:leak-fix-v3`, writing to Blob) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
-| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`) |
+| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). 🟡 **Triple Oak (RMS floor) in code, NOT yet rolled** — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS` (default −50), `model_version=triple-oak`; see Status |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:fts-hb-v1`, **sink=tak → FreeTAKServer**: plain TCP `drone-audio-fts:8087`, `TAKPUB_TAK_USE_TLS=false`; **30 s CoT ping heartbeat** + **PEL redelivery/reclaim every 60 s** + dedup marks only after a successful send — see Status for the blackhole/redelivery bugs these fix; verified end-to-end with injected test detections) |
 | `infra/terraform/fts.tf` | **FreeTAKServer** (TAK endpoint) + **web UI**: receives CoT from tak_publisher; operator UI external HTTPS (default login admin/password — change it) | CoT TCP 8087 (internal) + REST 19023 → UI :5000 | ghcr images | ✅ **deployed** (`fts/freetakserver` + `fts/ui` imported from ghcr.io/freetakteam into ACR; core = internal TCP ingress + az-YAML-patched 19023 additional port, `ignore_changes=[ingress]`; state EPHEMERAL — see fts.tf header) |
@@ -343,7 +343,9 @@ ever paid when you deliberately pull audio back for re-processing.
 ## Conventions
 
 - **Model names:** every model gets a cool name. Voice gate = **Silero VAD**.
-  First-pass detector = **Angels Envy (AE)** (YAMNet head; deployed); **Kilo Lani**
+  First-pass detector = **Angels Envy (AE)** (YAMNet head; deployed) — the build
+  with the −50 dBFS pre-scoring RMS loudness floor is **Angels Envy Triple Oak**
+  (`model_version=triple-oak`; floor-less predecessor was `clean`). **Kilo Lani**
   (spectrogram CNN) is now the **validator** (and the selectable alternate
   detector) — its model + inference are the **`jwehlen-cell/kilo-lani`** repo.
   **GANON v4** (independent-modality template matcher + TP/FP gate) is the
@@ -555,6 +557,22 @@ Still open:
   **validator is GANON v4** (`VALIDATOR_BACKEND=ganon-v4`); Kilo + mock stay
   selectable. Swap models by building a new image tag + `az containerapp update
   --image` + the relevant `*_MODE`/`BACKEND` env.
+- **Detector RMS loudness floor (= Angels Envy Triple Oak) — IN CODE, NOT YET
+  ROLLED (2026-06-13).** A −50 dBFS pre-scoring floor (`detector/loudness.py`,
+  `DETECTOR_RMS_FLOOR_DBFS`, applied in `pipeline.run()` before `score_batch`;
+  `model_version=triple-oak`) skips near-silent bursts so
+  AE/GANON can't hallucinate a drone in the quiet-room noise floor. Why: a
+  3-version GANON replay on real Patrick-phone audio (no drone — phones in a
+  bedroom) showed v4/v6/v6p all false-fire on **near-silent** audio; YAMNet
+  classifies those chunks as **Silence 0.90** at **~−68 dBFS**, while real Shaw
+  drones sit at **~−28 dBFS**. Validated on the shipped helper: **−50 dBFS kills
+  22/22 observed bedroom FPs and keeps 84/84 real Shaw field detections**
+  (`yamnet-drone-detector/detection-audio/`, the frequency-appropriate recall
+  set — NOT USAFA). A YAMNet "Silence" scene-veto was rejected (kills ~half the
+  real drones — faint drones also read as Silence; level, not class, separates
+  them). **To roll:** `az acr build -r droneaudioacrmchmr -t detector:triple-oak-v1
+  ./detector` + `az containerapp update -g BattleLabAFTAC -n drone-audio-detector
+  --image …`. Disable with `DETECTOR_RMS_FLOOR_DBFS=-120`.
 - ~~resampler + archiver have no cloud Container App yet~~ — **both deployed**
   (`resampler:reclaim-v1` min3, `archiver:leak-fix-v3`); `audio_bursts_8k` is
   produced in cloud and the review live-tap is hot.

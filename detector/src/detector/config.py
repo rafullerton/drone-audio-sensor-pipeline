@@ -75,6 +75,13 @@ class GateConfig:
         default_factory=lambda: _env_int("SUPPRESSION_WINDOW_SECONDS", 60)
     )
     state_ttl_seconds: int = field(default_factory=lambda: _env_int("STATE_TTL_SECONDS", 300))
+    # Pre-scoring loudness floor (dBFS). A burst whose RMS is below this is
+    # near-silence (quiet-room noise floor) where AE/GANON hallucinate a drone;
+    # it is skipped BEFORE YAMNet scoring, so it is never scored, gated, or
+    # emitted as a candidate. -50 cleanly separates bedroom FPs (~-68 dBFS) from
+    # real drones (~-28 dBFS); validated to kill 22/22 observed FPs with no loss
+    # of 84/84 real Shaw detections. Set very low (e.g. -120) to disable.
+    rms_floor_dbfs: float = field(default_factory=lambda: _env_float("RMS_FLOOR_DBFS", -50.0))
 
 
 @dataclass
@@ -104,5 +111,9 @@ class Config:
     gate: GateConfig = field(default_factory=GateConfig)
     primary: PrimaryConfig = field(default_factory=PrimaryConfig)
     model_name: str = field(default_factory=lambda: _env("MODEL_NAME", "angels-envy"))
-    model_version: str = field(default_factory=lambda: _env("MODEL_VERSION", "clean"))
+    # "Triple Oak" = the Angels Envy build with the pre-scoring RMS loudness
+    # floor (rms_floor_dbfs) — the variant name, stamped on detections (like the
+    # validator's "ganon-v6p"). Plain "angels-envy"/"clean" is the floor-less
+    # predecessor.
+    model_version: str = field(default_factory=lambda: _env("MODEL_VERSION", "triple-oak"))
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))

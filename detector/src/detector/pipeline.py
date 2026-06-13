@@ -21,6 +21,7 @@ from .candidate_publisher import CandidatePublisher
 from .config import Config
 from .consumer import StreamConsumer
 from .gate import Gate
+from .loudness import dbfs
 from .models.angels_envy import build_primary
 
 log = logging.getLogger("detector")
@@ -34,6 +35,7 @@ class Detector:
         self._candidates = CandidatePublisher(cfg)
         self._primary = build_primary(cfg)
         self._fired = 0
+        self._floored = 0
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -106,18 +108,33 @@ class Detector:
                 seconds_over, self._fired)
 
     async def run(self, stop: asyncio.Event) -> None:
+        floor = self._cfg.gate.rms_floor_dbfs
         while not stop.is_set():
             bursts = await self._consumer.read()
             if not bursts:
                 continue
-            # ONE batched inference for the whole read.
-            try:
-                scores = self._primary.score_batch(
-                    [(b.pcm16, b.sample_rate) for b in bursts]
-                )
-            except Exception as e:
-                log.error("batch score failed (%d bursts): %s", len(bursts), e)
-                scores = [None] * len(bursts)
+            # Loudness floor BEFORE the expensive model: a burst below the floor
+            # is near-silence (no real acoustic event) where AE/GANON hallucinate
+            # a drone in the noise floor. Skip scoring AND gating for those — they
+            # are still acked, but never become candidates. Saves the YAMNet pass
+            # too. scores stays aligned to bursts (None == floored/failed, which
+            # _handle_batch already skips).
+            scores = [None] * len(bursts)
+            loud_idx = [i for i, b in enumerate(bursts) if dbfs(b.pcm16) > floor]
+            if loud_idx:
+                try:
+                    loud_scores = self._primary.score_batch(
+                        [(bursts[i].pcm16, bursts[i].sample_rate) for i in loud_idx]
+                    )
+                    for j, i in enumerate(loud_idx):
+                        scores[i] = loud_scores[j]
+                except Exception as e:
+                    log.error("batch score failed (%d bursts): %s", len(loud_idx), e)
+            floored = len(bursts) - len(loud_idx)
+            if floored:
+                self._floored += floored
+                log.debug("rms-floor skipped %d/%d bursts < %.0f dBFS (total %d)",
+                          floored, len(bursts), floor, self._floored)
             try:
                 await self._handle_batch(bursts, scores)
             except Exception as e:

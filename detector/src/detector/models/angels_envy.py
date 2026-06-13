@@ -1,5 +1,9 @@
 """Angels Envy — the real primary detector: YAMNet embeddings + trained head.
 
+With the pre-scoring RMS loudness floor (``detector/loudness.py``, applied in
+``pipeline.run()`` before this model) the build is named **Angels Envy Triple
+Oak** (``model_version=triple-oak``); this module is the unchanged scoring core.
+
 YAMNet (frozen, TF Hub) maps 16 kHz mono float32 -> (frames, 1024) embeddings;
 we mean-pool and run the trained binary head (the clean
 ``drone_classifier_binary.keras``, not the hardneg variant) to get a drone
