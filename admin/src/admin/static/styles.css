@@ -11,7 +11,7 @@ header h1 { font-size: 18px; margin: 0; }
 nav a { color: var(--text); margin-right: 16px; text-decoration: none; }
 nav a:hover { color: var(--yellow); }
 nav .src { color: var(--muted); font-size: 12px; }
-main { padding: 24px; max-width: 1100px; }
+main { padding: 24px; max-width: 1500px; }
 h2 { font-size: 15px; color: var(--muted); margin: 28px 0 12px; text-transform: uppercase; letter-spacing: .05em; }
 .summary { display: flex; gap: 12px; flex-wrap: wrap; }
 .window-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }

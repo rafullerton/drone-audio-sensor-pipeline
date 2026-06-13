@@ -19,7 +19,7 @@
                 <div style="font-size:22px;color:var(--ink,inherit);font-weight:700">{{ t.ndevices }}</div>
                 device{{ '' if t.ndevices == 1 else 's' }}<br>
                 {{ t.hours }} {{ t.unit }}<br>
-                {{ '%.1f'|format(t.bytes / 1048576) }} MB<br>
+                {{ t.bytes | hsize }}<br>
                 <span class="muted">{{ t.src }}</span>
             </div>
         </div>
@@ -27,24 +27,28 @@
     </div>
 </section>
 
-{% for t in tiers %}{% if t.devices %}
-<section class="panel">
-    <h2>{{ t.tier }} <span class="muted">— per device ({{ t.unit }})</span></h2>
-    <table class="grid">
-        <thead><tr><th>Device</th><th>Site</th><th>{{ t.unit }}</th><th>Size</th><th>First</th><th>Last</th></tr></thead>
-        <tbody>
-        {% for dev, d in t.devices.items() %}
-            <tr>
-                <td>{{ dev }}</td>
-                <td>{{ d.norm_site or '—' }}</td>
-                <td>{{ d.hours }}</td>
-                <td>{{ '%.1f'|format(d.bytes / 1048576) }} MB</td>
-                <td>{{ d.first or '—' }}</td>
-                <td>{{ d.last or '—' }}</td>
-            </tr>
-        {% endfor %}
-        </tbody>
-    </table>
-</section>
-{% endif %}{% endfor %}
+<div style="display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start">
+{% for t in tiers %}
+    <section class="panel" style="flex:1 1 260px; min-width:0; overflow:hidden">
+        <h2>{{ t.tier }} <span class="muted">— {{ t.ndevices }} device{{ '' if t.ndevices == 1 else 's' }}</span></h2>
+        <div style="overflow-x:auto; max-width:100%">
+        <table class="grid">
+            <thead><tr><th>Device</th><th>Size</th><th>First</th><th>Last</th></tr></thead>
+            <tbody>
+            {% for dev, d in t.devices.items() %}
+                <tr>
+                    <td>{{ dev }}</td>
+                    <td>{{ d.bytes | hsize }}</td>
+                    <td>{{ d.first or '—' }}</td>
+                    <td>{{ d.last or '—' }}</td>
+                </tr>
+            {% else %}
+                <tr><td colspan="4" class="muted">none</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </section>
+{% endfor %}
+</div>
 {% endblock %}

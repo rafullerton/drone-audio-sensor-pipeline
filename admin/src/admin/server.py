@@ -69,6 +69,18 @@ def _fmt_dur(v) -> str:
     return f"{h}h {m}m"
 
 
+def _fmt_bytes(v) -> str:
+    """Human byte size, scaling B/KB/MB/GB/TB/PB (1024-based). '—' if missing."""
+    try:
+        n = float(v or 0)
+    except Exception:
+        return "—"
+    for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
+        if n < 1024 or unit == "PB":
+            return (f"{int(n)} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}")
+        n /= 1024.0
+
+
 class _AuthChallenge(HTTPException):
     """401 when no identity (browser -> redirect to /login), distinct from a 403
     when the caller IS authenticated but not provisioned/authorized."""
@@ -86,6 +98,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
     templates.env.filters["dur"] = _fmt_dur
+    templates.env.filters["hsize"] = _fmt_bytes
 
     async def require(request: Request, *, admin: bool = False, entra: bool = False):
         """Resolve the authorized Principal or raise. 401 (no identity) ->
