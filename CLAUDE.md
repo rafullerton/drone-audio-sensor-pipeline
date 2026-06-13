@@ -85,8 +85,8 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). 🟡 **Triple Oak (RMS floor) in code, NOT yet rolled** — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS` (default −50), `model_version=triple-oak`; see Status |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
-| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:fts-hb-v1`, **sink=tak → FreeTAKServer**: plain TCP `drone-audio-fts:8087`, `TAKPUB_TAK_USE_TLS=false`; **30 s CoT ping heartbeat** + **PEL redelivery/reclaim every 60 s** + dedup marks only after a successful send — see Status for the blackhole/redelivery bugs these fix; verified end-to-end with injected test detections) |
-| `infra/terraform/fts.tf` | **FreeTAKServer** (TAK endpoint) + **web UI**: receives CoT from tak_publisher; operator UI external HTTPS (default login admin/password — change it) | CoT TCP 8087 (internal) + REST 19023 → UI :5000 | ghcr images | ✅ **deployed** (`fts/freetakserver` + `fts/ui` imported from ghcr.io/freetakteam into ACR; core = internal TCP ingress + az-YAML-patched 19023 additional port, `ignore_changes=[ingress]`; state EPHEMERAL — see fts.tf header) |
+| `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=drop (2026-06-13)** — builds + logs CoT, no network (FreeTAKServer removed; `tak_sink=drop`, `TAKPUB_TAK_HOST=""`). The heartbeat/PEL-redelivery/dedup logic from the `fts-hb` image is retained; re-point to a real TAK endpoint by setting `TAKPUB_TAK_HOST` + `tak_sink=tak` |
+| ~~`infra/terraform/fts.tf`~~ | **REMOVED 2026-06-13** — FreeTAKServer core + web UI deleted (apps, `fts.tf`, `fts_proxy/` nginx sidecar, `fts_*` vars, TF state). It was external + open (default admin/password, ephemeral state, broken status widget) and unused (no real TAK client ever connected). tak_publisher reverted to `drop`. | — | — | ❌ **deleted** |
 | `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:tabs-v1`, HTTPS; Detections + Availability ported from `review/` behind admin auth + site-RBAC 2026-06-13 to retire the open review surface; Replay tab bundles the GANON v6p pkg) |
 | ~~`review/`~~ | **RETIRED 2026-06-13** — QST-analog operator UI was external + **unauthenticated** (open detection data + audio); deleted. Its **Detections + Availability** views moved into the authenticated `admin/`. Live spectrogram / Multi grid / signatures / time-window audio were NOT ported (removed with the app). Code in git history. | — | — | ❌ **deleted** (app, code, `review.tf`, CI matrix, TF state all removed) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
@@ -594,8 +594,17 @@ Still open:
 - ~~resampler + archiver have no cloud Container App yet~~ — **both deployed**
   (`resampler:reclaim-v1` min3, `archiver:leak-fix-v3`); `audio_bursts_8k` is
   produced in cloud and the review live-tap is hot.
-- **TAK endpoint — LIVE (2026-06-12): FreeTAKServer + web UI** (`fts.tf`).
-  tak_publisher runs `sink=tak` → plain TCP `drone-audio-fts:8087` (verified
+- **TAK endpoint — REMOVED 2026-06-13. tak_publisher reverted to `sink=drop`**
+  (builds + logs CoT, no network). FreeTAKServer (core + web UI), `fts.tf`, the
+  `fts_proxy/` nginx sidecar, the `fts_*` vars, and the TF state were all
+  deleted. Why: external + open (default admin/password, ephemeral state, the
+  status widget never worked) and **never actually used** — no real ATAK/WinTAK
+  client ever connected, so it only relayed into a void. To bring back a TAK
+  endpoint: stand up a server, set `TAKPUB_TAK_HOST` + `tak_sink=tak`. The
+  publisher's heartbeat + PEL-redelivery + dedup fixes remain in its image. The
+  historical FreeTAKServer setup notes are kept below for reference only.
+- **(historical) FreeTAKServer + web UI** (`fts.tf`, deleted 2026-06-13).
+  tak_publisher ran `sink=tak` → plain TCP `drone-audio-fts:8087` (verified
   "connected to TAK" in its logs; UI login + dashboard verified over HTTPS).
   Hard-won Container Apps gotchas baked into fts.tf: (1) azurerm 4.60 has no
   `additionalPortMappings`, so the FTS REST port 19023 is az-YAML-patched out
@@ -880,20 +889,20 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 | shaw-bridge | 0.5 | 1Gi | 1 | 1 | |
 | review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | sink=tak → fts:8087 |
-| fts | 1.0 | 2Gi | 1 | 1 | FreeTAKServer core (TCP 8087 CoT internal + 19023 REST az-patched; stateful, never scale out) |
-| fts-ui | 0.75 | 1.5Gi | 1 | 1 | FTS web UI (external HTTPS :5000) — **2 containers: nginx proxy sidecar 0.25/0.5Gi + Flask UI 0.5/1Gi** |
+| ~~fts / fts-ui~~ | — | — | — | — | **REMOVED 2026-06-13** (FreeTAKServer core + UI deleted; ~−1.75 vCPU / −3.5 GiB off the baseline) |
 | admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
 | webcam-bridge | — | — | — | — | ⏹ staged off 2026-06-12 (destroyed; `webcam-bridge:v2` in ACR, re-enable via targeted apply) |
 | simulator | — | — | — | — | ⏹ staged off 2026-06-12 (500-sensor test concluded; `simulator:staggered-v1` in ACR; 1k runbook `docs/STRESS_TEST_1K.md`) |
 
-Always-on baseline (sum of `min` replicas, drone-audio, simulator off): **~8.0
-vCPU + ~16 GiB** (verified live 2026-06-13: ast 1.0, detector 2.0, validator
-1.0, ingest/resampler/archiver/shaw 0.5 each, fts 1.0, fts-ui 0.75, tak 0.25;
-`review`/`admin` min=0). The +3.25 vCPU vs the 2026-06-07 model (4.75) is the
-FreeTAKServer pair (+1.75, incl. the nginx proxy sidecar), the hot-path
-consumers min=2 (+2.0, to hold data→detect <1s — the micro-queue at min=1
-produced a >1s tail even on real phone traffic; KEDA never tripped because
-low-but-bursty load doesn't build PEL backlog), minus webcam off (−0.5). The
+Always-on baseline (sum of `min` replicas, drone-audio, simulator off): **~6.25
+vCPU + ~12.5 GiB** (since the FreeTAKServer pair was removed 2026-06-13: −1.75
+vCPU / −3.5 GiB). Live: ast 1.0, detector 2.0, validator 1.0,
+ingest/resampler/archiver/shaw 0.5 each, tak 0.25; `review`/`admin` min=0.
+(It was ~8.0 vCPU with the now-deleted fts 1.0 + fts-ui 0.75 — the COST_MODEL.md
++ scripts/cost_projection.py figures still cite the 8.0 baseline and should be
+refreshed.) The hot-path consumers run min=2 to hold data→detect <1s — the
+micro-queue at min=1 produced a >1s tail even on real phone traffic; KEDA never
+tripped because low-but-bursty load doesn't build PEL backlog. The
 co-tenant `qst` app adds ~0.5 vCPU in the same RG (not counted here). After the
 Silero gate + the AE/GANON cascade, **no service is heavy anymore** — all
 hot-path models are measured cheap (Silero 0.017, AE 0.054, GANON v6p ~0.04–0.09
