@@ -123,17 +123,23 @@ class StationBridge:
             if end <= self._cursor:
                 stop.wait(self._cfg.pull.poll_interval_s)
                 continue
+            errored = False
             try:
                 pcm, sr = self._pull_window(self._cursor, end)
             except Exception as e:
                 log.warning("[%s] pull failed: %s", self.device_id, e)
                 pcm, sr = np.zeros(0, dtype=np.int16), 8000
+                errored = True
             n = self._emit_bursts(pcm, sr, self._cursor)
             if n:
                 self._cursor += timedelta(seconds=n * self._cfg.pull.burst_seconds)
                 log.info("[%s] +%d bursts (cursor=%s)", self.device_id, n, self._cursor.strftime("%H:%M:%S"))
-            else:
-                self._cursor = end  # skip the gap
+            elif not errored:
+                self._cursor = end  # QST confirmed no audio (404/empty): skip the gap
+            # else: transient pull error — leave the cursor put and retry this
+            # same window next poll. `end` is capped at cursor+window_seconds, so
+            # a stuck cursor never grows the window unbounded; once the error
+            # clears the bridge advances up to a window per poll and catches up.
             self._maybe_telemetry()
             stop.wait(self._cfg.pull.poll_interval_s)
         self._mgmt.close()

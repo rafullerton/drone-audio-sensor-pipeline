@@ -110,7 +110,7 @@ resource "azurerm_container_app" "shaw_bridge" {
       # poll advances more than real-time and the per-station cursor can recover
       # after a stall. With window==poll the cursor can only ever track or fall
       # behind (never catch up), which let live stations drift hours behind. 120s
-      # window / 30s poll = up to 4x real-time until it reaches the QST frontier.
+      # window / 15s poll = up to 8x real-time until it reaches the QST frontier.
       env {
         name  = "SHAW_WINDOW_SECONDS"
         value = tostring(var.shaw_window_seconds)
@@ -142,7 +142,7 @@ variable "shaw_window_seconds" {
 variable "shaw_poll_interval_s" {
   description = "Seconds between polls per station."
   type        = number
-  default     = 30
+  default     = 15
 }
 
 variable "shaw_stations" {
