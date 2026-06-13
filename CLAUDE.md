@@ -93,6 +93,13 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
 
+**Test-only vs production:** `simulator`, `webcam_bridge`, and `tak_receiver`
+(+ the admin TAK tab, the F1 sim IoT hub, baked sim audio, the bootstrap
+`jwehlen@gmail.com` admin, and mock model modes) are **TEST-ONLY — left behind
+in a production run.** Test Container Apps are tagged **`tier = "test"`** and
+count-gated on `*_enabled` flags. Authoritative list + production deploy
+checklist: **`docs/TEST_COMPONENTS.md`** (`az resource list --tag tier=test`).
+
 ## Two planes (the core design split)
 
 - **Management plane → Azure IoT Hub.** Device identity (DPS, symmetric key),

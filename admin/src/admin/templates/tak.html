@@ -2,13 +2,23 @@
 {% block title %}TAK · Drone Sensor Admin{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
 {% block content %}
+<section class="panel">
+    <h2>TAK — publisher link</h2>
+    {% if last_hb_ms %}
+    <p>Publisher last heartbeat: <strong>{{ last_hb_ms | ms }}</strong>
+        <span class="good">— connected</span></p>
+    {% else %}
+    <p><span class="bad">No heartbeat received</span> — check <code>tak_publisher</code>
+        is on <code>sink=tak</code> → <code>drone-audio-tak-receiver:8087</code>.</p>
+    {% endif %}
+</section>
+
 <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap">
   <section class="panel" style="flex:3 1 520px; min-width:0; overflow:hidden">
-    <h2>TAK — received CoT <span class="muted">({{ evt_count }} recent)</span></h2>
-    <p class="hint">CoT events the <code>tak_receiver</code> parsed off the wire from
-        <code>tak_publisher</code> (sink=tak) — a transport diagnostic, newest first
-        from the Redis <code>{{ cot_stream }}</code> stream. Presence heartbeats
-        (<code>a-f-G-E-S</code>) confirm the publisher is connected even with no detections.</p>
+    <h2>Received detections <span class="muted">({{ evt_count }} recent)</span></h2>
+    <p class="hint">Detection CoT the <code>tak_receiver</code> parsed off the wire from
+        <code>tak_publisher</code> (sink=tak), newest first from the Redis
+        <code>{{ cot_stream }}</code> stream. Presence heartbeats are excluded (summarized above).</p>
     {% if events %}
     <div style="overflow-x:auto; max-width:100%">
     <table class="grid">
@@ -31,8 +41,7 @@
         </tbody>
     </table>
     </div>
-    {% else %}<p class="empty">No CoT received yet. Confirm <code>tak_publisher</code> is on
-        <code>sink=tak</code> pointed at <code>drone-audio-tak-receiver:8087</code>.</p>{% endif %}
+    {% else %}<p class="empty">No detection CoT received yet{% if last_hb_ms %} (the link is up — see last heartbeat above){% endif %}.</p>{% endif %}
   </section>
 
   <section class="panel" style="flex:1 1 320px; min-width:300px; overflow:hidden">

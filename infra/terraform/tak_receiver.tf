@@ -15,7 +15,9 @@ resource "azurerm_container_app" "tak_receiver" {
   container_app_environment_id = azurerm_container_app_environment.env.id
   resource_group_name          = data.azurerm_resource_group.rg.name
   revision_mode                = "Single"
-  tags                         = var.tags
+  # TEST-ONLY component (tier=test) — left behind in a production run; see
+  # docs/TEST_COMPONENTS.md. Disable with tak_receiver_enabled=false.
+  tags = merge(var.tags, { tier = "test" })
 
   identity {
     type         = "UserAssigned"

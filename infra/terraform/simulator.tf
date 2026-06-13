@@ -26,7 +26,7 @@ resource "azurerm_container_app" "simulator" {
   container_app_environment_id = azurerm_container_app_environment.env.id
   resource_group_name          = data.azurerm_resource_group.rg.name
   revision_mode                = "Single"
-  tags                         = var.tags
+  tags                         = merge(var.tags, { tier = "test" }) # TEST-ONLY — see docs/TEST_COMPONENTS.md
 
   identity {
     type         = "UserAssigned"

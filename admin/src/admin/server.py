@@ -352,7 +352,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/tak", response_class=HTMLResponse)
     async def tak_page(request: Request):
         p = await require(request)
-        events = await cot.recent(200)
+        all_events = await cot.recent(200)
+        # Presence heartbeats (publisher liveness) are summarized as a single
+        # "last heartbeat" at the top — they don't belong on the map/table, which
+        # show actual detection CoT.
+        def _is_hb(e):
+            return e.get("type") == "a-f-G-E-S" or (e.get("uid", "").endswith(".publisher"))
+        last_hb_ms = max((int(e.get("received_ms") or 0) for e in all_events if _is_hb(e)), default=0)
+        events = [e for e in all_events if not _is_hb(e)]
         pts = []
         for e in events:
             try:
@@ -367,7 +374,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return templates.TemplateResponse(
             request, "tak.html",
             {"cfg": cfg, "principal": p, "events": events, "evt_count": len(events),
-             "map_points": pts, "map_cfg": map_cfg, "cot_stream": cfg.cot_stream,
+             "last_hb_ms": last_hb_ms, "map_points": pts, "map_cfg": map_cfg,
+             "cot_stream": cfg.cot_stream,
              "detections_source": detections.source, "devices_source": devices.source},
         )
 
