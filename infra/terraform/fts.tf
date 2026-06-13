@@ -241,7 +241,7 @@ resource "azurerm_container_app" "fts_ui" {
     # JS, so FTS_IP must be this app's public FQDN — the proxy fans it back out.
     container {
       name   = "fts-proxy"
-      image  = "${azurerm_container_registry.acr.login_server}/fts-proxy:v2"
+      image  = "${azurerm_container_registry.acr.login_server}/fts-proxy:secfix-v1"
       cpu    = 0.25
       memory = "0.5Gi"
     }
