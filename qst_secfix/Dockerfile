@@ -12,4 +12,6 @@
 FROM droneaudioacrmchmr.azurecr.us/qst:v8
 USER root
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+# Patch build tooling too (clears pip/setuptools/wheel/jaraco language CVEs).
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 USER appuser

@@ -27,6 +27,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
+# Security: patch build tooling (pip/setuptools/wheel; setuptools carries
+# jaraco.context) before installing deps — clears their language-level CVEs.
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --from=vad /m/silero_vad.onnx /app/models/silero_vad.onnx
