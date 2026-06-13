@@ -134,12 +134,18 @@ class StationBridge:
             if n:
                 self._cursor += timedelta(seconds=n * self._cfg.pull.burst_seconds)
                 log.info("[%s] +%d bursts (cursor=%s)", self.device_id, n, self._cursor.strftime("%H:%M:%S"))
-            elif not errored:
-                self._cursor = end  # QST confirmed no audio (404/empty): skip the gap
-            # else: transient pull error — leave the cursor put and retry this
-            # same window next poll. `end` is capped at cursor+window_seconds, so
-            # a stuck cursor never grows the window unbounded; once the error
-            # clears the bridge advances up to a window per poll and catches up.
+            elif errored or len(pcm) > 0:
+                # Don't advance the cursor. Two cases, both "retry this window":
+                #  - errored: transient pull failure (timeout/5xx) — retry.
+                #  - len(pcm) > 0 but < one burst: a partial sliver at QST's live
+                #    frontier (the window outran what QST has stored yet). Waiting
+                #    lets it fill to a full burst next poll instead of skipping it,
+                #    which is what makes a tight lag_seconds lossless.
+                # `end` is capped at cursor+window_seconds, so a held cursor never
+                # grows the window unbounded and the bridge catches up once data lands.
+                pass
+            else:
+                self._cursor = end  # QST confirmed no audio (404/empty body): real gap, skip
             self._maybe_telemetry()
             stop.wait(self._cfg.pull.poll_interval_s)
         self._mgmt.close()

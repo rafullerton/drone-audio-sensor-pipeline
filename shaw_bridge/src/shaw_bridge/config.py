@@ -57,8 +57,12 @@ class ManagementConfig:
 class PullConfig:
     burst_seconds: float = field(default_factory=lambda: _senv_float("BURST_SECONDS", 5.0))
     # Stay this far behind real time — QST stores whole clips, available with
-    # some lag after capture.
-    lag_seconds: float = field(default_factory=lambda: _senv_float("LAG_SECONDS", 45.0))
+    # some lag after capture. Kept tight (20s) to stay close to live: the bridge
+    # now WAITS on a partial sub-burst sliver at QST's frontier (leaves the
+    # cursor put) instead of skipping it, so a small lag can't lose data — it
+    # just self-limits freshness to whatever QST actually has. Lower if QST's
+    # frontier proves consistently fresher; raise if you see frontier churn.
+    lag_seconds: float = field(default_factory=lambda: _senv_float("LAG_SECONDS", 20.0))
     # How much audio to request per poll (chunked into burst_seconds bursts).
     window_seconds: float = field(default_factory=lambda: _senv_float("WINDOW_SECONDS", 30.0))
     poll_interval_s: float = field(default_factory=lambda: _senv_float("POLL_INTERVAL_S", 30.0))

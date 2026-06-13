@@ -119,6 +119,10 @@ resource "azurerm_container_app" "shaw_bridge" {
         name  = "SHAW_POLL_INTERVAL_S"
         value = tostring(var.shaw_poll_interval_s)
       }
+      env {
+        name  = "SHAW_LAG_SECONDS"
+        value = tostring(var.shaw_lag_seconds)
+      }
     }
   }
 
@@ -143,6 +147,12 @@ variable "shaw_poll_interval_s" {
   description = "Seconds between polls per station."
   type        = number
   default     = 15
+}
+
+variable "shaw_lag_seconds" {
+  description = "How far behind real time to pull (QST clip-availability margin). Kept tight to stay close to live; the bridge waits on a partial frontier sliver rather than skipping it, so a small lag is lossless."
+  type        = number
+  default     = 20
 }
 
 variable "shaw_stations" {

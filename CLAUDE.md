@@ -76,11 +76,11 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 |---|---|---|---|---|
 | `ast_filter/` | **voice TAGGER** (no longer a gate): scores voice, forwards ALL bursts tagged `is_voice`/`voice_score`; per-device audio heartbeat; voice→Cosmos `kind=voice` (observability) | `audio_bursts_raw` → `audio_bursts` (+ Redis `sensors:audio`, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:reclaim-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; Redis-6.0 PEL reclaim; strip moved to archiver) |
 | `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips | — → `audio_bursts_raw` (Redis) | Python | ⏹ **staged OFF** (500-sensor test concluded 2026-06-12; app destroyed via `simulator_enabled=false`, hot-path mins reverted to steady state). Image `simulator:staggered-v1` stays in ACR; re-enable with `-var=simulator_enabled=true -var=simulator_image=...` targeted apply |
-| `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`shaw-bridge:oddbyte-v1`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=15` for catch-up headroom — window==poll drifted live stations hours behind. **2026-06-13 odd-byte fix:** `qst.py fetch_audio` now trims an odd trailing byte before `np.frombuffer(<i2)` and swallows QST 404 as "no audio" — previously every odd-length QST response crashed the pull, was caught as a generic failure, and the cursor skipped the whole window, silently dropping ~half of every active station's audio. Bridge now only skips the cursor on a *confirmed-empty* (404/empty) window, never on a transient pull error) |
+| `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`shaw-bridge:closerlive-v1`, live-pull; `SHAW_WINDOW_SECONDS=120` > `POLL=15` for catch-up headroom — window==poll drifted live stations hours behind. **2026-06-13 odd-byte fix:** `qst.py fetch_audio` now trims an odd trailing byte before `np.frombuffer(<i2)` and swallows QST 404 as "no audio" — previously every odd-length QST response crashed the pull, was caught as a generic failure, and the cursor skipped the whole window, silently dropping ~half of every active station's audio. **Closer-to-live (same day):** `SHAW_LAG_SECONDS` 45→**20** (freshest burst ~27 s old vs ~55 s); made lossless by a cursor rule that **waits** (doesn't advance) on a partial sub-burst sliver at QST's frontier — cursor only **skips** on a *confirmed-empty* (404/empty) window, holds on a transient error, advances on real bursts) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
 | `ingest/` | HTTPS burst receiver, optional bearer auth | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed** (`ingest:lat-v1`) |
-| `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:reclaim-v1`) |
+| `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **strips voice-tagged bursts unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container) | `audio_bursts` → Blob | Python | ✅ **deployed** (`archiver:leak-fix-v3`, writing to Blob) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). 🟡 **Triple Oak (RMS floor) in code, NOT yet rolled** — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS` (default −50), `model_version=triple-oak`; see Status |
@@ -841,8 +841,8 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
 | ast-filter | 0.5 | 1Gi | 2 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail |
-| detector | 1.0 | 2Gi | 2 | 6 | REAL Angels Envy (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi) |
-| validator | 1.0 | 2Gi | 2 | 4 | REAL GANON v6p (in-process, 8 kHz, candidates-only; peak ~0.44Gi — mem over-provisioned, 1Gi fine) |
+| detector | 1.0 | 2Gi | 2 | 6 | REAL Angels Envy **Triple Oak** (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; −50 dBFS RMS floor) |
+| validator | 0.5 | 1Gi | 2 | 4 | REAL GANON v6p (in-process, 8 kHz, candidates-only; peak ~0.44Gi) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
 | resampler | 0.5 | 1Gi | 1 | 3 | |
 | archiver | 0.5 | 1Gi | 1 | 1 | |
@@ -850,25 +850,29 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 | review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | sink=tak → fts:8087 |
 | fts | 1.0 | 2Gi | 1 | 1 | FreeTAKServer core (TCP 8087 CoT internal + 19023 REST az-patched; stateful, never scale out) |
-| fts-ui | 0.5 | 1Gi | 1 | 1 | FTS web UI, external HTTPS :5000 |
+| fts-ui | 0.75 | 1.5Gi | 1 | 1 | FTS web UI (external HTTPS :5000) — **2 containers: nginx proxy sidecar 0.25/0.5Gi + Flask UI 0.5/1Gi** |
 | admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
 | webcam-bridge | — | — | — | — | ⏹ staged off 2026-06-12 (destroyed; `webcam-bridge:v2` in ACR, re-enable via targeted apply) |
 | simulator | — | — | — | — | ⏹ staged off 2026-06-12 (500-sensor test concluded; `simulator:staggered-v1` in ACR; 1k runbook `docs/STRESS_TEST_1K.md`) |
 
-Always-on baseline (sum of `min` replicas): **~8.25 vCPU + ~16.5 GiB** (the
-2026-06-09 steady-state shape restored 2026-06-12, +1.5 vCPU/3Gi for the
-FreeTAKServer pair added the same day: hot-path consumers min=2 to
-hold data→detect <1s — the micro-queue at min=1 produced a >1s tail even on
-real phone traffic; KEDA never tripped because low-but-bursty load doesn't
-build PEL backlog). `review`/`admin` are min=0 / scale-to-zero. After the
-Silero gate + the AE/Kilo cascade swap, **no service is heavy anymore** — all
-hot-path models are measured cheap (Silero 0.017, AE 0.054, Kilo 0.08
+Always-on baseline (sum of `min` replicas, drone-audio, simulator off): **~8.0
+vCPU + ~16 GiB** (verified live 2026-06-13: ast 1.0, detector 2.0, validator
+1.0, ingest/resampler/archiver/shaw 0.5 each, fts 1.0, fts-ui 0.75, tak 0.25;
+`review`/`admin` min=0). The +3.25 vCPU vs the 2026-06-07 model (4.75) is the
+FreeTAKServer pair (+1.75, incl. the nginx proxy sidecar), the hot-path
+consumers min=2 (+2.0, to hold data→detect <1s — the micro-queue at min=1
+produced a >1s tail even on real phone traffic; KEDA never tripped because
+low-but-bursty load doesn't build PEL backlog), minus webcam off (−0.5). The
+co-tenant `qst` app adds ~0.5 vCPU in the same RG (not counted here). After the
+Silero gate + the AE/GANON cascade, **no service is heavy anymore** — all
+hot-path models are measured cheap (Silero 0.017, AE 0.054, GANON v6p ~0.04–0.09
 vCPU-s/burst), though the 500-run showed real compute lands ~15-25% above the
 per-burst estimates. Compute is no longer the cost driver; see
-`docs/COST_MODEL.md`. (During the 500-sensor run the footprint was ~14.75 vCPU
-+2.0 sim and the reserved-VM crossover was CROSSED — ~$16.7k/yr Gov vs ~$8.3k
-reserved; at steady state Container Apps wins again. admin /pipeline shows the
-live estimate.)
+`docs/COST_MODEL.md` (+ `scripts/cost_projection.py`, the single source of truth
+for totals + the chart). (During the 500-sensor run the footprint was ~14.75
+vCPU +2.0 sim and the reserved-VM crossover was CROSSED — ~$16.7k/yr Gov vs
+~$8.3k reserved; at steady state Container Apps wins again. admin /pipeline shows
+the live estimate.) **NOTE: if the 10-sensor sim is running, add +2.0 vCPU / ~$60/mo Gov.**
 
 Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.
@@ -895,20 +899,28 @@ Cost vs **fleet size** and **months in operation**, calibrated to the
 cheap — Silero+AE+Kilo); **archive is the only term that grows with time**
 (`prod` kept forever, `Hot→Cool→Archive`). Chart: `Cost_Projection_Azure.svg`
 (+ `.png`) — one panel per fleet, three lines (Compute / Archive / Total).
+**Second (UNTESTED) scenario** — pre-allocated reserved-VM compute at ≥300
+sensors (~$47/vCPU/mo Gov, saves ~11–17%): `Cost_Projection_Azure_PreAllocated.{svg,png}`
++ the "pre-allocated" section in `docs/COST_MODEL.md`. Both charts + tables come
+from `scripts/cost_projection.py`.
 
-Recalculated bottom-up 2026-06-07 and **validated against the live deployment**
-(baseline 4.75 vCPU; IoT S1×1; Redis C1; Log Analytics ~0.3 GB/day ≈ $30/mo at
-10 devices; archive ~0 GB so far). Gov ~list, +25% uplift.
+Recalculated bottom-up **2026-06-13** (`scripts/cost_projection.py`, the source
+of truth for this table + the chart) and **validated against the live
+deployment** (baseline **8.0 vCPU**; IoT S1×1; Redis C1; Log Analytics ~0.3 GB/day
+≈ $30/mo at 10 devices; archive ~0 GB so far). Gov ~list, +25% uplift. The
+2026-06-13 baseline correction (4.75 → 8.0 vCPU: FTS pair + hot-path min=2)
+adds **~$105/mo Gov flat** to Compute/Total at every fleet size vs the prior
+2026-06-07 figures.
 
 | Sensors | Compute/mo (flat) | Archive/mo @12 / @36 | **Total/mo: yr-1 → 3-yr** | Annual yr-1 / yr-3 run-rate |
 |--:|--:|--:|--:|--:|
-| 10   | $175   | $20 / $45       | **$390 → $415**     | $4.6k / $4.9k |
-| 100  | $360   | $185 / $435     | **$850 → $1,100**   | $9.5k / $13k |
-| 300  | $765   | $550 / $1,310   | **$1,900 → $2,660** | $21k / $30k |
-| 500  | $1,170 | $915 / $2,180   | **$2,920 → $4,190** | $32k / $47k |
-| 1000 | $2,185 | $1,830 / $4,355 | **$5,540 → $8,070** | $60k / $90k |
+| 10   | $279   | $20 / $45       | **$495 → $520**     | $5.9k / $6.2k |
+| 100  | $462   | $185 / $435     | **$963 → $1,213**   | $11.6k / $14.6k |
+| 300  | $868   | $550 / $1,310   | **$2,003 → $2,763** | $24.0k / $33.2k |
+| 500  | $1,274 | $915 / $2,180   | **$3,042 → $4,307** | $36.5k / $51.7k |
+| 1000 | $2,289 | $1,830 / $4,355 | **$5,644 → $8,169** | $67.7k / $98.0k |
 
-Compute = baseline idle + measured per-sensor (≈0.02 vCPU/sensor); flat in time.
+Compute = baseline idle (8.0 vCPU ≈ $259/mo Gov) + measured per-sensor (≈0.02 vCPU/sensor); flat in time. (Annual = 12 × that year's monthly run-rate.)
 Platform (Redis · IoT Hub · Cosmos · ACR · Log Analytics, ~$200–1,500/mo) is the
 gap between Total and Compute+Archive. **Archive is the only term that grows with
 time** (prod kept forever); it overtakes compute at ≥300 sensors past ~2 yr,

@@ -39,12 +39,16 @@ class Config:
 
     # Destination: the 8 kHz stream.
     dest_stream: str = field(default_factory=lambda: _env("DEST_STREAM", "audio_bursts_8k"))
-    # Small buffer: nothing drains 8k as a consumer group today (the live detector
-    # is angels-envy on 16 kHz; GANON validates candidates). 8k only feeds the
-    # review Live tap (ephemeral XREVRANGE backfill) and the selectable Kilo path.
-    # 100 bursts ≈ 8 min of tail — plenty for the live spectrogram, no point
-    # holding 2000. Bump back up if an 8k consumer (Kilo detector) is deployed.
-    dest_maxlen: int = field(default_factory=lambda: _env_int("DEST_MAXLEN", 100))
+    # The review Live tap IS the 8k consumer (ephemeral XREVRANGE backfill +
+    # XREAD tail). This stream is fleet-wide, so the maxlen is shared across ALL
+    # active sensors, NOT per device: at 100 entries the whole fleet (~33 Shaw
+    # stations) churns the buffer in ~26 s, so any single device — especially a
+    # QST sensor that arrives in delayed clumps — is frequently absent and the
+    # Live spectrogram opens blank. 2000 holds several minutes fleet-wide so
+    # every device is reliably present for backfill (~60 MB of 8k FLAC on the
+    # C1; keep an eye on used_memory). The earlier "100 ≈ 8 min" assumed a single
+    # device — wrong for a shared stream.
+    dest_maxlen: int = field(default_factory=lambda: _env_int("DEST_MAXLEN", 2000))
 
     target_rate: int = field(default_factory=lambda: _env_int("TARGET_RATE", 8000))
     quality: str = field(default_factory=lambda: _env("QUALITY", "HQ"))  # soxr: QQ/LQ/MQ/HQ/VHQ
