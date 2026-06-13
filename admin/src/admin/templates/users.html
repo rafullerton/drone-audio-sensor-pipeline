@@ -24,6 +24,7 @@
                 </td>
                 <td>{{ u.last_login_ms|ms }}</td>
                 <td class="actions">
+                    {% if can_manage_users %}
                     {% if u.is_local %}
                     <form method="post" action="/users/{{ u.email }}/password" class="inline">
                         <input type="password" name="password" placeholder="new temp pw" required>
@@ -36,6 +37,7 @@
                         <button type="submit" class="danger">Delete</button>
                     </form>
                     {% endif %}
+                    {% else %}<span class="hint">view only</span>{% endif %}
                 </td>
             </tr>
         {% else %}
@@ -47,6 +49,11 @@
 
 <section class="panel narrow">
     <h2>Add / update user</h2>
+    {% if not can_manage_users %}
+    <p class="warn">Adding or changing users requires an <strong>Entra (SSO)</strong> sign-in.
+    You are signed in with a local password, so user management is view-only.
+    (Bootstrap accounts via <code>python -m admin.seed_admin</code>.)</p>
+    {% else %}
     <p class="hint">Existing email updates that user. Leave password blank to keep the
     current one. Check <em>Entra</em> for org users (no local password; they sign in via SSO).</p>
     <form method="post" action="/users/upsert">
@@ -68,5 +75,6 @@
         <label class="check"><input type="checkbox" name="disabled" value="1"> Disabled</label>
         <button type="submit">Save user</button>
     </form>
+    {% endif %}
 </section>
 {% endblock %}

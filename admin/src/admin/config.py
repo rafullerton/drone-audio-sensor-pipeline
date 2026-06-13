@@ -88,6 +88,23 @@ class Config:
     replay_pkg_root: str = field(default_factory=lambda: _env("REPLAY_PKG_ROOT", "/app/ganon_v4_pkg"))
     replay_python: str = field(default_factory=lambda: _env("REPLAY_PYTHON", "python"))
     replay_catalog_container: str = field(default_factory=lambda: _env("REPLAY_CATALOG_CONTAINER", "audio_catalog"))
+    # Availability tab: age-derived tier fallback when a catalog doc has no
+    # stored `tier` (matches the storage lifecycle: Hot<1d, Cool<30d, else Archive).
+    cool_after_days: float = field(default_factory=lambda: float(_env("COOL_AFTER_DAYS", "1")))
+    archive_after_days: float = field(default_factory=lambda: float(_env("ARCHIVE_AFTER_DAYS", "30")))
+    # Availability "Live" stage: the live audio stream + how many recent bursts to
+    # scan (bounded — each burst carries ~100 KB of FLAC, so this caps page-load I/O).
+    live_stream: str = field(default_factory=lambda: _env("LIVE_STREAM", "audio_bursts"))
+    live_scan: int = field(default_factory=lambda: _env_int("LIVE_SCAN", 500))
+    # Detections map: raster tile URL (Leaflet is vendored locally; markers plot
+    # even if tiles are egress-blocked). Point at a Gov/internal tile server in a
+    # SCIF. Center/zoom seed the view before fitting to markers.
+    map_tile_url: str = field(default_factory=lambda: _env(
+        "MAP_TILE_URL", "https://tile.openstreetmap.org/{z}/{x}/{y}.png"))
+    map_tile_attribution: str = field(default_factory=lambda: _env("MAP_TILE_ATTRIBUTION", "© OpenStreetMap"))
+    map_default_lat: float = field(default_factory=lambda: float(_env("MAP_DEFAULT_LAT", "39.5")))
+    map_default_lon: float = field(default_factory=lambda: float(_env("MAP_DEFAULT_LON", "-98.35")))
+    map_default_zoom: float = field(default_factory=lambda: float(_env("MAP_DEFAULT_ZOOM", "4")))
     replay_blob_container: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONTAINER", "audio"))
     replay_blob_account_url: str = field(default_factory=lambda: _env("REPLAY_BLOB_ACCOUNT_URL", ""))
     replay_blob_connection_string: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONNECTION_STRING", ""))

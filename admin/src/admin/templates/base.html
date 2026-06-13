@@ -6,12 +6,15 @@
     {% if cfg.refresh_seconds %}<meta http-equiv="refresh" content="{{ cfg.refresh_seconds }}">{% endif %}
     <title>{% block title %}Drone Sensor Admin{% endblock %}</title>
     <link rel="stylesheet" href="/static/styles.css">
+    {% block head %}{% endblock %}
 </head>
 <body>
     <header>
         <h1>Drone Sensor Admin</h1>
         <nav>
             <a href="/">Status</a>
+            <a href="/detections">Detections</a>
+            <a href="/availability">Availability</a>
             <a href="/sensors">Sensors</a>
             <a href="/registered">Registered</a>
             <a href="/replay">Replay</a>

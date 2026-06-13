@@ -21,6 +21,7 @@ from .auth.sessions import COOKIE_NAME
 from .config import Config
 from .pipeline import PipelineStatus, cost_estimate
 from .replay import BACKENDS, ReplayRunner
+from .repos.catalog import CatalogRepo, live_coverage
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
@@ -78,6 +79,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     detections = build_detection_repo(cfg)
     devices = build_device_repo(cfg, detections)
     sensors = SensorsRepo(cfg)
+    catalog = CatalogRepo(cfg)
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
     pipeline = PipelineStatus(cfg)
@@ -85,10 +87,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     templates.env.filters["ms"] = _fmt_ms
     templates.env.filters["dur"] = _fmt_dur
 
-    async def require(request: Request, *, admin: bool = False):
+    async def require(request: Request, *, admin: bool = False, entra: bool = False):
         """Resolve the authorized Principal or raise. 401 (no identity) ->
-        browser redirect to /login; 403 (authenticated but unauthorized, or
-        viewer hitting an admin route)."""
+        browser redirect to /login; 403 (authenticated but unauthorized, a
+        viewer hitting an admin route, or a non-Entra caller hitting an
+        Entra-only action like user management). `admin` role grants every
+        PAGE; `entra` additionally restricts certain WRITE actions to Entra
+        (SSO) callers — a local username/password admin can view but not mutate
+        the user store."""
         p = await auth.resolve(request)
         if p is None:
             if getattr(request.state, "auth_email", None):
@@ -96,6 +102,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise _AuthChallenge(status_code=401, detail="login required")
         if admin and not p.is_admin:
             raise HTTPException(status_code=403, detail="admin role required")
+        if entra and p.source != "entra":
+            raise HTTPException(status_code=403,
+                                detail="managing users requires an Entra (SSO) sign-in")
         return p
 
     def _is_api(request: Request) -> bool:
@@ -117,7 +126,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await auth.connect()
         except Exception as e:
             log.error("auth backend unavailable: %s", e)
+        try:
+            await catalog.connect()
+        except Exception as e:
+            log.warning("audio catalog unavailable (%s); Availability degraded", e)
         yield
+        await catalog.close()
         await replay.close()
         await pipeline.close()
         await auth.close()
@@ -127,6 +141,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     app = FastAPI(title="Drone Sensor Admin", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
+
+    # CSP allows 'unsafe-inline' for script/style because the server-rendered pages
+    # use inline scripts (the Detections Leaflet init) + inline styles; Jinja
+    # autoescaping is the XSS control. img-src allows https/data so map tiles +
+    # Leaflet markers load. Could be tightened to nonces later.
+    _CSP = ("default-src 'self'; img-src 'self' data: https:; "
+            "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        resp.headers.setdefault("Content-Security-Policy", _CSP)
+        return resp
 
     @app.exception_handler(HTTPException)
     async def _auth_aware_errors(request: Request, exc: HTTPException):
@@ -236,8 +268,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"ready": False, "error": str(e)}, status_code=503)
 
     # Status detection window: selectable day / month / all.
-    WINDOWS = {"day": 86400, "month": 2592000, "all": 0}
-    WINDOW_LABELS = {"day": "last 24h", "month": "last 30 days", "all": "all time"}
+    WINDOWS = {"hour": 3600, "day": 86400, "month": 2592000, "all": 0}
+    WINDOW_LABELS = {"hour": "last hour", "day": "last 24h", "month": "last 30 days", "all": "all time"}
 
     def _nav_last_hour(rows_filtered, principal) -> int | None:
         # Admins see the global DB count (cheap); for a site-scoped viewer that
@@ -270,6 +302,63 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "det_last_hour": det_last_hour,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
+        )
+
+    @app.get("/detections", response_class=HTMLResponse)
+    async def detections_page(request: Request, window: str = "hour"):
+        p = await require(request)
+        if window not in WINDOWS:
+            window = "hour"
+        secs = WINDOWS[window]
+        dets = filter_by_site(await detections.recent(secs), p)
+        total = (await detections.count_recent(secs)) if p.sees_all else len(dets)
+        # Map points: detections with valid coordinates, for the right-hand map.
+        pts = []
+        for x in dets:
+            lat, lon = x.get("lat"), x.get("lon")
+            if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and (lat or lon):
+                pts.append({"lat": lat, "lon": lon, "dev": x.get("device_id"),
+                            "site": x.get("site"), "t": x.get("confirmed_ms") or x.get("captured_ms")})
+        map_cfg = {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
+                   "lat": cfg.map_default_lat, "lon": cfg.map_default_lon, "zoom": cfg.map_default_zoom}
+        return templates.TemplateResponse(
+            request, "detections.html",
+            {"cfg": cfg, "principal": p, "detections": dets, "det_total": total,
+             "det_shown": len(dets), "window": window, "windows": list(WINDOWS.keys()),
+             "window_label": WINDOW_LABELS[window], "map_points": pts, "map_cfg": map_cfg,
+             "detections_source": detections.source, "devices_source": devices.source},
+        )
+
+    @app.get("/availability", response_class=HTMLResponse)
+    async def availability_page(request: Request):
+        p = await require(request)
+        cov = await catalog.coverage()  # {tier: {dev: {hours,bytes,first,last,site}}}
+        try:
+            live = await live_coverage(cfg)
+        except Exception as e:  # noqa: BLE001
+            log.warning("live coverage failed: %s", e)
+            live = {"devices": {}}
+        # Four stages, freshest first — Live (Redis) then the archive tiers.
+        UNIT = {"Live": "bursts buffered", "Hot": "hours", "Cool": "hours", "Archive": "hours"}
+        SRC = {"Live": f"Redis (recent {cfg.live_scan} bursts)", "Hot": "catalog",
+               "Cool": "catalog", "Archive": "catalog"}
+        rows = []
+        for tier in ("Live", "Hot", "Cool", "Archive"):
+            devs = live.get("devices", {}) if tier == "Live" else (cov.get(tier) or {})
+            kept = {}
+            for dev, d in devs.items():
+                ns = normalize_site(d.get("site"), dev, None)
+                if p.sees_all or p.can_see(ns):
+                    kept[dev] = {**d, "norm_site": ns}
+            rows.append({"tier": tier, "unit": UNIT[tier], "src": SRC[tier],
+                         "ndevices": len(kept),
+                         "hours": sum(x["hours"] for x in kept.values()),
+                         "bytes": sum(x.get("bytes", 0) for x in kept.values()),
+                         "devices": dict(sorted(kept.items()))})
+        return templates.TemplateResponse(
+            request, "availability.html",
+            {"cfg": cfg, "principal": p, "tiers": rows, "catalog_ok": catalog.configured,
+             "detections_source": detections.source, "devices_source": devices.source},
         )
 
     @app.get("/sensors", response_class=HTMLResponse)
@@ -441,6 +530,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             request, "users.html",
             {"cfg": cfg, "principal": p, "users": users, "known_sites": KNOWN_SITES,
              "roles": [ROLE_ADMIN, ROLE_VIEWER], "error": error, "notice": notice,
+             "can_manage_users": (p.source == "entra"),
              "detections_source": detections.source, "devices_source": devices.source},
         )
 
@@ -448,7 +538,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def users_upsert(request: Request, email: str = Form(...), role: str = Form(ROLE_VIEWER),
                            sites: str = Form(""), password: str = Form(""),
                            entra_only: str = Form(""), disabled: str = Form("")):
-        p = await require(request, admin=True)
+        p = await require(request, admin=True, entra=True)
         email = email.lower().strip()
         if role not in (ROLE_ADMIN, ROLE_VIEWER):
             return RedirectResponse("/users?error=invalid+role", status_code=303)
@@ -474,7 +564,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/users/{email}/password")
     async def users_reset_password(request: Request, email: str, password: str = Form(...)):
-        p = await require(request, admin=True)
+        p = await require(request, admin=True, entra=True)
         err = policy_error(password)
         if err:
             return RedirectResponse(f"/users?error=password+rejected:+{err.replace(' ', '+')}",
@@ -492,7 +582,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/users/{email}/delete")
     async def users_delete(request: Request, email: str):
-        p = await require(request, admin=True)
+        p = await require(request, admin=True, entra=True)
         if email.lower() == p.email:
             return RedirectResponse("/users?error=cannot+delete+yourself", status_code=303)
         await auth.delete_user(email, actor=p.email, ip=client_ip(request))

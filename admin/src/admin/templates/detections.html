@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Detections · Drone Sensor Admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block content %}
+<div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap">
+  <section class="panel" style="flex:3 1 520px; min-width:0; overflow:hidden">
+    <h2>Detections <span class="muted">({{ det_total }} / {{ window_label }})</span></h2>
+    <p class="hint">Confirmed drone detections (voice-gate audit excluded), windowed by Cosmos
+        write time. Showing {{ det_shown }}{% if det_total > det_shown %} of {{ det_total }}{% endif %}.
+        Window:
+        {% for w in windows %}
+            {% if w == window %}<strong>{{ w }}</strong>{% else %}<a href="/detections?window={{ w }}">{{ w }}</a>{% endif %}{% if not loop.last %} · {% endif %}
+        {% endfor %}
+    </p>
+    {% if detections %}
+    <div style="overflow-x:auto; max-width:100%">
+    <table class="grid">
+        <thead><tr>
+            <th>Time</th><th>Device</th><th>Site</th><th>Lat</th><th>Lon</th>
+            <th>Model</th><th>Peak</th><th>Validator</th><th>Corr</th>
+        </tr></thead>
+        <tbody>
+        {% for x in detections %}
+        {% set corr = (x.kilo_correlation if (x.kilo_correlation is defined and x.kilo_correlation is not none)
+                       else (x.ganon_correlation if (x.ganon_correlation is defined and x.ganon_correlation is not none)
+                       else none)) %}
+            <tr>
+                <td>{{ (x.confirmed_ms or x.captured_ms) | ms }}</td>
+                <td>{{ x.device_id }}</td>
+                <td>{{ x.site or '—' }}</td>
+                <td>{{ '%.5f'|format(x.lat) if x.lat is defined and x.lat is not none else '—' }}</td>
+                <td>{{ '%.5f'|format(x.lon) if x.lon is defined and x.lon is not none else '—' }}</td>
+                <td>{{ x.model_name }}/{{ x.model_version }}</td>
+                <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is defined and x.ae_peak is not none else '—' }}</td>
+                <td>{{ x.validator or '—' }}</td>
+                <td>{{ '%.2f'|format(corr) if corr is defined and corr is not none else '—' }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}<p class="empty">No drone detections in the {{ window_label }}{% if not principal.sees_all %} for your sites{% endif %}.</p>{% endif %}
+  </section>
+
+  <section class="panel" style="flex:1 1 320px; min-width:300px; overflow:hidden">
+    <h2>Map <span class="muted">({{ map_points|length }} located)</span></h2>
+    <div id="detmap" style="height:560px; border-radius:8px; background:#0d1117"></div>
+  </section>
+</div>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+  (function () {
+    var PTS = {{ map_points | tojson }};
+    var MC = {{ map_cfg | tojson }};
+    var map = L.map('detmap').setView([MC.lat, MC.lon], MC.zoom);
+    L.tileLayer(MC.tile_url, { attribution: MC.attribution, maxZoom: 19 }).addTo(map);
+    var layer = L.featureGroup().addTo(map);
+    PTS.forEach(function (p) {
+      var m = L.circleMarker([p.lat, p.lon],
+        { radius: 6, color: '#c0392b', fillColor: '#e74c3c', fillOpacity: 0.85, weight: 1 });
+      var t = p.t ? new Date(p.t).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '—';
+      m.bindPopup('<strong>' + (p.dev || '?') + '</strong><br>' + (p.site || '—') + '<br>' + t);
+      layer.addLayer(m);
+    });
+    if (PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+  })();
+</script>
+{% endblock %}

@@ -87,8 +87,8 @@ still named `ast_filter` for the original AST transformer; `VOICE_BACKEND=ast`/
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed** (`tak_publisher:fts-hb-v1`, **sink=tak → FreeTAKServer**: plain TCP `drone-audio-fts:8087`, `TAKPUB_TAK_USE_TLS=false`; **30 s CoT ping heartbeat** + **PEL redelivery/reclaim every 60 s** + dedup marks only after a successful send — see Status for the blackhole/redelivery bugs these fix; verified end-to-end with injected test detections) |
 | `infra/terraform/fts.tf` | **FreeTAKServer** (TAK endpoint) + **web UI**: receives CoT from tak_publisher; operator UI external HTTPS (default login admin/password — change it) | CoT TCP 8087 (internal) + REST 19023 → UI :5000 | ghcr images | ✅ **deployed** (`fts/freetakserver` + `fts/ui` imported from ghcr.io/freetakteam into ACR; core = internal TCP ingress + az-YAML-patched 19023 additional port, `ignore_changes=[ingress]`; state EPHEMERAL — see fts.tf header) |
-| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (auth); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:v32`, HTTPS; Replay tab bundles the GANON v6p pkg — whole-blob replay ~5× faster) |
-| `review/` | QST-analog operator UI: Live spectrogram, **Multi** grid, **Availability** (Live/Hot/Cool/Archive), time-window audio, signatures, detection browse/map | Redis + Cosmos + Blob | Python/FastAPI | ✅ **deployed** (`review:v30`, HTTPS, scale-to-zero) |
+| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:tabs-v1`, HTTPS; Detections + Availability ported from `review/` behind admin auth + site-RBAC 2026-06-13 to retire the open review surface; Replay tab bundles the GANON v6p pkg) |
+| ~~`review/`~~ | **RETIRED 2026-06-13** — QST-analog operator UI was external + **unauthenticated** (open detection data + audio); deleted. Its **Detections + Availability** views moved into the authenticated `admin/`. Live spectrogram / Multi grid / signatures / time-window audio were NOT ported (removed with the app). Code in git history. | — | — | ❌ **deleted** (app, code, `review.tf`, CI matrix, TF state all removed) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
 
@@ -370,16 +370,34 @@ ever paid when you deliberately pull audio back for re-processing.
   Entra users don't) and authorization map (`role` admin/viewer + `allowed_sites`,
   `["*"]`=all). Default-deny; cookie carries identity only (role/sites re-read each
   request so disable is instant). `filter_by_site` filters every site-bearing view
-  (admins bypass). Admin **Users** page + `python -m admin.seed_admin` CLI manage
-  accounts; the CLI bootstraps the first admin using a **time-bound** Entra token
+  (admins bypass). **Authorization model (admin:entra-usermgmt-v1, 2026-06-13):**
+  the `admin` **role grants every PAGE** (incl. viewing `/users`); but the
+  **user-store WRITES** (`/users/upsert`, `/users/{email}/password`,
+  `/users/{email}/delete`) additionally require the caller's `source == "entra"`
+  — a local username/password admin can VIEW `/users` but not add/edit/delete
+  accounts (the `require(..., entra=True)` gate; `users.html` hides the controls,
+  shows "view only"). So **only Entra (SSO) users can write the `users` container
+  via the UI**; local/CLI bootstrap (`seed_admin` or a direct Argon2id doc write)
+  is the only way to provision accounts until **Easy Auth is configured** (it is
+  NOT yet — so UI user-management is effectively disabled for everyone right now;
+  see the Easy Auth note below). Admin **Users** page + `python -m admin.seed_admin`
+  CLI manage accounts; the CLI bootstraps the first admin using a **time-bound** Entra token
   (`DefaultAzureCredential`, ~1h) — no standing data keys (the only app secret is
   `ADMIN_SESSION_SECRET`, a TF `random_password`). Single-factor compensations:
   ≥14-char policy + forced first-login change, Redis login lockout (5/15 min),
   `SameSite=Strict` secure cookie, `audit` container (1-yr TTL), and an optional
   ingress IP allowlist (`admin_allowed_cidrs`, SCIF egress). **Rollout order:
   deploy image → seed admin → set `admin_require_auth=true`** (flipping first only
-  fails safe — UI denies all, CLI still works). `ADMIN_REQUIRE_AUTH` still defaults
-  false (R&D open = anonymous admin-all).
+  fails safe — UI denies all, CLI still works). **LIVE 2026-06-13: `ADMIN_REQUIRE_AUTH`
+  flipped to `true` out-of-band** on `drone-audio-admin` — the site now requires
+  login (verified: `/` → 303 `/login`; bad pw → 401). First local user
+  `jwehlen@gmail.com` (role admin, sites `['*']`) seeded with a temp password +
+  `must_change_pw` (forced reset on first login). The TF var still **defaults
+  false**, so a full/targeted `terraform apply` on admin would REVERT auth to open
+  — land `admin_require_auth=true` in `admin.tf` before any such apply, or keep it
+  out-of-band. (Initial pw was set by writing the Argon2id hash directly into the
+  `users` doc — same method as the qst recovery — since `seed_admin` needs a TTY
+  exec.)
 - **Admin Replay tab** (`admin/replay.py`, `templates/replay.html`). "Call GANON
   on demand": pick a **station + UTC window + model**, and the admin runs the
   staged `ganon_v4_pkg/ganon_replay.py` as a **background subprocess** that pulls
@@ -769,7 +787,20 @@ Still open:
   (`QST_*`); they are NOT committed. Pass them at `terraform apply` for the Shaw
   bridge (see Pointers).
 
-## Review plane — `review/` (the QST analog)
+## Review plane — `review/` — RETIRED 2026-06-13
+
+**The `review/` app was deleted** (Container App, `review/` code, `review.tf`, TF
+state entry, CI matrix entry, the `review_*` vars + `review_url` output). Reason:
+it was **external + unauthenticated** — `/api/detections`, `/api/audio`,
+`/api/availability`, signatures, map all returned 200 to anyone on the internet
+(the top red-team finding). Its two sensitive views were **ported into the
+authenticated `admin/`** (auth + site-RBAC): **Detections** (`/detections`,
+browse + right-hand Leaflet map, hour/day/month/all; `admin/repos/detections.py`)
+and **Availability** (`/availability`, Live/Hot/Cool/Archive stage boxes;
+`admin/repos/catalog.py` incl. `live_coverage`). The review-only features (Live
+spectrogram, **Multi** grid, signature library UI, time-window audio retrieval)
+were **NOT ported** and are gone with the app — recoverable from git history if
+ever needed. The historical design notes below are retained for reference only.
 
 A read-mostly **operator review** service modeled on Argos **QST** ("Quick
 Spectrogram Tool"; reverse-engineered in `../qst-extracted`). One FastAPI app

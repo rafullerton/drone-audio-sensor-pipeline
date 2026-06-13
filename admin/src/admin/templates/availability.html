@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Availability · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section class="panel">
+    <h2>Audio availability</h2>
+    <p class="hint">Coverage across the storage stages, freshest first:
+        <strong>Live</strong> (buffered in Redis, not yet archived) →
+        <strong>Hot</strong> (&lt;1d) → <strong>Cool</strong> (&lt;30d) →
+        <strong>Archive</strong>. Hot/Cool/Archive come from the Cosmos
+        <code>audio_catalog</code> (age/tier-derived — no blob walk, no Archive
+        rehydration); Live is a scan of the live stream tail.
+        {% if not principal.sees_all %}Filtered to your sites.{% endif %}</p>
+    {% if not catalog_ok %}<p class="err">Audio catalog not configured / unreachable.</p>{% endif %}
+    <div class="cards">
+        {% for t in tiers %}
+        <div class="card">
+            <div class="card-head"><span class="dot"></span><strong>{{ t.tier }}</strong></div>
+            <div class="card-body">
+                <div style="font-size:22px;color:var(--ink,inherit);font-weight:700">{{ t.ndevices }}</div>
+                device{{ '' if t.ndevices == 1 else 's' }}<br>
+                {{ t.hours }} {{ t.unit }}<br>
+                {{ '%.1f'|format(t.bytes / 1048576) }} MB<br>
+                <span class="muted">{{ t.src }}</span>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+
+{% for t in tiers %}{% if t.devices %}
+<section class="panel">
+    <h2>{{ t.tier }} <span class="muted">— per device ({{ t.unit }})</span></h2>
+    <table class="grid">
+        <thead><tr><th>Device</th><th>Site</th><th>{{ t.unit }}</th><th>Size</th><th>First</th><th>Last</th></tr></thead>
+        <tbody>
+        {% for dev, d in t.devices.items() %}
+            <tr>
+                <td>{{ dev }}</td>
+                <td>{{ d.norm_site or '—' }}</td>
+                <td>{{ d.hours }}</td>
+                <td>{{ '%.1f'|format(d.bytes / 1048576) }} MB</td>
+                <td>{{ d.first or '—' }}</td>
+                <td>{{ d.last or '—' }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}{% endfor %}
+{% endblock %}

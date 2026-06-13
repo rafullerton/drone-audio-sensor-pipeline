@@ -20,7 +20,6 @@ on:
       - "detector/**"
       - "validator/**"
       - "tak_publisher/**"
-      - "review/**"
       - ".github/workflows/build-images.yml"
   workflow_dispatch:
     inputs:
@@ -39,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [ingest, detector, validator, tak_publisher, review]
+        service: [ingest, detector, validator, tak_publisher]
     steps:
       - uses: actions/checkout@v4
 
@@ -85,7 +84,6 @@ jobs:
             [detector]=drone-audio-detector
             [validator]=drone-audio-validator
             [tak_publisher]=drone-audio-tak-publisher
-            [review]=drone-audio-review
           )
           for svc in "${!apps[@]}"; do
             az containerapp update -g "$RG" -n "${apps[$svc]}" \

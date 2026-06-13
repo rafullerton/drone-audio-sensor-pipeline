@@ -42,8 +42,3 @@ output "admin_url" {
   description = "Admin dashboard URL."
   value       = "https://${azurerm_container_app.admin.ingress[0].fqdn}"
 }
-
-output "review_url" {
-  description = "Review (QST analog) URL — live spectrogram + signatures + detection map."
-  value       = "https://${azurerm_container_app.review.ingress[0].fqdn}"
-}

@@ -205,30 +205,13 @@ variable "admin_image" {
   default = ""
 }
 variable "admin_require_auth" {
-  description = "Require a provisioned, enabled user on every admin request (Entra Easy Auth header OR local session cookie). False = R&D open (anonymous = admin-all). Flip to TRUE only AFTER seeding the first admin (python -m admin.seed_admin), or you lock everyone out of the UI (the seed CLI still works — it uses Cosmos directly). See docs/AUTH.md."
+  description = "Require a provisioned, enabled user on every admin request (Entra Easy Auth header OR local session cookie). False = R&D open (anonymous = admin-all). Default TRUE since 2026-06-13 (first admin seeded; matches live) so a terraform apply can't silently reopen the site — only flip back to false deliberately for R&D. The seed CLI works regardless (it uses Cosmos directly). See docs/AUTH.md."
   type        = bool
-  default     = false
+  default     = true
 }
 
-# --- Review plane (QST analog) ---
-variable "review_image" {
-  type    = string
-  default = ""
-}
-variable "review_require_auth" {
-  description = "Require an Entra-authenticated caller for the review UI. False = R&D open."
-  type        = bool
-  default     = false
-}
-variable "review_min_replicas" {
-  description = "Min replicas. Default 0 (scale-to-zero): the live-spectrogram WebSocket is on-demand (an inbound viewer wakes the app and the held-open socket keeps the replica alive while watching), so idle costs ~nothing. Set 1 only for continuous live viewing or to avoid cold-start."
-  type        = number
-  default     = 0
-}
-variable "review_max_replicas" {
-  type    = number
-  default = 2
-}
+# --- Review plane RETIRED 2026-06-13: drone-audio-review deleted; its sensitive
+# views (Detections + Availability) moved into the authenticated admin. ---
 
 variable "detector_cpu" {
   description = "vCPU for the detector. AE (YAMNet+head) is ~27 ms/burst (~185 sensors/replica at 1.0); right-sized to 1.0 (measured peak ~1.1 GiB). KEDA scales out on backlog."
