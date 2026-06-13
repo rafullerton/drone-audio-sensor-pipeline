@@ -78,7 +78,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         x_lon: str | None = Header(default=None),
         x_session_id: str | None = Header(default=None),
     ) -> dict:
-        _check_auth(cfg, authorization)
+        _check_auth(cfg, authorization, x_device_id)
         if not x_device_id:
             raise HTTPException(status_code=400, detail="missing x-device-id")
 
@@ -107,9 +107,29 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     return app
 
 
-def _check_auth(cfg: Config, authorization: str | None) -> None:
-    if not cfg.auth_token:
-        return  # auth disabled (dev)
-    expected = f"Bearer {cfg.auth_token}"
-    if not authorization or not hmac.compare_digest(authorization, expected):
+def _check_auth(cfg: Config, authorization: str | None, device_id: str | None) -> None:
+    """Per-device bearer auth. A valid token maps to an owner; unless the owner is
+    the "*" gateway, the token only authorizes its own device (x-device-id must
+    match), so one device's token can't be used to spoof another."""
+    if not cfg.auth_tokens:
+        return  # auth disabled (dev) — no tokens configured
+    presented = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    # Constant-time over every known token (no early break => match position
+    # doesn't leak via timing); a hit records the bound owner.
+    owner: str | None = None
+    for tok, own in cfg.auth_tokens.items():
+        if hmac.compare_digest(presented, tok):
+            owner = own
+    if owner is None:
         raise HTTPException(status_code=401, detail="unauthorized")
+    if not _owner_allows(owner, device_id or ""):
+        # Valid token, wrong device — don't let a phone token post as another id.
+        raise HTTPException(status_code=403, detail="token not valid for this device")
+
+
+def _owner_allows(owner: str, device_id: str) -> bool:
+    """owner matching: exact device id, or a trailing-* PREFIX (e.g. "ARGOS-SHAW-*"
+    scopes a gateway token to a station namespace; bare "*" = any device)."""
+    if owner.endswith("*"):
+        return device_id.startswith(owner[:-1])
+    return owner == device_id
