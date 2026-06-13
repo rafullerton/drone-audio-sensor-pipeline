@@ -221,8 +221,10 @@ resource "azurerm_container_app" "fts_ui" {
   }
 
   ingress {
+    # Traffic lands on the nginx sidecar (8081), which routes /socket.io + the
+    # CapitalCase FTS REST paths to the core and everything else to Flask.
     external_enabled = true
-    target_port      = 5000
+    target_port      = 8081
     traffic_weight {
       latest_revision = true
       percentage      = 100
@@ -234,6 +236,16 @@ resource "azurerm_container_app" "fts_ui" {
     min_replicas = 1
     max_replicas = 1
 
+    # Browser-facing proxy (see fts_proxy/nginx.conf): the UI has ONE host knob
+    # used by both its server-side REST calls and the browser-side socket.io
+    # JS, so FTS_IP must be this app's public FQDN — the proxy fans it back out.
+    container {
+      name   = "fts-proxy"
+      image  = "${azurerm_container_registry.acr.login_server}/fts-proxy:v2"
+      cpu    = 0.25
+      memory = "0.5Gi"
+    }
+
     container {
       name   = "fts-ui"
       image  = local.fts_ui_image
@@ -242,15 +254,15 @@ resource "azurerm_container_app" "fts_ui" {
 
       env {
         name  = "FTS_IP"
-        value = local.fts_internal_fqdn
+        value = local.fts_ui_fqdn
       }
       env {
         name  = "FTS_API_PORT"
-        value = "19023"
+        value = "443"
       }
       env {
         name  = "FTS_API_PROTO"
-        value = "http"
+        value = "https"
       }
       env {
         name  = "FTS_UI_PORT"
