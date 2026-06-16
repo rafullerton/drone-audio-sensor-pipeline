@@ -1,21 +1,30 @@
 # AST voice-filter — long-running Container App (no ingress).
 #
-# The privacy/PII gate AHEAD of the detector and archiver. Producers (ingest,
-# simulator) write to audio_bursts_raw; this is its SOLE consumer. It forwards
-# non-voice bursts to audio_bursts (what the detector / archiver / resampler
-# read) and DROPS voice bursts from Redis (XDEL + an audio-free audit record) so
-# human speech is never archived or AE-scored.
+# The privacy/PII voice gate, now a SIDECAR: it's a PARALLEL consumer group on
+# audio_bursts (alongside the detector / resampler / archiver), NOT an in-line
+# relay ahead of them. Per burst it scores voice and writes a TTL'd verdict to a
+# Redis key (voice:<msg_id>); the ARCHIVER joins that verdict at flush to strip
+# voice-without-a-detection from the blob. It never forwards audio or deletes
+# stream entries. This keeps the ~17 ms of voice scoring OFF the detection hot
+# path — the detector reads audio_bursts the moment a producer XADDs it, instead
+# of waiting for a raw->audio_bursts relay whose tag nobody reads until archive.
 #
-# KEDA scales on the audio_bursts_raw backlog. Like the workers it pulls via the
-# admin-cred registry fallback and ignores image changes (roll with
-# `az containerapp update --image`).
+# Scales on CPU. Like the workers it pulls via the admin-cred registry fallback
+# and ignores image changes (roll with `az containerapp update --image`).
 
 locals {
   ast_filter_image = var.ast_filter_image != "" ? var.ast_filter_image : var.worker_placeholder_image
 }
 
+# NOTE: the Azure container-app + container are named `voice-filter` (renamed
+# from `ast-filter` 2026-06-13). The `name` attribute is force-new, so the next
+# `terraform apply` DESTROYS `drone-audio-ast-filter` and creates
+# `drone-audio-voice-filter`. Safe: it's a stateless Redis consumer — the new
+# replica rejoins the `ast`/`audio_bursts` consumer group on start. The TF
+# resource label, variables (`ast_filter_*`), env prefix (`AST_*`), and source
+# dir (`ast_filter/`) are intentionally left as-is (internal; not container-facing).
 resource "azurerm_container_app" "ast_filter" {
-  name                         = "drone-audio-ast-filter"
+  name                         = "drone-audio-voice-filter"
   container_app_environment_id = azurerm_container_app_environment.env.id
   resource_group_name          = data.azurerm_resource_group.rg.name
   revision_mode                = "Single"
@@ -68,7 +77,7 @@ resource "azurerm_container_app" "ast_filter" {
     max_replicas = var.ast_filter_max_replicas
 
     container {
-      name = "ast-filter"
+      name = "voice-filter"
       # Sized for real AST (Audio Spectrogram Transformer) CPU inference per
       # 5-second burst; KEDA scales out on raw-stream backlog if it falls behind.
       image  = local.ast_filter_image
@@ -79,21 +88,22 @@ resource "azurerm_container_app" "ast_filter" {
         name        = "AST_REDIS_URL"
         secret_name = "redis-url"
       }
+      # Reads the shared fan-out stream as a parallel consumer group (`ast`).
       env {
         name  = "AST_SOURCE_STREAM"
-        value = "audio_bursts_raw"
-      }
-      env {
-        name  = "AST_SINK_STREAM"
         value = "audio_bursts"
       }
-      # audio_bursts MAXLEN: ast_filter is the stream's only producer, so this
-      # IS the cap. Retention = maxlen / burst rate (1k sensors ≈ 200/s → 30 s
-      # at 6000). Keep >= 30 s of headroom so a consumer stall never trims
-      # undelivered bursts. ~25 KB/entry FLAC → 6000 ≈ 150 MB on the C1.
+      # Per-burst voice verdict: SET voice:<audio_bursts-msg-id> = "<0|1>:<score>"
+      # with this TTL; the archiver joins it by stream id at flush. TTL must exceed
+      # the archiver's max bucket hold (hourly window + grace) — 3h is ample.
+      # (audio_bursts MAXLEN is owned by the producers now — INGEST/SIM_REDIS_MAXLEN.)
       env {
-        name  = "AST_SINK_MAXLEN"
-        value = tostring(var.ast_sink_maxlen)
+        name  = "AST_VERDICT_PREFIX"
+        value = "voice:"
+      }
+      env {
+        name  = "AST_VERDICT_TTL_S"
+        value = tostring(var.ast_verdict_ttl_s)
       }
       env {
         name  = "AST_VOICE_MODE"
@@ -143,7 +153,7 @@ resource "azurerm_container_app" "ast_filter" {
 
     # CPU-based autoscaling (see detector note in workers.tf): batch_count=10 vs
     # pendingEntriesCount=50 means the pending count never reaches the threshold,
-    # so KEDA never scaled on the audio_bursts_raw backlog. Silero VAD is
+    # so KEDA never scaled on the consumer-group backlog. Silero VAD is
     # compute-bound, so CPU utilization tracks load directly.
     custom_scale_rule {
       name             = "cpu-load"
@@ -177,10 +187,20 @@ variable "ast_filter_max_replicas" {
   default = 6
 }
 
+# DEPRECATED: audio_bursts is no longer produced by the voice gate (it's a
+# parallel consumer now); the stream MAXLEN is owned by the producers
+# (ingest_redis_maxlen / simulator_redis_maxlen). Kept declared so any lingering
+# `ast_sink_maxlen=...` in a tfvars file doesn't error as an undeclared variable.
 variable "ast_sink_maxlen" {
-  description = "MAXLEN for audio_bursts (ast_filter is the sole producer). 2000 ≈ 19 s retention at 500 sensors; mchmr.auto.tfvars carries 6000 for the 1k stress test (~30 s at 200 bursts/s)."
+  description = "DEPRECATED / unused — audio_bursts MAXLEN now lives on the producers (ingest+simulator). Safe to remove from tfvars."
   type        = number
   default     = 2000
+}
+
+variable "ast_verdict_ttl_s" {
+  description = "TTL (seconds) for each voice verdict key the gate writes (voice:<msg_id>). Must exceed the archiver's max bucket hold (hourly window + suppression grace) so the verdict is still present at flush. Default 3h."
+  type        = number
+  default     = 10800
 }
 
 variable "ast_filter_cpu" {

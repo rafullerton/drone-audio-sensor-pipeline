@@ -9,10 +9,9 @@ constraint — this is a test tool.
 
 | Change | Value | Why |
 |---|---|---|
-| `audio_bursts` MAXLEN (`AST_SINK_MAXLEN`) | 2000 → **6000** | retention at 200 bursts/s: 10 s → ~30 s; a consumer stall no longer trims undelivered bursts immediately |
-| `audio_bursts_raw` MAXLEN (`INGEST_REDIS_MAXLEN` + `SIM_REDIS_MAXLEN`) | 2000 → **6000** | same margin on the pre-gate stream; **both** producers must agree — the lowest maxlen wins the trim |
+| `audio_bursts` MAXLEN (`INGEST_REDIS_MAXLEN` + `SIM_REDIS_MAXLEN`) | 2000 → **6000** | retention at 200 bursts/s: 10 s → ~30 s; a consumer stall no longer trims undelivered bursts immediately. NOTE: the voice gate is now a parallel consumer (not a relay), so `audio_bursts` is trimmed by its **producers** — both must agree, lowest maxlen wins. (`AST_SINK_MAXLEN` / `audio_bursts_raw` retired.) |
 | detector max | 10 → **16** (min 6) | was pinned at max=10 during the 500 run |
-| ast-filter max | 10 → **14** (min 6) | 9 of 10 active at 500 |
+| voice-filter (ast-filter) max | 10 → **14** (min 6) | 9 of 10 active at 500 |
 | validator max | 8 → **12** (min 6) | 7 of 8 active at 500 |
 | resampler max | 6 → **8** (min 3) | headroom |
 
@@ -86,7 +85,7 @@ curl -s -X POST "https://<admin-fqdn>/api/pipeline/report" \
    pinned** — past Azure's ~80% danger zone, so a Redis step IS expected
    during this ramp, probably around ~700–800 sensors. Decision (2026-06-11):
    - Free lever first: pipeline the validator + simulator round-trips
-     (ast_filter + detector already batched) — cuts ops ~20–30%.
+     (voice gate + detector already batched) — cuts ops ~20–30%.
    - Scale trigger: **serverLoad sustained > 70%**, or group lag growing while
      consumer CPU is low, or read+write approaching the C1 bandwidth cap.
    - When triggered, go **straight to P1 (Premium)**, skipping C2/C3: the

@@ -61,7 +61,7 @@ $ are commercial (×1.25 for Gov).
 
 | App | vCPU×min | GiB×min | idle $/mo | active $/mo |
 |---|---|---|---|---|
-| ast-filter (Silero VAD, min=2) | 1.0 | 2 | 26 | 78 |
+| voice-filter (Silero VAD, min=2) | 1.0 | 2 | 26 | 78 |
 | detector (Angels Envy Triple Oak, min=2) | 2.0 | 4 | 52 | 156 |
 | validator (GANON v6p, min=2) | 1.0 | 2 | 26 | 78 |
 | ingest | 0.5 | 1 | 13 | 39 |

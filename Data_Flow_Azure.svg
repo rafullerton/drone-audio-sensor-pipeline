@@ -1,21 +1,193 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2520 900" width="2520" height="900">
-<style><![CDATA[
- .mt{font:700 22px -apple-system,'Segoe UI',Roboto,sans-serif;fill:#202124}
- .ms{font:400 13px -apple-system,'Segoe UI',Roboto,sans-serif;fill:#5F6368}
- .t{font:600 13px -apple-system,'Segoe UI',Roboto,sans-serif}
- .s{font:400 10px -apple-system,'Segoe UI',Roboto,sans-serif;fill:#5F6368}
- .tier{font:700 11px -apple-system,'Segoe UI',Roboto,sans-serif}
- .lbl{font:600 9.5px -apple-system,'Segoe UI',Roboto,sans-serif}
- .grp{font:italic 600 9.5px -apple-system,'Segoe UI',Roboto,sans-serif;fill:#9AA0A6}
- .bdg{font:700 8.5px -apple-system,'Segoe UI',Roboto,sans-serif;text-anchor:middle}
- .band{font:700 10px -apple-system,'Segoe UI',Roboto,sans-serif;fill:#9AA0A6;letter-spacing:.5px}
- .leg{font:400 11px -apple-system,'Segoe UI',Roboto,sans-serif;fill:#3C4043}
- .foot{font:400 11px -apple-system,'Segoe UI',Roboto,sans-serif;fill:#5F6368}
-]]></style>
-<defs><marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 Z" fill="#5F6368"/></marker><marker id="arrx" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 Z" fill="#D98A3D"/></marker><marker id="arrE" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><path d="M0,0 L8,3.5 L0,7 Z" fill="#3949AB"/></marker><marker id="arrS" markerWidth="9" markerHeight="9" refX="1" refY="3.5" orient="auto"><path d="M8,0 L0,3.5 L8,7 Z" fill="#3949AB"/></marker><filter id="sh" x="-6%" y="-8%" width="114%" height="126%"><feDropShadow dx="0" dy="1.2" stdDeviation="1.8" flood-color="#000" flood-opacity="0.13"/></filter></defs>
-<rect width="100%" height="100%" fill="#F8F9FA"/>
-<text x="24" y="40" class="mt">Drone Audio Sensor — Azure Gov · Full Data Flow</text>
-<text x="24" y="62" class="ms">Phones / bridges → ingest → voice filter → detect/validate cascade → TAK + Cosmos + Blob archive + QST review UI. Two-region (TX compute / VA data).</text>
-<rect x="1116" y="498" width="800" height="216" rx="12" fill="none" stroke="#C9CDD2" stroke-dasharray="3 4"/><text x="1128" y="514" class="band">DATA ARCHIVING — Blob tiered lifecycle + catalog</text><rect x="2050" y="286" width="452" height="360" rx="12" fill="none" stroke="#C9CDD2" stroke-dasharray="3 4"/><text x="2062" y="302" class="band">QST / OPERATOR FRONT END</text><path d="M124,296 V180" fill="none" stroke="#3949AB" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrE)" marker-start="url(#arrS)"/><text x="132" y="250" class="lbl" fill="#5F6368">mgmt</text><path d="M224,325 H250 V417 H268" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="232" y="360" class="lbl" fill="#5F6368">HTTPS</text><path d="M224,397 H268" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><path d="M224,469 H250 V441 H268" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><path d="M224,585 H552 V458" fill="none" stroke="#5F6368" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/><text x="300" y="578" class="lbl" fill="#5F6368">direct XADD</text><path d="M420,427 H458" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="424" y="419" class="lbl" fill="#5F6368">XADD</text><path d="M644,427 H682" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="648" y="419" class="lbl" fill="#5F6368">sole consumer</text><path d="M884,427 H922" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="888" y="419" class="lbl" fill="#5F6368">non-voice</text><path d="M780,456 V548" fill="none" stroke="#C5372C" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/><text x="786" y="505" class="lbl" fill="#C5372C">voice→XDEL</text><path d="M1108,414 H1130 V277 H1148" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="1134" y="360" class="grp" fill="#5F6368">grp: resampler</text><path d="M1310,277 H1338" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><path d="M1108,429 H1148" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#arr)"/><text x="1112" y="421" class="grp" fill="#5F6368">grp: detector</text><path d="M1108,444 H1130 V582 H1148" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="1134" y="520" class="grp" fill="#5F6368">grp: archiver</text><path d="M1300,582 H1336" fill="none" stroke="#D98A3D" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrx)"/><text x="1262" y="574" class="lbl" fill="#C77C2B">~hourly</text><path d="M1346,429 H1390" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#arr)"/><text x="1352" y="421" class="lbl" fill="#5F6368">gate fires</text><path d="M1578,429 H1624" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#arr)"/><text x="1584" y="421" class="grp" fill="#5F6368">grp: validator</text><path d="M1822,429 H1872" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#arr)"/><text x="1828" y="421" class="lbl" fill="#5F6368">confirm</text><path d="M2034,415 H2060 V327 H2084" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><path d="M2236,327 H2268" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="2238" y="319" class="lbl" fill="#5F6368">CoT</text><path d="M2034,443 H2060 V500 H2084" fill="none" stroke="#D98A3D" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrx)"/><text x="2064" y="478" class="lbl" fill="#C77C2B">TX→VA</text><path d="M2236,492 H2268" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><path d="M2160,528 H2230 V556" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="2150" y="548" class="lbl" fill="#5F6368">detections + signatures</text><path d="M1498,277 H2452 V548 H2422" fill="none" stroke="#9AA0A6" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arr)"/><text x="2120" y="272" class="lbl" fill="#5F6368">live spectrogram (XREAD $)</text><path d="M1545,636 V730 H2330 V624" fill="none" stroke="#9AA0A6" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arr)"/><text x="1700" y="724" class="lbl" fill="#5F6368">Availability: Hot/Cool/Archive</text><rect x="24" y="118" width="196" height="60" rx="9" fill="#E8EAF6" stroke="#3949AB" stroke-width="1.5" filter="url(#sh)"/><text x="38" y="142" class="t" fill="#283593">Azure IoT Hub — S1</text><text x="38" y="159" class="s">identity·SoH·C2D·twin/OTA (+F1 sim, free)</text><rect x="186" y="125" width="26" height="14" rx="3" fill="#DCE9F7" stroke="#4A7FC0"/><text x="199.0" y="135" class="bdg" fill="#1F4E79">VA</text><rect x="24" y="296" width="200" height="58" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.5" filter="url(#sh)"/><text x="38" y="320" class="t" fill="#37474F">Phones — PATRICK-003/004</text><text x="38" y="337" class="s">Android · 16k 5s FLAC</text><rect x="186" y="303" width="30" height="14" rx="3" fill="#ECEFF1" stroke="#90A4AE"/><text x="201.0" y="313" class="bdg" fill="#546E7A">EDGE</text><rect x="24" y="368" width="200" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="38" y="392" class="t" fill="#1F4E79">Shaw bridge</text><text x="38" y="409" class="s">QST live-pull (Keycloak)</text><rect x="190" y="375" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="203.0" y="385" class="bdg" fill="#9A5212">TX</text><rect x="24" y="440" width="200" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="38" y="464" class="t" fill="#1F4E79">Webcam bridge</text><text x="38" y="481" class="s">YouTube audio · yt-dlp+ffmpeg</text><rect x="190" y="447" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="203.0" y="457" class="bdg" fill="#9A5212">TX</text><rect x="24" y="556" width="200" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" stroke-dasharray="5 4" filter="url(#sh)"/><text x="38" y="580" class="t" fill="#1F4E79">Simulator</text><text x="38" y="597" class="s">staged · OFF</text><rect x="190" y="563" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="203.0" y="573" class="bdg" fill="#9A5212">TX</text><rect x="270" y="398" width="150" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="284" y="422" class="t" fill="#1F4E79">Ingest</text><text x="284" y="439" class="s">HTTPS · FastAPI</text><rect x="386" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="399.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="460" y="398" width="184" height="58" rx="29.0" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5" filter="url(#sh)"/><text x="474" y="422" class="t" fill="#8A5A00">Redis: audio_bursts_raw</text><text x="474" y="439" class="s">all producers write here</text><rect x="610" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="623.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="682" y="398" width="200" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="696" y="422" class="t" fill="#1F4E79">Voice filter — Silero VAD</text><text x="696" y="439" class="s">voice→XDEL+audit+Cosmos · heartbeat→sensors:audio</text><rect x="848" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="861.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="682" y="548" width="200" height="46" rx="9" fill="#FCE9E7" stroke="#C5372C" stroke-width="1.5" stroke-dasharray="5 4" filter="url(#sh)"/><text x="696" y="572" class="t" fill="#A52714">voice_suppressed</text><text x="696" y="589" class="s">Redis audit · audio-free</text><rect x="848" y="555" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="861.0" y="565" class="bdg" fill="#9A5212">TX</text><rect x="922" y="398" width="184" height="58" rx="29.0" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5" filter="url(#sh)"/><text x="936" y="422" class="t" fill="#8A5A00">Redis: audio_bursts</text><text x="936" y="439" class="s">16k · memory-only</text><rect x="1072" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1085.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="1148" y="250" width="160" height="54" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="1162" y="274" class="t" fill="#1F4E79">Resampler</text><text x="1162" y="291" class="s">16k→8k (soxr)</text><rect x="1274" y="257" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1287.0" y="267" class="bdg" fill="#9A5212">TX</text><rect x="1338" y="251" width="160" height="52" rx="26.0" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5" filter="url(#sh)"/><text x="1352" y="275" class="t" fill="#8A5A00">Redis: audio_bursts_8k</text><text x="1352" y="292" class="s">8k</text><rect x="1464" y="258" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1477.0" y="268" class="bdg" fill="#9A5212">TX</text><rect x="1160" y="386" width="196" height="62" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.2" opacity="0.55"/><rect x="1154" y="392" width="196" height="62" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.2" opacity="0.8"/><rect x="1148" y="398" width="196" height="62" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.5" filter="url(#sh)"/><text x="1162" y="422" class="t" fill="#1E6B2A">Detector — Angels Envy</text><text x="1162" y="439" class="s">YAMNet head · 16k · ×N</text><rect x="1310" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1323.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="1148" y="556" width="160" height="52" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="1162" y="580" class="t" fill="#1F4E79">Archiver</text><text x="1162" y="597" class="s">hourly FLAC</text><rect x="1274" y="563" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1287.0" y="573" class="bdg" fill="#9A5212">TX</text><rect x="1390" y="398" width="186" height="62" rx="31.0" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5" filter="url(#sh)"/><text x="1404" y="422" class="t" fill="#8A5A00">Redis: detection_candidates</text><text x="1404" y="439" class="s">burst + ae_* + audio</text><rect x="1542" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1555.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="1636" y="386" width="198" height="62" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.2" opacity="0.55"/><rect x="1630" y="392" width="198" height="62" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.2" opacity="0.8"/><rect x="1624" y="398" width="198" height="62" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.5" filter="url(#sh)"/><text x="1638" y="422" class="t" fill="#59138A">Validator — Kilo Lani</text><text x="1638" y="439" class="s">spectrogram CNN · 8k · ×N</text><rect x="1788" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1801.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="1872" y="398" width="162" height="62" rx="31.0" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5" filter="url(#sh)"/><text x="1886" y="422" class="t" fill="#8A5A00">Redis: detections</text><text x="1886" y="439" class="s">lightweight · no audio</text><rect x="2000" y="405" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="2013.0" y="415" class="bdg" fill="#9A5212">TX</text><rect x="2084" y="300" width="150" height="54" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="2098" y="324" class="t" fill="#1F4E79">tak_publisher</text><text x="2098" y="341" class="s">→ CoT XML</text><rect x="2200" y="307" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="2213.0" y="317" class="bdg" fill="#9A5212">TX</text><rect x="2268" y="300" width="150" height="54" rx="9" fill="#FDECEA" stroke="#C5372C" stroke-width="1.5" filter="url(#sh)"/><text x="2282" y="324" class="t" fill="#A52714">TAK</text><text x="2282" y="341" class="s">drop | file | tak</text><rect x="2380" y="307" width="30" height="14" rx="3" fill="#ECEFF1" stroke="#90A4AE"/><text x="2395.0" y="317" class="bdg" fill="#546E7A">EXT</text><rect x="2084" y="470" width="150" height="56" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.5" filter="url(#sh)"/><text x="2098" y="494" class="t" fill="#006972">Cosmos DB</text><text x="2098" y="511" class="s">TTL sim 1h / prod 30d</text><rect x="2200" y="477" width="26" height="14" rx="3" fill="#DCE9F7" stroke="#4A7FC0"/><text x="2213.0" y="487" class="bdg" fill="#1F4E79">VA</text><rect x="2268" y="452" width="150" height="48" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5" filter="url(#sh)"/><text x="2282" y="476" class="t" fill="#1F4E79">admin</text><text x="2282" y="493" class="s">ops (Cosmos·Redis·IoT)</text><rect x="2384" y="459" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="2397.0" y="469" class="bdg" fill="#9A5212">TX</text><rect x="2206" y="556" width="212" height="72" rx="9" fill="#FFF4E5" stroke="#E8820C" stroke-width="1.5" filter="url(#sh)"/><text x="2220" y="580" class="t" fill="#B5630A">review — QST front end</text><text x="2220" y="597" class="s">Live spectro · Multi · Availability · signatures · map</text><rect x="2384" y="563" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="2397.0" y="573" class="bdg" fill="#9A5212">TX</text><rect x="1338" y="508" width="378" height="120" rx="9" fill="#ECEFF1" stroke="#546E7A" stroke-width="1.5" filter="url(#sh)"/><text x="1352" y="532" class="t" fill="#37474F">Azure Blob — ARCHIVE</text><rect x="1682" y="515" width="26" height="14" rx="3" fill="#DCE9F7" stroke="#4A7FC0"/><text x="1695" y="525" class="bdg" fill="#1F4E79">VA</text><rect x="1352" y="554" width="72" height="26" rx="6" fill="#FFE6C2" stroke="#E8820C" stroke-width="1.3"/><text x="1388.0" y="571.0" class="tier" fill="#B5630A" text-anchor="middle">Hot</text><rect x="1488" y="554" width="72" height="26" rx="6" fill="#D7EAF7" stroke="#4A7FC0" stroke-width="1.3"/><text x="1524.0" y="571.0" class="tier" fill="#1F4E79" text-anchor="middle">Cool</text><rect x="1624" y="554" width="72" height="26" rx="6" fill="#E6E6E6" stroke="#9E9E9E" stroke-width="1.3"/><text x="1660.0" y="571.0" class="tier" fill="#5F6368" text-anchor="middle">Archive</text><path d="M1424,567 H1486" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="1430" y="551" class="lbl" fill="#5F6368">1 day</text><path d="M1560,567 H1622" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="1562" y="551" class="lbl" fill="#5F6368">30 days</text><text x="1352" y="618" class="s">prod/ kept forever · sim/ → Cold → delete ~48h · Redis→Hot ≈ hourly batch</text><rect x="1748" y="548" width="158" height="52" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.5" filter="url(#sh)"/><text x="1762" y="572" class="t" fill="#006972">Cosmos: audio_catalog</text><text x="1762" y="589" class="s">3-way index (what audio exists)</text><rect x="1872" y="555" width="26" height="14" rx="3" fill="#DCE9F7" stroke="#4A7FC0"/><text x="1885.0" y="565" class="bdg" fill="#1F4E79">VA</text><path d="M1716,566 H1746" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#arr)"/><text x="1720" y="558" class="grp" fill="#5F6368">index</text><rect x="1430" y="648" width="210" height="38" rx="9" fill="#EEF2F7" stroke="#90A4AE" stroke-width="1.5" stroke-dasharray="5 4" filter="url(#sh)"/><text x="1444" y="672" class="t" fill="#5F6368">tier_sync</text><text x="1444" y="689" class="s">reconcile tiers (built, NOT deployed)</text><rect x="1606" y="655" width="26" height="14" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1619.0" y="665" class="bdg" fill="#9A5212">TX</text><path d="M1535,648 V628" fill="none" stroke="#90A4AE" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/><line x1="24" y1="832" x2="2496" y2="832" stroke="#E0E0E0"/><rect x="28" y="846" width="15" height="12" rx="3" fill="#FEF3D6" stroke="#C98A00"/><text x="48" y="857" class="leg">Redis stream</text><rect x="156" y="846" width="15" height="12" rx="3" fill="#E8F0FE" stroke="#1F4E79"/><text x="176" y="857" class="leg">Compute</text><rect x="284" y="846" width="15" height="12" rx="3" fill="#E6F4EA" stroke="#2E7D32"/><text x="304" y="857" class="leg">Detector (AE)</text><rect x="412" y="846" width="15" height="12" rx="3" fill="#F3E8FB" stroke="#7B1FA2"/><text x="432" y="857" class="leg">Validator (Kilo)</text><rect x="540" y="846" width="15" height="12" rx="3" fill="#ECEFF1" stroke="#546E7A"/><text x="560" y="857" class="leg">Storage/Blob</text><rect x="668" y="846" width="15" height="12" rx="3" fill="#E0F2F4" stroke="#00838F"/><text x="688" y="857" class="leg">Cosmos</text><rect x="796" y="846" width="15" height="12" rx="3" fill="#FFF4E5" stroke="#E8820C"/><text x="816" y="857" class="leg">QST front end</text><rect x="924" y="846" width="15" height="12" rx="3" fill="#FDECEA" stroke="#C5372C"/><text x="944" y="857" class="leg">TAK/ext</text><rect x="1052" y="846" width="15" height="12" rx="3" fill="#FCE9E7" stroke="#C5372C"/><text x="1072" y="857" class="leg">audit/voice</text><rect x="1180" y="846" width="24" height="12" rx="3" fill="#FCE8D6" stroke="#D98A3D"/><text x="1208" y="857" class="leg">TX compute</text><rect x="1310" y="846" width="24" height="12" rx="3" fill="#DCE9F7" stroke="#4A7FC0"/><text x="1338" y="857" class="leg">VA data</text><line x1="1430" y1="852" x2="1458" y2="852" stroke="#D98A3D" stroke-width="2" stroke-dasharray="6 4"/><text x="1464" y="857" class="leg">cross-region</text><line x1="1570" y1="852" x2="1598" y2="852" stroke="#9AA0A6" stroke-width="2" stroke-dasharray="5 4"/><text x="1604" y="857" class="leg">tap/mgmt/planned</text><text x="24" y="882" class="foot">Audio lifetime: bursts live in Redis (memory, MAXLEN); archiver flushes hourly FLAC to Blob Hot, then prod tiers Hot →(1 day)→ Cool →(30 days)→ Archive (kept forever); sim → Cold → delete ~48h. Voice filter (Silero VAD) drops speech before any archive/scoring.</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1740 800" font-family="system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <defs>
+    <marker id="a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#5F6368"/></marker>
+    <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#C5372C"/></marker>
+    <marker id="ao" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#C77C2B"/></marker>
+    <style>
+      .t{font-size:13px;font-weight:600;fill:#1a1a1a}
+      .s{font-size:10px;fill:#5F6368}
+      .lbl{font-size:9px;fill:#5F6368}
+      .grp{font-size:9px;font-style:italic;fill:#5F6368}
+      .band{font-size:11px;font-weight:600;fill:#607D8B}
+      .title{font-size:18px;font-weight:700;fill:#202124}
+      .cap{font-size:11px;fill:#9A5212}
+      .leg{font-size:10px;fill:#3c4043}
+      .tier{font-size:10px;font-weight:600}
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1740" height="800" fill="#ffffff"/>
+  <text x="28" y="30" class="title">Drone Audio Sensor — Azure Government · end-to-end data flow</text>
+  <text x="28" y="50" class="cap">Target architecture — voice-gate SIDECAR rewire staged 2026-06-13 (in code, not yet rolled). Source of truth: CLAUDE.md.</text>
+
+  <!-- grouping bands -->
+  <rect x="614" y="532" width="640" height="158" rx="12" fill="#FFF7F6" stroke="#E0B4AE" stroke-dasharray="3 4"/>
+  <text x="626" y="550" class="band" fill="#C5372C">VOICE SIDECAR — PII gate (parallel consumer, OFF the detection hot path)</text>
+  <rect x="884" y="402" width="566" height="116" rx="12" fill="#FAFBFC" stroke="#C9CDD2" stroke-dasharray="3 4"/>
+  <text x="896" y="418" class="band">DATA ARCHIVING — Blob tiered lifecycle + Cosmos catalog</text>
+
+  <!-- management plane -->
+  <rect x="460" y="60" width="330" height="56" rx="9" fill="#E8EAF6" stroke="#3949AB" stroke-width="1.5"/>
+  <text x="474" y="84" class="t" fill="#283593">Azure IoT Hub — S1 (+ F1 sim)</text>
+  <text x="474" y="101" class="s">identity·DPS·SoH 60s·C2D·twin/OTA — never carries audio</text>
+  <path d="M109,180 L109,150 L625,150 L625,118" fill="none" stroke="#3949AB" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="300" y="144" class="lbl" fill="#3949AB">management plane (no audio)</text>
+
+  <!-- sources -->
+  <rect x="24" y="180" width="170" height="56" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.4"/>
+  <text x="38" y="204" class="t" fill="#37474F">Phones — PATRICK-003/4</text>
+  <text x="38" y="221" class="s">Android · 16k 5s FLAC</text>
+  <rect x="24" y="248" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4"/>
+  <text x="38" y="272" class="t" fill="#1F4E79">Shaw bridge</text>
+  <text x="38" y="289" class="s">QST live-pull (Keycloak)</text>
+  <rect x="24" y="316" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="38" y="340" class="t" fill="#1F4E79">Webcam bridge · OFF</text>
+  <text x="38" y="357" class="s">YouTube · staged off</text>
+  <rect x="24" y="384" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="38" y="408" class="t" fill="#1F4E79">Simulator · OFF</text>
+  <text x="38" y="425" class="s">fake fleet · staged off</text>
+
+  <!-- ingest -->
+  <rect x="230" y="250" width="120" height="64" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="244" y="278" class="t" fill="#1F4E79">ingest</text>
+  <text x="244" y="295" class="s">HTTPS · FastAPI</text>
+  <path d="M194,208 L212,208 L212,266 L230,266" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="200" y="200" class="lbl">HTTPS</text>
+  <path d="M194,276 L230,280" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M194,344 L212,344 L212,300 L230,300" fill="none" stroke="#5F6368" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+
+  <!-- audio_bursts -->
+  <rect x="400" y="250" width="180" height="64" rx="32" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.6"/>
+  <text x="416" y="278" class="t" fill="#8A5A00">Redis: audio_bursts</text>
+  <text x="416" y="295" class="s">16k · memory-only (no disk)</text>
+  <path d="M350,282 L400,282" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="356" y="274" class="lbl">XADD</text>
+  <path d="M194,412 L490,412 L490,316" fill="none" stroke="#5F6368" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="300" y="404" class="lbl">direct XADD</text>
+  <text x="588" y="244" class="grp">4 parallel consumer groups</text>
+
+  <!-- fan-out arrows from audio_bursts -->
+  <path d="M580,278 L606,278 L606,273 L630,273" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="592" y="266" class="grp">detector</text>
+  <path d="M580,290 L600,290 L600,356 L630,356" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="604" y="350" class="grp">resampler</text>
+  <path d="M580,300 L594,300 L594,449 L630,449" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="598" y="443" class="grp">archiver</text>
+  <path d="M580,308 L588,308 L588,593 L630,593" fill="none" stroke="#C5372C" stroke-width="1.5" marker-end="url(#ar)"/>
+  <text x="592" y="586" class="grp" fill="#C5372C">grp "ast"</text>
+
+  <!-- detector / hot path -->
+  <rect x="636" y="250" width="220" height="58" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.2" opacity="0.5"/>
+  <rect x="630" y="244" width="220" height="58" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.5"/>
+  <text x="644" y="268" class="t" fill="#1E6B2A">Detector — Angels Envy</text>
+  <text x="644" y="285" class="s">Triple Oak · YAMNet 16k · −50dBFS · ×N</text>
+
+  <rect x="900" y="244" width="190" height="58" rx="29" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.6"/>
+  <text x="914" y="268" class="t" fill="#8A5A00">Redis: detection_candidates</text>
+  <text x="914" y="285" class="s">burst + ae_* + audio</text>
+  <path d="M850,273 L900,273" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="856" y="265" class="lbl">gate fires</text>
+
+  <rect x="1136" y="244" width="220" height="64" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.2" opacity="0.5"/>
+  <rect x="1130" y="238" width="220" height="64" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.5"/>
+  <text x="1144" y="262" class="t" fill="#59138A">Validator — GANON v6p</text>
+  <text x="1144" y="279" class="s">"Phantom" · tmpl match + RF gate · ×N</text>
+  <path d="M1090,273 L1130,271" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <rect x="1390" y="244" width="160" height="58" rx="29" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.6"/>
+  <text x="1404" y="268" class="t" fill="#8A5A00">Redis: detections</text>
+  <text x="1404" y="285" class="s">lightweight · no audio</text>
+  <path d="M1350,271 L1390,273" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="1356" y="263" class="lbl">confirm</text>
+
+  <!-- tak path -->
+  <rect x="1390" y="140" width="150" height="54" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="1404" y="164" class="t" fill="#1F4E79">tak_publisher</text>
+  <text x="1404" y="181" class="s">→ CoT XML</text>
+  <rect x="1560" y="140" width="170" height="54" rx="9" fill="#FDECEA" stroke="#C5372C" stroke-width="1.5"/>
+  <text x="1574" y="164" class="t" fill="#A52714">tak_receiver</text>
+  <text x="1574" y="181" class="s">CoT test recv → admin TAK tab</text>
+  <path d="M1465,244 L1465,194" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="1470" y="222" class="lbl">CoT</text>
+  <path d="M1540,167 L1560,167" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="1505" y="159" class="lbl">TCP</text>
+
+  <!-- cosmos detections + admin -->
+  <rect x="1390" y="340" width="160" height="58" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.5"/>
+  <text x="1404" y="364" class="t" fill="#006972">Cosmos DB (detections)</text>
+  <text x="1404" y="381" class="s">TTL sim 1h / prod 1y</text>
+  <rect x="1560" y="340" width="170" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="1574" y="364" class="t" fill="#1F4E79">admin</text>
+  <text x="1574" y="381" class="s">ops dashboard + TAK tab</text>
+  <path d="M1465,302 L1465,340" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="1470" y="324" class="lbl">write</text>
+  <path d="M1550,369 L1560,369" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
+
+  <!-- resampler -->
+  <rect x="630" y="330" width="160" height="52" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="644" y="354" class="t" fill="#1F4E79">Resampler</text>
+  <text x="644" y="370" class="s">16k → 8k (soxr)</text>
+  <rect x="900" y="330" width="180" height="52" rx="26" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
+  <text x="914" y="354" class="t" fill="#8A5A00">Redis: audio_bursts_8k</text>
+  <text x="914" y="370" class="s">8k · Kilo path + Live tap</text>
+  <path d="M790,356 L900,356" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+
+  <!-- archiver -->
+  <rect x="630" y="420" width="160" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="644" y="444" class="t" fill="#1F4E79">Archiver</text>
+  <text x="644" y="461" class="s">hourly FLAC + voice strip</text>
+  <path d="M790,449 L900,449" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+
+  <!-- blob archive -->
+  <rect x="900" y="420" width="330" height="86" rx="9" fill="#ECEFF1" stroke="#546E7A" stroke-width="1.5"/>
+  <text x="914" y="442" class="t" fill="#37474F">Azure Blob — ARCHIVE</text>
+  <rect x="914" y="452" width="66" height="24" rx="6" fill="#FFE6C2" stroke="#E8820C" stroke-width="1.2"/>
+  <text x="947" y="468" class="tier" fill="#B5630A" text-anchor="middle">Hot</text>
+  <rect x="1012" y="452" width="66" height="24" rx="6" fill="#D7EAF7" stroke="#4A7FC0" stroke-width="1.2"/>
+  <text x="1045" y="468" class="tier" fill="#1F4E79" text-anchor="middle">Cool</text>
+  <rect x="1110" y="452" width="80" height="24" rx="6" fill="#E6E6E6" stroke="#9E9E9E" stroke-width="1.2"/>
+  <text x="1150" y="468" class="tier" fill="#5F6368" text-anchor="middle">Archive</text>
+  <path d="M980,464 L1010,464" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <path d="M1078,464 L1108,464" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="914" y="496" class="s">prod kept · sim → Cold → delete ~48h · 1d→Cool 30d→Archive</text>
+
+  <!-- audio catalog -->
+  <rect x="1270" y="430" width="170" height="56" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.5"/>
+  <text x="1284" y="454" class="t" fill="#006972">Cosmos: audio_catalog</text>
+  <text x="1284" y="471" class="s">3-way index (what exists)</text>
+  <path d="M1230,458 L1270,458" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="1234" y="450" class="lbl">index</text>
+
+  <!-- voice sidecar -->
+  <rect x="630" y="560" width="250" height="66" rx="9" fill="#FCE9E7" stroke="#C5372C" stroke-width="1.5"/>
+  <text x="644" y="584" class="t" fill="#A52714">Voice filter — Silero VAD</text>
+  <text x="644" y="600" class="s">SIDECAR · parallel · ~17 ms/burst</text>
+  <text x="644" y="615" class="s">scores voice · forwards no audio · no XDEL</text>
+  <rect x="900" y="556" width="210" height="50" rx="25" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
+  <text x="914" y="578" class="t" fill="#8A5A00">Redis: voice:&lt;msg_id&gt;</text>
+  <text x="914" y="594" class="s">per-burst verdict · TTL 3h</text>
+  <rect x="900" y="624" width="338" height="46" rx="9" fill="#FCE9E7" stroke="#C5372C" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="914" y="645" class="t" fill="#A52714">voice_suppressed audit + Cosmos kind=voice</text>
+  <text x="914" y="661" class="s">observability only (audio-free) · never on detections</text>
+  <path d="M880,593 L890,593 L890,581 L900,581" fill="none" stroke="#C5372C" stroke-width="1.5" marker-end="url(#ar)"/>
+  <path d="M824,626 L824,646 L900,646" fill="none" stroke="#C5372C" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+
+  <!-- verdict join back to archiver -->
+  <path d="M905,556 L905,520 L710,520 L710,478" fill="none" stroke="#C77C2B" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ao)"/>
+  <text x="716" y="512" class="lbl" fill="#C77C2B">join at flush → strip voice unless confirmed detn ±60s</text>
+
+  <!-- legend -->
+  <line x1="28" y1="700" x2="1712" y2="700" stroke="#E0E0E0"/>
+  <rect x="28" y="714" width="14" height="12" rx="3" fill="#FEF3D6" stroke="#C98A00"/><text x="48" y="724" class="leg">Redis stream</text>
+  <rect x="150" y="714" width="14" height="12" rx="3" fill="#E8F0FE" stroke="#1F4E79"/><text x="170" y="724" class="leg">Compute</text>
+  <rect x="262" y="714" width="14" height="12" rx="3" fill="#E6F4EA" stroke="#2E7D32"/><text x="282" y="724" class="leg">Detector (AE)</text>
+  <rect x="388" y="714" width="14" height="12" rx="3" fill="#F3E8FB" stroke="#7B1FA2"/><text x="408" y="724" class="leg">Validator (GANON)</text>
+  <rect x="538" y="714" width="14" height="12" rx="3" fill="#ECEFF1" stroke="#546E7A"/><text x="558" y="724" class="leg">Storage / Blob</text>
+  <rect x="664" y="714" width="14" height="12" rx="3" fill="#E0F2F4" stroke="#00838F"/><text x="684" y="724" class="leg">Cosmos</text>
+  <rect x="760" y="714" width="14" height="12" rx="3" fill="#FDECEA" stroke="#C5372C"/><text x="780" y="724" class="leg">TAK / voice gate</text>
+  <rect x="900" y="714" width="14" height="12" rx="3" fill="#E8EAF6" stroke="#3949AB"/><text x="920" y="724" class="leg">IoT mgmt plane</text>
+  <line x1="1024" y1="720" x2="1052" y2="720" stroke="#C77C2B" stroke-width="2" stroke-dasharray="6 4"/><text x="1058" y="724" class="leg">verdict join (at flush)</text>
+
+  <text x="28" y="756" class="s">The voice gate is a PARALLEL consumer of audio_bursts (sidecar), OFF the detection hot path: the detector sees a burst the instant it is XADDed. The gate writes a</text>
+  <text x="28" y="772" class="s">voice:&lt;msg_id&gt; verdict the archiver joins at flush to strip speech before archive. audio_bursts is memory-only; PII is removed at the blob, never in transit. Data plane usgovtexas; IoT Hub / Blob usgovvirginia.</text>
 </svg>

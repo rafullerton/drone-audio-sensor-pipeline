@@ -38,7 +38,12 @@ class StreamConsumer:
         )
 
     @staticmethod
-    def _to_burst(fields: dict) -> Burst:
+    def _to_burst(msg_id: bytes | None, fields: dict) -> Burst:
+        # is_voice/voice_score are NOT read off the burst here: voice_filter no
+        # longer tags the stream (it's a parallel consumer, not an in-line relay).
+        # They are filled at flush from the verdict side-channel via the msg_id.
+        # The inline fields are still read as a best-effort fallback so a burst
+        # left over from the old serial-tagging path is still honored mid-rollout.
         return Burst(
             device_id=fields[b"device_id"].decode(),
             origin=fields.get(b"origin", b"prod").decode(),
@@ -48,9 +53,35 @@ class StreamConsumer:
             site=fields.get(b"site", b"").decode(),
             flac=fields[b"audio"],
             codec=fields.get(b"codec", b"flac").decode(errors="replace"),
+            msg_id=msg_id,
             is_voice=fields.get(b"is_voice", b"0") == b"1",
             voice_score=float(fields.get(b"voice_score", b"0") or b"0"),
         )
+
+    async def fetch_voice_verdicts(
+        self, msg_ids: list[bytes]
+    ) -> dict[bytes, tuple[bool, float]]:
+        """Batch-read the voice gate's per-burst verdicts (written by voice_filter
+        to ``<verdict_prefix><msg_id>``) for the given audio_bursts entry ids.
+        One pipelined MGET. Returns {msg_id: (is_voice, voice_score)} for the keys
+        that exist; a missing key (gate down / TTL expired / not yet scored) is
+        simply absent and the caller applies its fail-closed rule."""
+        assert self._client is not None, "connect() first"
+        out: dict[bytes, tuple[bool, float]] = {}
+        ids = [m for m in msg_ids if m is not None]
+        if not ids:
+            return out
+        prefix = self._cfg.verdict_prefix.encode()
+        vals = await self._client.mget([prefix + m for m in ids])
+        for m, v in zip(ids, vals):
+            if v is None:
+                continue
+            try:
+                flag, _, score = v.partition(b":")
+                out[m] = (flag == b"1", float(score or b"0"))
+            except Exception:
+                continue
+        return out
 
     async def read(self) -> list[tuple[bytes, Burst]]:
         """Return (message_id, Burst) pairs; empty list on idle timeout."""
@@ -69,7 +100,7 @@ class StreamConsumer:
         out: list[tuple[bytes, Burst]] = []
         for _stream, entries in resp or []:
             for msg_id, fields in entries:
-                out.append((msg_id, self._to_burst(fields)))
+                out.append((msg_id, self._to_burst(msg_id, fields)))
         return out
 
     async def ack(self, msg_ids: list[bytes]) -> None:
@@ -114,7 +145,7 @@ class StreamConsumer:
                     continue
                 existing.add(msg_id)
                 try:
-                    out.append((msg_id, self._to_burst(fields)))
+                    out.append((msg_id, self._to_burst(msg_id, fields)))
                 except Exception:  # malformed entry — clear it
                     await self._client.xack(self._cfg.stream_key, self._cfg.group, msg_id)
             trimmed = [i for i in ids if i not in existing]

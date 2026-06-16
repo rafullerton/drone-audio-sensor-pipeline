@@ -1,16 +1,18 @@
-"""AST voice-filter pipeline: the gate ahead of AE + the archiver.
+"""AST voice-filter pipeline: a SIDECAR voice scorer on audio_bursts.
 
-Consumer-group reader of the pre-filter ingress stream (one or more replicas).
+Consumer-group reader of ``audio_bursts`` (one or more replicas) — running in
+PARALLEL with the detector/resampler/archiver, not in series ahead of them.
 Per burst:
   1. decode the audio (codec-aware; tolerant of phone FLAC)
-  2. score voice with the AST stage
-  3. VOICE  -> XDEL the burst from Redis (audio gone before archive/AE) and
-              write an audio-FREE audit record; never forward
-     CLEAN  -> XADD the burst unchanged to the fan-out stream the detector /
-              archiver / resampler read
-  4. XACK + XDEL the source entry — each entry is delivered to exactly one
-     consumer in the group, so pruning the ingress stream as we go is safe even
-     with multiple replicas.
+  2. score voice with the Silero/AST stage
+  3. write the verdict ("<0|1>:<score>") to ``<verdict_prefix><msg_id>`` (TTL'd),
+     keyed by the audio_bursts entry id — the archiver joins it at flush to do
+     the actual PII strip. VOICE bursts also get an audio-FREE audit record +
+     Cosmos kind=voice (observability only).
+  4. XACK the source entry. It does NOT XDEL — audio_bursts is the shared fan-out
+     stream (others read it); it is length-trimmed by the producers' MAXLEN. Each
+     entry is delivered to exactly one consumer IN THIS GROUP, so per-replica
+     distribution is unchanged.
 """
 
 from __future__ import annotations
@@ -59,9 +61,9 @@ class AstFilter:
                 raise
         await self._cosmos.connect()
         log.info(
-            "ast filter up: voice=%s %s -> %s (drop voice >= %.2f) group=%s consumer=%s",
-            self._voice.name, rc.source_stream, rc.sink_stream, self._cfg.voice.threshold,
-            rc.group, rc.consumer,
+            "voice sidecar up: voice=%s reading %s (flag voice >= %.2f) -> verdict %s<id> ttl=%ss group=%s consumer=%s",
+            self._voice.name, rc.source_stream, self._cfg.voice.threshold,
+            rc.verdict_prefix, rc.verdict_ttl_s, rc.group, rc.consumer,
         )
 
     async def _heartbeat(self, fields: dict) -> None:
@@ -108,16 +110,16 @@ class AstFilter:
                 await self._process_entries(entries)
 
     async def _process_entries(self, entries: list) -> None:
-        """Voice-score + forward + ack+del a batch of raw (msg_id, fields)
-        entries. Shared by the live read and the reclaim path so a reclaimed
-        burst is handled identically to a freshly-read one."""
+        """Voice-score a batch of (msg_id, fields) audio_bursts entries, write each
+        verdict to the side-channel, then XACK (never XDEL — others read the same
+        stream). Shared by the live read and the reclaim path so a reclaimed burst
+        is handled identically (verdict SETEX is idempotent on re-process)."""
         rc = self._cfg.redis
         if not entries:
             return
         # Redis is PIPELINED across the whole batch: one round-trip for all
-        # heartbeats, one for all forwards, one for all ack+del — instead of
-        # ~5 round-trips per burst (hset+hincrby+xadd+xack+xdel), the flood
-        # that pinned the C1 Redis.
+        # heartbeats, one for all verdict writes, one for the ack — not ~4
+        # round-trips per burst (the flood that pinned the C1 Redis).
         all_ids = [msg_id for msg_id, _ in entries]
         self._seen += len(entries)
         await self._heartbeat_batch([f for _, f in entries])
@@ -127,31 +129,32 @@ class AstFilter:
                 codec = fields.get(b"codec", b"flac").decode(errors="replace")
                 sr_hint = int(fields[b"sample_rate"]) if fields.get(b"sample_rate") else None
                 pcm, sr = decode_burst(fields.get(_AUDIO_FIELD, b""), codec, sr_hint)
-                items.append((fields, pcm, sr))
+                items.append((msg_id, fields, pcm, sr))
             except Exception as e:
+                # Undecodable burst: write no verdict -> archiver fail-closes it.
                 log.error("burst %s decode failed: %s", msg_id, e)
+        verdicts = []  # (msg_id, "<0|1>:<score>")
         if items:
             try:
-                results = self._voice.score_batch([(p, s) for _, p, s in items])
+                results = self._voice.score_batch([(p, s) for _, _, p, s in items])
             except Exception as e:
                 log.error("batch score failed (%d bursts): %s", len(items), e)
                 results = [None] * len(items)
-            forwards = []
-            for (fields, _pcm, _sr), result in zip(items, results):
+            for (msg_id, fields, _pcm, _sr), result in zip(items, results):
                 try:
-                    forwards.append(await self._act(fields, result))
+                    is_voice, score = await self._act(fields, result)
+                    # float() guards against a numpy scalar (repr differs in numpy 2.x).
+                    verdicts.append((msg_id, f"{1 if is_voice else 0}:{float(score)!r}".encode()))
                 except Exception as e:
                     log.error("act failed: %s", e)
-            if forwards:
+            if verdicts:
                 async with self._r.pipeline(transaction=False) as pipe:
-                    for out in forwards:
-                        pipe.xadd(rc.sink_stream, out, maxlen=rc.sink_maxlen, approximate=True)
+                    for msg_id, val in verdicts:
+                        pipe.set(rc.verdict_prefix.encode() + msg_id, val, ex=rc.verdict_ttl_s)
                     await pipe.execute()
-        # Ack + delete the whole batch in one round-trip (good + bad).
-        async with self._r.pipeline(transaction=False) as pipe:
-            pipe.xack(rc.source_stream, rc.group, *all_ids)
-            pipe.xdel(rc.source_stream, *all_ids)
-            await pipe.execute()
+        # Ack the whole batch in one round-trip (good + bad). No XDEL: audio_bursts
+        # is shared and trimmed by the producers' MAXLEN.
+        await self._r.xack(rc.source_stream, rc.group, *all_ids)
 
     async def _reclaim(self) -> list:
         """Claim raw bursts orphaned by a crashed/restarted/scaled-down replica
@@ -264,42 +267,40 @@ class AstFilter:
         except Exception as e:  # pragma: no cover
             log.debug("heartbeat batch failed: %s", e)
 
-    async def _act(self, fields: dict, result) -> dict:
-        """Build the forward record (voice-tagged). Returns it for the caller to
-        XADD in a batched pipeline; the rare voice side-effects (audit + Cosmos)
-        stay inline since voice bursts are uncommon."""
+    async def _act(self, fields: dict, result) -> tuple[bool, float]:
+        """Score one burst and run the voice side-effects. Returns
+        (is_voice, voice_score) for the caller to write to the verdict
+        side-channel; the rare voice side-effects (audit + Cosmos) stay inline
+        since voice bursts are uncommon.
+
+        TAG, don't strip. The gate never drops audio: it records a verdict for
+        EVERY burst, so the drone detector (a parallel consumer of the same
+        stream) still scores audio Silero mislabels as voice. The ARCHIVER does
+        the actual PII strip — it drops a voice burst from the Hot blob only if NO
+        confirmed detection lands within the suppression window. Redis is
+        memory-only (never disk), so transit there is fine; the blob is the
+        persistent surface, and that's where voice-without-a-detection is removed."""
         rc = self._cfg.redis
-        # TAG, don't strip. The gate no longer drops voice: it tags every burst
-        # with voice_score/is_voice and forwards ALL of them, so the drone
-        # detector still scores audio Silero mislabels as voice. The ARCHIVER does
-        # the actual PII strip — it drops a voice burst from the Hot blob only if
-        # NO confirmed detection lands within the suppression window. Redis is
-        # memory-only (never disk), so transit there is fine; the blob is the
-        # persistent surface, and that's where voice-without-a-detection is removed.
-        out = dict(fields)
-        is_voice = result is not None and result.voice_score >= self._cfg.voice.threshold
-        if result is not None:
-            out[b"voice_score"] = repr(result.voice_score).encode()
-            out[b"is_voice"] = b"1" if is_voice else b"0"
+        score = result.voice_score if result is not None else 0.0
+        # result None (decode/scoring error) -> verdict 0 (keep), matching the old
+        # behavior of forwarding an un-tagged burst; the archiver default is keep.
+        is_voice = result is not None and score >= self._cfg.voice.threshold
         if is_voice:
-            self._dropped += 1  # now "flagged" — kept in Redis, maybe stripped at archive
+            self._dropped += 1  # "flagged" — stays in Redis, maybe stripped at archive
             # Observability only (never on the `detections` stream, so TAK never sees it).
-            await self._cosmos.write_voice(fields, result.voice_score, self._voice.name)
+            await self._cosmos.write_voice(fields, score, self._voice.name)
             audit = {k: v for k, v in fields.items() if k != _AUDIO_FIELD}
-            audit[b"voice_score"] = repr(result.voice_score).encode()
+            audit[b"voice_score"] = repr(score).encode()
             audit[b"reason"] = b"voice"
             await self._r.xadd(
                 rc.audit_stream, audit, maxlen=rc.audit_maxlen, approximate=True
             )
             dev = fields.get(b"device_id", b"?").decode(errors="replace")
             log.info(
-                "FLAG voice dev=%s score=%.3f (forwarded; strip at archive) (%d/%d)",
-                dev, result.voice_score, self._dropped, self._seen,
+                "FLAG voice dev=%s score=%.3f (verdict written; strip at archive) (%d/%d)",
+                dev, score, self._dropped, self._seen,
             )
-
-        # Forward ALL bursts (voice-tagged) to the fan-out stream — the caller
-        # XADDs these in one pipelined round-trip for the whole read.
-        return out
+        return is_voice, score
 
     async def close(self) -> None:
         await self._cosmos.close()

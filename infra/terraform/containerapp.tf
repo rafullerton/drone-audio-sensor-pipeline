@@ -100,14 +100,16 @@ resource "azurerm_container_app" "ingest" {
           secret_name = "ingest-auth-token"
         }
       }
-      # Write to the PRE-FILTER stream — the AST voice filter forwards clean
-      # bursts to audio_bursts (see ast_filter.tf).
+      # Write straight to the fan-out stream the detector/resampler/archiver read.
+      # The voice gate (voice_filter) is now a PARALLEL consumer of audio_bursts,
+      # not an in-line relay, so there is no pre-filter stream anymore (see
+      # ast_filter.tf).
       env {
         name  = "INGEST_REDIS_STREAM"
-        value = "audio_bursts_raw"
+        value = "audio_bursts"
       }
-      # audio_bursts_raw MAXLEN. Every producer XADDs with its own maxlen and
-      # the LOWEST one wins the trim, so ingest + simulator must agree
+      # audio_bursts MAXLEN. Every producer XADDs with its own maxlen and the
+      # LOWEST one wins the trim, so ingest + simulator must agree
       # (SIM_REDIS_MAXLEN in simulator.tf).
       env {
         name  = "INGEST_REDIS_MAXLEN"

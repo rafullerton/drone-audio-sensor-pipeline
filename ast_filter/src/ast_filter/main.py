@@ -15,7 +15,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="ast_filter", description=__doc__)
     p.add_argument("--redis-url")
     p.add_argument("--source-stream")
-    p.add_argument("--sink-stream")
+    p.add_argument("--verdict-prefix", help="Redis key prefix for the per-burst voice verdict")
     p.add_argument("--voice-mode", choices=["auto", "real", "mock"])
     p.add_argument("--threshold", type=float)
     p.add_argument("--log-level")
@@ -27,8 +27,8 @@ def _apply(cfg: Config, args: argparse.Namespace) -> None:
         cfg.redis.url = args.redis_url
     if args.source_stream:
         cfg.redis.source_stream = args.source_stream
-    if args.sink_stream:
-        cfg.redis.sink_stream = args.sink_stream
+    if args.verdict_prefix:
+        cfg.redis.verdict_prefix = args.verdict_prefix
     if args.voice_mode:
         cfg.voice.mode = args.voice_mode
     if args.threshold is not None:
