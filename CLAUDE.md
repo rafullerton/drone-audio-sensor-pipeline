@@ -54,6 +54,11 @@ Government**.
    validator = GANON v6p "Phantom" (template match + RF TP/FP gate; Kilo selectable)
    confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ tak_receiver (admin TAK tab)
              └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 1y)  ──▶ admin
+                        ▲                                            └──▶ QST web app (front end SPA + back end API)
+   audio_bursts_8k ─ ─ ─┼─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─▶ QST Live spectrogram (XREAD tap)
+                        │  QST = co-tenant operator web app (NOT in this repo's TF): reads the shared Cosmos
+                        │  (detections + qst_users/qst_audit/qst_signatures). Distinct from the upstream QST
+                        │  audio source the Shaw bridge pulls from.
 ```
 
 **Voice/PII gate (Silero VAD) — SIDECAR, not in series; strip at archive:**
