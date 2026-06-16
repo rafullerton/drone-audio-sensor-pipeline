@@ -105,7 +105,7 @@ Silero. Real phones go through HTTPS `ingest`, same schema.)
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **at flush joins the voice gate's `voice:<msg_id>` verdict by stream id, then strips a voice burst unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container; missing verdict ⇒ fail-closed) | `audio_bursts` (+ `voice:<msg_id>`) → Blob | Python | ✅ **deployed** (`archiver:leak-fix-v3`, writing to Blob). 🟡 **verdict-join staged (2026-06-13), NOT YET ROLLED** — pairs with the voice_filter sidecar rewire (`ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED`); roll with the gate + producers |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
-| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:reclaim-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). 🟡 **Triple Oak (RMS floor) in code, NOT yet rolled** — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS` (default −50), `model_version=triple-oak`; see Status |
+| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:secfix-v2`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). ✅ **Triple Oak (−50 dBFS RMS floor) LIVE** since 2026-06-13 (shipped in `detector:secfix-v2` at code defaults `rms_floor=-50`/`model_version=triple-oak`; verified killing quiet-room FPs) — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS`; see Status |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=tak → `tak_receiver`** (2026-06-13) — sends CoT over internal TCP to the test receiver (`TAKPUB_TAK_HOST=drone-audio-tak-receiver`); heartbeat/PEL-redelivery/dedup retained. Set `tak_sink=drop` to log-only |
 | `tak_receiver/` | **CoT test receiver**: asyncio TCP server, parses newline-delimited CoT from tak_publisher → Redis `cot_received` (shown in admin **TAK** tab). NOT a real TAK server (no relay/EUD mgmt) | TCP 8087 (internal) → Redis `cot_received` | Python | ✅ **deployed** (`tak-receiver:v1`, `tak_receiver.tf`, internal TCP ingress, min=max=1) — replaces the removed FreeTAKServer for transport testing |
@@ -645,8 +645,8 @@ Still open:
   **validator is GANON v4** (`VALIDATOR_BACKEND=ganon-v4`); Kilo + mock stay
   selectable. Swap models by building a new image tag + `az containerapp update
   --image` + the relevant `*_MODE`/`BACKEND` env.
-- **Detector RMS loudness floor (= Angels Envy Triple Oak) — IN CODE, NOT YET
-  ROLLED (2026-06-13).** A −50 dBFS pre-scoring floor (`detector/loudness.py`,
+- **Detector RMS loudness floor (= Angels Envy Triple Oak) — ROLLED & LIVE
+  (since 2026-06-13, `detector:secfix-v2`).** A −50 dBFS pre-scoring floor (`detector/loudness.py`,
   `DETECTOR_RMS_FLOOR_DBFS`, applied in `pipeline.run()` before `score_batch`;
   `model_version=triple-oak`) skips near-silent bursts so
   AE/GANON can't hallucinate a drone in the quiet-room noise floor. Why: a
@@ -658,9 +658,16 @@ Still open:
   (`yamnet-drone-detector/detection-audio/`, the frequency-appropriate recall
   set — NOT USAFA). A YAMNet "Silence" scene-veto was rejected (kills ~half the
   real drones — faint drones also read as Silence; level, not class, separates
-  them). **To roll:** `az acr build -r droneaudioacrmchmr -t detector:triple-oak-v1
-  ./detector` + `az containerapp update -g BattleLabAFTAC -n drone-audio-detector
-  --image …`. Disable with `DETECTOR_RMS_FLOOR_DBFS=-120`.
+  them). **Live status (verified 2026-06-15):** the floor shipped in
+  `detector:secfix-v2` (active detector revision since 2026-06-13) at the code
+  defaults (`rms_floor=-50`, `model_version=triple-oak`) — no env needed. Working:
+  recent detections stamp `model_version=triple-oak`, and the quiet Patrick phones
+  (~−67 dBFS, re-measured live) produce ZERO new detections (every Patrick entry
+  in the `detections` stream is an old `clean` pre-floor doc). An eval fixture of
+  this exact quiet-room case (`PHONE-PATRICK-004` 2026-06-12 16:00 block + GANON
+  v4/v6/v6p per-chunk outputs — FP counts 58/108/114, all false positives) lives
+  in `data/examples/quiet_room_patrick_2026-06-12/` for regression testing.
+  Disable with `DETECTOR_RMS_FLOOR_DBFS=-120`.
 - **Voice gate → SIDECAR (off the detection hot path) — IN CODE, NOT YET ROLLED
   (2026-06-13).** The voice gate was a serial relay (`audio_bursts_raw` → tag →
   `audio_bursts`) sitting *ahead* of the detector, adding ~17 ms (+ a Redis hop +

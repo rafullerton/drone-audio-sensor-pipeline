@@ -1,0 +1,88 @@
+{
+  "name": "quiet_room_patrick_2026-06-12",
+  "purpose": "GANON v4/v6/v6p regression/eval fixture on real QUIET-ROOM audio (indoor false positives). The Patrick phones were in a bedroom with NO drone, so EVERY GANON detection here is a false positive. Demonstrates the indoor-FP regression (v6/v6p fire more than v4) and motivates the deployed Angels Envy Triple Oak -50 dBFS loudness floor that skips this audio before scoring.",
+  "audio": {
+    "file": "block.wav",
+    "format": "WAV PCM16 mono",
+    "sample_rate_hz": 8000,
+    "duration_min": 28.83,
+    "samples": 13840000,
+    "overall_dbfs": -67.2,
+    "peak_dbfs": -39.5,
+    "source_blob": "prod/PHONE-PATRICK-004/2026/06/12/16.flac",
+    "device": "PHONE-PATRICK-004",
+    "capture_hour_utc": "2026-06-12T16:00Z",
+    "note": "Decoded from the archived hourly FLAC via ffmpeg/PyAV (libsndfile mis-decodes the phone's bogus-STREAMINFO FLAC), downmixed mono, resampled 16k->8k. The phone mic is UNPROCESSED (no AGC/NS), so this is the true quiet-room noise floor."
+  },
+  "ground_truth": {
+    "drone_present": false,
+    "all_detections_are": "false_positive",
+    "selection": "hour chosen because the live pipeline confirmed 17 detections from PHONE-PATRICK-004 in 2026/06/12/16 (AE scores 0.93-0.98), the richest Patrick FP hour in the detections store"
+  },
+  "ganon_run": {
+    "chunking": "5 s windows (production validator candidate size); det.detect(pcm16, 8000) per chunk",
+    "config": "ganon_config_8.2s.json",
+    "detection_config": "drone_8.2WAV.json",
+    "template_bank": "templates_drones_2temps.npz",
+    "tp_gate": "RandomForest (ganon_tp_fp_model_2026_04_16T0726Z.joblib), threshold 0.60",
+    "repo": "jwehlen-cell/ganon-v4",
+    "sklearn": "1.8.0",
+    "versions": {
+      "ganon-v4": {
+        "commit": "52e1bf4"
+      },
+      "ganon-v6": {
+        "commit": "1d3ab45"
+      },
+      "ganon-v6p": {
+        "commit": "83ec233"
+      }
+    }
+  },
+  "results": {
+    "ganon-v4": {
+      "commit": "52e1bf4",
+      "chunks": 346,
+      "fired_false_positives": 58,
+      "fp_rate": 0.168,
+      "top_corr": [
+        0.7124,
+        0.6583,
+        0.658,
+        0.6579,
+        0.6558
+      ]
+    },
+    "ganon-v6": {
+      "commit": "1d3ab45",
+      "chunks": 346,
+      "fired_false_positives": 108,
+      "fp_rate": 0.312,
+      "top_corr": [
+        0.7017,
+        0.6809,
+        0.6754,
+        0.6736,
+        0.6729
+      ]
+    },
+    "ganon-v6p": {
+      "commit": "83ec233",
+      "chunks": 346,
+      "fired_false_positives": 114,
+      "fp_rate": 0.329,
+      "top_corr": [
+        0.7017,
+        0.6809,
+        0.6754,
+        0.6736,
+        0.6729
+      ]
+    }
+  },
+  "overlap": {
+    "all_three": 55,
+    "union": 119,
+    "v6p_only_vs_v4v6": 8
+  }
+}
