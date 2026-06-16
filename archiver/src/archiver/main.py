@@ -156,12 +156,14 @@ class Archiver:
                 self._batcher.add(burst, msg_id)
         return skipped
 
-    async def _reclaim(self, skip) -> None:
+    async def _reclaim(self, skip, min_idle_ms: int) -> None:
         """Reclaim orphaned pending entries (the leak) and route them through the
-        same skip/batch path. Idle>60s so live in-flight work is untouched.
+        same skip/batch path. On the periodic sweep ``min_idle_ms`` must exceed
+        how long a bucket can legitimately hold a burst (window + grace), or it
+        re-delivers a live bucket's own still-pending bursts and re-archives them.
         Best-effort: a reclaim error must never take the archiver down."""
         try:
-            pairs, scanned = await self._consumer.reclaim_orphans(min_idle_ms=60_000)
+            pairs, scanned = await self._consumer.reclaim_orphans(min_idle_ms=min_idle_ms)
         except Exception as e:  # pragma: no cover
             log.warning("reclaim failed (continuing): %s", e)
             return
@@ -178,7 +180,14 @@ class Archiver:
         last_reclaim = 0.0
         loop = asyncio.get_running_loop()
         skip = self._cfg.skip_origins
-        await self._reclaim(skip)  # one-time drain of the prior-run PEL leak on startup
+        # A burst stays pending until its hour bucket flushes (window + grace, or
+        # the max-open cap). The periodic reclaim must only touch entries idle
+        # longer than that, or it re-delivers a live bucket's own bursts. Startup
+        # has no open buckets, so it can drain the prior-run PEL leak aggressively.
+        bc = self._cfg.batch
+        periodic_idle_ms = (max(bc.window_seconds + bc.suppression_seconds,
+                                bc.max_open_seconds) + 600) * 1000
+        await self._reclaim(skip, 60_000)  # one-time drain of the prior-run PEL leak on startup
         while not stop.is_set():
             skipped = self._intake(await self._consumer.read(), skip)
             if skipped:
@@ -188,7 +197,7 @@ class Archiver:
                 await self._flush(self._batcher.pop_due())
                 last_flush_check = now
             if now - last_reclaim >= 300.0:  # periodic: catch orphans from crashes/restarts
-                await self._reclaim(skip)
+                await self._reclaim(skip, periodic_idle_ms)
                 last_reclaim = now
 
     async def close(self) -> None:

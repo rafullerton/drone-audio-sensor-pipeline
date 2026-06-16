@@ -52,13 +52,21 @@ class HourBucket:
     site: str = ""
     bursts: list[Burst] = field(default_factory=list)
     msg_ids: list[bytes] = field(default_factory=list)  # stream ids to ack on flush
+    # Stream ids already in this bucket — the dedup guard. The reclaim can
+    # re-deliver an entry that is still pending in a not-yet-flushed bucket;
+    # without this it would be decoded and concatenated again, inflating the
+    # hour. Belt-and-braces to main._reclaim's idle threshold (the primary guard).
+    seen_ids: set[bytes] = field(default_factory=set)
 
     def add(self, b: Burst, msg_id: bytes | None = None) -> None:
+        if msg_id is not None and msg_id in self.seen_ids:
+            return  # already archived this stream entry (reclaim re-delivery) — no duplicate
         if not self.sample_rate:
             self.sample_rate = b.sample_rate
             self.site = b.site
         self.bursts.append(b)
         if msg_id is not None:
+            self.seen_ids.add(msg_id)
             self.msg_ids.append(msg_id)
 
 
