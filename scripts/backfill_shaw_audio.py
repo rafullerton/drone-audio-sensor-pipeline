@@ -33,6 +33,7 @@ import io
 import json
 import logging
 import os
+import random
 import threading
 import time
 import wave
@@ -160,6 +161,7 @@ def encode_flac(pcm):
 def main():
     qst = Qst()
     from azure.storage.blob import ContainerClient, StandardBlobTier, ContentSettings
+    from azure.core.exceptions import ResourceNotFoundError
     cc = ContainerClient.from_connection_string(os.environ["BLOB_CONNECTION_STRING"], container_name="audio")
 
     catalog = None
@@ -207,7 +209,13 @@ def main():
                 targets.append((tier, dev, hs, None, b.name))
 
     targets.sort(key=lambda t: (TIER_ORDER.get(t[0], 9), t[1], t[2]))
-    log.info("targets: %d hourly slots (tiers=%s cutoff=%s dry=%s)", len(targets), sorted(tiers), cutoff, dry)
+    # Multi-replica coverage WITHOUT a replica index: shuffle per-replica order so
+    # N replicas spread across the work, and a per-target pre-check (below) skips
+    # anything another replica already stamped. Near-disjoint, fully covered.
+    if envb("BACKFILL_SHUFFLE", False):
+        random.shuffle(targets)
+    log.info("targets: %d hourly slots (tiers=%s cutoff=%s dry=%s shuffle=%s)",
+             len(targets), sorted(tiers), cutoff, dry, envb("BACKFILL_SHUFFLE", False))
 
     if limit:
         targets = targets[:limit]
@@ -224,6 +232,20 @@ def main():
     def work(target):
         tier, dev, hs, daily_src, out_name = target
         station = dev[len(DEV_PREFIX):]
+        # Pre-check: another replica may have already done this hour since we
+        # enumerated. Cheap HEAD vs a ~27s QST pull. (New hourly blobs from a
+        # daily expansion 404 here -> not done -> proceed.)
+        if not dry:
+            try:
+                props = cc.get_blob_client(out_name).get_blob_properties()
+                if (props.metadata or {}).get("backfilled") == MARK:
+                    with lock:
+                        stats["n"] += 1
+                    return
+            except ResourceNotFoundError:
+                pass
+            except Exception:
+                pass
         try:
             pcm = qst.fetch_hour(station, hs, window_s)
         except Exception as e:
