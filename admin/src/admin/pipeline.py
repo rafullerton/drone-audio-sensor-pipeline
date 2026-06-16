@@ -27,8 +27,9 @@ log = logging.getLogger("admin.pipeline")
 # steady-state 2026-06-12 (the 1k-test bumps to 6000/raw were rolled back with
 # the teardown). detections is small (no audio) so it rides a high 10k cap.
 STREAMS = [
-    ("audio_bursts_raw", 2000),       # ingest INGEST_REDIS_MAXLEN / sim SIM_REDIS_MAXLEN
-    ("audio_bursts", 2000),           # ast-filter AST_SINK_MAXLEN
+    # audio_bursts_raw retired: the voice gate is a parallel consumer group on
+    # audio_bursts now, not a relay from a pre-filter stream.
+    ("audio_bursts", 2000),           # ingest INGEST_REDIS_MAXLEN / sim SIM_REDIS_MAXLEN
     ("audio_bursts_8k", 2000),        # resampler DEST_MAXLEN (raised 100->2000 for the Live tap)
     ("detection_candidates", 5000),   # detector CANDIDATES_MAXLEN
     ("detections", 10000),            # validator DETECTIONS_MAXLEN (tiny entries, no audio)
@@ -55,7 +56,7 @@ REPORTS_KEEP = 10
 # STATIC REFERENCE: update on a scale change (the admin can't read live scale
 # config without the management plane).
 SERVER_GROUPS = [
-    {"app": "ast-filter",    "stream": "audio_bursts_raw",     "group": "ast",           "min": 2, "max": 6},
+    {"app": "voice-filter",  "stream": "audio_bursts",         "group": "ast",           "min": 2, "max": 6},
     {"app": "detector",      "stream": "audio_bursts",         "group": "detector",      "min": 2, "max": 6},
     {"app": "resampler",     "stream": "audio_bursts",         "group": "resampler",     "min": 1, "max": 3},
     {"app": "archiver",      "stream": "audio_bursts",         "group": "archiver",      "min": 1, "max": 2},

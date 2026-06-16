@@ -1,15 +1,20 @@
 """AST voice-filter configuration. Env prefix ``AST_``.
 
-The filter consumes the pre-filter ingress stream (``audio_bursts_raw``) as a
-Redis consumer group and forwards only non-voice bursts to ``audio_bursts``, the
-stream the detector / archiver / resampler consume. Voice bursts are XDEL'd from
-Redis (and audited, audio-free) so they are never archived or AE-scored.
+The filter is a SIDECAR consumer of ``audio_bursts`` — it runs in PARALLEL with
+the detector / resampler / archiver (its own consumer group on the same stream),
+NOT in series ahead of them. Per burst it scores voice and writes a small verdict
+("<0|1>:<score>") to a Redis key ``<verdict_prefix><msg_id>`` (TTL'd), keyed by
+the audio_bursts entry id. The ONLY consumer of that verdict is the archiver,
+which joins it at flush to decide whether to strip a voice burst from the blob
+(PII enforced at archive). It never forwards audio or deletes stream entries — it
+only XACKs its own group. Voice events also go to an audio-free audit stream +
+Cosmos (kind=voice) for observability. (Was a serial relay raw->audio_bursts that
+XDEL'd; that put ~17 ms of voice scoring on the detection hot path for a verdict
+nobody reads until archive time — see git history.)
 
 The group (``ast``) may run **multiple replicas**: each gets a unique consumer
 name (default = hostname) so Redis distributes new entries across them — this is
-the throughput lever when the gate falls behind the fleet's arrival rate. Each
-stream entry is delivered to exactly one consumer, so the per-entry XACK+XDEL is
-still safe with N replicas.
+the throughput lever when the gate falls behind the fleet's arrival rate.
 """
 
 from __future__ import annotations
@@ -34,12 +39,16 @@ def _env_float(name: str, default: float) -> float:
 @dataclass
 class RedisConfig:
     url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
-    # Ingress (pre-filter) stream the producers now write to.
-    source_stream: str = field(default_factory=lambda: _env("SOURCE_STREAM", "audio_bursts_raw"))
-    # Clean bursts are forwarded here — the stream every downstream consumer reads.
-    sink_stream: str = field(default_factory=lambda: _env("SINK_STREAM", "audio_bursts"))
-    sink_maxlen: int = field(default_factory=lambda: _env_int("SINK_MAXLEN", 2000))
-    # Audio-free audit of dropped (voice) bursts, for observability. Short cap.
+    # The fan-out stream the producers write and the detector/resampler/archiver
+    # consume. The voice gate is just another (parallel) consumer group on it.
+    source_stream: str = field(default_factory=lambda: _env("SOURCE_STREAM", "audio_bursts"))
+    # Per-burst voice verdict written to "<prefix><msg_id>" = "<0|1>:<score>" with
+    # this TTL. The archiver joins it at flush by the audio_bursts entry id. TTL
+    # must exceed the archiver's max bucket hold (hourly window + grace) so a
+    # verdict is still present when the bucket flushes; default 3h is ample.
+    verdict_prefix: str = field(default_factory=lambda: _env("VERDICT_PREFIX", "voice:"))
+    verdict_ttl_s: int = field(default_factory=lambda: _env_int("VERDICT_TTL_S", 10800))
+    # Audio-free audit of voice bursts, for observability. Short cap.
     audit_stream: str = field(default_factory=lambda: _env("AUDIT_STREAM", "voice_suppressed"))
     audit_maxlen: int = field(default_factory=lambda: _env_int("AUDIT_MAXLEN", 1000))
     group: str = field(default_factory=lambda: _env("GROUP", "ast"))

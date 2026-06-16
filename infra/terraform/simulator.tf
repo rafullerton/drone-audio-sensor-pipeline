@@ -14,7 +14,7 @@
 # no-ingress, no-scale-rule app can't be driven to zero replicas (min_replicas=0
 # leaves 1 running), so "off" means the app resource doesn't exist; the image
 # stays in ACR and `-var=simulator_enabled=true` recreates it. Producers write
-# to audio_bursts_raw so the fleet also passes through the AST voice filter.
+# to audio_bursts; the voice gate scores it as a parallel consumer of that stream.
 
 locals {
   simulator_image = var.simulator_image != "" ? var.simulator_image : var.worker_placeholder_image
@@ -81,10 +81,11 @@ resource "azurerm_container_app" "simulator" {
         name        = "SIM_REDIS_URL"
         secret_name = "redis-url"
       }
-      # Pre-filter stream — the AST voice filter forwards clean bursts onward.
+      # Fan-out stream the detector/resampler/archiver read; the voice gate scores
+      # it as a parallel consumer (no pre-filter stream anymore — see ast_filter.tf).
       env {
         name  = "SIM_REDIS_STREAM"
-        value = "audio_bursts_raw"
+        value = "audio_bursts"
       }
       # Must match INGEST_REDIS_MAXLEN — the lowest producer maxlen wins the trim.
       env {
@@ -154,7 +155,7 @@ variable "simulator_fleet_size" {
 }
 
 variable "simulator_redis_maxlen" {
-  description = "MAXLEN the simulator XADDs onto audio_bursts_raw. Must match ingest_redis_maxlen (lowest producer maxlen wins the trim)."
+  description = "MAXLEN the simulator XADDs onto audio_bursts. Must match ingest_redis_maxlen (lowest producer maxlen wins the trim)."
   type        = number
   default     = 2000
 }

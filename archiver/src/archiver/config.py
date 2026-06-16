@@ -26,6 +26,10 @@ class RedisConfig:
     consumer: str = field(default_factory=lambda: _env("REDIS_CONSUMER", "archiver-1"))
     block_ms: int = field(default_factory=lambda: _env_int("REDIS_BLOCK_MS", 5000))
     batch_count: int = field(default_factory=lambda: _env_int("REDIS_BATCH_COUNT", 100))
+    # Voice-verdict side-channel. voice_filter (a parallel audio_bursts consumer)
+    # writes ``<verdict_prefix><msg_id>`` = "<0|1>:<score>" per burst; the archiver
+    # joins it by stream entry id at flush. Must match voice_filter's AST_VERDICT_PREFIX.
+    verdict_prefix: str = field(default_factory=lambda: _env("VERDICT_PREFIX", "voice:"))
 
 
 @dataclass
@@ -83,6 +87,15 @@ class BatchConfig:
     # detection lands within ±this many seconds (same device). Also delays flush
     # by this much so a just-after detection has time to land before we decide.
     suppression_seconds: int = field(default_factory=lambda: _env_int("VOICE_SUPPRESSION_SECONDS", 60))
+    # Fail-closed: a burst with NO voice verdict at flush (gate down, TTL expired,
+    # or never scored) is treated as voice (PII-safe — kept only if a confirmed
+    # detection covers it). Set false to fail-open (treat un-scored as non-voice
+    # and always keep) if a voice_filter outage's archive-coverage loss is worse
+    # than the speech-leak risk. In healthy operation verdicts are always present
+    # at flush (scored in ms, held for the hourly window), so this only bites
+    # during a gate outage.
+    voice_fail_closed: bool = field(
+        default_factory=lambda: _env("VOICE_FAIL_CLOSED", "true").lower() in {"1", "true", "yes"})
 
 
 @dataclass

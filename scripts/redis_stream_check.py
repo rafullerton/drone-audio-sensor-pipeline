@@ -23,8 +23,9 @@ import time
 import redis
 
 STREAMS = [
-    ("audio_bursts_raw", None),
-    ("audio_bursts", 6000),
+    # audio_bursts_raw removed: the voice gate is now a parallel consumer group
+    # ("ast") on audio_bursts, not a relay from a pre-filter stream.
+    ("audio_bursts", 6000),         # groups: detector, resampler, archiver, ast (voice gate)
     ("audio_bursts_8k", 100),       # buffer/tap stream: no group, pins at cap by design
     ("detection_candidates", 5000),
     ("detections", None),

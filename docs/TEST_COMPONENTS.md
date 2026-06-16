@@ -29,7 +29,8 @@ deploy simply leaves the flag off (most already default off).
 
 ## NOT test (production components)
 
-`ingest`, `ast_filter` (Silero), `detector` (Angels Envy Triple Oak), `validator`
+`ingest`, `ast_filter` (Silero voice gate — parallel sidecar; container renamed
+`voice-filter` on next apply), `detector` (Angels Envy Triple Oak), `validator`
 (GANON v6p), `resampler`, `archiver`, `tak_publisher` (sink → real TAK endpoint),
 `admin` (the dashboard itself, minus the TAK tab), **`shaw_bridge`** (the live
 Shaw/QST feeder — a real audio source), the `phone/` app, and the backing stores

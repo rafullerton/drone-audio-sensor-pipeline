@@ -1,8 +1,8 @@
 """Posts 5-second FLAC bursts to the Azure ingest — same HTTP contract as the
 phone's AudioUploader (metadata headers + FLAC body), identical to the Shaw
-bridge. The ingest XADDs to the Redis ``audio_bursts_raw`` stream, so webcam
-audio flows through the identical pipeline (AST voice gate -> detector -> ...)
-as the phones."""
+bridge. The ingest XADDs to the Redis ``audio_bursts`` stream, so webcam audio
+flows through the identical pipeline (detector + parallel voice gate -> ...) as
+the phones."""
 
 from __future__ import annotations
 

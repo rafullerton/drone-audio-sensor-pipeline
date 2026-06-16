@@ -22,7 +22,7 @@ log = logging.getLogger("detector.qdepth")
 # Whole-pipeline streams (not just the detector's) — the point is end-to-end
 # visibility from one always-on place. Override with QDEPTH_STREAMS.
 DEFAULT_STREAMS = (
-    "audio_bursts_raw",
+    # audio_bursts_raw retired: the voice gate is a parallel consumer of audio_bursts.
     "audio_bursts",
     "audio_bursts_8k",
     "detection_candidates",

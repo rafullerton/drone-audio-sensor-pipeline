@@ -74,10 +74,36 @@ class Archiver:
         bucket.bursts = kept
         return stripped
 
+    async def _apply_voice_verdicts(self, bucket: HourBucket) -> None:
+        """Populate each burst's is_voice/voice_score from the voice gate's
+        side-channel (keyed by audio_bursts msg_id) just before the strip decision.
+        voice_filter scores in ms while a bucket is held for the hourly window +
+        grace, so the verdict is effectively always present here. A missing verdict
+        means the gate was unavailable for this burst's whole lifetime: fail-closed
+        marks it voice (stripped unless a detection covers it); fail-open keeps it."""
+        verdicts = await self._consumer.fetch_voice_verdicts(
+            [b.msg_id for b in bucket.bursts])
+        fail_closed = self._cfg.batch.voice_fail_closed
+        missing = 0
+        for b in bucket.bursts:
+            v = verdicts.get(b.msg_id)
+            if v is not None:
+                b.is_voice, b.voice_score = v
+            else:
+                missing += 1
+                b.is_voice = fail_closed  # unknown -> voice (PII-safe) when fail-closed
+        if missing:
+            log.warning(
+                "%s %s: %d/%d bursts had no voice verdict at flush (fail_closed=%s)",
+                bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
+                missing, len(bucket.bursts), fail_closed,
+            )
+
     async def _flush(self, buckets: list[HourBucket]) -> None:
         for bucket in buckets:
             if not bucket.bursts:
                 continue
+            await self._apply_voice_verdicts(bucket)
             stripped = await asyncio.to_thread(self._strip_voice, bucket)
             if not bucket.bursts:
                 # Whole bucket was voice with no detection — nothing to archive,

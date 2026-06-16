@@ -79,7 +79,7 @@ variable "ingest_max_replicas" {
 }
 
 variable "ingest_redis_maxlen" {
-  description = "MAXLEN ingest XADDs onto audio_bursts_raw. Must match simulator_redis_maxlen — every producer trims with its own maxlen and the lowest wins."
+  description = "MAXLEN ingest XADDs onto audio_bursts. Must match simulator_redis_maxlen — every producer trims with its own maxlen and the lowest wins."
   type        = number
   default     = 2000
 }

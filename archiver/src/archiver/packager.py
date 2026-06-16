@@ -25,9 +25,18 @@ class Burst:
     site: str
     flac: bytes
     codec: str = "flac"
-    # Voice gate now TAGS (doesn't strip). The archiver strips a voice burst only
-    # if no confirmed detection lands within the suppression window — see
-    # main._strip_voice.
+    # The audio_bursts stream entry id — the join key for the voice verdict. The
+    # voice gate (voice_filter) runs as a PARALLEL consumer of audio_bursts (not
+    # in series ahead of the detector) and writes its per-burst verdict to a
+    # Redis side-channel keyed by this same msg_id. The archiver looks it up at
+    # FLUSH time (the gate has long since scored — ms vs the hourly+grace hold)
+    # and populates is_voice/voice_score below. See consumer.fetch_voice_verdicts
+    # and main._apply_voice_verdicts.
+    msg_id: bytes | None = None
+    # Voice gate TAGS (doesn't strip). The archiver strips a voice burst only if
+    # no confirmed detection lands within the suppression window — see
+    # main._strip_voice. Defaults are PII-safe-neutral until the verdict join
+    # fills them; a burst with NO verdict at flush is treated as voice (fail-closed).
     is_voice: bool = False
     voice_score: float = 0.0
 

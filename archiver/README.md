@@ -16,9 +16,19 @@ split lets the Terraform lifecycle give simulator data a cheap, self-deleting
 policy (Cold → delete at ~48h) distinct from real audio (Hot → Cool → Archive).
 
 ```
-simulator ──XADD──▶ audio_bursts ─┬─ group "inference" ─▶ detector (memory only)
+producers ──XADD──▶ audio_bursts ─┬─ group "detector"  ─▶ detector (memory only)
+                                   ├─ group "resampler" ─▶ audio_bursts_8k
+                                   ├─ group "ast"        ─▶ voice gate ─▶ voice:<msg_id> verdict (TTL)
                                    └─ group "archiver"  ─▶ THIS ─▶ Azure Blob
 ```
+
+The voice gate (Silero VAD) is a **parallel** consumer of `audio_bursts`, not a
+relay ahead of the detector. It writes a per-burst verdict to `voice:<msg_id>`
+(keyed by the stream entry id). At **flush**, this archiver joins that verdict by
+stream id and **strips a voice burst** from the blob unless a confirmed detection
+landed within ±`VOICE_SUPPRESSION_SECONDS` (60s) on that device — that's where
+PII (human speech) is removed. A burst with no verdict at flush is fail-closed
+(treated as voice) per `ARCHIVER_VOICE_FAIL_CLOSED`.
 
 ## Local end-to-end (no Azure account)
 
