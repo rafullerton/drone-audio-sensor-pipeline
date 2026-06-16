@@ -1,0 +1,6 @@
+numpy>=1.26,<2.3
+soundfile>=0.12
+azure-storage-blob>=12.19
+azure-cosmos>=4.5
+azure-identity>=1.15
+aiohttp>=3.9
