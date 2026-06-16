@@ -176,6 +176,29 @@
   <path d="M905,556 L905,520 L710,520 L710,478" fill="none" stroke="#C77C2B" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ao)"/>
   <text x="716" y="512" class="lbl" fill="#C77C2B">join at flush → strip voice unless confirmed detn ±60s</text>
 
+  <!-- QST operator web app (co-tenant — NOT in this repo's TF) -->
+  <rect x="1264" y="490" width="466" height="196" rx="12" fill="#FFF8EE" stroke="#E0A95E" stroke-dasharray="3 4"/>
+  <text x="1276" y="508" class="band" fill="#B5630A">QST OPERATOR WEB APP — co-tenant (not in this repo's TF)</text>
+  <text x="1276" y="521" class="lbl" fill="#9A5212">reads the shared Cosmos · distinct from the upstream QST audio source the Shaw bridge pulls</text>
+  <rect x="1280" y="528" width="210" height="52" rx="9" fill="#FFF4E5" stroke="#E8820C" stroke-width="1.5"/>
+  <text x="1294" y="549" class="t" fill="#B5630A">QST back end — API</text>
+  <text x="1294" y="564" class="s">FastAPI · login (qst_users)</text>
+  <rect x="1280" y="600" width="210" height="52" rx="9" fill="#FFF4E5" stroke="#E8820C" stroke-width="1.5"/>
+  <text x="1294" y="621" class="t" fill="#B5630A">QST front end — SPA</text>
+  <text x="1294" y="636" class="s">map · metrics · spectrogram · signatures</text>
+  <rect x="1510" y="556" width="210" height="66" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.4"/>
+  <text x="1524" y="580" class="t" fill="#006972">Cosmos: qst_* containers</text>
+  <text x="1524" y="596" class="s">qst_users · qst_audit (1y)</text>
+  <text x="1524" y="610" class="s">qst_signatures (/station)</text>
+  <path d="M1385,580 L1385,600" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="1390" y="595" class="lbl">HTTPS/WS</text>
+  <path d="M1490,558 L1510,578" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="1492" y="550" class="lbl">qst_* r/w</text>
+  <path d="M1490,540 L1502,540 L1502,398" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="1506" y="470" class="lbl">reads detections</text>
+  <path d="M1080,356 L1245,356 L1245,548 L1280,548" fill="none" stroke="#9AA0A6" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="1090" y="349" class="lbl">live spectrogram (XREAD)</text>
+
   <!-- legend -->
   <line x1="28" y1="700" x2="1712" y2="700" stroke="#E0E0E0"/>
   <rect x="28" y="714" width="14" height="12" rx="3" fill="#FEF3D6" stroke="#C98A00"/><text x="48" y="724" class="leg">Redis stream</text>
@@ -187,6 +210,7 @@
   <rect x="760" y="714" width="14" height="12" rx="3" fill="#FDECEA" stroke="#C5372C"/><text x="780" y="724" class="leg">TAK / voice gate</text>
   <rect x="900" y="714" width="14" height="12" rx="3" fill="#E8EAF6" stroke="#3949AB"/><text x="920" y="724" class="leg">IoT mgmt plane</text>
   <line x1="1024" y1="720" x2="1052" y2="720" stroke="#C77C2B" stroke-width="2" stroke-dasharray="6 4"/><text x="1058" y="724" class="leg">verdict join (at flush)</text>
+  <rect x="1240" y="714" width="14" height="12" rx="3" fill="#FFF4E5" stroke="#E8820C"/><text x="1260" y="724" class="leg">QST web (co-tenant)</text>
 
   <text x="28" y="756" class="s">The voice gate is a PARALLEL consumer of audio_bursts (sidecar), OFF the detection hot path: the detector sees a burst the instant it is XADDed. The gate writes a</text>
   <text x="28" y="772" class="s">voice:&lt;msg_id&gt; verdict the archiver joins at flush to strip speech before archive. audio_bursts is memory-only; PII is removed at the blob, never in transit. Data plane usgovtexas; IoT Hub / Blob usgovvirginia.</text>
