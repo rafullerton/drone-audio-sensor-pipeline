@@ -19,8 +19,18 @@ Idempotent + resumable: each re-pulled blob is stamped metadata
 resumes rather than redoing. Tier order: Hot -> Cool -> Archive. Paced to stay
 clear of the live bridge's share of QST.
 
+Audio source (BACKFILL_AUDIO_SOURCE): ``gcp`` (default) reads the source of
+truth straight from GCP — BigQuery (detections_tak) for the clip rows + GCS for
+the WAVs — and stitches them locally (see scripts/gcp_audio.py). This keeps the
+shared GCP QST VM out of a months-long, N-replica re-backfill that otherwise
+pins its CPU and starves live analysts. ``qst`` is the fallback path through
+QST's ``/api/v1/audio``. Both produce the same gap-filled hourly audio.
+
 Config via env:
-  QST_KC_URL QST_REALM QST_CLIENT_ID QST_CLIENT_SECRET QST_API_BASE [QST_CHANNEL=Scell]
+  BACKFILL_AUDIO_SOURCE=gcp           gcp (BigQuery+GCS, default) | qst (/api/v1/audio)
+  GCP (BACKFILL_AUDIO_SOURCE=gcp): GOOGLE_APPLICATION_CREDENTIALS (SA key; BigQuery
+    read + Storage objectViewer on argos-487318), [GCP_BQ_TABLE GCP_AUDIO_BUCKET GCP_BQ_LOCATION]
+  QST (BACKFILL_AUDIO_SOURCE=qst): QST_KC_URL QST_REALM QST_CLIENT_ID QST_CLIENT_SECRET QST_API_BASE [QST_CHANNEL=Scell]
   BLOB_CONNECTION_STRING
   ARCHIVER_CATALOG_COSMOS_ENDPOINT / _DATABASE / _CONTAINER  (+ AZURE_CLIENT_ID)   [catalog; optional]
   BACKFILL_CUTOFF=2026-06-16T01:00Z   BACKFILL_TIERS=Hot,Cool,Archive
@@ -159,7 +169,18 @@ def encode_flac(pcm):
 
 
 def main():
-    qst = Qst()
+    # Audio source: read the source of truth directly from GCP (BigQuery + GCS),
+    # or fall back to QST's /api/v1/audio. Direct read keeps the shared GCP QST
+    # VM out of a months-long, N-replica re-backfill. Both expose fetch_hour().
+    if env("BACKFILL_AUDIO_SOURCE", "gcp").lower() == "qst":
+        audio = Qst()
+        src_tag = "qst-v1-audio"
+        log.info("audio source: QST /api/v1/audio (%s)", audio.api)
+    else:
+        from gcp_audio import Gcp
+        audio = Gcp()
+        src_tag = "gcp-bq-gcs"
+        log.info("audio source: GCP direct (bq=%s bucket=%s)", audio.table, audio.bucket_name)
     from azure.storage.blob import ContainerClient, StandardBlobTier, ContentSettings
     from azure.core.exceptions import ResourceNotFoundError
     cc = ContainerClient.from_connection_string(os.environ["BLOB_CONNECTION_STRING"], container_name="audio")
@@ -247,7 +268,7 @@ def main():
             except Exception:
                 pass
         try:
-            pcm = qst.fetch_hour(station, hs, window_s)
+            pcm = audio.fetch_hour(station, hs, window_s)
         except Exception as e:
             with lock:
                 stats["fail"] += 1
@@ -267,7 +288,7 @@ def main():
                 cc.upload_blob(name=out_name, data=flac, overwrite=True,
                                standard_blob_tier=StandardBlobTier.COOL,
                                content_settings=ContentSettings(content_type="audio/flac"),
-                               metadata={"backfilled": MARK, "src": "qst-v1-audio"},
+                               metadata={"backfilled": MARK, "src": src_tag},
                                tags={"origin": ORIGIN, "device": dev, "day": day, "site": SITE})
                 if catalog is not None:
                     doc_id = out_name.translate({ord(c): "_" for c in "/\\?#"})
@@ -311,7 +332,7 @@ def main():
         for f in as_completed(futs):
             f.result()  # surface unexpected exceptions
 
-    log.info("DONE: %d written, %d empty-from-qst, %d pull-fail (of %d)",
+    log.info("DONE: %d written, %d empty-from-source, %d pull-fail (of %d)",
              stats["ok"], stats["empty"], stats["fail"], total)
 
 

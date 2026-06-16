@@ -12,5 +12,6 @@ WORKDIR /app
 COPY shaw_backfill/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY scripts/backfill_shaw_audio.py /app/backfill_shaw_audio.py
+COPY scripts/gcp_audio.py /app/gcp_audio.py
 
 ENTRYPOINT ["python", "/app/backfill_shaw_audio.py"]

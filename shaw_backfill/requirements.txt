@@ -4,3 +4,6 @@ azure-storage-blob>=12.19
 azure-cosmos>=4.5
 azure-identity>=1.15
 aiohttp>=3.9
+# Direct GCP read path (BACKFILL_AUDIO_SOURCE=gcp): BigQuery clip rows + GCS WAVs.
+google-cloud-bigquery>=3.11
+google-cloud-storage>=2.10
