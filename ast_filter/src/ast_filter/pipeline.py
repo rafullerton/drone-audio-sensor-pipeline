@@ -249,8 +249,17 @@ class AstFilter:
             dev = fields.get(b"device_id", b"").decode(errors="replace")
             if not dev:
                 continue
+            # last_ms = the burst's CAPTURED time, not ingest (now). A bridged
+            # source (Shaw) ingests audio whose captured_ms is up to ~minutes old;
+            # QST's live edge reads last_ms, so stamping ingest time makes the live
+            # cursor outrun the actual audio (blank head + stalled stream). Newest
+            # per device wins via last-write in the pipeline below.
+            try:
+                cms = int(fields.get(b"captured_ms") or now)
+            except (TypeError, ValueError):
+                cms = now
             meta = json.dumps({
-                "last_ms": now,
+                "last_ms": cms,
                 "site": fields.get(b"site", b"").decode(errors="replace"),
                 "origin": fields.get(b"origin", b"device").decode(errors="replace"),
                 "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
