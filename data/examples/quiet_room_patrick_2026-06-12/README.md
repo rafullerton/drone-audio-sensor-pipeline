@@ -77,3 +77,29 @@ expected = {r["chunk"]: r for r in map(json.loads, open("ganon-v6p.jsonl"))}
 A correct change to GANON (or a new floor/gate) should **reduce** the fired count
 on this block toward 0 without regressing real-drone recall (use a positive
 fixture for that — not included here).
+
+## TP gate: RandomForest (production) vs HGB 2-stage cascade
+
+The `ganon-v4/v6/v6p.jsonl` files above were scored with the **production
+RandomForest TP gate** (`drone_8.2WAV.json`, single `tp_model_threshold = 0.60`),
+so each row has **one** `prob_tp` (the RF probability — *not* a cascade stage).
+
+`ganon-v6p-cascade.jsonl` re-scores the same block with the **HGB 2-stage cascade**
+(`cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json`, Shaw template bank), with
+**both stage thresholds set to 0.0** so every candidate reports `ProbTPStage1` and
+`ProbTPStage2`. Cascade config thresholds (production-intended): `stage1 = 0.98`,
+`stage2 = 0.0` (stage2 bundle maps to the `__stage3` model).
+
+**Indoor-FP rejection on this block (346 chunks, ALL false positives — no drone):**
+
+| gate | config | FPs that fire |
+|---|---|---|
+| RandomForest | `drone_8.2WAV.json`, thr 0.60 | **114** |
+| HGB cascade  | stage1 ≥ 0.98, stage2 ≥ 0.0 | **2** |
+| HGB cascade  | stage1 ≥ 0.98, stage2 ≥ 0.5–0.7 | **1** |
+| HGB cascade  | stage1 ≥ 0.98, stage2 ≥ 0.8 | **0** |
+
+The cascade is far more selective against quiet-room ambient than the RF gate
+(114 → 2 on this block); `stage2` in the 0.5–0.8 range cleans up the residual.
+Tune `stage2` against the TP/FP/FN metrics, not this FP-only block (no positives
+here to measure recall).
