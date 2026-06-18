@@ -111,18 +111,32 @@ class AstFilter:
 
     async def _process_entries(self, entries: list) -> None:
         """Voice-score a batch of (msg_id, fields) audio_bursts entries, write each
-        verdict to the side-channel, then XACK (never XDEL — others read the same
-        stream). Shared by the live read and the reclaim path so a reclaimed burst
-        is handled identically (verdict SETEX is idempotent on re-process)."""
+        verdict to the side-channel, then XACK — but ONLY entries whose verdict we
+        DURABLY wrote (ack-after-verdict).
+
+        Invariant: an entry is acked iff its verdict is in Redis for the archiver
+        to read. The archiver runs ``VOICE_FAIL_CLOSED`` — a burst with no verdict
+        at flush is stripped — so acking without a durable verdict (the previous
+        ``xack(*all_ids)``) silently deleted real audio with no recovery path
+        (acked => out of this group's PEL => never re-scored). Now:
+          - transient failures (whole-batch score error, or a per-burst _act side
+            effect throwing) write NO verdict and are NOT acked, so they stay in the
+            PEL and the reclaim path retries them;
+          - an UNDECODABLE burst (permanent — won't decode on retry, and the
+            archiver can't package it either) gets an explicit fail-closed verdict
+            so it acks terminally instead of looping forever in reclaim.
+        Shared by the live read and the reclaim path (verdict SETEX is idempotent on
+        re-process). Never XDEL — audio_bursts is shared and trimmed by producers'
+        MAXLEN."""
         rc = self._cfg.redis
         if not entries:
             return
         # Redis is PIPELINED across the whole batch: one round-trip for all
         # heartbeats, one for all verdict writes, one for the ack — not ~4
         # round-trips per burst (the flood that pinned the C1 Redis).
-        all_ids = [msg_id for msg_id, _ in entries]
         self._seen += len(entries)
         await self._heartbeat_batch([f for _, f in entries])
+        verdicts: list[tuple[bytes, bytes]] = []  # (msg_id, "<0|1>:<score>") — DURABLE before ack
         items = []
         for msg_id, fields in entries:
             try:
@@ -131,30 +145,39 @@ class AstFilter:
                 pcm, sr = decode_burst(fields.get(_AUDIO_FIELD, b""), codec, sr_hint)
                 items.append((msg_id, fields, pcm, sr))
             except Exception as e:
-                # Undecodable burst: write no verdict -> archiver fail-closes it.
-                log.error("burst %s decode failed: %s", msg_id, e)
-        verdicts = []  # (msg_id, "<0|1>:<score>")
+                # Permanent: won't decode on retry, archiver can't package it.
+                # Explicit fail-closed verdict (treat as voice -> stripped) so it
+                # acks with a durable record instead of acking-without-verdict.
+                log.error("burst %s decode failed (fail-closed verdict): %s", msg_id, e)
+                verdicts.append((msg_id, b"1:0.0"))
         if items:
             try:
                 results = self._voice.score_batch([(p, s) for _, _, p, s in items])
             except Exception as e:
-                log.error("batch score failed (%d bursts): %s", len(items), e)
+                # Transient (model hiccup): write NO verdict, do NOT ack — leave the
+                # whole decoded batch pending so the reclaim path retries it.
+                log.error("batch score failed (%d bursts) — leaving unacked for retry: %s",
+                          len(items), e)
                 results = [None] * len(items)
             for (msg_id, fields, _pcm, _sr), result in zip(items, results):
+                if result is None:
+                    continue  # transient score failure -> no verdict, not acked, retried
                 try:
                     is_voice, score = await self._act(fields, result)
                     # float() guards against a numpy scalar (repr differs in numpy 2.x).
                     verdicts.append((msg_id, f"{1 if is_voice else 0}:{float(score)!r}".encode()))
                 except Exception as e:
-                    log.error("act failed: %s", e)
-            if verdicts:
-                async with self._r.pipeline(transaction=False) as pipe:
-                    for msg_id, val in verdicts:
-                        pipe.set(rc.verdict_prefix.encode() + msg_id, val, ex=rc.verdict_ttl_s)
-                    await pipe.execute()
-        # Ack the whole batch in one round-trip (good + bad). No XDEL: audio_bursts
-        # is shared and trimmed by the producers' MAXLEN.
-        await self._r.xack(rc.source_stream, rc.group, *all_ids)
+                    # Transient side-effect failure (cosmos/audit) -> not acked, retried.
+                    log.error("act failed for %s — leaving unacked for retry: %s", msg_id, e)
+        if not verdicts:
+            return  # nothing durably decided this pass; every entry stays pending
+        # Write every verdict, THEN ack only those ids. pipe.execute() raises on
+        # failure, so we ack nothing and the whole batch is retried via the PEL.
+        async with self._r.pipeline(transaction=False) as pipe:
+            for msg_id, val in verdicts:
+                pipe.set(rc.verdict_prefix.encode() + msg_id, val, ex=rc.verdict_ttl_s)
+            await pipe.execute()
+        await self._r.xack(rc.source_stream, rc.group, *[m for m, _ in verdicts])
 
     async def _reclaim(self) -> list:
         """Claim raw bursts orphaned by a crashed/restarted/scaled-down replica
