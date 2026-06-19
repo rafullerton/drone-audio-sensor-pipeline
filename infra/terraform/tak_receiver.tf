@@ -63,7 +63,10 @@ resource "azurerm_container_app" "tak_receiver" {
   }
 
   template {
-    min_replicas = 1
+    # Production keeps min=1 so the TCP CoT listener is always live (scale-from-
+    # zero on a raw TCP connect is unreliable). R&D can set 0 to save the idle
+    # replica when nothing is sending CoT (tak_publisher sink=drop).
+    min_replicas = var.tak_receiver_min_replicas
     max_replicas = 1
 
     container {
@@ -101,4 +104,10 @@ variable "tak_receiver_enabled" {
 variable "tak_receiver_image" {
   type    = string
   default = ""
+}
+
+variable "tak_receiver_min_replicas" {
+  description = "Min replicas for the TAK CoT receiver. Default 1 (production: always live). R&D overrides to 0 in mchmr.auto.tfvars to idle it."
+  type        = number
+  default     = 1
 }
