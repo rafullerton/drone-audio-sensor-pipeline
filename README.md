@@ -148,15 +148,13 @@ JSON envelope).
 - **`voice:<msg_id>`** (side-channel key, TTL'd): the voice gate's per-burst
   verdict `<0|1>:<score>`, keyed by the `audio_bursts` entry id.
 
-> **Producers write to `audio_bursts` — full stop.** `ingest`, `simulator`, and
-> every feeder XADD straight to `audio_bursts` (`INGEST_REDIS_STREAM` /
-> `SIM_REDIS_STREAM` / etc. = `audio_bursts`). The old **`audio_bursts_raw`** relay
-> stream is **RETIRED** — the voice gate is now a *parallel consumer* of
-> `audio_bursts`, not a pre-filter relay, so a producer pointed at
-> `audio_bursts_raw` emits into a void (nothing consumes it). If you bring a
-> producer up and its `sensors:audio` heartbeat never appears, check its
-> `*_REDIS_STREAM` first. (`audio_bursts` is trimmed by the **producers'**
-> `*_REDIS_MAXLEN` — the lowest wins the trim, so keep them equal, e.g. 2000.)
+> **Producers write to `audio_bursts`.** `ingest`, `simulator`, and every feeder
+> XADD directly to `audio_bursts` (`INGEST_REDIS_STREAM` / `SIM_REDIS_STREAM` /
+> etc. = `audio_bursts`); the voice gate, detector, resampler, and archiver are all
+> parallel consumer groups on it. `audio_bursts` is trimmed by the **producers'**
+> `*_REDIS_MAXLEN` (the lowest wins the trim, so keep them equal, e.g. 2000). If a
+> producer comes up but its `sensors:audio` heartbeat never appears, check its
+> `*_REDIS_STREAM` is `audio_bursts`.
 
 ---
 
