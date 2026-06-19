@@ -486,7 +486,7 @@ ever paid when you deliberately pull audio back for re-processing.
   version bump is the designed recovery. **Build SAS by appending the token to a
   hand-built `…/apks/app-X.apk?` URL — never `--full-uri`.**) Install is silent
   on a Device-Owner phone, else operator-confirmed.
-- **Remote self-recovery (Gen 3.18, code — NOT yet built/deployed).** The fleet
+- **Remote self-recovery (Gen 3.18) — built + DEPLOYED 2026-06-19.** The fleet
   is unattended for **months** and must self-heal after an unexpected outage
   (solar panel snows over → wind clears it → cold boot, no human). Recovery loop:
   device wakes → re-auths to IoT Hub with its **durable identity key** → fetches
@@ -500,6 +500,14 @@ ever paid when you deliberately pull audio back for re-processing.
   (below). **The recovery anchor is the IoT identity key — tooling must never burn
   it for a merely-offline device** (see server/ops hardening). Runbook:
   [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md) → *Remote recovery*.
+  **Deploy status:** debug-signed `app-3.18.apk` (signer `f2611c1e…`, matches the
+  installed Gen 3.17 ⇒ OTAs cleanly) uploaded to the now-private `apks` blob;
+  `desired.ota` set on PHONE-PATRICK-003/004 (versionCode 18 + sha256
+  `72828b56…` + 7-day SAS via `ota_push.py`). Both phones currently Disconnected
+  (003 offline since 06-15; 004 between check-ins) — the descriptor applies on
+  reconnect. `twin_refresh.py` dry-run confirmed both twins' `ingest_token`
+  already in sync with the live allowlist (per-device tokens) and the OTA SAS
+  fresh — no drift to reconcile, so the recovery payload is valid and waiting.
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
