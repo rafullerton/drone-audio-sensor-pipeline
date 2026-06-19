@@ -133,4 +133,7 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    // Parse the shared device-signing test vectors in plain JVM unit tests
+    // (Android's bundled org.json isn't available off-device).
+    testImplementation("org.json:json:20240303")
 }
