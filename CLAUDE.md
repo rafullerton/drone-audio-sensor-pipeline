@@ -180,7 +180,16 @@ impl **`gateway/`** (FastAPI, async-accept + warm keep-alive pool to `ingest`,
 deploy-anywhere; **not in this repo's TF/CI**). It speaks the same `/v1/bursts`
 contract, holds the single `PREFIX-*` pipeline token (phones keep their own
 revocable inbound tokens), and runs on a 0.25–0.5 vCPU / 256–512 MB container.
-See `gateway/README.md` (config + sizing + latency). Steps for a producing feeder:
+See `gateway/README.md` (config + sizing + latency). **Live UAT instance
+(2026-06-19):** deployed to **ArgosUAT GCP** (Cloud Run `burst-gateway`,
+us-central1, `https://burst-gateway-895207822840.us-central1.run.app`) **funneling
+GRANITE-003** — its twin `ingest_url` points at the Cloud Run URL with a per-device
+**inbound** token; the gateway holds the **`GRANITE-*` upstream** token (added to
+ingest's allowlist alongside the kept per-device tokens) and forwards to Azure
+ingest. Verified: gateway `/metrics` forwarded==received, `rejected_upstream==0`.
+Tokens live in Cloud Run env (UAT; Secret Manager for prod). GRANITE-003's
+per-device direct token is kept as a revert path (twin `ingest_url` → Azure ingest).
+Steps for a producing feeder:
 
 1. **Produce bursts.** Decode your source to **mono PCM**, chop into **5 s**
    chunks, encode each as **FLAC** (`soundfile`, `PCM_16`). 16 kHz is
