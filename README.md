@@ -165,6 +165,7 @@ ingest/ ast_filter/ detector/ resampler/ validator/ archiver/   # the cascade (P
 tak_publisher/ tak_receiver/ admin/                             # output + ops
 phone/                                                          # Android app (Kotlin)
 shaw_bridge/ webcam_bridge/ simulator/                          # feeders + stress rig
+gateway/                                                        # phone→ingest middle-man relay (deploy anywhere; not in this repo's TF/CI)
 infra/terraform/                                                # all Azure IaC
 scripts/                                                        # ops helpers (stage_components, redis_stream_check, …)
 docs/                                                           # AUTH, CI, COST_MODEL, TEST_COMPONENTS, STRESS_TEST_1K
@@ -327,6 +328,14 @@ relays each burst to `ingest` under the phone's `x-device-id` plus a single
 **gateway token** (a `PREFIX-*` owner covering all its device ids — see token
 section below). Adding phones is purely "stand up / point a gateway at the ingest
 URL" — **no Azure Container App, no Terraform here.**
+
+> **Ready-to-deploy reference: [`gateway/`](gateway/).** A lean, fast (async
+> accept + warm keep-alive pool to ingest) relay that speaks the same
+> `/v1/bursts` contract — so pointing a phone at it is a twin-config change, not a
+> rebuild. The pipeline token lives **only** in the gateway; phones hold their own
+> revocable inbound tokens. Runs on a 0.25–0.5 vCPU / 256–512 MB container (or the
+> smallest burstable VM) — see [`gateway/README.md`](gateway/README.md) for config,
+> sizing, and latency notes.
 
 > ⚠️ **The local Azure Container App feeder is the exception, not the rule.** The
 > only feeder that runs as a Container App in *this* deployment is the

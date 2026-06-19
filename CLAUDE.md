@@ -174,7 +174,13 @@ becomes a sensor by doing exactly one thing: **POST 5-second FLAC bursts to the
 validator → TAK + Cosmos. You write *only* the source→bursts adapter; the whole
 cascade is reused.
 Two reference feeders to copy: **`shaw_bridge/`** (pull API: QST windows) and
-**`webcam_bridge/`** (live stream: yt-dlp→ffmpeg). Steps:
+**`webcam_bridge/`** (live stream: yt-dlp→ffmpeg). For a **phone fleet** the
+pattern is instead a **middle-man relay** in the phones' own cloud — reference
+impl **`gateway/`** (FastAPI, async-accept + warm keep-alive pool to `ingest`,
+deploy-anywhere; **not in this repo's TF/CI**). It speaks the same `/v1/bursts`
+contract, holds the single `PREFIX-*` pipeline token (phones keep their own
+revocable inbound tokens), and runs on a 0.25–0.5 vCPU / 256–512 MB container.
+See `gateway/README.md` (config + sizing + latency). Steps for a producing feeder:
 
 1. **Produce bursts.** Decode your source to **mono PCM**, chop into **5 s**
    chunks, encode each as **FLAC** (`soundfile`, `PCM_16`). 16 kHz is
