@@ -511,12 +511,25 @@ ever paid when you deliberately pull audio back for re-processing.
     validation** before production (the Azure IoT MQTT/Tink reflective paths only
     fail at runtime). Until reinstalled, PATRICK-003/004 stay on the debug-signed,
     debuggable Gen 3.17.
-  - **Still open (server/ops):** ingest tokens + IoT keys are per-device & revocable
-    (verified) but **static/long-lived** — add TTL/rotation + a one-command revoke
-    runbook; the `ARGOS-SHAW-*` gateway token is the highest-value cred to rotate.
-    Tighten OTA-SAS hygiene (short TTL, lock down `apks`), and add server-side
-    per-device anomaly quarantine (FP spike / impossible cadence / GPS jump →
-    disable that token).
+  - **Server/ops hardening — TOOLING BUILT (Knox-portable), see
+    [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md).** The
+    **ingest token allowlist is the platform-agnostic kill switch** (a device with
+    no token can't POST, regardless of IoT-Hub-vs-Knox management); device-side
+    actions sit behind a pluggable `DeviceManager` (`IotHubDeviceManager` now,
+    `KnoxDeviceManager` = port-target stub). Tools (all dry-run/alert-only by
+    default, `az`-auth):
+    - `scripts/sensor_cred.py` — `list`/`revoke`/`rotate` a device's ingest token
+      (+ IoT identity disable/wipe). One-command stolen-phone/gateway revoke.
+    - `scripts/ota_push.py` — OTA push with **SAS hygiene** (short TTL default 7 d
+      not 90; hand-built URL not `--full-uri`) + `lock-apks` (private container).
+      Knox replaces this path with Knox E-FOTA/Manage.
+    - `scripts/quarantine_watch.py` — per-device anomaly quarantine (FP spike /
+      impossible cadence / GPS jump → `sensor_cred.do_revoke`). **Built, not
+      deployed** (like `tier_sync`); alert-only until thresholds are tuned, then
+      deploy as a Container App/cron with `--enforce`.
+    - Still a *policy* choice, not code: ingest tokens/IoT keys are per-device &
+      revocable but **static** — schedule periodic `rotate` (or wire short-lived
+      tokens); `ARGOS-SHAW-*` gateway token is the priority to rotate.
 - **Simulator audio sources** (precedence in `BurstSynth.burst`): **positive
   injection** (scheduled drone + `real_clip_dir` available) > `sim_clips/`
   sample-clip replay > synthetic. **Sample-clip replay** is the realistic

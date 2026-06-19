@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""OTA push for the custom IoT-Hub OTA path — with SAS hygiene baked in.
+
+This is the deploy tool for the *current* OTA mechanism: upload the APK to the
+`apks` blob, mint a **short-lived** read SAS, and set the device twin
+`desired.ota` descriptor (versionCode + versionName + url + sha256). It bakes in
+the two lessons from the manual rollout:
+  - **SHORT SAS TTL** (default 7 days, was a 90-day SAS sitting in the twin) so a
+    twin-readable bearer URL doesn't linger. Re-push to re-mint.
+  - **Hand-built URL** (`…/apks/app-X.apk?<token>`) — NEVER `az --full-uri`,
+    which %2F-encodes the path and 400s.
+
+`lock-apks` makes the `apks` container private (no anonymous access) — the SAS
+is the only way in.
+
+KNOX PORT NOTE: this whole path (IoT-Hub twin descriptor + blob SAS) is the
+*custom* OTA. Under Samsung Knox the fleet would use **Knox E-FOTA / Knox Manage
+managed-app deployment** instead — no SAS, no twin descriptor. When porting,
+this script is replaced by the Knox deployment call; the APK build is unchanged.
+
+Safe by default: prints the plan; `--apply` to execute.
+
+    scripts/ota_push.py lock-apks --apply
+    scripts/ota_push.py push <apk> 18 "Gen 3.18" PHONE-PATRICK-003 PHONE-PATRICK-004 --apply
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+RG = os.environ.get("SENSOR_RG", "BattleLabAFTAC")
+STORAGE = os.environ.get("SENSOR_STORAGE", "droneaudioarchmchmr")
+APKS_CONTAINER = os.environ.get("SENSOR_APKS_CONTAINER", "apks")
+IOT_HUB = os.environ.get("SENSOR_IOT_HUB", "drone-audio-hub-mchmr")
+BLOB_SUFFIX = os.environ.get("SENSOR_BLOB_SUFFIX", "core.usgovcloudapi.net")
+DEFAULT_SAS_HOURS = int(os.environ.get("SENSOR_OTA_SAS_HOURS", "168"))  # 7 days
+
+
+def az(*args, check=True):
+    r = subprocess.run(["az", *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"az {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def storage_key() -> str:
+    return az("storage", "account", "keys", "list", "-g", RG, "-n", STORAGE,
+              "--query", "[0].value", "-o", "tsv")
+
+
+def cmd_lock_apks(args):
+    if not args.apply:
+        print(f"  [dry-run] would set container '{APKS_CONTAINER}' public-access=off (private)")
+        return
+    key = storage_key()
+    az("storage", "container", "set-permission", "--name", APKS_CONTAINER,
+       "--public-access", "off", "--account-name", STORAGE, "--account-key", key)
+    print(f"  apks container '{APKS_CONTAINER}' set private (no anonymous access)")
+
+
+def cmd_push(args):
+    apk = args.apk
+    if not os.path.isfile(apk):
+        sys.exit(f"APK not found: {apk}")
+    sha = hashlib.sha256(open(apk, "rb").read()).hexdigest()
+    blob = f"app-{args.version_name.split()[-1]}.apk" if " " in args.version_name else f"app-{args.version_code}.apk"
+    blob = args.blob_name or blob
+    expiry = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=args.sas_hours)).strftime("%Y-%m-%dT%H:%MZ")
+    print(f"push {blob}: versionCode={args.version_code} '{args.version_name}' sha256={sha[:16]}…")
+    print(f"  SAS TTL: {args.sas_hours}h (expires {expiry})")
+    if not args.apply:
+        print(f"  [dry-run] would: upload {apk}->{blob}; mint {args.sas_hours}h SAS; set twin desired.ota on {', '.join(args.devices)}")
+        return
+    key = storage_key()
+    az("storage", "blob", "upload", "-c", APKS_CONTAINER, "-n", blob, "-f", apk,
+       "--overwrite", "--account-name", STORAGE, "--account-key", key, "--no-progress")
+    token = az("storage", "blob", "generate-sas", "-c", APKS_CONTAINER, "-n", blob,
+               "--permissions", "r", "--expiry", expiry, "--https-only",
+               "--account-name", STORAGE, "--account-key", key, "-o", "tsv")
+    # Hand-built URL — never --full-uri (it %2F-encodes the path -> 400).
+    url = f"https://{STORAGE}.blob.{BLOB_SUFFIX}/{APKS_CONTAINER}/{blob}?{token}"
+    desired = json.dumps({"ota": {"versionCode": args.version_code,
+                                  "versionName": args.version_name, "url": url, "sha256": sha}})
+    for dev in args.devices:
+        az("iot", "hub", "device-twin", "update", "-n", IOT_HUB, "-d", dev, "--desired", desired, check=True)
+        print(f"  set desired.ota on {dev}")
+    print(f"  done — SAS expires {expiry}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--apply", action="store_true", help="execute (default: dry-run)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("lock-apks").set_defaults(func=cmd_lock_apks)
+    pu = sub.add_parser("push")
+    pu.add_argument("apk"); pu.add_argument("version_code", type=int); pu.add_argument("version_name")
+    pu.add_argument("devices", nargs="+")
+    pu.add_argument("--sas-hours", type=int, default=DEFAULT_SAS_HOURS)
+    pu.add_argument("--blob-name", default="")
+    pu.set_defaults(func=cmd_push)
+    args = p.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
