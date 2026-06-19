@@ -86,6 +86,20 @@
             android:name=".update.OtaInstallReceiver"
             android:exported="false" />
 
+        <!-- Self-heal kiosk after an OTA self-update: a PackageInstaller replace
+             kills the process + ends lock-task, so on MY_PACKAGE_REPLACED we
+             re-assert kiosk policies, restart the service, and relaunch the UI
+             into lock task — no human touch. (Delivered to our own package, so
+             exported=false is correct.) -->
+        <receiver
+            android:name=".PackageReplacedReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- FileProvider for the non-Device-Owner OTA fallback (user-confirmed
              install of a downloaded APK). -->
         <provider

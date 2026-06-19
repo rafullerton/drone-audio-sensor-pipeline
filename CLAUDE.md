@@ -500,14 +500,29 @@ ever paid when you deliberately pull audio back for re-processing.
   (below). **The recovery anchor is the IoT identity key — tooling must never burn
   it for a merely-offline device** (see server/ops hardening). Runbook:
   [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md) → *Remote recovery*.
-  **Deploy status:** debug-signed `app-3.18.apk` (signer `f2611c1e…`, matches the
-  installed Gen 3.17 ⇒ OTAs cleanly) uploaded to the now-private `apks` blob;
-  `desired.ota` set on PHONE-PATRICK-003/004 (versionCode 18 + sha256
-  `72828b56…` + 7-day SAS via `ota_push.py`). Both phones currently Disconnected
-  (003 offline since 06-15; 004 between check-ins) — the descriptor applies on
-  reconnect. `twin_refresh.py` dry-run confirmed both twins' `ingest_token`
-  already in sync with the live allowlist (per-device tokens) and the OTA SAS
-  fresh — no drift to reconcile, so the recovery payload is valid and waiting.
+  **Deploy status:** debug-signed APK (signer `f2611c1e…`, matches the installed
+  build ⇒ OTAs cleanly) uploaded to the now-private `apks` blob; `desired.ota`
+  set on PHONE-PATRICK-003/004 via `ota_push.py` (7-day SAS). `twin_refresh.py`
+  dry-run confirmed both twins' `ingest_token` already in sync with the live
+  allowlist (per-device tokens) and the OTA SAS fresh — recovery payload valid.
+- **OTA kiosk self-heal (Gen 3.19) — fixes a live regression, DEPLOYED 2026-06-19.**
+  The Gen 3.18 OTA **dropped both phones out of kiosk** and needed manual
+  recovery. Root cause: a `PackageInstaller` self-update kills the process and
+  tears down the lock-task (kiosk), the OS sends `ACTION_MY_PACKAGE_REPLACED` to
+  the new app — but **nothing handled it**, so `MainActivity` never relaunched
+  and `enterLockTask()` never re-ran (`BootReceiver` only restarts the *service*,
+  not the kiosk Activity). Pre-existing OTA-path gap, exposed by the 3.18 push.
+  **Fix:** new `PackageReplacedReceiver` (manifest `MY_PACKAGE_REPLACED`,
+  `exported=false`) re-asserts `KioskController.applyKioskPolicies()`, restarts
+  `AudioCaptureService`, and relaunches `MainActivity` (NEW_TASK → onResume
+  re-enters lock task). Device-Owner/persistent-HOME app is exempt from
+  background-activity-launch limits, so it foregrounds with no human.
+  **One-time caveat:** the receiver must already be installed to catch the NEXT
+  replacement, so the Gen 3.18→3.19 OTA itself **still drops kiosk once** (3.18
+  has no receiver) — that rollout needs one final manual kiosk recovery. **Every
+  OTA from Gen 3.19 onward self-heals kiosk with no touch.** Deployed: debug-signed
+  `app-3.19.apk` (sha256 `22e69d9f…`), `desired.ota` versionCode 19 set on both
+  phones (7-day SAS). Both Disconnected; applies on reconnect.
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
