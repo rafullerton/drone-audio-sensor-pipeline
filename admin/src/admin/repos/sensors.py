@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 
-from ..site import normalize_site
+from ..site import classify_routing, normalize_site
 import time
 
 log = logging.getLogger("admin.sensors")
@@ -68,6 +68,7 @@ class SensorsRepo:
                 "device_id": dev,
                 "site": normalize_site(m.get("site", ""), dev, m.get("origin", "")),
                 "origin": m.get("origin", ""),
+                "routing": classify_routing(m.get("origin", ""), dev),
                 "sample_rate": m.get("sample_rate", ""),
                 "bursts": bursts,
                 "last_audio_ms": last_ms,

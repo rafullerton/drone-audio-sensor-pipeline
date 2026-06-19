@@ -19,7 +19,7 @@
     {% if sensors %}
     <table>
         <thead><tr>
-            <th>Status</th><th>Sensor</th><th>Site</th><th>Origin</th>
+            <th>Status</th><th>Sensor</th><th>Site</th><th title="how the audio reaches the pipeline: phone direct, routed via a gateway, pulled from QST/stream, or local sim">Source</th><th>Origin</th>
             <th>Rate</th><th>Bursts</th><th title="battery % · temp · charging · WiFi/cell signal (phones report it; Argos sensors have no SoH)">SoH</th><th>Version</th><th>Last audio</th>
         </tr></thead>
         <tbody>
@@ -28,6 +28,7 @@
             <td><span class="dot {{ s.online }}"></span> {{ s.online }}</td>
             <td><strong>{{ s.device_id }}</strong></td>
             <td>{{ s.site or '—' }}</td>
+            <td>{{ s.routing or '—' }}</td>
             <td>{{ s.origin or '—' }}</td>
             <td>{{ s.sample_rate or '—' }}</td>
             <td>{{ s.bursts }}</td>

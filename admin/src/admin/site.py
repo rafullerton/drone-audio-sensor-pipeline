@@ -49,3 +49,44 @@ def normalize_site(site: str | None = None, device_id: str | None = None,
     if o in ("webcam", "sim") or d.startswith(("WEBCAM", "SIM")):
         return "R&D"
     return site or "—"
+
+
+def classify_routing(origin: str | None = None, device_id: str | None = None) -> str:
+    """How a sensor's audio *reaches* the pipeline (the delivery model), derived
+    at read time from the burst's ``origin`` tag + device-id family. Distinct
+    from ``site`` (where it is) — this is *how it got here*:
+
+      - **Phone (direct)**   real phone POSTs straight to ``ingest``
+      - **Phone (routed)**   relayed through a middle-man gateway in another
+                             cloud/VPC (tag the gateway feeder ``origin=gateway``)
+      - **Pull — QST/Shaw**  shaw_bridge pulls windows from the upstream QST API
+      - **Pull — stream**    webcam_bridge pulls a live public stream
+      - **Sim (local)**      the in-cluster simulator (fake-phone fleet)
+
+    Extend the rules as new feeder types are added.
+    """
+    o = (origin or "").strip().lower()
+    d = (device_id or "").strip().upper()
+    # Unambiguous device-id families first (sim/stream/QST never route via a gateway).
+    if d.startswith("DRONE-SENSOR-"):
+        return "Sim (local)"
+    if d.startswith("WEBCAM-"):
+        return "Pull — stream"
+    if d.startswith("ARGOS-SHAW-"):
+        return "Pull — QST/Shaw"
+    # A gateway/relay tag means a phone was RELAYED — this beats the phone-id
+    # family (a routed phone still has a PHONE-/GRANITE- id), so check it first.
+    if o in ("gateway", "relay", "routed"):
+        return "Phone (routed)"
+    if d.startswith(("PHONE-", "GRANITE-", "PATRICK-")):
+        return "Phone (direct)"
+    # Origin-tag fallback (device id didn't pin it).
+    if o == "argos":
+        return "Pull — QST/Shaw"
+    if o == "webcam":
+        return "Pull — stream"
+    if o == "sim":
+        return "Sim (local)"
+    if o in ("device", "phone"):
+        return "Phone (direct)"
+    return "—"
