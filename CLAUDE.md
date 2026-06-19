@@ -522,7 +522,31 @@ ever paid when you deliberately pull audio back for re-processing.
   has no receiver) — that rollout needs one final manual kiosk recovery. **Every
   OTA from Gen 3.19 onward self-heals kiosk with no touch.** Deployed: debug-signed
   `app-3.19.apk` (sha256 `22e69d9f…`), `desired.ota` versionCode 19 set on both
-  phones (7-day SAS). Both Disconnected; applies on reconnect.
+  phones (7-day SAS). Confirmed: both reconnected, applied 19, **kiosk self-healed**.
+- **Identity obfuscation (Gen 3.20) — built + DEPLOYED 2026-06-19.** Reduce what a
+  captured/inspected phone (and its kiosk screen) reveals. **(a)** Kiosk screen no
+  longer shows the ingest endpoint URI (the hostname is telling — mission/Azure-Gov);
+  only the device name remains. **(b)** Phone no longer sends `x-site`/`x-origin`
+  headers nor reports site/origin to the IoT twin — **site + origin are SERVER
+  info now**, stamped by ingest from the device id (`INGEST_DEVICE_MAP`). **(c)**
+  **Codeword device id:** the DATA-plane id (x-device-id + kiosk display + Cosmos
+  detections + ingest allowlist owner) is now an opaque **site codeword —
+  `GRANITE` = Patrick** (PHONE-PATRICK-003→**GRANITE-003**, -004→**GRANITE-004**).
+  The **IoT Hub identity keeps its own name** (`PHONE-PATRICK-003/004`) — it's the
+  management/recovery anchor, and all twin/OTA/`sensor_cred`/`twin_refresh` tooling
+  still targets it; only the data-plane id changed. Set via twin
+  `desired.config.device_id` (handleDesired applies it live — `DeviceIdentity` is no
+  longer memoized). **Rollout (verified):** OTA 3.20 → both phones on vc20; ingest
+  rolled `ingest:codeword-v1` + `INGEST_DEVICE_MAP` env (GRANITE-003/004 + the old
+  PHONE-PATRICK ids → Patrick/device, for a lossless transition); allowlist owners
+  re-labeled PHONE-PATRICK-003/004→GRANITE-003/004 (token VALUES unchanged); twin
+  `device_id` pushed; admin rolled `admin:codeword-v1` (`GRANITE`→Patrick grouping,
+  belt-and-suspenders — ingest already stamps `site=Patrick`). Both phones report
+  `configAppliedMs` + matching `ingestTokenRev` ⇒ codeword applied, tokens intact.
+  **Out-of-band drift:** `INGEST_DEVICE_MAP` is set as env (like `INGEST_AUTH_TOKENS`)
+  — a full ingest TF apply would strip it; land both in `ingest.tf` before any such
+  apply, or keep targeted. (Data-plane audio-flow as GRANITE-* not directly verified
+  here — prod Redis read is gated; confirm via the admin Sensors page.)
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
@@ -759,7 +783,13 @@ Still open:
   not yet in `ingest.tf` (set out-of-band as a secret + env) — a full ingest
   apply would revert auth to OFF; land `INGEST_AUTH_TOKENS` in TF before any such
   apply, or keep targeted. Simulator is unaffected (writes Redis directly, not
-  ingest); webcam-bridge needs a gateway token before re-enabling.
+  ingest); webcam-bridge needs a gateway token before re-enabling. **2026-06-19
+  (`ingest:codeword-v1`):** allowlist owners re-labeled to the **codeword data-plane
+  ids** (`GRANITE-003`/`GRANITE-004`; token values unchanged) and a new out-of-band
+  env **`INGEST_DEVICE_MAP`** (JSON `{device_id:{site,origin}}`) makes ingest stamp
+  site+origin SERVER-side (phones no longer send them) — also **not in `ingest.tf`**,
+  same drift caveat as `INGEST_AUTH_TOKENS`. See the Gen 3.20 identity-obfuscation
+  note above.
 - **GANON v6p "Phantom" promoted to cloud (2026-06-12, mid-500-sim).** The
   validator now runs the **v6 detection science** with the prior v4 perf layer
   re-ported in the `ganon-v4` repo (STFT pad-trim + fused template+detect chunk
