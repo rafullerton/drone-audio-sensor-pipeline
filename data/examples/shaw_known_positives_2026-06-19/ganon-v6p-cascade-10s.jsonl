@@ -1,298 +1,298 @@
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130228-130241.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130951-131025.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130951-131025.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130951-131025.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_150841-150902.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_150841-150902.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_151304-151324.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_151304-151324.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_183606-183626.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_183606-183626.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184119-184143.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184119-184143.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184119-184143.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184552-184600.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130410-130430.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130410-130430.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130921-130935.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 9, "off_s": 90, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 10, "off_s": 100, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 11, "off_s": 110, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 12, "off_s": 120, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_184405-184422.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_184405-184422.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_184445-184452.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.5061, "prob_tp": 0.001}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130156-130214.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130156-130214.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.7263, "prob_tp": 0.657}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.6393, "prob_tp": 0.973}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_151226-151257.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_151226-151257.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_151226-151257.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.6317, "prob_tp": 0.182}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_183633-183651.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_183633-183651.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6954, "prob_tp": 0.032}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.6113, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.7095, "prob_tp": 0.991}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 6, "off_s": 60, "fired": true, "corr": 0.7514, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 7, "off_s": 70, "fired": true, "corr": 0.6149, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184524-184556.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184524-184556.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184524-184556.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130324-130349.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130324-130349.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130629-130641.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130845-130910.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130845-130910.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_150900-150934.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_150900-150934.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_150900-150934.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130332-130343.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130631-130646.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130631-130646.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130841-130909.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130841-130909.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130841-130909.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_150903-150935.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_150903-150935.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_150903-150935.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_151434-151457.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_151434-151457.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_184437-184512.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7135, "prob_tp": 0.022}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_184437-184512.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_184437-184512.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7619, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.5758, "prob_tp": 0.986}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.5844, "prob_tp": 0.542}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.7114, "prob_tp": 0.839}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6926, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.6979, "prob_tp": 0.377}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150711-150731.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150711-150731.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.6764, "prob_tp": 0.995}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151509-151522.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_183617-183633.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.6098, "prob_tp": 0.232}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_183617-183633.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.6147, "prob_tp": 0.017}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.631, "prob_tp": 0.729}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6125, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175112-175121.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175144-175208.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175144-175208.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175144-175208.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175312-175335.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175312-175335.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183443-183449.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183612-183624.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183709-183717.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183910-183919.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 9, "off_s": 90, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 10, "off_s": 100, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 11, "off_s": 110, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 12, "off_s": 120, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 13, "off_s": 130, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_180044-180114.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_180044-180114.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_180044-180114.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH007_183953-184011.wav", "station": "SH007", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH007_183953-184011.wav", "station": "SH007", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175105-175115.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183301-183324.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183301-183324.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183603-183618.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183603-183618.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.7059, "prob_tp": 0.992}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.8102, "prob_tp": 0.999}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.6546, "prob_tp": 0.999}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.6116, "prob_tp": 0.997}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.6442, "prob_tp": 0.006}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 7, "off_s": 70, "fired": true, "corr": 0.6696, "prob_tp": 0.99}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_175916-175934.wav", "station": "SH013", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.5841, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_175916-175934.wav", "station": "SH013", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_180026-180046.wav", "station": "SH013", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7236, "prob_tp": 0.999}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_180026-180046.wav", "station": "SH013", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_180100-180125.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_180100-180125.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175321-175355.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7457, "prob_tp": 0.851}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175321-175355.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.6677, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175321-175355.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.5981, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.669, "prob_tp": 0.657}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.7692, "prob_tp": 0.99}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175555-175612.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175555-175612.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_180237-180304.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_180237-180304.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.8372, "prob_tp": 0.073}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_180237-180304.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155015-155029.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155122-155138.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155122-155138.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155359-155409.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155027-155054.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155027-155054.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155027-155054.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155120-155132.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155359-155409.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6937, "prob_tp": 0.976}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.6491, "prob_tp": 0.996}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 6, "off_s": 60, "fired": true, "corr": 0.6868, "prob_tp": 0.999}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 7, "off_s": 70, "fired": true, "corr": 0.6445, "prob_tp": 0.997}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154530-154605.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7747, "prob_tp": 1.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154530-154605.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154530-154605.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154806-154837.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.6791, "prob_tp": 0.993}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154806-154837.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "prob_tp": 0.0}
-{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154806-154837.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.662, "prob_tp": 0.997}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130228-130241.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130456-130603.wav", "station": "SH003", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130812-130848.wav", "station": "SH003", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130951-131025.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130951-131025.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_130951-131025.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_150841-150902.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_150841-150902.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_151304-151324.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_151304-151324.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_183606-183626.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_183606-183626.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184119-184143.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184119-184143.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184119-184143.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH003_184552-184600.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130410-130430.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130410-130430.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130653-130728.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_130921-130935.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_150948-151110.wav", "station": "SH004", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 9, "off_s": 90, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 10, "off_s": 100, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 11, "off_s": 110, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_183820-184030.wav", "station": "SH004", "win_s": 10, "chunk": 12, "off_s": 120, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_184405-184422.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_184405-184422.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH004_184445-184452.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.5061, "ProbTPStage1": 0.997463, "ProbTPStage2": 0.000662}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130156-130214.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130156-130214.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_130747-130826.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.7263, "ProbTPStage1": 0.999684, "ProbTPStage2": 0.656587}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.6393, "ProbTPStage1": 0.985934, "ProbTPStage2": 0.973051}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_150723-150848.wav", "station": "SH008", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_151226-151257.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_151226-151257.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_151226-151257.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.6317, "ProbTPStage1": 0.998494, "ProbTPStage2": 0.182179}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_183633-183651.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_183633-183651.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6954, "ProbTPStage1": 0.997607, "ProbTPStage2": 0.031555}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.6113, "ProbTPStage1": 0.999673, "ProbTPStage2": 0.999939}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.7095, "ProbTPStage1": 0.991601, "ProbTPStage2": 0.991189}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 6, "off_s": 60, "fired": true, "corr": 0.7514, "ProbTPStage1": 0.99998, "ProbTPStage2": 0.999899}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 7, "off_s": 70, "fired": true, "corr": 0.6149, "ProbTPStage1": 0.999867, "ProbTPStage2": 0.999944}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184129-184302.wav", "station": "SH008", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184524-184556.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184524-184556.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH008_184524-184556.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130324-130349.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130324-130349.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130629-130641.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130845-130910.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_130845-130910.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_150900-150934.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_150900-150934.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_150900-150934.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_151409-151457.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184017-184116.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH011_184444-184537.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130332-130343.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130631-130646.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130631-130646.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130841-130909.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130841-130909.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_130841-130909.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_150903-150935.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_150903-150935.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_150903-150935.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_151434-151457.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_151434-151457.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_184437-184512.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7135, "ProbTPStage1": 0.99099, "ProbTPStage2": 0.021793}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_184437-184512.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH015_184437-184512.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7619, "ProbTPStage1": 0.999663, "ProbTPStage2": 0.999875}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130312-130404.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.5758, "ProbTPStage1": 0.999867, "ProbTPStage2": 0.985716}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.5844, "ProbTPStage1": 0.999888, "ProbTPStage2": 0.541913}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130617-130708.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.7114, "ProbTPStage1": 0.998313, "ProbTPStage2": 0.838558}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6926, "ProbTPStage1": 0.999919, "ProbTPStage2": 0.999736}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_130837-130927.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.6979, "ProbTPStage1": 0.994776, "ProbTPStage2": 0.376615}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150711-150731.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150711-150731.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.6764, "ProbTPStage1": 0.999767, "ProbTPStage2": 0.995499}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_150910-150948.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151336-151448.wav", "station": "SH016", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_151509-151522.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_183617-183633.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.6098, "ProbTPStage1": 0.98188, "ProbTPStage2": 0.231977}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_183617-183633.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184038-184148.wav", "station": "SH016", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.6147, "ProbTPStage1": 0.990655, "ProbTPStage2": 0.017392}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.631, "ProbTPStage1": 0.985492, "ProbTPStage2": 0.729351}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6125, "ProbTPStage1": 0.999628, "ProbTPStage2": 0.999907}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-09/SH016_184505-184558.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175112-175121.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175144-175208.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175144-175208.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175144-175208.wav", "station": "SH003", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175312-175335.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_175312-175335.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183443-183449.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183612-183624.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183709-183717.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH003_183910-183919.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 9, "off_s": 90, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 10, "off_s": 100, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 11, "off_s": 110, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 12, "off_s": 120, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_175651-175916.wav", "station": "SH004", "win_s": 10, "chunk": 13, "off_s": 130, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_180044-180114.wav", "station": "SH004", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_180044-180114.wav", "station": "SH004", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH004_180044-180114.wav", "station": "SH004", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH007_183953-184011.wav", "station": "SH007", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH007_183953-184011.wav", "station": "SH007", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175105-175115.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_175204-175243.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183301-183324.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183301-183324.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183418-183510.wav", "station": "SH008", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183603-183618.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH008_183603-183618.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175327-175430.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.7059, "ProbTPStage1": 0.999602, "ProbTPStage2": 0.992302}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.8102, "ProbTPStage1": 0.999977, "ProbTPStage2": 0.999228}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.6546, "ProbTPStage1": 0.999834, "ProbTPStage2": 0.999042}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175439-175546.wav", "station": "SH011", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_175607-175658.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.6116, "ProbTPStage1": 0.999954, "ProbTPStage2": 0.996893}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": true, "corr": 0.6442, "ProbTPStage1": 0.999692, "ProbTPStage2": 0.005702}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 7, "off_s": 70, "fired": true, "corr": 0.6696, "ProbTPStage1": 0.999997, "ProbTPStage2": 0.98968}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH011_180115-180246.wav", "station": "SH011", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_175916-175934.wav", "station": "SH013", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.5841, "ProbTPStage1": 0.98434, "ProbTPStage2": 0.999919}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_175916-175934.wav", "station": "SH013", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_180026-180046.wav", "station": "SH013", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7236, "ProbTPStage1": 0.998417, "ProbTPStage2": 0.999202}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH013_180026-180046.wav", "station": "SH013", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_175640-175715.wav", "station": "SH015", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_180100-180125.wav", "station": "SH015", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH015_180100-180125.wav", "station": "SH015", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175321-175355.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7457, "ProbTPStage1": 0.999797, "ProbTPStage2": 0.850901}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175321-175355.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.6677, "ProbTPStage1": 0.99994, "ProbTPStage2": 2.2e-05}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175321-175355.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.5981, "ProbTPStage1": 0.987858, "ProbTPStage2": 1.5e-05}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.669, "ProbTPStage1": 0.993236, "ProbTPStage2": 0.657302}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175409-175451.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.7692, "ProbTPStage1": 0.999406, "ProbTPStage2": 0.989565}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175555-175612.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_175555-175612.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_180237-180304.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_180237-180304.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": true, "corr": 0.8372, "ProbTPStage1": 0.999977, "ProbTPStage2": 0.072573}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-14/SH016_180237-180304.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155015-155029.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155122-155138.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155122-155138.wav", "station": "SH003", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH003_155359-155409.wav", "station": "SH003", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155027-155054.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155027-155054.wav", "station": "SH008", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155027-155054.wav", "station": "SH008", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155120-155132.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH008_155359-155409.wav", "station": "SH008", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154544-154635.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 3, "off_s": 30, "fired": true, "corr": 0.6937, "ProbTPStage1": 0.999943, "ProbTPStage2": 0.976414}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 4, "off_s": 40, "fired": true, "corr": 0.6491, "ProbTPStage1": 0.999993, "ProbTPStage2": 0.996077}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 6, "off_s": 60, "fired": true, "corr": 0.6868, "ProbTPStage1": 0.998897, "ProbTPStage2": 0.998652}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH011_154654-154816.wav", "station": "SH011", "win_s": 10, "chunk": 7, "off_s": 70, "fired": true, "corr": 0.6445, "ProbTPStage1": 0.99998, "ProbTPStage2": 0.997424}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154530-154605.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.7747, "ProbTPStage1": 0.986626, "ProbTPStage2": 0.999709}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154530-154605.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154530-154605.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 3, "off_s": 30, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 4, "off_s": 40, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 5, "off_s": 50, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 6, "off_s": 60, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 7, "off_s": 70, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154616-154747.wav", "station": "SH016", "win_s": 10, "chunk": 8, "off_s": 80, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154806-154837.wav", "station": "SH016", "win_s": 10, "chunk": 0, "off_s": 0, "fired": true, "corr": 0.6791, "ProbTPStage1": 0.998437, "ProbTPStage2": 0.993494}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154806-154837.wav", "station": "SH016", "win_s": 10, "chunk": 1, "off_s": 10, "fired": false, "corr": 0.0, "ProbTPStage1": null, "ProbTPStage2": null}
+{"ver": "ganon-v6p-cascade", "clip": "2026-04-15/SH016_154806-154837.wav", "station": "SH016", "win_s": 10, "chunk": 2, "off_s": 20, "fired": true, "corr": 0.662, "ProbTPStage1": 0.999903, "ProbTPStage2": 0.996873}

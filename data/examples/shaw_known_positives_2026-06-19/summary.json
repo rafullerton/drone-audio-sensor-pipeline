@@ -57,36 +57,22 @@
   },
   "production_note": "2026-06-19: production validator FLIPPED to the HGB cascade gate (cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json) per user directive. The 'results' below are the RF gate (drone_8.2WAV.json). 'cascade_results' is the now-production gate \u2014 it roughly HALVES recall vs RF (a tighter FP gate, not a recall win). Reversible: GANON_V4_DET_CONFIG=drone_8.2WAV.json.",
   "cascade_results": {
-    "config": "cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json (HGB, stage1@0.98) \u2014 PRODUCTION gate as of 2026-06-19",
-    "jsonl": "ganon-v6p-cascade-{5s,10s}.jsonl",
+    "config": "cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json (HGB) \u2014 PRODUCTION gate as of 2026-06-19; CONFIRMED intended thresholds stage1=0.98 / stage2=0.0 (the '...stage10.0_stage20.0' filename is misleading; the config CONTENT is authoritative).",
+    "jsonl": "ganon-v6p-cascade-{5s,10s}.jsonl (per-chunk, with ProbTPStage1 + ProbTPStage2)",
     "5s": {
       "clips": 87,
       "confirmed": 20,
       "recall": 0.23,
       "chunks": 599,
-      "fired_chunks": 36,
-      "top_max_corr": [
-        0.8439,
-        0.841,
-        0.7743,
-        0.7622,
-        0.7573
-      ]
+      "fired_chunks": 36
     },
     "10s": {
       "clips": 87,
       "confirmed": 21,
       "recall": 0.241,
       "chunks": 298,
-      "fired_chunks": 42,
-      "top_max_corr": [
-        0.8372,
-        0.8102,
-        0.7747,
-        0.7692,
-        0.7619
-      ]
+      "fired_chunks": 42
     },
-    "note": "vs RF gate (the 'results' block): 5s 32/87, 10s 38/87. The cascade ~halves recall."
+    "note": "Two-stage HGB gate; each chunk carries ProbTPStage1 + ProbTPStage2 (null on non-fired, as in the quiet-room cascade). Fired chunks have ProbTPStage1>=0.98 (stage1 gate); stage2@0.0 passes through (informational). The strict stage1 is why Shaw recall is ~half the RF gate (RF: 5s 32/87, 10s 38/87) \u2014 the intended FP-tightness tradeoff, not a misconfig."
   }
 }
