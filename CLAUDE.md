@@ -914,8 +914,25 @@ Still open:
   0.67) but with a **less confident TP gate** (ProbTP 0.82 vs 0.98 on the same
   drone) — marginal candidates near the 0.60 gate may be lost vs an 8.2 s
   window. Pre-existing pipeline property (not a v6p change); fix would be
-  buffering ~2 bursts per device in the validator. The v6 **HGB cascade remains
-  unvalidated** — RF config stays the production gate.
+  buffering ~2 bursts per device in the validator.
+  **HGB CASCADE PROMOTED TO PRODUCTION 2026-06-19 (per user directive, eyes-open
+  recall tradeoff).** The validator's detection config was flipped from the RF gate
+  (`drone_8.2WAV.json`, single RandomForest @0.60) to the **HGB cascade**
+  (`cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json`, 2-stage HistGradientBoosting,
+  stage1 @0.98). **Env-only, no rebuild** (`GANON_V4_DET_CONFIG=cascade_…json` +
+  `GANON_V4_NAME=ganon-v6p-cascade`); the cascade config + `models/…__stage{1,2,3}.joblib`
+  are bundled in `win10s-v1`, and the cascade config's hardcoded `/home/kgoddard/…`
+  model path auto-resolves to the bundled `models/` (`_resolve_tp_model_bundle_path`).
+  Verified: rev 0000057 Running, warmup `detect()` loaded the stage models with no
+  error, consumer/publisher/cosmos up. **TRADEOFF (measured, flagged, overridden):**
+  the cascade **roughly halves Shaw recall** — on the 87 Shaw field positives,
+  RF 38/87 (44%) @10 s → cascade **21/87 (24%)**; it's a much tighter TP/FP gate,
+  not a recall win. The quiet-room FP class it suppresses is *already* prevented
+  upstream by the Triple Oak −50 dBFS floor, so the FP benefit is largely redundant
+  — recommendation had been to KEEP RF, user chose cascade anyway. **Reversible:**
+  set `GANON_V4_DET_CONFIG=drone_8.2WAV.json` (+ `GANON_V4_NAME=ganon-v6p`) to revert.
+  Cascade `detect()` uses multiprocessing (vs RF's in-process no-pool) → heavier per
+  candidate; watch validator CPU/latency. Fixture: `data/examples/shaw_known_positives_2026-06-19`.
   **10 s window — IMPLEMENTED + DEPLOYED 2026-06-19 (`validator:win10s-v1`).**
   The validator now prepends each device's previous **contiguous** candidate burst
   so GANON scores a ~10 s window (`WINDOW_BURSTS=2`, default; stitch only if the

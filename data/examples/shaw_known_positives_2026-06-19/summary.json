@@ -54,5 +54,20 @@
         0.7201
       ]
     }
+  },
+  "production_note": "2026-06-19: production validator FLIPPED to the HGB cascade gate (cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json) per user directive. The 'results' below are the RF gate (drone_8.2WAV.json). 'cascade_results' is the now-production gate \u2014 it roughly HALVES recall vs RF (a tighter FP gate, not a recall win). Reversible: GANON_V4_DET_CONFIG=drone_8.2WAV.json.",
+  "cascade_results": {
+    "config": "cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json (HGB, stage1@0.98)",
+    "5s": {
+      "clips": 87,
+      "confirmed": 20,
+      "recall": 0.23
+    },
+    "10s": {
+      "clips": 87,
+      "confirmed": 21,
+      "recall": 0.241
+    },
+    "note": "vs RF gate 5s 32/87 (37%), 10s 38/87 (44%). Per-chunk JSONL not bundled; regenerate with generate.py pointed at the cascade detection_config."
   }
 }
