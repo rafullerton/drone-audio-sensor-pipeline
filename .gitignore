@@ -36,3 +36,7 @@ validator/src/validator/kilo_validator.py
 shaw_bridge/src/shaw_bridge/qst.py
 review/seed/refresh_from_qst.py
 review/seed/qst_signatures_raw.json
+
+# Phone release signing (secrets — back up out of band)
+phone/keystore/
+phone/keystore.properties

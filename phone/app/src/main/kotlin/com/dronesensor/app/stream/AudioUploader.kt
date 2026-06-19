@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.CertificatePinner
 import okhttp3.Headers.Companion.toHeaders
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,9 +48,29 @@ class AudioUploader(
     private var flacEncoder: FlacEncoder? = null
     private var job: Job? = null
 
-    private val http = OkHttpClient.Builder()
-        .callTimeout(20, TimeUnit.SECONDS)
-        .build()
+    // Built lazily once the ingest host is known so we can certificate-pin it.
+    @Volatile private var http: OkHttpClient? = null
+
+    /** Pinned client for [url]'s host. Defeats a rogue trusted-CA MitM: we pin the
+     *  DigiCert intermediate + root that sign Azure Container Apps certs — pinning
+     *  the CA (not the rotating leaf) survives cert rotation, and a rogue cert from
+     *  any other CA fails the pin. If Azure ever changes CA these MUST be updated
+     *  or uploads fail closed. */
+    private fun client(url: String): OkHttpClient {
+        http?.let { return it }
+        val builder = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS)
+        url.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }?.let { host ->
+            builder.certificatePinner(
+                CertificatePinner.Builder()
+                    // DigiCert Global G2 TLS RSA SHA256 2020 CA1 (intermediate)
+                    .add(host, "sha256/Wec45nQiFwKvHtuHxSAMGkt19k+uPSw9JlEkxhvYPHk=")
+                    // DigiCert Global Root G2 (backup anchor)
+                    .add(host, "sha256/i7WTqTvh0OioIruIfFR4kMPnBqrS2rdiVPl/s2uC/CY=")
+                    .build()
+            )
+        }
+        return builder.build().also { http = it }
+    }
 
     private val _state = MutableStateFlow(StreamState.IDLE)
     val state: StateFlow<StreamState> = _state.asStateFlow()
@@ -139,7 +161,7 @@ class AudioUploader(
 
         val body = payload.toRequestBody(OCTET_STREAM)
         val request = Request.Builder().url(url).headers(headers).post(body).build()
-        http.newCall(request).execute().use { resp ->
+        client(url).newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
         }
     }

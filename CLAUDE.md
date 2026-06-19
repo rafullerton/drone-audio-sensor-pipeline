@@ -486,6 +486,37 @@ ever paid when you deliberately pull audio back for re-processing.
   version bump is the designed recovery. **Build SAS by appending the token to a
   hand-built `…/apks/app-X.apk?` URL — never `--full-uri`.**) Install is silent
   on a Device-Owner phone, else operator-confirmed.
+- **Phone security hardening (from the red-team review).** Implemented in code +
+  build-verified, but **NOT yet on the live phones** (see deploy caveat):
+  - **Secrets at rest:** `AppConfig` now uses Keystore-backed
+    **`EncryptedSharedPreferences`** (was plaintext XML a debuggable/rooted device
+    could read via `run-as`); first run migrates the legacy plaintext store in and
+    wipes it.
+  - **MitM:** the audio uplink **certificate-pins** the DigiCert **intermediate +
+    root** that sign Azure Container Apps certs (`AudioUploader.client()`) —
+    pinning the CA, not the rotating leaf, survives cert rotation while defeating a
+    rogue trusted-CA MitM. **If Azure changes CA, update the pins or uploads fail
+    closed.** (TLS itself was already enforced: ingress `allowInsecure=false` +
+    `usesCleartextTraffic=false` + https-only `ingestUrl` guard.)
+  - **Build posture:** the `release` buildType is now **non-debuggable + R8
+    obfuscate/shrink (`isMinifyEnabled`/`isShrinkResources`) + real release
+    signing** (`signingConfigs.release` from a **gitignored** `phone/keystore.properties`
+    + `phone/keystore/release.jks` — **BACK THESE UP out-of-band; losing the
+    keystore = can't sign future updates**). Keep rules in `proguard-rules.pro`
+    (Azure IoT SDK + Tink are reflection-heavy). Release APK verified
+    non-debuggable, obfuscated (`La/a;`), 5.2 MB.
+  - **DEPLOY CAVEAT:** the release key ≠ the debug key the phones run, so a release
+    build **cannot OTA over the debug-signed Gen 3.17** (Android rejects the
+    signature change) — it ships by **fresh reinstall**. And R8 needs **on-device
+    validation** before production (the Azure IoT MQTT/Tink reflective paths only
+    fail at runtime). Until reinstalled, PATRICK-003/004 stay on the debug-signed,
+    debuggable Gen 3.17.
+  - **Still open (server/ops):** ingest tokens + IoT keys are per-device & revocable
+    (verified) but **static/long-lived** — add TTL/rotation + a one-command revoke
+    runbook; the `ARGOS-SHAW-*` gateway token is the highest-value cred to rotate.
+    Tighten OTA-SAS hygiene (short TTL, lock down `apks`), and add server-side
+    per-device anomaly quarantine (FP spike / impossible cadence / GPS jump →
+    disable that token).
 - **Simulator audio sources** (precedence in `BurstSynth.burst`): **positive
   injection** (scheduled drone + `real_clip_dir` available) > `sim_clips/`
   sample-clip replay > synthetic. **Sample-clip replay** is the realistic

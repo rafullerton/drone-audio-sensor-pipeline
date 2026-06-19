@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -46,9 +48,34 @@ android {
         viewBinding = true
     }
 
+    // Release signing — keystore + passwords come from a gitignored
+    // keystore.properties (phone/keystore.properties). Absent => no release
+    // signingConfig (debug builds for OTA continuity still work). NOTE: the
+    // release key differs from the debug key, so a release build CANNOT OTA over
+    // a debug-signed install — it ships by fresh reinstall.
+    signingConfigs {
+        val propsFile = rootProject.file("keystore.properties")
+        if (propsFile.exists()) {
+            val ks = Properties().apply { propsFile.inputStream().use { load(it) } }
+            create("release") {
+                storeFile = rootProject.file(ks.getProperty("storeFile"))
+                storePassword = ks.getProperty("storePassword")
+                keyAlias = ks.getProperty("keyAlias")
+                keyPassword = ks.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Hardened production build: not debuggable, R8 obfuscate + shrink,
+            // real release signing. Requires keystore.properties + on-device
+            // validation (the Azure IoT SDK is reflection-heavy — see
+            // proguard-rules.pro keeps).
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -90,6 +117,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("androidx.lifecycle:lifecycle-service:2.8.4")
     implementation("com.google.android.material:material:1.12.0")
+
+    // Keystore-backed encrypted storage for device secrets (token, IoT conn string).
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 

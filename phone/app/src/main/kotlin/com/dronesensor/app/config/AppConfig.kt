@@ -1,7 +1,11 @@
 package com.dronesensor.app.config
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
 import androidx.core.content.edit
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import com.dronesensor.app.BuildConfig
 
 /**
@@ -19,7 +23,11 @@ import com.dronesensor.app.BuildConfig
  */
 class AppConfig private constructor(context: Context) {
 
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    // Secrets (IoT connection string, DPS key, ingest token) live in
+    // Keystore-backed EncryptedSharedPreferences — not the old plaintext XML a
+    // debuggable/rooted device could read via run-as. First run migrates the
+    // legacy plaintext store in and wipes it.
+    private val prefs = securePrefs(context.applicationContext)
 
     // ---- Audio capture (data plane) ----
     val sampleRateHz: Int = 16_000
@@ -105,7 +113,44 @@ class AppConfig private constructor(context: Context) {
     val healthReportIntervalMs: Long = 60_000
 
     companion object {
-        private const val PREFS = "drone_sensor_config"
+        private const val PREFS = "drone_sensor_config"            // legacy plaintext (migrated + wiped)
+        private const val SECURE_PREFS = "drone_sensor_config_secure"
+
+        /** Keystore-backed prefs; migrates the legacy plaintext store in once, then wipes it. */
+        private fun securePrefs(ctx: Context): SharedPreferences {
+            val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+            fun open() = EncryptedSharedPreferences.create(
+                ctx, SECURE_PREFS, key,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+            val enc = try {
+                open()
+            } catch (t: Throwable) {
+                // A corrupted keystore-backed store throws; reset rather than
+                // crash-loop (the device re-provisions from BuildConfig/twin).
+                Log.e("AppConfig", "encrypted prefs open failed; resetting: ${t.message}")
+                ctx.deleteSharedPreferences(SECURE_PREFS)
+                open()
+            }
+            val legacy = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val snapshot = legacy.all
+            if (snapshot.isNotEmpty()) {
+                enc.edit {
+                    for ((k, v) in snapshot) when (v) {
+                        is String -> putString(k, v)
+                        is Boolean -> putBoolean(k, v)
+                        is Int -> putInt(k, v)
+                        is Long -> putLong(k, v)
+                        is Float -> putFloat(k, v)
+                    }
+                }
+                legacy.edit { clear() }
+                Log.i("AppConfig", "migrated ${snapshot.size} config keys to encrypted store")
+            }
+            return enc
+        }
+
         private const val KEY_DPS_ID_SCOPE = "dps_id_scope"
         private const val KEY_DPS_GLOBAL = "dps_global_endpoint"
         private const val KEY_DPS_KEY = "dps_symmetric_key"
