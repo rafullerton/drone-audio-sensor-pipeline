@@ -76,6 +76,15 @@ class AudioUploader(
             _state.value = StreamState.ERROR
             return
         }
+        // Never transmit audio + the bearer token in cleartext. Refuse a non-https
+        // ingest URL outright (defence-in-depth alongside the manifest's
+        // usesCleartextTraffic=false) so a mis-provisioned http:// URL can't leak
+        // the first request before any server-side HTTPS redirect.
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            Log.e(TAG, "refusing to upload: ingestUrl must be https (cleartext forbidden)")
+            _state.value = StreamState.ERROR
+            return
+        }
         while (scope.isActive) {
             try {
                 upload(url, burst)

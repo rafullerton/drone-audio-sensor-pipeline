@@ -468,8 +468,15 @@ ever paid when you deliberately pull audio back for re-processing.
   ducked level + made a drone read as voice), fallback to MIC. **`TimeSync`**
   corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular
   NITZ so the RTC drifts seconds; an hourly SNTP query (WiFi only; on cellular
-  trust the system clock) provides a monotonic-based corrected `nowMs()`. Current
-  OTA: **Gen 3.15** (`versionCode 15`).
+  trust the system clock) provides a monotonic-based corrected `nowMs()`.
+  **TLS-only audio (Gen 3.16):** the data plane is HTTPS — ingest ingress is
+  `allowInsecure=false` (TLS terminated at the Container Apps edge) and the phone
+  uses OkHttp with standard cert validation. Hardened so the *device* enforces it
+  too: manifest `usesCleartextTraffic="false"` + `AudioUploader` refuses a
+  non-`https` `ingestUrl` (so a mis-provisioned `http://` URL can't leak the first
+  request — audio + bearer token — before any server redirect). **Current OTA:
+  Gen 3.16 (`versionCode 16`)** — built but NOT yet pushed to PATRICK-003/004
+  (still on Gen 3.15 until an APK build + OTA descriptor roll).
 - **Simulator audio sources** (precedence in `BurstSynth.burst`): **positive
   injection** (scheduled drone + `real_clip_dir` available) > `sim_clips/`
   sample-clip replay > synthetic. **Sample-clip replay** is the realistic
