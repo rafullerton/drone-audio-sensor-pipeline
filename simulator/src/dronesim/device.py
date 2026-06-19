@@ -56,8 +56,11 @@ class DeviceHealth:
         self.battery = rng.uniform(35.0, 100.0)
         self.charging = self.battery <= 30.0
         self.temp_c = rng.uniform(self.AMBIENT_C + 1.0, self.AMBIENT_C + 4.0)
-        # A stable per-device cellular floor with only light per-tick jitter.
-        self._rssi_base = rng.randint(-103, -72)
+        # This is a WiFi-only fleet (no cellular — that's why the phones SNTP
+        # time-sync). So cellular RSSI is N/A (reported 0, like the real
+        # phones); WiFi RSSI is the real link signal — a stable per-device base
+        # with light per-tick jitter.
+        self._wifi_rssi_base = rng.randint(-72, -35)
 
     def tick(self) -> None:
         if self.charging:
@@ -87,8 +90,16 @@ class DeviceHealth:
         return int(round(self.temp_c * 10.0))
 
     @property
+    def network_type(self) -> str:
+        return "wifi"
+
+    @property
     def cellular_rssi_dbm(self) -> int:
-        return self._rssi_base + self._rng.randint(-2, 2)
+        return 0  # WiFi-only fleet — no cellular signal (matches real phones)
+
+    @property
+    def wifi_rssi_dbm(self) -> int:
+        return self._wifi_rssi_base + self._rng.randint(-2, 2)
 
     @property
     def thermal_state(self) -> str:
@@ -194,7 +205,9 @@ class SimulatedDevice:
             "batteryPercent": h.battery_percent,
             "batteryTemperatureDeciC": h.battery_temp_deci_c,
             "charging": h.charging,
-            "cellularRssiDbm": h.cellular_rssi_dbm,
+            "networkType": h.network_type,
+            "cellularRssiDbm": h.cellular_rssi_dbm,  # 0 on WiFi (real phones do this)
+            "wifiRssiDbm": h.wifi_rssi_dbm,
             "appVersion": "sim-0.1.0",
             "state": "active" if self._active else "wiped",
             "sohReportedAtMs": _now_ms(),
@@ -213,8 +226,9 @@ class SimulatedDevice:
             "charging": h.charging,
             "batteryTemperatureDeciC": h.battery_temp_deci_c,
             "thermalState": h.thermal_state,
-            "networkType": "cellular",
+            "networkType": h.network_type,
             "cellularRssiDbm": h.cellular_rssi_dbm,
+            "wifiRssiDbm": h.wifi_rssi_dbm,
             "lat": self._station.latitude,
             "lon": self._station.longitude,
             "locationStatus": "fix",

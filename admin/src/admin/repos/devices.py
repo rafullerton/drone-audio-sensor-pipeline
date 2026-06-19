@@ -157,6 +157,8 @@ class IoTHubDeviceRepo:
                     "battery_temp_c": (temp_dc / 10.0) if isinstance(temp_dc, (int, float)) else None,
                     "charging": reported.get("charging"),
                     "cell_rssi_dbm": reported.get("cellularRssiDbm"),
+                    "wifi_rssi_dbm": reported.get("wifiRssiDbm"),
+                    "network_type": (reported.get("networkType") or "").lower(),
                     "soh_reported_ms": reported.get("sohReportedAtMs"),
                 })
             return sorted(out, key=lambda d: d["device_id"])
