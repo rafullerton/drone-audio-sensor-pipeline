@@ -620,6 +620,22 @@ ever paid when you deliberately pull audio back for re-processing.
   Shipped debug-signed `app-3.22.apk` (vc22 — bumped past the vc21 burned on
   GRANITE-004 by the expired-SAS test), per-device OTA to GRANITE-003/004 (3.20's
   receiver self-heals kiosk on install).
+- **Cert-pin vs gateway-CA fix (Gen 3.23) — OTA'd 2026-06-19.** Funneling
+  GRANITE-003 through the **GCP gateway** stuck it in "reconnecting": `AudioUploader`
+  **certificate-pins the DigiCert CA** that signs Azure ingest, but Cloud Run
+  presents **Google Trust Services** — so once a fresh process posted first to the
+  `*.run.app` gateway host, the DigiCert pin rejected every upload. (It silently
+  "worked" pre-3.22 only because the client was cached pinned to the *Azure* host,
+  leaving the gateway host unpinned.) **Fix:** pin DigiCert **only for
+  `*.azurecontainerapps.us`** hosts; use standard system-trust TLS for any other
+  host (a gateway) — still encrypted + cert-validated, and the gateway→ingest leg
+  is separately TLS-validated. The client is now **cached per-host** (a twin
+  ingest-URL repoint rebuilds it with the right policy). Recovery: GRANITE-003 was
+  reverted to direct Azure to unstick it, then OTA'd to 3.23 and **re-funneled
+  through the gateway — verified** (gateway `/metrics` forwarded climbing,
+  `rejected_upstream=0`). Tradeoff: the phone→gateway leg is system-trust (not
+  pinned); pinning a specific gateway's CA (e.g. GTS for Cloud Run) is an optional
+  future hardening. GRANITE-004 stays direct Azure (gets 3.23 on next check-in).
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed

@@ -48,18 +48,28 @@ class AudioUploader(
     private var flacEncoder: FlacEncoder? = null
     private var job: Job? = null
 
-    // Built lazily once the ingest host is known so we can certificate-pin it.
+    // Built lazily and cached PER-HOST (the ingest URL can be repointed via twin —
+    // e.g. to a middle-man gateway — so the client must be rebuilt for a new host
+    // with the right pinning policy).
     @Volatile private var http: OkHttpClient? = null
+    @Volatile private var httpHost: String? = null
 
-    /** Pinned client for [url]'s host. Defeats a rogue trusted-CA MitM: we pin the
-     *  DigiCert intermediate + root that sign Azure Container Apps certs — pinning
-     *  the CA (not the rotating leaf) survives cert rotation, and a rogue cert from
-     *  any other CA fails the pin. If Azure ever changes CA these MUST be updated
-     *  or uploads fail closed. */
+    /** TLS client for [url]'s host.
+     *
+     *  Certificate pinning (defeats a rogue trusted-CA MitM) is applied ONLY to
+     *  the **Azure ingest** endpoint — we pin the DigiCert intermediate + root
+     *  that sign Azure Container Apps certs. A middle-man **gateway** (e.g. Cloud
+     *  Run) presents a DIFFERENT CA (Google Trust Services), so pinning DigiCert
+     *  there fails EVERY upload (this is what stuck a gateway-funneled phone in
+     *  "reconnecting"). For non-Azure hosts we use standard system-trust TLS —
+     *  still encrypted + cert-validated, and the gateway→ingest leg is separately
+     *  TLS-validated. (https-only is still enforced in uploadWithRetry.) If Azure
+     *  changes CA, update these pins or direct uploads fail closed. */
     private fun client(url: String): OkHttpClient {
-        http?.let { return it }
+        val host = url.toHttpUrlOrNull()?.host.orEmpty()
+        http?.let { if (host == httpHost) return it }     // cache keyed by host
         val builder = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS)
-        url.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }?.let { host ->
+        if (host.endsWith(".azurecontainerapps.us")) {
             builder.certificatePinner(
                 CertificatePinner.Builder()
                     // DigiCert Global G2 TLS RSA SHA256 2020 CA1 (intermediate)
@@ -69,7 +79,7 @@ class AudioUploader(
                     .build()
             )
         }
-        return builder.build().also { http = it }
+        return builder.build().also { http = it; httpHost = host }
     }
 
     private val _state = MutableStateFlow(StreamState.IDLE)
