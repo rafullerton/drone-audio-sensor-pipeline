@@ -71,9 +71,25 @@ Start at the smallest tier. The gateway is **stateless** (only the in-memory
 buffer is local), so if one box's NIC/egress ever saturates, scale **horizontally**
 — run N gateways behind a load balancer; each keeps its own buffer.
 
-> **Egress note:** the gateway adds an egress hop (phone→gateway→ingest doubles the
-> bytes leaving the gateway's cloud) — ~100 KB/burst, ~7 GB/day at 100 phones. Cheap,
-> but price it against your cloud's egress rate.
+### Data cost — only egress counts
+
+- **In-memory queue: not billed.** Buffering is RAM in the instance you already
+  pay for — no per-byte charge. A bigger `QUEUE_MAX` only implies a bigger memory
+  tier (flat compute cost), not a data charge.
+- **Ingress (phones → gateway): free** (no cloud charges inbound transfer). The
+  gateway **never writes to storage** (forward-and-discard, RAM only), so **no
+  storage cost** either.
+- **The one billed byte-movement is egress (gateway → ingest)** — the full audio
+  volume leaving the gateway's cloud. Continuous 16 kHz FLAC is **~1.5 GB/day per
+  phone**, so **~150 GB/day (~4.5 TB/mo) at 100 phones ≈ ~$400/mo** at ~$0.09/GB;
+  **~45 TB/mo at 1000 phones ≈ ~$3–4k/mo**. Linear in fleet size — at scale this
+  egress can be the gateway's **dominant** cost.
+
+> Note this egress is a cost **direct** phone→ingest avoids (phones aren't in a
+> cloud; Azure ingress is free) — it's the price of the credential split +
+> buffering. Cut it by running the gateway in the **same cloud+region as ingest**
+> (intra-region egress is free/cheap) or via a committed-use/interconnect egress
+> discount.
 
 ## Run it
 
