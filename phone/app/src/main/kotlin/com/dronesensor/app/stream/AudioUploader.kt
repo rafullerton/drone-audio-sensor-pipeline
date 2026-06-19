@@ -6,8 +6,10 @@ import com.dronesensor.app.audio.AudioFrameProducer
 import com.dronesensor.app.audio.CapturedFrame
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.identity.DeviceIdentity
+import com.dronesensor.app.identity.DeviceJws
 import com.dronesensor.app.location.GeoPoint
 import com.dronesensor.app.location.LocationProvider
+import com.dronesensor.app.net.TlsClients
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,14 +20,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.CertificatePinner
 import okhttp3.Headers.Companion.toHeaders
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
+import java.util.UUID
 
 /**
  * Data-plane uplink. Collects 5-second FLAC bursts from the producer and POSTs
@@ -48,39 +47,14 @@ class AudioUploader(
     private var flacEncoder: FlacEncoder? = null
     private var job: Job? = null
 
-    // Built lazily and cached PER-HOST (the ingest URL can be repointed via twin —
-    // e.g. to a middle-man gateway — so the client must be rebuilt for a new host
-    // with the right pinning policy).
-    @Volatile private var http: OkHttpClient? = null
-    @Volatile private var httpHost: String? = null
+    // New per process start (≈ per boot on a kiosk device that restarts the
+    // service on boot). The Azure verifier tracks the replay/sequence window per
+    // (device, boot_id), so a fresh boot_id cleanly resets the sequence space.
+    private val bootId = UUID.randomUUID().toString()
 
-    /** TLS client for [url]'s host.
-     *
-     *  Certificate pinning (defeats a rogue trusted-CA MitM) is applied ONLY to
-     *  the **Azure ingest** endpoint — we pin the DigiCert intermediate + root
-     *  that sign Azure Container Apps certs. A middle-man **gateway** (e.g. Cloud
-     *  Run) presents a DIFFERENT CA (Google Trust Services), so pinning DigiCert
-     *  there fails EVERY upload (this is what stuck a gateway-funneled phone in
-     *  "reconnecting"). For non-Azure hosts we use standard system-trust TLS —
-     *  still encrypted + cert-validated, and the gateway→ingest leg is separately
-     *  TLS-validated. (https-only is still enforced in uploadWithRetry.) If Azure
-     *  changes CA, update these pins or direct uploads fail closed. */
-    private fun client(url: String): OkHttpClient {
-        val host = url.toHttpUrlOrNull()?.host.orEmpty()
-        http?.let { if (host == httpHost) return it }     // cache keyed by host
-        val builder = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS)
-        if (host.endsWith(".azurecontainerapps.us")) {
-            builder.certificatePinner(
-                CertificatePinner.Builder()
-                    // DigiCert Global G2 TLS RSA SHA256 2020 CA1 (intermediate)
-                    .add(host, "sha256/Wec45nQiFwKvHtuHxSAMGkt19k+uPSw9JlEkxhvYPHk=")
-                    // DigiCert Global Root G2 (backup anchor)
-                    .add(host, "sha256/i7WTqTvh0OioIruIfFR4kMPnBqrS2rdiVPl/s2uC/CY=")
-                    .build()
-            )
-        }
-        return builder.build().also { http = it; httpHost = host }
-    }
+    // Per-host TLS clients (pinning policy) live in TlsClients so audio + SoH +
+    // config + enrollment share one policy; the ingest URL may be repointed to a
+    // gateway, so the client is resolved by host per upload.
 
     private val _state = MutableStateFlow(StreamState.IDLE)
     val state: StateFlow<StreamState> = _state.asStateFlow()
@@ -150,14 +124,39 @@ class AudioUploader(
     private fun upload(url: String, burst: CapturedFrame) {
         val encoder = flacEncoder ?: FlacEncoder(burst.sampleRateHz).also { flacEncoder = it }
         val (payload, codec) = encoder.encode(burst.pcm16Mono)
+        val effectiveCodec = if (codec.isBlank()) "pcm16" else codec
         val loc: GeoPoint? = locationProvider?.state?.value
+        val identity = DeviceIdentity.get(context)
+
+        // The signed manifest is authoritative: it binds the exact audio bytes
+        // (audio_sha256) and the device identity (kid), so the relay/headers can
+        // be ignored by the verifier. The legacy x-* headers are kept additively
+        // for transition until ingest enforces the signature.
+        val manifest = DeviceJws.burstManifest(
+            deviceId = identity.deviceId,
+            messageId = UUID.randomUUID().toString(),
+            bootId = bootId,
+            sequence = burst.sequenceNumber,
+            capturedMs = burst.captureTimestampMs,
+            sampleRate = burst.sampleRateHz,
+            durationMs = config.burstDurationMs,
+            codec = effectiveCodec,
+            latitude = loc?.latitude,
+            longitude = loc?.longitude,
+            altitude = loc?.altitude,
+            audioSha256 = DeviceJws.sha256B64Url(payload),
+        )
+        val header = DeviceJws.protectedHeader(identity.kid(), DeviceJws.SCHEMA_BURST)
+        val jws = identity.signJws(header, manifest.toByteArray(Charsets.UTF_8))
+
         val headers = buildMap {
-            put("x-device-id", DeviceIdentity.get(context).deviceId)
+            put("X-Device-JWS", jws)
+            put("x-device-id", identity.deviceId)
             put("x-seq", burst.sequenceNumber.toString())
             put("x-captured-ms", burst.captureTimestampMs.toString())
             put("x-sample-rate", burst.sampleRateHz.toString())
             put("x-duration-ms", config.burstDurationMs.toString())
-            put("x-codec", if (codec.isBlank()) "pcm16" else codec)
+            put("x-codec", effectiveCodec)
             // x-origin / x-site intentionally NOT sent: site + origin are server
             // info, assigned by ingest from the device id (a captured phone must
             // not reveal which site/mission it belongs to). See ingest device map.
@@ -172,7 +171,7 @@ class AudioUploader(
 
         val body = payload.toRequestBody(OCTET_STREAM)
         val request = Request.Builder().url(url).headers(headers).post(body).build()
-        client(url).newCall(request).execute().use { resp ->
+        TlsClients.forHost(url).newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
         }
     }

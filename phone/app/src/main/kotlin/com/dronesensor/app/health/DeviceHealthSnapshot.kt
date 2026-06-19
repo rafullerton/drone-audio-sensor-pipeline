@@ -47,6 +47,7 @@ object DeviceHealthSnapshot {
         o.put("ts", System.currentTimeMillis())
         o.put("appVersion", BuildConfig.VERSION_NAME)
         o.put("appVersionCode", BuildConfig.VERSION_CODE)
+        o.put("deviceType", deviceType())
         o.put("framesSent", framesSent)
         o.put("lastSeq", lastSequence)
         o.put("droppedFrames", droppedFrames)
@@ -68,6 +69,7 @@ object DeviceHealthSnapshot {
         if (location != null) {
             o.put("lat", location.latitude)
             o.put("lon", location.longitude)
+            location.altitude?.let { o.put("altitude", it) }
             o.put("locationStatus", location.status.name.lowercase())
         }
         return o.toString()
@@ -78,10 +80,11 @@ object DeviceHealthSnapshot {
      * existing startup twin) — persistent + queryable by the admin without any
      * telemetry routing. Distinct from captureJson (the full D2C telemetry).
      */
-    fun reportedSoh(context: Context): Map<String, Any?> {
+    fun reportedSoh(context: Context, location: GeoPoint?): Map<String, Any?> {
         val b = batteryStatus(context)
-        return linkedMapOf(
+        return linkedMapOf<String, Any?>(
             "sohReportedAtMs" to System.currentTimeMillis(),
+            "deviceType" to deviceType(),
             "batteryPercent" to b.percent,
             "charging" to b.charging,
             "batteryTemperatureDeciC" to b.temperatureDeciC,
@@ -92,7 +95,15 @@ object DeviceHealthSnapshot {
             "cellularRssiDbm" to cellularRssiDbm(context),
             "wifiRssiDbm" to wifiRssiDbm(context),
             "freeDiskBytes" to freeDiskBytes(),
-        )
+        ).apply {
+            if (location != null) {
+                put("location", linkedMapOf<String, Any?>(
+                    "lat" to location.latitude,
+                    "lon" to location.longitude,
+                    "altitude" to location.altitude,
+                ))
+            }
+        }
     }
 
     /** Battery percent + temperature in whole °C, for the on-device UI. */
@@ -178,4 +189,10 @@ object DeviceHealthSnapshot {
             else -> "unspecified"
         }
     }
+
+    private fun deviceType(): String = listOf(Build.MANUFACTURER, Build.MODEL)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .joinToString(" ")
 }
