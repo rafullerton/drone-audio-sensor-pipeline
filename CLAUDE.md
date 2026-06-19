@@ -555,6 +555,16 @@ ever paid when you deliberately pull audio back for re-processing.
   reverse-maps codeword→IoT identity for lifecycle actions. `admin/config.py`
   (`device_alias`/`device_alias_reverse`) + `repos/devices.py`. Out-of-band env (not
   in `admin.tf`) — same drift caveat.
+  **IoT-identity rename DEFERRED to the next physical visit (decided 2026-06-19).**
+  The only remaining PATRICK reference is the **IoT Hub device identity**
+  (`PHONE-PATRICK-003/004`) — the management/recovery anchor. Azure can't rename an
+  identity in place (create-new + delete-old + re-key the device), and a remote
+  re-key is a chicken-and-egg brick risk (the phone reads the new connection string
+  over the very connection being replaced). Everything else is already GRANITE, and
+  the admin shows GRANITE via `ADMIN_DEVICE_ALIAS`. At the on-site visit:
+  re-provision the GRANITE connection string, create `GRANITE-003/004` identities,
+  delete the PATRICK ones, then drop `ADMIN_DEVICE_ALIAS` + repoint
+  `ota_push`/`sensor_cred`/`twin_refresh`/blob paths to GRANITE (identity==codeword).
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
