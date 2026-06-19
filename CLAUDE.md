@@ -469,14 +469,23 @@ ever paid when you deliberately pull audio back for re-processing.
   corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular
   NITZ so the RTC drifts seconds; an hourly SNTP query (WiFi only; on cellular
   trust the system clock) provides a monotonic-based corrected `nowMs()`.
-  **TLS-only audio (Gen 3.16):** the data plane is HTTPS — ingest ingress is
+  **TLS-only audio (Gen 3.17):** the data plane is HTTPS — ingest ingress is
   `allowInsecure=false` (TLS terminated at the Container Apps edge) and the phone
   uses OkHttp with standard cert validation. Hardened so the *device* enforces it
   too: manifest `usesCleartextTraffic="false"` + `AudioUploader` refuses a
   non-`https` `ingestUrl` (so a mis-provisioned `http://` URL can't leak the first
   request — audio + bearer token — before any server redirect). **Current OTA:
-  Gen 3.16 (`versionCode 16`)** — built but NOT yet pushed to PATRICK-003/004
-  (still on Gen 3.15 until an APK build + OTA descriptor roll).
+  Gen 3.17 (`versionCode 17`) — built + DEPLOYED 2026-06-19.** Debug-signed and
+  verified the signer cert matches the installed Gen 3.15 (same key ⇒ the update
+  installs); `app-3.17.apk` uploaded to the `apks` blob, `desired.ota` twin set on
+  PHONE-PATRICK-003/004 (versionCode 17 + 90-day read SAS + sha256). PATRICK-004
+  (online) is pulling it; PATRICK-003 has been offline since 06-15 and applies on
+  reconnect. (Bumped 16→17 because the first push used a malformed `az
+  --full-uri` SAS — `%2F`-encoded path, 400 — and PATRICK-004 attempted 16, failed
+  the download, after which the OtaUpdater anti-loop guard skips a re-pushed 16; a
+  version bump is the designed recovery. **Build SAS by appending the token to a
+  hand-built `…/apks/app-X.apk?` URL — never `--full-uri`.**) Install is silent
+  on a Device-Owner phone, else operator-confirmed.
 - **Simulator audio sources** (precedence in `BurstSynth.burst`): **positive
   injection** (scheduled drone + `real_clip_dir` available) > `sim_clips/`
   sample-clip replay > synthetic. **Sample-clip replay** is the realistic
