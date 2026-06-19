@@ -608,6 +608,12 @@ ever paid when you deliberately pull audio back for re-processing.
       (+ IoT identity disable/wipe). One-command stolen-phone/gateway revoke.
     - `scripts/ota_push.py` — OTA push with **SAS hygiene** (short TTL default 7 d
       not 90; hand-built URL not `--full-uri`) + `lock-apks` (private container).
+      **PER-DEVICE SAS (2026-06-19):** each phone gets its own blob path
+      (`apks/<device>/app-X.apk`) + own SAS — no shared OTA credential; `revoke-ota
+      <device>` kills one phone's OTA (deletes its blobs) without touching others.
+      Distinct *blobs* are what make tokens per-phone (a service SAS is
+      deterministic), and it avoids the stored-access-policy 5/container limit so it
+      scales. Verified live: GRANITE phones now carry distinct SAS (were identical).
       Knox replaces this path with Knox E-FOTA/Manage.
     - `scripts/quarantine_watch.py` — per-device anomaly quarantine (FP spike /
       impossible cadence / GPS jump → `sensor_cred.do_revoke`). **DEPLOYED

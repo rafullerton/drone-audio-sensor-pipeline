@@ -121,14 +121,24 @@ URL** (`…/apks/app-X.apk?<token>`, never `az --full-uri` which `%2F`-encodes t
 path → HTTP 400).
 
 ```bash
-scripts/ota_push.py lock-apks --apply                                 # make the apks container private
-scripts/ota_push.py push app-release.apk 18 "Gen 3.18" PHONE-PATRICK-003 PHONE-PATRICK-004 --apply
-scripts/ota_push.py push app.apk 18 "Gen 3.18" PHONE-PATRICK-003 --sas-hours 24 --apply
+scripts/ota_push.py --apply lock-apks                                  # make the apks container private
+scripts/ota_push.py --apply push app-release.apk 18 "Gen 3.18" PHONE-PATRICK-003 PHONE-PATRICK-004
+scripts/ota_push.py --apply push app.apk 18 "Gen 3.18" PHONE-PATRICK-003 --sas-hours 24
+scripts/ota_push.py --apply revoke-ota PHONE-PATRICK-004               # kill ONE phone's OTA access
 ```
 
 `lock-apks` removes anonymous access from the `apks` container (the SAS is the
 only way in). `push` uploads, mints a short SAS, computes sha256, and sets
-`desired.ota` on each device. Re-push to re-mint after expiry.
+`desired.ota` on each device. Re-push to re-mint after expiry. (`--apply` is a
+GLOBAL flag — it goes BEFORE the subcommand.)
+
+**Per-device SAS.** `push` gives each phone its **own blob path**
+(`apks/<device>/app-X.apk`) and its **own SAS** — no shared OTA credential, so a
+leaked/stale URL is one phone's, not the fleet's, and `revoke-ota <device>` kills
+just that phone's OTA (deletes its blobs; others untouched). A plain service SAS
+is deterministic (same blob+perms+expiry+key ⇒ identical token), so the distinct
+*blobs* are what make the tokens genuinely per-phone; this also avoids the
+stored-access-policy 5-per-container limit, so it scales to a large fleet.
 
 ---
 

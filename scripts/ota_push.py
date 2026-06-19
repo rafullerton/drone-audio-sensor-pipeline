@@ -7,11 +7,17 @@ This is the deploy tool for the *current* OTA mechanism: upload the APK to the
 the two lessons from the manual rollout:
   - **SHORT SAS TTL** (default 7 days, was a 90-day SAS sitting in the twin) so a
     twin-readable bearer URL doesn't linger. Re-push to re-mint.
-  - **Hand-built URL** (`…/apks/app-X.apk?<token>`) — NEVER `az --full-uri`,
-    which %2F-encodes the path and 400s.
+  - **Hand-built URL** (`…/apks/<device>/app-X.apk?<token>`) — NEVER `az
+    --full-uri`, which %2F-encodes the path and 400s.
+  - **PER-DEVICE blob + SAS:** each phone gets its own blob path
+    (`apks/<device>/app-X.apk`) and its own SAS, so no two phones share an OTA
+    credential. (A plain service SAS is deterministic — same blob+perms+expiry+key
+    => identical token — so distinct *blobs* are what make the tokens per-phone.)
+    Revoke one phone's OTA with `revoke-ota <device>` (deletes only its blobs);
+    others are untouched. Scales (no stored-access-policy 5-per-container limit).
 
 `lock-apks` makes the `apks` container private (no anonymous access) — the SAS
-is the only way in.
+is the only way in. `revoke-ota <device>` deletes a single device's OTA blob(s).
 
 KNOX PORT NOTE: this whole path (IoT-Hub twin descriptor + blob SAS) is the
 *custom* OTA. Under Samsung Knox the fleet would use **Knox E-FOTA / Knox Manage
@@ -68,28 +74,58 @@ def cmd_push(args):
     if not os.path.isfile(apk):
         sys.exit(f"APK not found: {apk}")
     sha = hashlib.sha256(open(apk, "rb").read()).hexdigest()
-    blob = f"app-{args.version_name.split()[-1]}.apk" if " " in args.version_name else f"app-{args.version_code}.apk"
-    blob = args.blob_name or blob
+    base = f"app-{args.version_name.split()[-1]}.apk" if " " in args.version_name else f"app-{args.version_code}.apk"
+    base = args.blob_name or base
     expiry = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=args.sas_hours)).strftime("%Y-%m-%dT%H:%MZ")
-    print(f"push {blob}: versionCode={args.version_code} '{args.version_name}' sha256={sha[:16]}…")
-    print(f"  SAS TTL: {args.sas_hours}h (expires {expiry})")
+    print(f"push {base}: versionCode={args.version_code} '{args.version_name}' sha256={sha[:16]}…")
+    print(f"  SAS TTL: {args.sas_hours}h (expires {expiry})  —  PER-DEVICE blob + SAS")
     if not args.apply:
-        print(f"  [dry-run] would: upload {apk}->{blob}; mint {args.sas_hours}h SAS; set twin desired.ota on {', '.join(args.devices)}")
+        for dev in args.devices:
+            print(f"  [dry-run] {dev}: upload {apk}->{dev}/{base}; mint {args.sas_hours}h per-device SAS; set twin desired.ota")
         return
     key = storage_key()
-    az("storage", "blob", "upload", "-c", APKS_CONTAINER, "-n", blob, "-f", apk,
-       "--overwrite", "--account-name", STORAGE, "--account-key", key, "--no-progress")
-    token = az("storage", "blob", "generate-sas", "-c", APKS_CONTAINER, "-n", blob,
-               "--permissions", "r", "--expiry", expiry, "--https-only",
-               "--account-name", STORAGE, "--account-key", key, "-o", "tsv")
-    # Hand-built URL — never --full-uri (it %2F-encodes the path -> 400).
-    url = f"https://{STORAGE}.blob.{BLOB_SUFFIX}/{APKS_CONTAINER}/{blob}?{token}"
-    desired = json.dumps({"ota": {"versionCode": args.version_code,
-                                  "versionName": args.version_name, "url": url, "sha256": sha}})
+    # PER-DEVICE blob + SAS: each phone gets its own blob path
+    # (apks/<device>/app-<vc>.apk) and its own SAS. A plain service SAS is
+    # deterministic (same blob+perms+expiry+key => identical token), so distinct
+    # blobs are what make the tokens genuinely per-phone — and a phone's OTA
+    # access is revoked independently by deleting ITS blob (see `revoke-ota`),
+    # with no shared credential and no stored-access-policy 5-per-container limit.
     for dev in args.devices:
+        blob = f"{dev}/{base}"
+        az("storage", "blob", "upload", "-c", APKS_CONTAINER, "-n", blob, "-f", apk,
+           "--overwrite", "--account-name", STORAGE, "--account-key", key, "--no-progress")
+        token = az("storage", "blob", "generate-sas", "-c", APKS_CONTAINER, "-n", blob,
+                   "--permissions", "r", "--expiry", expiry, "--https-only",
+                   "--account-name", STORAGE, "--account-key", key, "-o", "tsv")
+        # Hand-built URL — never --full-uri (it %2F-encodes the path -> 400).
+        url = f"https://{STORAGE}.blob.{BLOB_SUFFIX}/{APKS_CONTAINER}/{blob}?{token}"
+        desired = json.dumps({"ota": {"versionCode": args.version_code,
+                                      "versionName": args.version_name, "url": url, "sha256": sha}})
         az("iot", "hub", "device-twin", "update", "-n", IOT_HUB, "-d", dev, "--desired", desired, check=True)
-        print(f"  set desired.ota on {dev}")
-    print(f"  done — SAS expires {expiry}")
+        print(f"  set desired.ota on {dev} (blob {blob}, own SAS)")
+    print(f"  done — per-device SAS, all expire {expiry}")
+
+
+def cmd_revoke_ota(args):
+    """Revoke ONE device's OTA access by deleting its per-device blob(s). Other
+    phones (their own blobs) are unaffected. The phone keeps running on its
+    installed build; it just can't download until a fresh per-device push."""
+    dev = args.device
+    if not args.apply:
+        print(f"  [dry-run] would delete OTA blobs under {APKS_CONTAINER}/{dev}/ (revokes {dev}'s OTA only)")
+        return
+    key = storage_key()
+    names = az("storage", "blob", "list", "-c", APKS_CONTAINER, "--prefix", f"{dev}/",
+               "--account-name", STORAGE, "--account-key", key,
+               "--query", "[].name", "-o", "tsv").split()
+    if not names:
+        print(f"  no OTA blobs under {dev}/ (nothing to revoke)")
+        return
+    for n in names:
+        az("storage", "blob", "delete", "-c", APKS_CONTAINER, "-n", n,
+           "--account-name", STORAGE, "--account-key", key)
+        print(f"  deleted {n}")
+    print(f"  {dev} OTA access revoked ({len(names)} blob(s)); re-push to restore")
 
 
 def main():
@@ -103,6 +139,8 @@ def main():
     pu.add_argument("--sas-hours", type=int, default=DEFAULT_SAS_HOURS)
     pu.add_argument("--blob-name", default="")
     pu.set_defaults(func=cmd_push)
+    rv = sub.add_parser("revoke-ota", help="delete ONE device's per-device OTA blob(s)")
+    rv.add_argument("device"); rv.set_defaults(func=cmd_revoke_ota)
     args = p.parse_args()
     args.func(args)
 
