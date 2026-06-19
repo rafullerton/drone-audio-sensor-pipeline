@@ -1,0 +1,58 @@
+{
+  "name": "shaw_known_positives_2026-06-19",
+  "purpose": "GANON v6p (Phantom) recall fixture on the 87 KNOWN Shaw drone detections (real field positives). Ground truth = drone PRESENT, so every clip SHOULD confirm; non-fires are recall misses. Companion to quiet_room_patrick_2026-06-12 (which measures FALSE positives). Quantifies the cascade's stage-2 recall and the 5s->10s validator-window gain.",
+  "audio": {
+    "dir": "audio/",
+    "count": 87,
+    "format": "FLAC mono 8 kHz (lossless)",
+    "source": "jwehlen-cell/yamnet-drone-detector detection-audio/ (real Shaw QST field detections, 2026-04-09/14/15)",
+    "note": "Resampled 16k->8k (GANON-native, matches the quiet-room fixture). GANON resamples to 8k internally anyway, so this equals the live validator's result on the 16k candidate."
+  },
+  "ground_truth": {
+    "drone_present": true,
+    "every_clip_should": "confirm",
+    "non_fire_is": "recall_miss"
+  },
+  "ganon_run": {
+    "version": "ganon-v6p (Phantom)",
+    "config": "ganon_config_8.2s.json",
+    "detection_config": "drone_8.2WAV.json",
+    "template_bank": "templates_drones_2temps.npz",
+    "tp_gate": "RandomForest, threshold 0.60",
+    "scoring": "GanonDetector.detect(pcm16, 8000) per chunk",
+    "windows": {
+      "5s": "production candidate size (legacy)",
+      "10s": "deployed validator window (WINDOW_BURSTS=2, validator:win10s-v1)"
+    }
+  },
+  "results": {
+    "5s": {
+      "clips": 87,
+      "confirmed": 32,
+      "recall": 0.368,
+      "chunks": 599,
+      "fired_chunks": 75,
+      "top_max_corr": [
+        0.7622,
+        0.7472,
+        0.7364,
+        0.7319,
+        0.7273
+      ]
+    },
+    "10s": {
+      "clips": 87,
+      "confirmed": 38,
+      "recall": 0.437,
+      "chunks": 298,
+      "fired_chunks": 83,
+      "top_max_corr": [
+        0.7514,
+        0.7409,
+        0.7236,
+        0.7221,
+        0.7201
+      ]
+    }
+  }
+}
