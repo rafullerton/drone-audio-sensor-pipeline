@@ -61,9 +61,26 @@ class DeviceHealth:
         # phones); WiFi RSSI is the real link signal — a stable per-device base
         # with light per-tick jitter.
         self._wifi_rssi_base = rng.randint(-72, -35)
+        # Operator override: None = autonomous cycle; True/False = pin the
+        # charging state (set via the ``set_charging`` C2D command).
+        self._force_charging: bool | None = None
+
+    def set_charging(self, value: bool | None) -> None:
+        """Pin charging on (True) / off (False), or release to auto (None)."""
+        self._force_charging = value
+        if value is not None:
+            self.charging = value
 
     def tick(self) -> None:
-        if self.charging:
+        if self._force_charging is not None:
+            # Pinned: hold the commanded state, still move the battery toward
+            # its rail (don't auto-unplug at full / auto-plug at low).
+            self.charging = self._force_charging
+            if self.charging:
+                self.battery += self._rng.uniform(3.0, 6.0)
+            else:
+                self.battery -= self._rng.uniform(1.0, 3.0)
+        elif self.charging:
             self.battery += self._rng.uniform(3.0, 6.0)   # charges faster
             if self.battery >= self.FULL_PCT:
                 self.battery = self.FULL_PCT
@@ -248,6 +265,16 @@ class SimulatedDevice:
             self._session_id = uuid.uuid4().hex
             self._seq = 0
             await self._mgmt.report_twin({"state": "active", "lastReboot": _now_ms()})
+        elif cmd in {"set_charging", "charge", "charging"}:
+            # Pin the charging state. payload {"charging": true|false} pins it;
+            # {"charging": null} (or "auto") releases back to the auto cycle.
+            val = payload.get("charging", True)
+            self._health.set_charging(None if val is None else bool(val))
+            log.info("[%s] charging override -> %s", self.device_id, val)
+            await self._mgmt.report_twin(self._soh_twin())  # reflect immediately
+        elif cmd in {"auto_charging", "charge_auto"}:
+            self._health.set_charging(None)
+            await self._mgmt.report_twin(self._soh_twin())
 
     async def close(self) -> None:
         await self._mgmt.close()
