@@ -91,6 +91,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if len(body) > cfg.max_body_bytes:
             raise HTTPException(status_code=413, detail="burst too large")
 
+        # Site + origin are SERVER info: assigned here from the device id for
+        # mapped devices (phones send neither), else the client header (feeders).
+        site_label, origin = cfg.site_origin_for(x_device_id, x_site, x_origin)
+
         msg_id = await sink.publish_burst(
             device_id=x_device_id,
             session_id=x_session_id or "live",
@@ -101,8 +105,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             captured_ms=int(x_captured_ms or 0),
             latitude=_f(x_lat),
             longitude=_f(x_lon),
-            site_label=x_site or "",
-            origin=x_origin or "device",
+            site_label=site_label,
+            origin=origin,
             audio=body,
         )
         return {"id": msg_id.decode(), "bytes": len(body)}

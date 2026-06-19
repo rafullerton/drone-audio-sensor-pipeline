@@ -47,9 +47,9 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        // Phone "name" = the (codeword) device id. The ingest endpoint URI is
+        // deliberately NOT displayed — its hostname is telling.
         binding.valueDevice.text = DeviceIdentity.get(this).deviceId
-        val ingest = AppConfig.get(this).ingestUrl
-        binding.valueEndpoint.text = ingest.ifBlank { "(ingest not configured)" }
 
         // Version: "Gen 3.${VERSION_CODE}", bumped on each release; also reported
         // to IoT Hub so OTA can compare against the desired version.

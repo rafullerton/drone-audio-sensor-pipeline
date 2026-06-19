@@ -167,23 +167,9 @@
             app:layout_constraintTop_toBottomOf="@id/labelDevice"
             tools:text="DRONE-SENSOR-001" />
 
-        <TextView
-            android:id="@+id/labelEndpoint"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/endpoint_label"
-            android:textColor="@color/text_secondary"
-            app:layout_constraintTop_toBottomOf="@id/valueDevice" />
-
-        <TextView
-            android:id="@+id/valueEndpoint"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="16sp"
-            android:textColor="@color/text_primary"
-            app:layout_constraintTop_toBottomOf="@id/labelEndpoint"
-            tools:text="https://ingest.example.us/v1/bursts" />
+        <!-- Ingest endpoint URI intentionally NOT shown on the kiosk screen: the
+             hostname is "telling" (reveals mission/Azure-Gov). It lives only in
+             the encrypted config + on the (TLS) wire. -->
 
         <LinearLayout
             android:id="@+id/metricsRow"
@@ -192,7 +178,7 @@
             android:layout_marginTop="32dp"
             android:orientation="horizontal"
             android:weightSum="3"
-            app:layout_constraintTop_toBottomOf="@id/valueEndpoint">
+            app:layout_constraintTop_toBottomOf="@id/valueDevice">
 
             <LinearLayout
                 android:layout_width="0dp"

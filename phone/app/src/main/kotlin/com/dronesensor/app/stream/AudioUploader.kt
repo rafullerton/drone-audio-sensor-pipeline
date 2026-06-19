@@ -148,8 +148,9 @@ class AudioUploader(
             put("x-sample-rate", burst.sampleRateHz.toString())
             put("x-duration-ms", config.burstDurationMs.toString())
             put("x-codec", if (codec.isBlank()) "pcm16" else codec)
-            put("x-origin", config.origin)
-            put("x-site", config.siteLabel)
+            // x-origin / x-site intentionally NOT sent: site + origin are server
+            // info, assigned by ingest from the device id (a captured phone must
+            // not reveal which site/mission it belongs to). See ingest device map.
             loc?.let {
                 put("x-lat", it.latitude.toString())
                 put("x-lon", it.longitude.toString())

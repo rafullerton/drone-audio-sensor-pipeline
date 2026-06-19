@@ -38,6 +38,17 @@ class Config:
     # Built in __post_init__: {token: owner}. Never logged (values are secrets).
     auth_tokens: dict = field(default_factory=dict)
 
+    # Server-side device -> {site, origin}. Site + origin are SERVER info: a
+    # phone no longer sends x-site / x-origin (a captured device must not reveal
+    # which site/mission it serves), so ingest stamps them here, keyed by the
+    # (codeword) device id. INGEST_DEVICE_MAP = JSON {device_id: {"site": ...,
+    # "origin": ...}} (either key optional). A device IN the map is server-
+    # authoritative (client x-site/x-origin ignored); a device NOT in the map
+    # (sim, shaw_bridge/webcam feeders that legitimately send their own) falls
+    # back to the client headers. Trailing-* device keys act as a prefix.
+    device_map_raw: str = field(default_factory=lambda: _env("DEVICE_MAP", ""))
+    device_map: dict = field(default_factory=dict)
+
     def __post_init__(self) -> None:
         tokens: dict[str, str] = {}
         if self.auth_token:
@@ -50,6 +61,31 @@ class Config:
             except (ValueError, AttributeError) as e:
                 log.error("INGEST_AUTH_TOKENS is not a valid JSON object: %s", e)
         self.auth_tokens = tokens
+
+        dmap: dict[str, dict] = {}
+        if self.device_map_raw:
+            try:
+                for dev, info in json.loads(self.device_map_raw).items():
+                    if dev and isinstance(info, dict):
+                        dmap[str(dev)] = {k: str(v) for k, v in info.items()
+                                          if k in ("site", "origin")}
+            except (ValueError, AttributeError) as e:
+                log.error("INGEST_DEVICE_MAP is not a valid JSON object: %s", e)
+        self.device_map = dmap
+
+    def site_origin_for(self, device_id: str, x_site: str | None,
+                        x_origin: str | None) -> tuple[str, str]:
+        """Resolve (site, origin) for a burst. A mapped device is server-
+        authoritative; otherwise fall back to the client-sent headers."""
+        info = self.device_map.get(device_id)
+        if info is None:  # trailing-* prefix entries (e.g. a gateway fleet)
+            for dev, i in self.device_map.items():
+                if dev.endswith("*") and device_id.startswith(dev[:-1]):
+                    info = i
+                    break
+        if info is not None:
+            return info.get("site", x_site or ""), info.get("origin", x_origin or "device")
+        return x_site or "", x_origin or "device"
 
     # Reject absurd payloads early. A 5s 16kHz FLAC burst is ~80-160 KB; cap
     # generously so a misbehaving client can't push huge bodies into Redis.

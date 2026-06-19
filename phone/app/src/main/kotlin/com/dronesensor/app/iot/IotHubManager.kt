@@ -151,12 +151,13 @@ class IotHubManager(
     }
 
     private fun reportStartupTwin(c: DeviceClient) {
+        // origin/site intentionally NOT reported: they are server-side info
+        // (assigned by ingest from the device id), not something the device
+        // should carry or advertise.
         reportTwin(
             mapOf(
                 "appVersion" to com.dronesensor.app.BuildConfig.VERSION_NAME,
                 "appVersionCode" to com.dronesensor.app.BuildConfig.VERSION_CODE,
-                "origin" to config.origin,
-                "site" to config.siteLabel,
                 "state" to "active",
             )
         )

@@ -32,9 +32,16 @@ class DeviceIdentity private constructor(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    val deviceId: String by lazy {
-        prefs.getString(KEY_DEVICE_ID, null) ?: generateDeviceIdAndPersist()
-    }
+    // Not `by lazy`: a twin-pushed codeword (overrideDeviceId) must take effect
+    // for the current process immediately (burst headers read deviceId per
+    // upload), not only after the next restart.
+    @Volatile private var cachedId: String? = null
+
+    val deviceId: String
+        get() = cachedId ?: synchronized(this) {
+            cachedId ?: (prefs.getString(KEY_DEVICE_ID, null) ?: generateDeviceIdAndPersist())
+                .also { cachedId = it }
+        }
 
     init {
         ensureKeyPair()
@@ -42,6 +49,7 @@ class DeviceIdentity private constructor(context: Context) {
 
     fun overrideDeviceId(newId: String) {
         prefs.edit { putString(KEY_DEVICE_ID, newId) }
+        cachedId = newId
     }
 
     /** Device public key in PEM (SubjectPublicKeyInfo) format. */

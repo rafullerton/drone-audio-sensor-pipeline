@@ -6,9 +6,14 @@ This maps every record to a clean site at READ time — covering historical AND 
 data with no producer/twin change:
 
   - anything SH / Shaw related            -> "Shaw"
-  - Patrick phones                        -> "Patrick"   (a real site, Patrick SFB)
+  - Patrick phones / GRANITE codeword     -> "Patrick"   (a real site, Patrick SFB)
   - webcam / sim test gear                -> "R&D"
   - otherwise: the raw label, or "—"
+
+Site CODEWORDS: phones now carry an opaque codeword device id (e.g. GRANITE-003)
+instead of a site-naming id, and don't send a site label — ingest stamps the
+real site server-side. The codeword->site mapping is kept here too so a record
+groups correctly even if it reaches the admin by device id alone.
 
 Extend the rules here as real sites are added.
 """
@@ -38,7 +43,8 @@ def normalize_site(site: str | None = None, device_id: str | None = None,
     o = (origin or "").lower()
     if "SHAW" in d or "SHAW" in s:
         return "Shaw"
-    if "PATRICK" in d or "PATRICK" in s:
+    # GRANITE = Patrick site codeword (opaque device id; real site set server-side).
+    if "PATRICK" in d or "PATRICK" in s or d.startswith("GRANITE"):
         return "Patrick"
     if o in ("webcam", "sim") or d.startswith(("WEBCAM", "SIM")):
         return "R&D"

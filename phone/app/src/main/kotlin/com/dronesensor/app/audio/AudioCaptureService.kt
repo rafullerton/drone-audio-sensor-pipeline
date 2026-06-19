@@ -22,6 +22,7 @@ import com.dronesensor.app.admin.DeviceOwnerReceiver
 import com.dronesensor.app.admin.WipeHandler
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.health.HealthReporter
+import com.dronesensor.app.identity.DeviceIdentity
 import com.dronesensor.app.iot.DeviceCommand
 import com.dronesensor.app.iot.IotHubManager
 import com.dronesensor.app.location.LocationProvider
@@ -185,6 +186,17 @@ class AudioCaptureService : Service() {
             }
             pick("ingest_token", "ingestToken")?.let {
                 if (it != config.ingestToken) { config.ingestToken = it; changed = true }
+            }
+            // Codeword device id, set server-side. The IoT identity (management
+            // anchor) keeps its own name; this is the DATA-plane id (x-device-id
+            // + kiosk display). Applied live (DeviceIdentity isn't memoized).
+            pick("device_id", "deviceId")?.let {
+                val ident = DeviceIdentity.get(this)
+                if (it != ident.deviceId) {
+                    ident.overrideDeviceId(it)
+                    changed = true
+                    Log.i(TAG, "applied twin device-id override")
+                }
             }
             if (changed) {
                 Log.i(TAG, "applied twin config overrides (recovered ingest creds from twin)")
