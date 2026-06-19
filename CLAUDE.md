@@ -636,6 +636,21 @@ ever paid when you deliberately pull audio back for re-processing.
   `rejected_upstream=0`). Tradeoff: the phone→gateway leg is system-trust (not
   pinned); pinning a specific gateway's CA (e.g. GTS for Cloud Run) is an optional
   future hardening. GRANITE-004 stays direct Azure (gets 3.23 on next check-in).
+- **WiFi recovery JOIN was broken on Android 9 — fixed (Gen 3.24) 2026-06-19.**
+  Critical finding while prepping a field WiFi-recovery test: `WifiSetupHelper.suggest()`
+  used **`WifiNetworkSuggestion` (API 29 / Android 10+)** and hard-errored below
+  that — but the **S8 fleet runs Android 9 (API 28)**. So the recovery picker
+  showed + scanned, but **tapping a network to JOIN failed** ("requires Android
+  10+") — the recovery feature couldn't actually reconnect a phone on the real
+  hardware (the field-stuck case, unfixed). (It's also why the phone never
+  app-joined its AP — WiFi was added manually in Settings pre-kiosk.) **Fix:** a
+  **legacy `WifiConfiguration` add/enable path for API < 29** (`joinLegacy` — these
+  are Device Owner phones, so add/enable/radio-toggle work): ensures the radio is
+  on, replaces any prior config for the SSID, `addNetwork` + `enableNetwork(…,
+  disableOthers=true)` + `reconnect`. API 29+ keeps the suggestion path. Shipped
+  Gen 3.24 (`adb install` to the cabled GRANITE-004 + per-device OTA to both).
+  **NOTE for the fleet: every S8 (Android 9) needs Gen 3.24+ or its WiFi recovery
+  can't reconnect.**
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
