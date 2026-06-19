@@ -32,6 +32,10 @@ class Validator:
         self._sem = asyncio.Semaphore(cfg.max_concurrency)
         self._confirmed = 0
         self._rejected = 0
+        # Per-device last candidate burst (captured_ms, pcm) for the 10 s window:
+        # a contiguous previous burst is prepended so GANON scores ~window_bursts
+        # x 5 s instead of one 5 s candidate. Small (one 5 s int16 array/device).
+        self._prev_burst: dict[str, tuple[int, "object"]] = {}
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -44,10 +48,24 @@ class Validator:
 
     async def _validate(self, cand: Candidate) -> None:
         try:
+            import numpy as np
             pcm, sr = decode_flac(cand.flac)
-            async with self._sem:  # bound heavy validator work
-                result = await asyncio.to_thread(self._validator.validate, pcm, sr)
             dev = cand.fields.get(b"device_id", b"?").decode()
+            # 10 s window: prepend the device's previous CONTIGUOUS burst so GANON
+            # scores ~window_bursts x 5 s. Done synchronously (no await between the
+            # cache read + update) so concurrent same-device candidates can't race.
+            window = pcm
+            if self._cfg.window_bursts >= 2 and getattr(pcm, "size", 0):
+                cap = int(cand.fields.get(b"captured_ms", b"0") or 0)
+                prev = self._prev_burst.get(dev)
+                if prev is not None:
+                    pcap, ppcm = prev
+                    gap = cap - pcap
+                    if 0 < gap <= self._cfg.window_max_gap_ms and getattr(ppcm, "dtype", None) == pcm.dtype:
+                        window = np.concatenate([ppcm, pcm])
+                self._prev_burst[dev] = (cap, pcm)
+            async with self._sem:  # bound heavy validator work
+                result = await asyncio.to_thread(self._validator.validate, window, sr)
             did = cand.fields.get(b"detection_id", b"?").decode()[:8]
             # Per-candidate audio fingerprint — sr/samples/RMS surface capture
             # differences between sensors (e.g. one phone quiet, wrong rate, or

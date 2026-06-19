@@ -916,6 +916,21 @@ Still open:
   window. Pre-existing pipeline property (not a v6p change); fix would be
   buffering ~2 bursts per device in the validator. The v6 **HGB cascade remains
   unvalidated** — RF config stays the production gate.
+  **10 s window — IMPLEMENTED + DEPLOYED 2026-06-19 (`validator:win10s-v1`).**
+  The validator now prepends each device's previous **contiguous** candidate burst
+  so GANON scores a ~10 s window (`WINDOW_BURSTS=2`, default; stitch only if the
+  two captured_ms are within `WINDOW_MAX_GAP_MS=7000`, so unrelated/earlier bursts
+  aren't spliced; first burst of an event still runs at 5 s). `pipeline.py` keeps a
+  per-device last-burst PCM cache, updated synchronously (no race across concurrent
+  same-device candidates). **Why:** an offline cascade eval on the 87 Shaw field
+  positives (`../yamnet-drone-detector/detection-audio`, faithful prod config —
+  `templates_drones_2temps.npz`/`drone_8.2WAV.json`/`ganon_config_8.2s.json`) found
+  the loss is at **Phantom, not AE**: AE fires on 23/24, but Phantom confirmed only
+  5/24 on 5 s bursts → **8/24 at 10 s windows** (recovers the window-loss subset).
+  The remaining misses are a **template-coverage gap** (13/18 didn't fire even
+  full-clip) — needs new templates, NOT addressed here (Shaw-recall focus only).
+  Watch FP rate (a longer window + v6p's indoor-FP lean — see the memory). Set
+  `VALIDATOR_WINDOW_BURSTS=1` to revert to 5 s. See memory `phantom-recall-gap-5s`.
 - **ML cascade is REAL: Silero voice → Angels Envy detector → GANON v6p validator.**
   The **detector primary is Angels Envy** (`DETECTOR_PRIMARY_MODEL=angels-envy`,
   `detector:reclaim-v1`, reads `audio_bursts` 16 kHz); Kilo Lani is the selectable
