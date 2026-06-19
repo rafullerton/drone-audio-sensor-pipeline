@@ -300,14 +300,23 @@ Reuse `webcam_bridge/.../ingest_client.py` verbatim — it sends the bearer when
 **3. Pick an `origin` tag.** `device` (phones), `sim` (throwaway — ~1 h Cosmos
 TTL), `argos` (Shaw), `webcam`. Non-`sim` origins get the prod (1-year) TTL.
 
-**4. Deploy as a Container App.** Copy `infra/terraform/webcam_bridge.tf`: a
-no-ingress app, **count-gated on an `_enabled` bool** (staged off by default),
-`min=max=1` (one process drives the roster — never scale out), the shared user
-identity + ACR admin-cred fallback, and `lifecycle.ignore_changes` on the image.
-Build with `az acr build`, then a **targeted** apply
-(`-target=azurerm_container_app.<name> -var=<name>_enabled=true -var=<name>_image=…`).
-Roll new images with `az containerapp update --image`. Feeders are **not** in the
-CI matrix — build manually.
+**4. Run the feeder wherever it lives — `ingest` is a public HTTPS endpoint.**
+A feeder needs only network reach to `https://<ingest-fqdn>/v1/bursts` and a
+valid token; it does **not** have to run in Azure. For a **phone fleet** the
+expected pattern is a **middle-man gateway in a separate cloud VPC** (AWS / GCP /
+on-prem — need not be Azure): the phones report to that gateway, and the gateway
+relays each burst to `ingest` under the phone's `x-device-id` plus a single
+**gateway token** (a `PREFIX-*` owner covering all its device ids — see token
+section below). Adding phones is purely "stand up / point a gateway at the ingest
+URL" — **no Azure Container App, no Terraform here.**
+
+> ⚠️ **The local Azure Container App feeder is the exception, not the rule.** The
+> only feeder that runs as a Container App in *this* deployment is the
+> **`shaw_bridge`**, and it is **temporary** — it lives next to the pipeline only
+> because it must pull from the upstream QST API. **Do not copy it for a phone
+> fleet.** Put the gateway in whatever cloud the phones already talk to. (The
+> Container-App recipe, if you ever truly need a co-located bridge, is under
+> "Adding Shaw (QST) sensors" below.)
 
 **Gotchas** (from `webcam_bridge`): make source reads **non-blocking** with a
 stall-timeout + reconnect; **capture child-process stderr** (ffmpeg/yt-dlp
@@ -319,10 +328,23 @@ source actually carries audio. Confirm flow end-to-end via the admin
 
 ## How-to: add sensors (new, or from Shaw/QST)
 
-There are two parts: **(a)** issuing an ingest token so the sensor can POST, and
-**(b)** registering it on the management plane (IoT Hub) for visibility/commands.
-The data path flows **without** (b) — there is no allowlist — but register it so
-the device shows in the dashboard and can take C2D commands.
+Two delivery models — pick by sensor type:
+
+- **Phones / new fleets → a middle-man gateway (any cloud).** Phones POST to a
+  relay/gateway running in **their own VPC** (AWS / GCP / on-prem — *not* Azure),
+  which forwards bursts to the public `ingest` endpoint under a `PREFIX-*`
+  gateway token. This is the normal path; it needs **no Azure deployment** —
+  just an ingest token + (optionally) IoT Hub registration. See the feeder
+  how-to above.
+- **Shaw / QST → the temporary `shaw_bridge` Container App.** The *only* feeder
+  hosted in this Azure deployment, because it must pull from the upstream QST
+  API. Treat it as a **stopgap**, Shaw-specific — see "Adding Shaw (QST) sensors"
+  below.
+
+Either way there are two steps: **(a)** issue an ingest token so the sensor can
+POST, and **(b)** register it on the management plane (IoT Hub) for
+visibility/commands. The data path flows **without** (b) — there is no allowlist
+— but register it so the device shows in the dashboard and can take C2D commands.
 
 ### Issue an ingest token (data-plane auth)
 
@@ -342,8 +364,11 @@ T=$(openssl rand -hex 32)
 az containerapp secret set -g BattleLabAFTAC -n drone-audio-ingest --secrets ingest-auth-tokens='{"<T>":"<DEVICE-OR-PREFIX-*>", …}'
 az containerapp update    -g BattleLabAFTAC -n drone-audio-ingest --set-env-vars INGEST_AUTH_TOKENS=secretref:ingest-auth-tokens
 # give the token to the feeder:
-#  - bridge: set SHAW_INGEST_TOKEN / INGEST_TOKEN env (as a secret) and restart
-#  - phone : push via IoT Hub twin (no rebuild): properties.desired.config.ingestToken
+#  - middle-man gateway (other VPC): hold ONE PREFIX-* token as a secret in the
+#    gateway; it sends the bearer on every relayed burst (it never re-issues
+#    per-device — the prefix owner covers the whole fleet)
+#  - phone (direct): push via IoT Hub twin (no rebuild): properties.desired.config.ingestToken
+#  - shaw_bridge: set SHAW_INGEST_TOKEN / INGEST_TOKEN env (as a secret) and restart
 az iot hub device-twin update -n drone-audio-hub-mchmr -d <DEVICE> --desired '{"config":{"ingestToken":"'"$T"'"}}'
 ```
 
@@ -363,6 +388,12 @@ A feeder runs `MGMT_MODE=local` (logs SoH only) until you mount its per-device
 
 ### Adding Shaw (QST) sensors specifically
 
+> **Temporary, Shaw-only.** This is the one feeder hosted inside the Azure
+> deployment — it has to be co-located to pull the upstream QST API. It is a
+> stopgap until Shaw audio arrives over the same gateway→`ingest` path as phones.
+> For any *new* (non-Shaw) sensor, use the middle-man gateway model above instead
+> of standing up another Container App.
+
 Shaw stations (`ARGOS-SHAW-SH###`) are fed by the **`shaw_bridge`** Container App,
 which live-pulls audio windows from the upstream QST API (`/api/v1/audio`, clean
 WAV) using Keycloak client-credentials, chops them into 5 s FLAC bursts, and POSTs
@@ -372,6 +403,14 @@ to ingest under `origin=argos`. To add/refresh Shaw stations:
 2. Ensure the Shaw bridge's gateway token owner (`ARGOS-SHAW-*`) is in ingest's map.
 3. The bridge auto-discovers active SH stations from QST inventory — no roster
    edit needed for stations the QST source already serves.
+
+The bridge's Container-App shape (the recipe to copy *only* if you must
+co-locate another QST-style puller): a no-ingress app **count-gated on an
+`_enabled` bool**, `min=max=1` (one process drives the roster — never scale out),
+the shared user identity + ACR admin-cred fallback, and
+`lifecycle.ignore_changes` on the image. Build with `az acr build`; roll with
+`az containerapp update --image`; it is **not** in the CI matrix (build
+manually).
 
 QST credentials live **outside this repo** at `../yamnet-drone-detector/.env`
 (`QST_*`) and are passed at apply time (the bridge is `count`-gated on
