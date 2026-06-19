@@ -182,27 +182,44 @@ def cmd_list(_args):
         print(f"  owner={owner!r:28} [{kind}]  tokens={n}")
 
 
-def do_revoke(device_id: str, platform: str = "iot", apply: bool = False, wipe: bool = False) -> int:
+def do_revoke(device_id: str, platform: str = "iot", apply: bool = False,
+              wipe: bool = False, compromised: bool = False) -> int:
     """Revoke a device: the portable data-plane token kill (always) + the
     pluggable management-plane disable. Reusable by the quarantine watchdog.
-    Returns the number of tokens removed."""
+    Returns the number of tokens removed.
+
+    ANCHOR GUARDRAIL (remote unattended fleet): the IoT Hub identity (or DPS
+    enrollment) is the device's DURABLE RECOVERY ANCHOR. A sensor dark for
+    months — solar panel snowed over — recovers on wake by re-authenticating to
+    IoT Hub and pulling fresh config (incl. a re-rotated token) from its twin.
+    Disabling that identity destroys the only remote-recovery path, leaving a
+    truck roll as the sole fix. So the data-plane token kill (revocable AND
+    re-issuable cloud-side, so recoverable) is the default block; the IoT
+    identity is touched ONLY when the device is genuinely `compromised=True`.
+    `wipe` likewise implies compromise (you don't remote-wipe a device you intend
+    to recover). Merely-offline / suspected-abused → token kill only."""
     tokens = load_tokens()
     keys = device_token_keys(tokens, device_id)
-    print(f"revoke {device_id}: {len(keys)} token(s) in the allowlist")
+    print(f"revoke {device_id}: {len(keys)} token(s) in the allowlist"
+          + ("  [COMPROMISED — anchor will be disabled]" if (compromised or wipe) else ""))
     if not keys:
         print("  (no matching token — already revoked or unknown device)")
-    for k in keys:                       # 1) DATA PLANE (portable kill switch)
+    for k in keys:                       # 1) DATA PLANE (portable, recoverable kill switch)
         tokens.pop(k, None)
     save_tokens(tokens, apply)
     mgr = manager(platform)              # 2) MANAGEMENT PLANE (pluggable)
-    mgr.disable(device_id, apply)
-    if wipe:
-        mgr.wipe(device_id, apply)
+    if compromised or wipe:
+        mgr.disable(device_id, apply)    # destroys the recovery anchor — only on compromise
+        if wipe:
+            mgr.wipe(device_id, apply)
+    else:
+        print("  [anchor preserved] IoT identity left enabled so the device can "
+              "self-recover from its twin on reconnect (pass --compromised to disable it)")
     return len(keys)
 
 
 def cmd_revoke(args):
-    do_revoke(args.device, args.platform, args.apply, args.wipe)
+    do_revoke(args.device, args.platform, args.apply, args.wipe, args.compromised)
     print("done" if args.apply else "dry-run only — re-run with --apply to enforce")
 
 
@@ -231,7 +248,12 @@ def main():
     p.add_argument("--apply", action="store_true", help="execute (default: dry-run)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list").set_defaults(func=cmd_list)
-    r = sub.add_parser("revoke"); r.add_argument("device"); r.add_argument("--wipe", action="store_true"); r.set_defaults(func=cmd_revoke)
+    r = sub.add_parser("revoke"); r.add_argument("device")
+    r.add_argument("--wipe", action="store_true", help="C2D remote-wipe (implies --compromised)")
+    r.add_argument("--compromised", action="store_true",
+                   help="device is compromised: ALSO disable the IoT identity (destroys the "
+                        "remote-recovery anchor). Omit for offline/abused devices you intend to recover.")
+    r.set_defaults(func=cmd_revoke)
     ro = sub.add_parser("rotate"); ro.add_argument("device"); ro.set_defaults(func=cmd_rotate)
     args = p.parse_args()
     args.func(args)

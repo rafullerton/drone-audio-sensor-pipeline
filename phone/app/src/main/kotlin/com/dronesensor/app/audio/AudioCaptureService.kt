@@ -158,14 +158,49 @@ class AudioCaptureService : Service() {
         }
     }
 
-    /** Twin desired-properties: route OTA descriptor + apply config overrides. */
+    /**
+     * Twin desired-properties: route OTA descriptor + apply config overrides.
+     *
+     * This is the **remote self-recovery path**. The device fetches desired
+     * config on every IoT Hub connect (cold boot included), so a sensor that has
+     * been dark for months — solar panel snowed over, then cleared by wind —
+     * pulls its *current* ingest URL/token the moment it reconnects, with no
+     * human on site. That only works if the field names match what the cloud
+     * pushes: the canonical wire convention is **snake_case** (`ingest_token` /
+     * `ingest_url`, per [ProvisioningPayload] and scripts/sensor_cred.py rotate).
+     * We read snake_case first and keep the old camelCase as a fallback so either
+     * convention recovers a device. A rotated token pushed cloud-side that the
+     * device silently ignored would defeat recovery entirely — hence the dual read.
+     */
     private fun handleDesired(desired: JSONObject, otaUpdater: OtaUpdater) {
         otaUpdater.onDesired(desired)
         desired.optJSONObject("config")?.let { c ->
             val config = AppConfig.get(this)
-            c.optString("ingestUrl").takeIf { it.isNotBlank() }?.let { config.ingestUrl = it }
-            c.optString("ingestToken").takeIf { it.isNotBlank() }?.let { config.ingestToken = it }
-            Log.i(TAG, "applied twin config overrides")
+            fun pick(vararg keys: String): String? =
+                keys.asSequence().map { c.optString(it) }.firstOrNull { it.isNotBlank() }
+
+            var changed = false
+            pick("ingest_url", "ingestUrl")?.let {
+                if (it != config.ingestUrl) { config.ingestUrl = it; changed = true }
+            }
+            pick("ingest_token", "ingestToken")?.let {
+                if (it != config.ingestToken) { config.ingestToken = it; changed = true }
+            }
+            if (changed) {
+                Log.i(TAG, "applied twin config overrides (recovered ingest creds from twin)")
+                // Report consumption so the cloud twin-refresher can confirm the
+                // device actually picked up a rotated token (vs. silently dropping
+                // it). configRev = a short fingerprint of the live token, not the
+                // token itself — never report the secret to reported twin.
+                iotHub?.reportTwin(
+                    mapOf(
+                        "configAppliedMs" to System.currentTimeMillis(),
+                        "ingestTokenRev" to config.ingestToken.takeLast(6),
+                    )
+                )
+            } else {
+                Log.d(TAG, "twin config overrides unchanged")
+            }
         }
     }
 

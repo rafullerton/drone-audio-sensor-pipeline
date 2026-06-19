@@ -106,10 +106,22 @@ def evaluate(window_min, fp_max, max_kmh, burst_factor):
         n = len(dets.get(dev, []))
         if n > fp_max:
             reasons.append(f"FP-spike: {n} confirmed detections in {window_min}m (> {fp_max})")
-        # 2) impossible cadence
+        # 2) impossible cadence — judged on the CAPTURED-TIME SPAN the bursts
+        #    cover, not the raw arrival count. A device reconnecting after an
+        #    outage flushes its buffered backlog all at once; those bursts are
+        #    legitimate (their captured_ms span the real elapsed capture time),
+        #    so counting arrivals would false-fire on every recovery. A true
+        #    flood is many bursts whose captured_ms cluster into a span far
+        #    shorter than count*5 s. Compare count against the cadence ceiling
+        #    for the span they actually cover.
         caps = sorted(bursts.get(dev, []))
-        if len(caps) > expected_bursts * burst_factor:
-            reasons.append(f"flood: {len(caps)} bursts in {window_min}m (> {burst_factor}x the {expected_bursts:.0f} cadence max)")
+        if len(caps) >= 2:
+            span_s = max((caps[-1] - caps[0]) / 1000.0, 5.0)  # ≥ one cadence step
+            cadence_ceiling = (span_s / 5.0) * burst_factor
+            if len(caps) > cadence_ceiling:
+                reasons.append(f"flood: {len(caps)} bursts covering only {span_s:.0f}s of capture time "
+                               f"(> {burst_factor}x the {span_s/5:.0f} bursts that span allows) — "
+                               f"replay/injection, not reconnect catch-up")
         if caps and caps[-1] > now + 120_000:
             reasons.append("clock: newest captured_ms is >2m in the future")
         # monotonicity on the raw (arrival-order) sequence, not the sorted copy:
@@ -149,10 +161,16 @@ def run_once(args):
         for r in reasons:
             print(f"      - {r}")
         if args.enforce:
-            print(f"      → QUARANTINE {dev} (revoke token, platform={args.platform})")
-            sc.do_revoke(dev, platform=args.platform, apply=True, wipe=False)
+            # SUSPEND, never disable the anchor. An automated rule must not
+            # destroy a remote sensor's IoT identity — that's the durable
+            # recovery anchor an unattended-for-months device needs to
+            # self-heal on wake. The token kill is recoverable (re-rotate
+            # re-issues), so a false positive here is a fixable suspension, not
+            # a truck roll. Compromise → disable the anchor by HAND, never auto.
+            print(f"      → SUSPEND {dev} (data-plane token kill, recoverable; anchor preserved, platform={args.platform})")
+            sc.do_revoke(dev, platform=args.platform, apply=True, wipe=False, compromised=False)
         else:
-            print(f"      → would quarantine (run with --enforce): scripts/sensor_cred.py revoke {dev} --apply")
+            print(f"      → would suspend (run with --enforce): scripts/sensor_cred.py revoke {dev} --apply")
 
 
 def main():

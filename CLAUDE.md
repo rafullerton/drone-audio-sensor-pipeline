@@ -486,6 +486,20 @@ ever paid when you deliberately pull audio back for re-processing.
   version bump is the designed recovery. **Build SAS by appending the token to a
   hand-built `…/apks/app-X.apk?` URL — never `--full-uri`.**) Install is silent
   on a Device-Owner phone, else operator-confirmed.
+- **Remote self-recovery (Gen 3.18, code — NOT yet built/deployed).** The fleet
+  is unattended for **months** and must self-heal after an unexpected outage
+  (solar panel snows over → wind clears it → cold boot, no human). Recovery loop:
+  device wakes → re-auths to IoT Hub with its **durable identity key** → fetches
+  twin `desired` → applies `desired.config.ingest_token`/`ingest_url` → resumes.
+  **Fix that makes it work:** `AudioCaptureService.handleDesired` now reads the
+  **canonical snake_case** twin keys the cloud actually pushes (`ingest_token`/
+  `ingest_url`; camelCase kept as fallback). *Before 3.18 it read only camelCase,
+  so a token rotated while a device was dark was **silently dropped** — recovery
+  was broken.* It reports `ingestTokenRev` (last 6 chars, never the secret) to
+  reported twin so the cloud can confirm uptake. Cloud half = `scripts/twin_refresh.py`
+  (below). **The recovery anchor is the IoT identity key — tooling must never burn
+  it for a merely-offline device** (see server/ops hardening). Runbook:
+  [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md) → *Remote recovery*.
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
@@ -526,10 +540,24 @@ ever paid when you deliberately pull audio back for re-processing.
     - `scripts/quarantine_watch.py` — per-device anomaly quarantine (FP spike /
       impossible cadence / GPS jump → `sensor_cred.do_revoke`). **Built, not
       deployed** (like `tier_sync`); alert-only until thresholds are tuned, then
-      deploy as a Container App/cron with `--enforce`.
-    - Still a *policy* choice, not code: ingest tokens/IoT keys are per-device &
-      revocable but **static** — schedule periodic `rotate` (or wire short-lived
-      tokens); `ARGOS-SHAW-*` gateway token is the priority to rotate.
+      deploy as a Container App/cron with `--enforce`. **SUSPENDS** (recoverable
+      token kill), never disables the anchor; flood rule judges captured-time
+      span (not arrival count) so reconnect catch-up isn't mistaken for a flood.
+    - `scripts/twin_refresh.py` — **cloud half of remote recovery.** Reconciles
+      each twin's `desired.config.ingest_token` against the live allowlist (so a
+      device dark during a rotation wakes to the CURRENT token) + re-mints the
+      short OTA SAS for the already-uploaded blob before it lapses. Dry-run by
+      default; run on a schedule (`--apply --interval 21600`). Never touches the
+      IoT identity.
+    - **ANCHOR GUARDRAIL:** `sensor_cred.py revoke` is data-plane-only and
+      *recoverable* by default; it disables the IoT identity (the durable
+      recovery anchor) **only** with `--compromised`/`--wipe` (hand-only, for a
+      genuinely lost/hostile device). An offline-but-trusted device keeps its
+      anchor so it can self-recover from its twin on wake.
+    - Ingest tokens/IoT keys are per-device & revocable but **static** —
+      periodic `rotate` is now recovery-safe (the device re-pulls from its twin;
+      keep `twin_refresh.py` running); `ARGOS-SHAW-*` gateway token is the
+      priority to rotate.
 - **Simulator audio sources** (precedence in `BurstSynth.burst`): **positive
   injection** (scheduled drone + `real_clip_dir` available) > `sim_clips/`
   sample-clip replay > synthetic. **Sample-clip replay** is the realistic
