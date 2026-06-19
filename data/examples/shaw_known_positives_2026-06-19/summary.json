@@ -74,5 +74,10 @@
       "fired_chunks": 42
     },
     "note": "Two-stage HGB gate; each chunk carries ProbTPStage1 + ProbTPStage2 (null on non-fired, as in the quiet-room cascade). Fired chunks have ProbTPStage1>=0.98 (stage1 gate); stage2@0.0 passes through (informational). The strict stage1 is why Shaw recall is ~half the RF gate (RF: 5s 32/87, 10s 38/87) \u2014 the intended FP-tightness tradeoff, not a misconfig."
+  },
+  "shaw_bank_results": {
+    "finding": "templates_shaw_drones_2temps.npz (the production VALIDATOR_GANON_V4_BANK) is BYTE-IDENTICAL to templates_drones_2temps.npz (same sha256 0f58a32a\u2026, same 2 templates) \u2014 they are two copies of the same bank.",
+    "implication": "The 'results' (RF) and 'cascade_results' (cascade) blocks above ARE production-faithful for the bank. Re-running with the Shaw bank gave identical recall (RF 32/38, cascade 20/21 at 5s/10s), confirming the bank name difference is cosmetic. No separate Shaw-bank JSONL needed.",
+    "production_gate": "cascade (VALIDATOR_GANON_V4_DET_CONFIG=cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json) \u2014 recall = cascade_results = 20/87 (5s), 21/87 (10s)."
   }
 }

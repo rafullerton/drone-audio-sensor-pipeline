@@ -930,11 +930,12 @@ Still open:
   and removing the bare ones — log now reads **`backend=ganon-v6p-cascade`** (genuinely
   on cascade). The cascade config + `models/…__stage{1,2,3}.joblib` are bundled in
   `win10s-v1`; the hardcoded `/home/kgoddard/…` path auto-resolves to the bundled
-  `models/`. **TEMPLATE-BANK NOTE:** production also has out-of-band
-  **`VALIDATOR_GANON_V4_BANK=templates_shaw_drones_2temps.npz`** (the SHAW-tuned bank),
-  but the offline eval + the `shaw_known_positives` fixture used the GENERIC
-  `templates_drones_2temps.npz` — so the fixture's recall (RF 38/87, cascade 21/87)
-  does NOT reflect production's bank; re-run with the Shaw bank for true prod recall.
+  `models/`. **TEMPLATE-BANK NOTE (false alarm — resolved):** production has out-of-band
+  **`VALIDATOR_GANON_V4_BANK=templates_shaw_drones_2temps.npz`** vs the eval/fixture's
+  `templates_drones_2temps.npz` — but the two `.npz` are **BYTE-IDENTICAL** (same
+  sha256 `0f58a32a…`, same 2 templates; two copies of one bank). Re-running with the
+  Shaw bank gave **identical** recall (RF 32/38, cascade 20/21 @5s/10s), so the fixture
+  IS production-faithful and the bank name difference is cosmetic.
   **TRADEOFF (measured w/ generic bank):** the cascade **roughly halves Shaw recall**
   vs RF on the 87 positives; tighter TP/FP gate, not a recall win. Quiet-room FP class
   it suppresses is already floored out (−50 dBFS), so the FP benefit is largely
