@@ -148,7 +148,10 @@ class DeviceSignatureVerifier:
         parts = jws.split(".")
         if len(parts) != 3:
             raise MalformedJwsError("compact JWS must have 3 dot-separated parts")
-        return json.loads(b64url_decode(parts[0]))
+        try:
+            return json.loads(b64url_decode(parts[0]))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise MalformedJwsError(f"bad protected header: {exc}") from exc
 
     def verify_compact(
         self, jws: str, public_key: ec.EllipticCurvePublicKey

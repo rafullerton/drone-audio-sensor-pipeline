@@ -18,7 +18,9 @@ import logging
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
 from .config import Config
-from .redis_sink import RedisSink
+from .redis_sink import RedisSink, ReplayRejected
+from .registry import CachedKeyResolver
+from .verify import BurstVerifier, VerificationError
 
 log = logging.getLogger("ingest.app")
 
@@ -32,15 +34,23 @@ def _f(value: str | None) -> float | None:
         return None
 
 
-def create_app(cfg: Config | None = None) -> FastAPI:
+def create_app(
+    cfg: Config | None = None,
+    resolver: CachedKeyResolver | None = None,
+    sink: RedisSink | None = None,
+) -> FastAPI:
     cfg = cfg or Config()
     # Public endpoint — don't advertise the schema. openapi_url=None also disables
     # the /docs + /redoc UIs that render from it.
     app = FastAPI(title="drone-audio-ingest", version="0.1.0",
                   openapi_url=None, docs_url=None, redoc_url=None)
-    sink = RedisSink(cfg)
+    sink = sink if sink is not None else RedisSink(cfg)
     app.state.cfg = cfg
     app.state.sink = sink
+    # Signature verification is active only when turned on AND a key resolver is
+    # wired (the Cosmos-backed registry; a CachedKeyResolver in tests). Without
+    # one, bursts are published unsigned (signature_verified=0) as before.
+    app.state.verifier = BurstVerifier(resolver) if resolver is not None else None
 
     @app.on_event("startup")
     async def _startup() -> None:
@@ -69,6 +79,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def post_burst(
         request: Request,
         authorization: str | None = Header(default=None),
+        x_device_jws: str | None = Header(default=None),
+        x_relay_route: str | None = Header(default=None),
         x_device_id: str | None = Header(default=None),
         x_seq: str | None = Header(default=None),
         x_captured_ms: str | None = Header(default=None),
@@ -82,8 +94,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         x_session_id: str | None = Header(default=None),
     ) -> dict:
         _check_auth(cfg, authorization, x_device_id)
-        if not x_device_id:
-            raise HTTPException(status_code=400, detail="missing x-device-id")
 
         body = await request.body()
         if not body:
@@ -91,10 +101,53 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if len(body) > cfg.max_body_bytes:
             raise HTTPException(status_code=413, detail="burst too large")
 
+        verifier = app.state.verifier
+        # transport is derived from the relay (server-side), never trusted from a
+        # phone; "direct" when no relay forwarded it.
+        transport = (x_relay_route or "direct")
+
+        if cfg.verify_signature and verifier is not None and x_device_jws:
+            # Signed path: the manifest is authoritative. Identity + location come
+            # from the verified payload, NOT the unsigned x-* headers.
+            try:
+                vb = verifier.verify(x_device_jws, body)
+            except VerificationError as exc:
+                raise HTTPException(status_code=401, detail=f"signature: {exc}") from exc
+            site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
+            try:
+                msg_id = await sink.publish_burst_verified(
+                    device_id=vb.device_id,
+                    session_id=x_session_id or "live",
+                    seq=vb.sequence,
+                    sample_rate=vb.sample_rate,
+                    codec=vb.codec,
+                    duration_ms=vb.duration_ms,
+                    captured_ms=vb.captured_ms,
+                    latitude=vb.latitude,
+                    longitude=vb.longitude,
+                    altitude=vb.altitude,
+                    site_label=site_label,
+                    origin=origin,
+                    audio=body,
+                    message_id=vb.message_id,
+                    boot_id=vb.boot_id,
+                    kid=vb.kid,
+                    transport=transport,
+                )
+            except ReplayRejected as exc:
+                # Duplicate / stale / revoked — idempotent reject, not an error.
+                raise HTTPException(status_code=409, detail=f"replay: {exc.reason}") from exc
+            return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
+
+        # Unsigned path. Post-cutover, reject it entirely.
+        if cfg.require_signature:
+            raise HTTPException(status_code=401, detail="signature required")
+        if not x_device_id:
+            raise HTTPException(status_code=400, detail="missing x-device-id")
+
         # Site + origin are SERVER info: assigned here from the device id for
         # mapped devices (phones send neither), else the client header (feeders).
         site_label, origin = cfg.site_origin_for(x_device_id, x_site, x_origin)
-
         msg_id = await sink.publish_burst(
             device_id=x_device_id,
             session_id=x_session_id or "live",
@@ -108,8 +161,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             site_label=site_label,
             origin=origin,
             audio=body,
+            transport=transport,
         )
-        return {"id": msg_id.decode(), "bytes": len(body)}
+        return {"id": msg_id.decode(), "bytes": len(body), "verified": False}
 
     return app
 
