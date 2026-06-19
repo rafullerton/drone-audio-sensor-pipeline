@@ -125,9 +125,27 @@ class IoTHubManagement:
             self._client = None
 
 
+def _conn_map_from_env(raw: str) -> dict:
+    """Parse ``SIM_MGMT_CONN_JSON`` — a ``{device_id: connection_string}`` map.
+    Lets a container receive all per-device IoT Hub connection strings as one
+    secret env var instead of mounting a ``.conn`` file per device."""
+    if not raw:
+        return {}
+    try:
+        m = json.loads(raw)
+    except ValueError:
+        log.error("SIM_MGMT_CONN_JSON is not valid JSON; ignoring")
+        return {}
+    return {str(k): str(v) for k, v in m.items()} if isinstance(m, dict) else {}
+
+
 def build_management(
     cfg, device_id: str, on_command: CommandHandler | None = None
 ) -> Management:
     if cfg.management.mode == "iothub":
+        # Prefer an inline conn map (container secret) over on-disk .conn files.
+        conn_map = _conn_map_from_env(cfg.management.conn_json)
+        if device_id in conn_map:
+            return IoTHubManagement(device_id, conn_map[device_id], on_command)
         return IoTHubManagement.from_conn_dir(device_id, cfg.management.conn_dir, on_command)
     return LocalManagement(device_id, on_command)

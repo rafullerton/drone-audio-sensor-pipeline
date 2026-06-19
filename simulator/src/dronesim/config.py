@@ -67,6 +67,10 @@ class ManagementConfig:
 
     mode: str = field(default_factory=lambda: _env("MGMT_MODE", "local"))
     conn_dir: str = field(default_factory=lambda: _env("MGMT_CONN_DIR", ".devices"))
+    # Optional ``{device_id: connection_string}`` JSON map (a single container
+    # secret) — preferred over per-device ``.conn`` files when set. Lets the
+    # simulator report SoH twins to IoT Hub without mounting a volume.
+    conn_json: str = field(default_factory=lambda: _env("MGMT_CONN_JSON", ""))
     # SoH is slow-changing state, so 60 s keeps the IoT Hub message bill low
     # (300 sensors @ 60 s ~= 432k msgs/day ~= 2 S1 units) without losing
     # meaningful fidelity. Audio detection, not SoH freshness, is the

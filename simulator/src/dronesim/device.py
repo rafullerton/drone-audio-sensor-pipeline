@@ -29,6 +29,72 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+class DeviceHealth:
+    """Stateful, plausible battery/thermal model for one simulated phone.
+
+    Evolves once per heartbeat (``tick``):
+
+      * **Battery** slowly *discharges* while unplugged; when it gets low the
+        phone goes on the charger and *recharges* (faster than it drained, like
+        a real phone), then unplugs near full and the cycle repeats.
+      * **Charging** is the boolean that drives the cycle above.
+      * **Temperature** drifts toward an ambient setpoint that is markedly
+        higher while charging (a phone warms up on the charger) and near ambient
+        while idle, smoothed so it ramps rather than jumps.
+
+    Each device is seeded differently so the fleet is out of phase (some
+    charging, some draining, at different levels) instead of in lockstep.
+    """
+
+    AMBIENT_C = 24.0
+    LOW_PCT = 18.0   # plug in at/below this
+    FULL_PCT = 100.0  # unplug at/above this
+
+    def __init__(self, rng: random.Random) -> None:
+        self._rng = rng
+        # Start scattered across the cycle: random level, charging iff low.
+        self.battery = rng.uniform(35.0, 100.0)
+        self.charging = self.battery <= 30.0
+        self.temp_c = rng.uniform(self.AMBIENT_C + 1.0, self.AMBIENT_C + 4.0)
+        # A stable per-device cellular floor with only light per-tick jitter.
+        self._rssi_base = rng.randint(-103, -72)
+
+    def tick(self) -> None:
+        if self.charging:
+            self.battery += self._rng.uniform(3.0, 6.0)   # charges faster
+            if self.battery >= self.FULL_PCT:
+                self.battery = self.FULL_PCT
+                self.charging = False                      # unplug near full
+        else:
+            self.battery -= self._rng.uniform(1.0, 3.0)    # slow drain
+            if self.battery <= self.LOW_PCT:
+                self.battery = max(self.battery, 5.0)
+                self.charging = True                       # plug in when low
+        self.battery = max(0.0, min(100.0, self.battery))
+        # Thermal: warmer setpoint on the charger; ease toward it (not a jump).
+        if self.charging:
+            setpoint = self.AMBIENT_C + self._rng.uniform(9.0, 13.0)
+        else:
+            setpoint = self.AMBIENT_C + self._rng.uniform(1.0, 4.0)
+        self.temp_c += (setpoint - self.temp_c) * 0.35
+
+    @property
+    def battery_percent(self) -> int:
+        return int(round(self.battery))
+
+    @property
+    def battery_temp_deci_c(self) -> int:
+        return int(round(self.temp_c * 10.0))
+
+    @property
+    def cellular_rssi_dbm(self) -> int:
+        return self._rssi_base + self._rng.randint(-2, 2)
+
+    @property
+    def thermal_state(self) -> str:
+        return "fair" if self.temp_c >= 36.0 else "nominal"
+
+
 class SimulatedDevice:
     def __init__(self, cfg, station: Station, index: int, data: RedisDataPlane) -> None:
         self._cfg = cfg
@@ -37,6 +103,7 @@ class SimulatedDevice:
         self._synth = BurstSynth(cfg, index)
         self._mgmt = build_management(cfg, station.device_id, self._on_command)
         self._rng = random.Random(cfg.fleet.seed + 1000 + index)
+        self._health = DeviceHealth(random.Random(cfg.fleet.seed + 5000 + index))
 
         self._session_id = uuid.uuid4().hex
         self._seq = 0
@@ -68,6 +135,9 @@ class SimulatedDevice:
                 "site": self._station.site_label,
                 "location": {"lat": self._station.latitude, "lon": self._station.longitude},
                 "state": "active",
+                # Report SoH immediately so the registry shows battery/temp/
+                # charging on the first read, before the first heartbeat tick.
+                **self._soh_twin(),
             }
         )
 
@@ -108,20 +178,43 @@ class SimulatedDevice:
     async def send_heartbeat(self) -> None:
         if not self._active:
             return
+        # Advance the battery/thermal model one step, then publish it both ways:
+        # a D2C SoH telemetry message AND a twin reported-property patch (the
+        # admin Registered tab reads SoH from the twin, not from telemetry).
+        self._health.tick()
         await self._mgmt.send_telemetry(self._soh())
+        await self._mgmt.report_twin(self._soh_twin())
+
+    def _soh_twin(self) -> dict:
+        """SoH as IoT Hub twin reported properties, matching the field names the
+        admin device repo reads (batteryPercent / batteryTemperatureDeciC /
+        charging / cellularRssiDbm / sohReportedAtMs)."""
+        h = self._health
+        return {
+            "batteryPercent": h.battery_percent,
+            "batteryTemperatureDeciC": h.battery_temp_deci_c,
+            "charging": h.charging,
+            "cellularRssiDbm": h.cellular_rssi_dbm,
+            "appVersion": "sim-0.1.0",
+            "state": "active" if self._active else "wiped",
+            "sohReportedAtMs": _now_ms(),
+        }
 
     def _soh(self) -> dict:
-        # Plausible, lightly-jittered state of health.
+        # Plausible, evolving state of health (see DeviceHealth).
+        h = self._health
         return {
             "deviceId": self._station.device_id,
             "sessionId": self._session_id,
             "ts": _now_ms(),
             "framesSent": self._frames_sent,
             "lastSeq": self._seq,
-            "batteryPercent": self._rng.randint(55, 100),
-            "thermalState": self._rng.choice(["nominal", "nominal", "fair"]),
-            "networkType": self._rng.choice(["cellular", "wifi"]),
-            "cellularRssiDbm": self._rng.randint(-105, -70),
+            "batteryPercent": h.battery_percent,
+            "charging": h.charging,
+            "batteryTemperatureDeciC": h.battery_temp_deci_c,
+            "thermalState": h.thermal_state,
+            "networkType": "cellular",
+            "cellularRssiDbm": h.cellular_rssi_dbm,
             "lat": self._station.latitude,
             "lon": self._station.longitude,
             "locationStatus": "fix",
