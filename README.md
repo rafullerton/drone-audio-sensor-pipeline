@@ -260,6 +260,15 @@ Models default to **mock** so the cascade is testable locally; set `*_MODE=real`
 `*_BACKEND=…` with real artifacts to run the real models. The admin reads the
 `detections` stream (`ADMIN_DETECTIONS_SOURCE=redis`).
 
+> **The simulator is NOT a feeder — it bypasses `ingest`.** `dronesim` `XADD`s
+> bursts **straight to Redis `audio_bursts`** (`simulator/.../dataplane.py`), so it
+> carries **no ingest bearer token and no OTA SAS** — there's no data-plane auth to
+> satisfy (it's behind the trusted Redis) and no OTA (it's a Container App, rolled
+> by image, not a managed device). Because it skips `ingest`, it **stamps its own
+> `site`/`origin`/`received_ms`** rather than getting them server-side from
+> `INGEST_DEVICE_MAP` (`origin=sim`). Don't give the simulator a token or expect it
+> in the allowlist — that's the deliberate test-rig vs. production-sensor split.
+
 ---
 
 ## How-to: connect a new sensor (write a feeder)
@@ -285,8 +294,8 @@ x-captured-ms: <epoch ms, device clock>
 x-sample-rate: 16000
 x-duration-ms: 5000
 x-codec:       flac
-x-origin:      <fleet tag: device | sim | argos | webcam | …>
-x-site:        <site label>
+x-origin:      <fleet tag>     # OPTIONAL — see note; server can assign it
+x-site:        <site label>    # OPTIONAL — site is server-side info; server can assign it
 x-lat: <lat>   x-lon: <lon>
 x-session-id:  <optional>
 
@@ -299,6 +308,15 @@ Reuse `webcam_bridge/.../ingest_client.py` verbatim — it sends the bearer when
 
 **3. Pick an `origin` tag.** `device` (phones), `sim` (throwaway — ~1 h Cosmos
 TTL), `argos` (Shaw), `webcam`. Non-`sim` origins get the prod (1-year) TTL.
+
+> **Site + origin are SERVER info for hardened sensors.** `ingest` can stamp
+> `site`/`origin` itself, keyed by `x-device-id`, via the **`INGEST_DEVICE_MAP`**
+> env (`{device_id: {site, origin}}`). A device **in the map is authoritative** —
+> the client's `x-site`/`x-origin` are ignored (so a captured/spoofing sensor can't
+> claim another site/mission, and the device id can be an opaque **site codeword**
+> like `GRANITE-003` that reveals nothing). A device **not in the map** falls back
+> to the headers above (the simple feeder path). Phones omit both headers and are
+> mapped server-side; new fleets should do the same. See *Credentials & expiry*.
 
 **4. Run the feeder wherever it lives — `ingest` is a public HTTPS endpoint.**
 A feeder needs only network reach to `https://<ingest-fqdn>/v1/bursts` and a
@@ -385,6 +403,45 @@ az iot hub device-twin update      -n drone-audio-hub-mchmr -d <DEVICE-ID> \
 
 A feeder runs `MGMT_MODE=local` (logs SoH only) until you mount its per-device
 `.conn` connection string and flip to `MGMT_MODE=iothub`.
+
+### Credentials & expiry — what lasts, what doesn't
+
+Three credentials per managed sensor. **Only the OTA SAS expires** — internalize
+that before onboarding a new site or stepping-stone gateway:
+
+| Credential | Grants | Expires? | Revoke / rotate |
+|---|---|---|---|
+| **IoT Hub identity key** | management plane (twin, OTA delivery, C2D, SoH) — the **durable recovery anchor** | **No** | `sensor_cred.py revoke --compromised` (anchor kill, hand-only) |
+| **Ingest bearer token** | data plane (POST audio) | **No** (static) | `sensor_cred.py revoke` / `rotate` (data-plane only, recoverable) |
+| **OTA SAS** (in twin `desired.ota.url`) | download the APK blob | **Yes — 7 days** | `revoke-ota <device>` (deletes its blob) |
+
+- The IoT key is **per-device and can't be renamed in place** — converting a
+  device's identity (e.g. to a site codeword) is a **cable-only re-provision**
+  (remote re-key bricks the management plane: the phone reads the new connection
+  string over the connection being replaced). Runbook in
+  [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md).
+- The ingest token never lapses, so a sensor **never loses the data plane to
+  expiry** — only to an explicit revoke. Rotation is recovery-safe (the device
+  re-pulls the new token from its twin on reconnect).
+
+**OTA + the expiring SAS** (`scripts/ota_push.py`):
+
+```bash
+scripts/ota_push.py --apply lock-apks                         # apks container private (SAS-only access)
+scripts/ota_push.py --apply push app.apk 21 "Gen 3.21" GRANITE-003 GRANITE-004   # per-device blob + own 7-day SAS each
+scripts/ota_push.py --apply revoke-ota GRANITE-004            # kill ONE device's OTA (delete its blob)
+```
+
+Each device gets its **own blob** (`apks/<device>/app-X.apk`) + **own SAS** — no
+shared OTA credential, individually revocable. **A device dark past the 7-day SAS
+keeps running fine; it just can't OTA** until the SAS is re-minted.
+**`scripts/twin_refresh.py`** re-mints each twin's SAS before it lapses (and
+reconciles the twin's ingest token against the live allowlist) — run it on a
+schedule so a months-dark sensor wakes to valid OTA + current token:
+
+```bash
+scripts/twin_refresh.py --apply --interval 21600              # every 6 h; dry-run without --apply
+```
 
 ### Adding Shaw (QST) sensors specifically
 
@@ -507,6 +564,13 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
 ## Auth & security
 
 - **Ingest:** per-device bearer tokens (above). `openapi.json`/docs are disabled.
+- **Credential lifecycle:** IoT key (durable management/recovery **anchor**) and
+  ingest token (data plane) are **static — they never expire**, only revoke/rotate;
+  the **OTA SAS is the one expiring credential** (7-day, per-device, re-minted by
+  `twin_refresh.py`). A site codeword can be the device id so a captured sensor
+  reveals no site/mission; `site`/`origin` are stamped server-side
+  (`INGEST_DEVICE_MAP`). Full model + tooling (revoke/rotate, OTA hygiene,
+  anomaly quarantine, remote recovery): **[docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md)**.
 - **Admin dashboard:** required login (`ADMIN_REQUIRE_AUTH=true`). Two paths to one
   identity — **Entra** Easy Auth (org users) and **local** username/password
   (Argon2id + signed session cookie, for SCIF operators). Authorization is a
@@ -515,7 +579,8 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
   runbook: **[docs/AUTH.md](docs/AUTH.md)**.
 - **Site-RBAC:** every site-bearing view is filtered to the caller's
   `allowed_sites` (admins bypass). Sites (`Patrick · Shaw · R&D`) are derived at
-  read time from the per-device `site` label.
+  read time from the record's `site` (now server-assigned via `INGEST_DEVICE_MAP`)
+  and the device-id codeword (`admin/site.py`, e.g. `GRANITE*` → Patrick).
 - **Identity:** managed identities everywhere (passwordless); one user-assigned
   identity holds AcrPull-fallback + Cosmos Data Contributor, reused by all apps.
 
