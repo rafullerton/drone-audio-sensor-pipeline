@@ -21,8 +21,8 @@
                 {% if d.battery_percent is number %}
                     {{ d.battery_percent }}%{% if d.charging %} ⚡{% endif %}
                     {% if d.battery_temp_c is number %} · {{ '%.1f'|format(d.battery_temp_c) }}°C{% endif %}
-                    {% if d.network_type is defined and d.network_type == 'wifi' %} · wifi
-                    {% elif d.cell_rssi_dbm is number and d.cell_rssi_dbm != 0 %} · {{ d.cell_rssi_dbm }}dBm{% endif %}
+                    {% if d.network_type is defined and d.network_type == 'wifi' %} · wifi{% if d.wifi_rssi_dbm is number and d.wifi_rssi_dbm != 0 %} {{ d.wifi_rssi_dbm }}dBm{% endif %}{% endif %}
+                    {% if d.cell_rssi_dbm is number and d.cell_rssi_dbm != 0 %} · cell {{ d.cell_rssi_dbm }}dBm{% endif %}
                 {% else %}<span class="muted">N/A</span>{% endif %}
             </td>
             <td>{{ d.app_version or '—' }}</td>

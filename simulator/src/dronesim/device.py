@@ -56,11 +56,11 @@ class DeviceHealth:
         self.battery = rng.uniform(35.0, 100.0)
         self.charging = self.battery <= 30.0
         self.temp_c = rng.uniform(self.AMBIENT_C + 1.0, self.AMBIENT_C + 4.0)
-        # This is a WiFi-only fleet (no cellular — that's why the phones SNTP
-        # time-sync). So cellular RSSI is N/A (reported 0, like the real
-        # phones); WiFi RSSI is the real link signal — a stable per-device base
-        # with light per-tick jitter.
+        # Radio signal: a stable per-device base for each, with light per-tick
+        # jitter. The real fleet is WiFi-served (networkType=wifi), but we also
+        # simulate a plausible cellular RSSI so both are visible in the admin.
         self._wifi_rssi_base = rng.randint(-72, -35)
+        self._cell_rssi_base = rng.randint(-105, -75)
         # Operator override: None = autonomous cycle; True/False = pin the
         # charging state (set via the ``set_charging`` C2D command).
         self._force_charging: bool | None = None
@@ -112,7 +112,7 @@ class DeviceHealth:
 
     @property
     def cellular_rssi_dbm(self) -> int:
-        return 0  # WiFi-only fleet — no cellular signal (matches real phones)
+        return self._cell_rssi_base + self._rng.randint(-2, 2)
 
     @property
     def wifi_rssi_dbm(self) -> int:
