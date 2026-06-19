@@ -40,6 +40,27 @@ class Config:
     devices_source: str = field(default_factory=lambda: _env("DEVICES_SOURCE", "local"))
     iothub_connection_string: str = field(default_factory=lambda: _env("IOTHUB_CONNECTION_STRING", ""))
 
+    # IoT-identity -> data-plane codeword alias. The IoT Hub identity keeps its
+    # real name (the management/recovery anchor), but the phone's DATA-plane id
+    # (bursts, heartbeat, detections) is now a site codeword (GRANITE-003). The
+    # Registered/SoH view queries IoT twins (keyed by the IoT identity), so
+    # without this map its rows wouldn't match the codeword-keyed Sensors/
+    # detections rows and the SoH join would miss. ADMIN_DEVICE_ALIAS = JSON
+    # {iot_identity: codeword}; display uses the codeword, lifecycle actions map
+    # back to the IoT identity.
+    device_alias_raw: str = field(default_factory=lambda: _env("DEVICE_ALIAS", ""))
+    device_alias: dict = field(default_factory=dict)          # iot_identity -> codeword
+    device_alias_reverse: dict = field(default_factory=dict)  # codeword -> iot_identity
+
+    def __post_init__(self) -> None:
+        import json
+        try:
+            m = json.loads(self.device_alias_raw) if self.device_alias_raw else {}
+        except (ValueError, AttributeError):
+            m = {}
+        self.device_alias = {str(k): str(v) for k, v in m.items()}
+        self.device_alias_reverse = {v: k for k, v in self.device_alias.items()}
+
     # ---- dashboard tuning (SoH cadence is 60s, so thresholds are 3x/10x) ----
     stale_warning_seconds: int = field(default_factory=lambda: _env_int("STALE_WARNING_SECONDS", 180))
     stale_offline_seconds: int = field(default_factory=lambda: _env_int("STALE_OFFLINE_SECONDS", 600))

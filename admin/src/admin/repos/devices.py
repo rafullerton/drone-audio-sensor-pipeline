@@ -141,9 +141,12 @@ class IoTHubDeviceRepo:
                 # sohAvailable=false / nulls). batteryPercent < 0 or missing = N/A.
                 bp = reported.get("batteryPercent")
                 temp_dc = reported.get("batteryTemperatureDeciC")
+                # Display under the data-plane codeword so this row (with its SoH)
+                # matches the codeword-keyed Sensors/detections views.
+                dev_id = self._cfg.device_alias.get(t.device_id, t.device_id)
                 out.append({
-                    "device_id": t.device_id,
-                    "site": normalize_site(reported.get("site", ""), t.device_id, tags.get("origin", "")),
+                    "device_id": dev_id,
+                    "site": normalize_site(reported.get("site", ""), dev_id, tags.get("origin", "")),
                     "lat": loc.get("lat"),
                     "lon": loc.get("lon"),
                     "state": reported.get("state", "active"),
@@ -168,9 +171,12 @@ class IoTHubDeviceRepo:
     async def set_state(self, device_id: str, state: str) -> bool:
         import asyncio
 
+        # The UI shows the codeword; IoT Hub knows the real identity. Map back.
+        iot_id = self._cfg.device_alias_reverse.get(device_id, device_id)
+
         def _update() -> None:
-            twin = self._registry.get_twin(device_id)
-            self._registry.update_twin(device_id, _desired_state_patch(state), twin.etag)
+            twin = self._registry.get_twin(iot_id)
+            self._registry.update_twin(iot_id, _desired_state_patch(state), twin.etag)
 
         await asyncio.to_thread(_update)
         return True
@@ -180,9 +186,11 @@ class IoTHubDeviceRepo:
 
         from azure.iot.hub.models import CloudToDeviceMethod
 
+        iot_id = self._cfg.device_alias_reverse.get(device_id, device_id)
+
         def _invoke() -> None:
             self._registry.invoke_device_method(
-                device_id, CloudToDeviceMethod(method_name=command, payload={})
+                iot_id, CloudToDeviceMethod(method_name=command, payload={})
             )
 
         await asyncio.to_thread(_invoke)

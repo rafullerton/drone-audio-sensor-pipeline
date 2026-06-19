@@ -547,6 +547,14 @@ ever paid when you deliberately pull audio back for re-processing.
   — a full ingest TF apply would strip it; land both in `ingest.tf` before any such
   apply, or keep targeted. (Data-plane audio-flow as GRANITE-* not directly verified
   here — prod Redis read is gated; confirm via the admin Sensors page.)
+  **SoH-join fix (`admin:codeword-soh-v1`, same day):** the identity split broke the
+  Sensors-page SoH join — sensors list by the codeword (heartbeat) but SoH comes from
+  IoT twins keyed by the IoT identity, so the keys missed and SoH vanished. Fix:
+  **`ADMIN_DEVICE_ALIAS`** env (JSON `{iot_identity: codeword}`) — the admin displays
+  IoT-twin rows under the codeword (Registered shows GRANITE-003 WITH its SoH) and
+  reverse-maps codeword→IoT identity for lifecycle actions. `admin/config.py`
+  (`device_alias`/`device_alias_reverse`) + `repos/devices.py`. Out-of-band env (not
+  in `admin.tf`) — same drift caveat.
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
