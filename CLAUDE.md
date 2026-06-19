@@ -543,11 +543,28 @@ ever paid when you deliberately pull audio back for re-processing.
     (Azure IoT SDK + Tink are reflection-heavy). Release APK verified
     non-debuggable, obfuscated (`La/a;`), 5.2 MB.
   - **DEPLOY CAVEAT:** the release key ≠ the debug key the phones run, so a release
-    build **cannot OTA over the debug-signed Gen 3.17** (Android rejects the
+    build **cannot OTA over the debug-signed** install (Android rejects the
     signature change) — it ships by **fresh reinstall**. And R8 needs **on-device
     validation** before production (the Azure IoT MQTT/Tink reflective paths only
     fail at runtime). Until reinstalled, PATRICK-003/004 stay on the debug-signed,
-    debuggable Gen 3.17.
+    debuggable Gen 3.19.
+  - **On-disk + obfuscation audit (2026-06-19) — verified, DECISION: HOLD.**
+    Audited the live (OTA-shipped) build vs release: **(a) secrets encrypted at
+    rest** — ingest token / IoT conn string / DPS key in `EncryptedSharedPreferences`
+    (AES256), signing key in hardware Keystore/StrongBox; the only plaintext item
+    is the **non-secret `device_id`** (in every burst header anyway — intentionally
+    left plaintext; encrypting it risks orphaning device identity for no gain).
+    **(b) minimal disk** — the entire write surface is the encrypted config store,
+    the plaintext device_id, and a transient OTA APK in `filesDir/ota`; **no audio,
+    no DB, no external storage** (audio is memory-only → HTTPS). **(c) obfuscation**
+    — the **debug** build (current OTA) is `debuggable=true` + fully un-obfuscated
+    (all 45 app classes in clear text); the **release** build is non-debuggable +
+    R8-obfuscated (7 manifest-entry-point classes kept, 238 renamed). Obfuscation
+    therefore exists **only in the release build, which can't OTA** (key change).
+    **Decision: HOLD** — not worth a physical reinstall yet; phones stay on the
+    debug-signed Gen 3.19 (encrypted + minimal-disk, but un-obfuscated/debuggable).
+    Revisit obfuscation at the next planned site visit (reinstall the release APK
+    by hand, then OTA with the release key thereafter).
   - **Server/ops hardening — TOOLING BUILT (Knox-portable), see
     [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md).** The
     **ingest token allowlist is the platform-agnostic kill switch** (a device with
