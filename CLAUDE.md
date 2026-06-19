@@ -578,11 +578,21 @@ ever paid when you deliberately pull audio back for re-processing.
       not 90; hand-built URL not `--full-uri`) + `lock-apks` (private container).
       Knox replaces this path with Knox E-FOTA/Manage.
     - `scripts/quarantine_watch.py` — per-device anomaly quarantine (FP spike /
-      impossible cadence / GPS jump → `sensor_cred.do_revoke`). **Built, not
-      deployed** (like `tier_sync`); alert-only until thresholds are tuned, then
-      deploy as a Container App/cron with `--enforce`. **SUSPENDS** (recoverable
-      token kill), never disables the anchor; flood rule judges captured-time
-      span (not arrival count) so reconnect catch-up isn't mistaken for a flood.
+      impossible cadence / GPS jump → `sensor_cred.do_revoke`). **DEPLOYED
+      ALERT-ONLY 2026-06-19** as Container App **`drone-audio-quarantine-watch`**
+      (`quarantine-watch:v1`, 0.25 vCPU, min=max=1, scans every 300 s; verified
+      `[alert-only] no anomalies`). Passwordless: Cosmos via the shared MI
+      (DefaultAzureCredential — read queries need no new role), Redis via the
+      `redis-url` secret; the script keeps an `az`-CLI fallback for local
+      operator runs. **Logs anomalies to Log Analytics, takes NO action** — real
+      alert *delivery* is a later add. Flip to enforce = one env change
+      (`QUARANTINE_ENFORCE=1`) only AFTER thresholds are tuned: auto-revoking the
+      shared `ARGOS-SHAW-*` gateway on a false positive would drop every Shaw
+      station, so enforce stays OFF. **SUSPENDS** (recoverable token kill), never
+      disables the anchor; flood rule judges captured-time span (not arrival
+      count) so reconnect catch-up isn't mistaken for a flood. TF
+      `quarantine_watch.tf` (count-gated `quarantine_watch_enabled`, off by
+      default; image built from `scripts/Dockerfile.quarantine`, context `scripts/`).
     - `scripts/twin_refresh.py` — **cloud half of remote recovery.** Reconciles
       each twin's `desired.config.ingest_token` against the live allowlist (so a
       device dark during a rotation wakes to the CURRENT token) + re-mints the
@@ -1135,14 +1145,16 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 | tak-publisher | 0.25 | 0.5Gi | 1 | 2 | sink=tak → fts:8087 |
 | ~~fts / fts-ui~~ | — | — | — | — | **REMOVED 2026-06-13** (FreeTAKServer core + UI deleted; ~−1.75 vCPU / −3.5 GiB off the baseline) |
 | tak-receiver | 0.25 | 0.5Gi | 1 | 1 | CoT test receiver (internal TCP 8087 → Redis `cot_received`); replaces FTS for transport testing |
+| quarantine-watch | 0.25 | 0.5Gi | 1 | 1 | anomaly watchdog, **ALERT-ONLY** (scans Cosmos+Redis every 300 s, no action); deployed 2026-06-19 |
 | admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
 | webcam-bridge | — | — | — | — | ⏹ staged off 2026-06-12 (destroyed; `webcam-bridge:v2` in ACR, re-enable via targeted apply) |
 | simulator | — | — | — | — | ⏹ staged off 2026-06-12 (500-sensor test concluded; `simulator:staggered-v1` in ACR; 1k runbook `docs/STRESS_TEST_1K.md`) |
 
-Always-on baseline (sum of `min` replicas, drone-audio, simulator off): **~6.25
-vCPU + ~12.5 GiB** (since the FreeTAKServer pair was removed 2026-06-13: −1.75
-vCPU / −3.5 GiB). Live: ast 1.0, detector 2.0, validator 1.0,
-ingest/resampler/archiver/shaw 0.5 each, tak 0.25; `review`/`admin` min=0.
+Always-on baseline (sum of `min` replicas, drone-audio, simulator off): **~6.5
+vCPU + ~13 GiB** (FreeTAKServer pair removed 2026-06-13: −1.75 vCPU / −3.5 GiB;
+quarantine-watch added 2026-06-19: +0.25 vCPU / +0.5 GiB). Live: ast 1.0,
+detector 2.0, validator 1.0, ingest/resampler/archiver/shaw 0.5 each, tak 0.25,
+quarantine-watch 0.25; `review`/`admin` min=0.
 (It was ~8.0 vCPU with the now-deleted fts 1.0 + fts-ui 0.75 — the COST_MODEL.md
 + scripts/cost_projection.py figures still cite the 8.0 baseline and should be
 refreshed.) The hot-path consumers run min=2 to hold data→detect <1s — the

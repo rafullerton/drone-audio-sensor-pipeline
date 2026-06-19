@@ -1,0 +1,22 @@
+# Anomaly quarantine watchdog — alert-only service image.
+#
+# Runs scripts/quarantine_watch.py as a looping Container App. Passwordless:
+# Cosmos via the shared managed identity (DefaultAzureCredential + AZURE_CLIENT_ID),
+# Redis via the injected redis-url secret (QUARANTINE_REDIS_URL). No `az` CLI in
+# the image — the service path never shells out. sensor_cred.py is bundled so an
+# eventual --enforce flip (QUARANTINE_ENFORCE=1) can do the token kill in-process.
+#
+# Build (context = scripts/):
+#   az acr build -r droneaudioacrmchmr -t quarantine-watch:v1 -f scripts/Dockerfile.quarantine scripts
+FROM python:3.12-slim
+
+WORKDIR /app
+RUN pip install --no-cache-dir \
+    "azure-cosmos>=4.5,<5" \
+    "azure-identity>=1.15,<2" \
+    "redis>=5,<6"
+
+COPY quarantine_watch.py sensor_cred.py /app/
+
+ENV PYTHONUNBUFFERED=1
+ENTRYPOINT ["python", "/app/quarantine_watch.py"]

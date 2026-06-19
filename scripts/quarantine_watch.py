@@ -42,6 +42,17 @@ COSMOS_ENDPOINT = os.environ.get("SENSOR_COSMOS_ENDPOINT",
 REDIS_NAME = os.environ.get("SENSOR_REDIS", "drone-audio-redis-mchmr")
 REDIS_HOST = os.environ.get("SENSOR_REDIS_HOST", f"{REDIS_NAME}.redis.cache.usgovcloudapi.net")
 
+# --- Container / managed-identity deployment overrides -----------------------
+# When these are set (on the Container App), the watchdog runs as a passwordless
+# SERVICE: Cosmos via AAD (DefaultAzureCredential + the shared identity's Cosmos
+# Data Contributor role) and Redis via the injected redis-url secret — no `az`
+# CLI, no control-plane key listing. When ABSENT, the functions fall back to the
+# operator-CLI path below (az-fetched keys) so a local `scripts/quarantine_watch.py`
+# run still works exactly as documented in the runbook.
+COSMOS_ENDPOINT_MI = os.environ.get("QUARANTINE_COSMOS_ENDPOINT", "")
+COSMOS_DB = os.environ.get("QUARANTINE_COSMOS_DATABASE", "drone")
+REDIS_URL = os.environ.get("QUARANTINE_REDIS_URL", "")
+
 
 def az(*args):
     r = subprocess.run(["az", *args], capture_output=True, text=True)
@@ -62,10 +73,16 @@ def haversine_km(a, b):
 def recent_detections(window_min: int) -> dict:
     """{device_id: [ {captured_ms, lat, lon}... ]} confirmed, non-voice, in window."""
     from azure.cosmos import CosmosClient
-    key = az("cosmosdb", "keys", "list", "-g", RG, "-n", COSMOS, "--type", "keys",
-             "--query", "primaryMasterKey", "-o", "tsv")
-    c = CosmosClient(COSMOS_ENDPOINT, credential=key)
-    cont = c.get_database_client("drone").get_container_client("detections")
+    if COSMOS_ENDPOINT_MI:                       # service path — passwordless AAD
+        from azure.identity import DefaultAzureCredential
+        c = CosmosClient(COSMOS_ENDPOINT_MI, credential=DefaultAzureCredential())
+        db = COSMOS_DB
+    else:                                        # operator-CLI path — az-fetched key
+        key = az("cosmosdb", "keys", "list", "-g", RG, "-n", COSMOS, "--type", "keys",
+                 "--query", "primaryMasterKey", "-o", "tsv")
+        c = CosmosClient(COSMOS_ENDPOINT, credential=key)
+        db = "drone"
+    cont = c.get_database_client(db).get_container_client("detections")
     lo = int((time.time() - window_min * 60) * 1000)
     q = ("SELECT c.device_id,c.captured_ms,c.lat,c.lon FROM c "
          "WHERE c.captured_ms>=@lo AND c.confirmed=true "
@@ -80,9 +97,12 @@ def recent_detections(window_min: int) -> dict:
 def recent_bursts(window_min: int) -> dict:
     """{device_id: [captured_ms...]} from the live audio_bursts tail."""
     import redis
-    key = az("redis", "list-keys", "-g", RG, "-n", REDIS_NAME, "--query", "primaryKey", "-o", "tsv")
-    rds = redis.Redis(host=REDIS_HOST, port=6380, password=key, ssl=True,
-                      decode_responses=False, socket_timeout=20)
+    if REDIS_URL:                                # service path — injected secret URL
+        rds = redis.Redis.from_url(REDIS_URL, decode_responses=False, socket_timeout=20)
+    else:                                        # operator-CLI path — az-fetched key
+        key = az("redis", "list-keys", "-g", RG, "-n", REDIS_NAME, "--query", "primaryKey", "-o", "tsv")
+        rds = redis.Redis(host=REDIS_HOST, port=6380, password=key, ssl=True,
+                          decode_responses=False, socket_timeout=20)
     lo = int((time.time() - window_min * 60) * 1000)
     out: dict[str, list] = {}
     for _id, f in rds.xrevrange("audio_bursts", count=8000):
@@ -174,14 +194,21 @@ def run_once(args):
 
 
 def main():
+    # Defaults read from env so the Container App runs with NO args (looping,
+    # alert-only); a local CLI run still overrides via flags. Env interval 0 =
+    # single pass (preserves the documented one-shot CLI behaviour).
+    def _envf(name, d): return float(os.environ.get(name, d))
+    def _envi(name, d): return int(os.environ.get(name, d))
+    enforce_env = os.environ.get("QUARANTINE_ENFORCE", "").lower() in ("1", "true", "yes")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--window", type=int, default=60, help="lookback minutes")
-    p.add_argument("--fp-max", type=int, default=12, help="max confirmed detections/window before flag")
-    p.add_argument("--max-kmh", type=float, default=200.0, help="max plausible sensor speed")
-    p.add_argument("--burst-factor", type=float, default=1.5, help="x over cadence max = flood")
-    p.add_argument("--enforce", action="store_true", help="auto-revoke flagged devices (default: alert-only)")
-    p.add_argument("--platform", choices=["iot", "knox"], default="iot")
-    p.add_argument("--interval", type=int, default=0, help="loop every N seconds (0 = one pass)")
+    p.add_argument("--window", type=int, default=_envi("QUARANTINE_WINDOW_MIN", "60"), help="lookback minutes")
+    p.add_argument("--fp-max", type=int, default=_envi("QUARANTINE_FP_MAX", "12"), help="max confirmed detections/window before flag")
+    p.add_argument("--max-kmh", type=float, default=_envf("QUARANTINE_MAX_KMH", "200"), help="max plausible sensor speed")
+    p.add_argument("--burst-factor", type=float, default=_envf("QUARANTINE_BURST_FACTOR", "1.5"), help="x over cadence max = flood")
+    p.add_argument("--enforce", action="store_true", default=enforce_env,
+                   help="auto-revoke flagged devices (default: alert-only; QUARANTINE_ENFORCE=1 to enable)")
+    p.add_argument("--platform", choices=["iot", "knox"], default=os.environ.get("QUARANTINE_PLATFORM", "iot"))
+    p.add_argument("--interval", type=int, default=_envi("QUARANTINE_INTERVAL", "0"), help="loop every N seconds (0 = one pass)")
     args = p.parse_args()
     while True:
         try:
