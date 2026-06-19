@@ -40,3 +40,6 @@ review/seed/qst_signatures_raw.json
 # Phone release signing (secrets — back up out of band)
 phone/keystore/
 phone/keystore.properties
+
+# Editor-local settings
+.vscode/
