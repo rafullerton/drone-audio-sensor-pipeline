@@ -555,16 +555,37 @@ ever paid when you deliberately pull audio back for re-processing.
   reverse-maps codeword→IoT identity for lifecycle actions. `admin/config.py`
   (`device_alias`/`device_alias_reverse`) + `repos/devices.py`. Out-of-band env (not
   in `admin.tf`) — same drift caveat.
-  **IoT-identity rename DEFERRED to the next physical visit (decided 2026-06-19).**
-  The only remaining PATRICK reference is the **IoT Hub device identity**
-  (`PHONE-PATRICK-003/004`) — the management/recovery anchor. Azure can't rename an
-  identity in place (create-new + delete-old + re-key the device), and a remote
-  re-key is a chicken-and-egg brick risk (the phone reads the new connection string
-  over the very connection being replaced). Everything else is already GRANITE, and
-  the admin shows GRANITE via `ADMIN_DEVICE_ALIAS`. At the on-site visit:
-  re-provision the GRANITE connection string, create `GRANITE-003/004` identities,
-  delete the PATRICK ones, then drop `ADMIN_DEVICE_ALIAS` + repoint
-  `ota_push`/`sensor_cred`/`twin_refresh`/blob paths to GRANITE (identity==codeword).
+  **IoT-identity rename — PHONE 4 DONE on-cable (2026-06-19); PHONE 3 pending its
+  visit.** The IoT Hub device identity is the only thing that was still PATRICK
+  (the management/recovery anchor). Azure can't rename in place — it's create-new +
+  delete-old + re-key the device — and a *remote* re-key is a chicken-and-egg brick
+  risk (the phone reads the new connection string over the very connection being
+  replaced), so it's a physical-visit op. **PHONE-PATRICK-004 → GRANITE-004 completed
+  while physically connected** (full method, the runbook for PHONE-PATRICK-003 at its
+  visit):
+    1. `az iot hub device-identity create -d GRANITE-004` (+ mirror twin tags
+       `origin`/`fleet`); grab its connection string.
+    2. Build the **debug** APK with GRANITE-004 provisioning baked
+       (`gradlew assembleDebug -PdeviceId=GRANITE-004 -PiotHubConnectionString=… -PingestToken=… -PingestUrl=…`).
+    3. `adb install -r -d` (Device Owner is non-test, so uninstall/`pm clear` are
+       blocked — reinstall keeps DO + data, same debug key).
+    4. `adb shell run-as com.dronesensor.app rm …/shared_prefs/drone_sensor_config_secure.xml`
+       (debuggable build ⇒ run-as works) → resets `buildProvisioned`.
+    5. **`adb reboot`** (NOT `am force-stop` — the kiosk resists it; only a reboot
+       gives a clean process so `DroneSensorApplication` re-provisions from the
+       baked GRANITE-004 BuildConfig). On boot the empty prefs fall back to the
+       baked GRANITE-004 conn string and it connects as GRANITE-004.
+    6. Verify GRANITE-004 `connectionState=Connected` + provisioning log; then
+       `az iot hub device-identity delete -d PHONE-PATRICK-004`, `revoke-ota
+       PHONE-PATRICK-004` (orphan blob), set GRANITE-004 twin recovery payload
+       (`ota_push push … GRANITE-004` + desired.config ingest_token/url), and drop
+       the device's entry from `ADMIN_DEVICE_ALIAS`.
+  **Live state:** identities = `PHONE-PATRICK-003` + `GRANITE-004`. `ADMIN_DEVICE_ALIAS`
+  now `{"PHONE-PATRICK-003":"GRANITE-003"}` only (GRANITE-004 needs none —
+  identity==codeword). The allowlist owner + `INGEST_DEVICE_MAP` already carry
+  GRANITE-004 (the dead `PHONE-PATRICK-004` map entry is harmless, clean up later).
+  Phone-4 verified: re-provisioned (`device=GRANITE-004`), IoT CONNECTED as
+  GRANITE-004, uploading (Tx bytes climbing), kiosk + Device Owner intact.
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
