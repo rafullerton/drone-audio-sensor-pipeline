@@ -96,9 +96,23 @@ class IoTHubDeviceRepo:
     async def connect(self) -> None:
         from azure.iot.hub import IoTHubRegistryManager
 
-        self._registry = IoTHubRegistryManager.from_connection_string(
-            self._cfg.iothub_connection_string
-        )
+        cs = (self._cfg.iothub_connection_string or "").strip()
+        # Diagnostic: log only the SHAPE of the secret, never the key. An empty
+        # value here means the IOTHUB_CONNECTION_STRING secretRef did not bind
+        # to this revision (a Container Apps quirk when a secret is added after
+        # the revision spec) — surfaces as a clear error instead of an opaque
+        # "dictionary update sequence element #0 has length 1" SDK parse crash.
+        host = ""
+        for seg in cs.split(";"):
+            if seg.startswith("HostName="):
+                host = seg.split("=", 1)[1]
+        log.info("iothub connection string: len=%d host=%r", len(cs), host)
+        if not cs or "HostName=" not in cs:
+            raise RuntimeError(
+                f"IOTHUB_CONNECTION_STRING is empty or malformed (len={len(cs)}); "
+                "the secret did not resolve into this revision"
+            )
+        self._registry = IoTHubRegistryManager.from_connection_string(cs)
         log.info("devices from IoT Hub registry")
 
     async def list_devices(self) -> list[dict]:

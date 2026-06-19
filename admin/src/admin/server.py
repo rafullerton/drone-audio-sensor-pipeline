@@ -127,12 +127,23 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        nonlocal devices
         logging.basicConfig(
             level=getattr(logging, cfg.log_level.upper(), logging.INFO),
             format="%(asctime)s %(levelname)s %(name)s %(message)s",
         )
         await detections.connect()
-        await devices.connect()
+        try:
+            await devices.connect()
+        except Exception as e:
+            # An IoT Hub registry connect failure (e.g. an unbound/empty
+            # IOTHUB_CONNECTION_STRING secret) must NOT take down the whole
+            # admin app — degrade the Registered tab to local mode instead.
+            log.error("IoT Hub device repo unavailable (%s); "
+                      "falling back to local device source", e)
+            from .repos.devices import LocalDeviceRepo
+            devices = LocalDeviceRepo(cfg, detections)
+            await devices.connect()
         try:
             await sensors.connect()
         except Exception as e:
