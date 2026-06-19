@@ -96,21 +96,21 @@ Silero. Real phones go through HTTPS `ingest`, same schema.)
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
-| `ast_filter/` (→ **voice_filter**) | **voice SIDECAR scorer** (parallel consumer of `audio_bursts`, not a gate): scores voice, writes per-burst verdict `voice:<msg_id>` (TTL) for the archiver; per-device audio heartbeat; voice→Cosmos `kind=voice` + audit (observability). Forwards no audio, deletes no entries | `audio_bursts` (grp `ast`) → `voice:<msg_id>` keys (+ Redis `sensors:audio`, `voice_suppressed` audit, Cosmos) | Python | ✅ **deployed REAL** (`ast-filter:reclaim-v1`, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50` default; Redis-6.0 PEL reclaim). 🟡 **sidecar rewire + rename staged (2026-06-13), NOT YET ROLLED:** moved OFF the detection hot path — was a serial `audio_bursts_raw`→tag→`audio_bursts` relay, now a parallel consumer writing `voice:<msg_id>` verdicts the archiver joins at flush (`audio_bursts_raw` retired). Same change renames the container app **`drone-audio-voice-filter`** + container **`voice-filter`** (force-new on next `terraform apply`; build/roll image as `voice-filter:<tag>`). Needs producers (ingest/sim) + archiver rolled together. Source dir, TF vars (`ast_filter_*`), env prefix (`AST_*`), Redis group (`ast`) unchanged |
+| `ast_filter/` (→ **voice_filter**) | **voice SIDECAR scorer** (parallel consumer of `audio_bursts`, not a gate): scores voice, writes per-burst verdict `voice:<msg_id>` (TTL) for the archiver; per-device audio heartbeat; voice→Cosmos `kind=voice` + audit (observability). Forwards no audio, deletes no entries | `audio_bursts` (grp `ast`) → `voice:<msg_id>` keys (+ Redis `sensors:audio`, `voice_suppressed` audit, Cosmos) | Python | ✅ **deployed REAL — sidecar ROLLED 2026-06-18** (`voice-filter:sidecar-v1`, app **`drone-audio-voice-filter`**, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50`; Redis-6.0 PEL reclaim). Now a **parallel consumer** (grp `ast`) on `audio_bursts` — the old serial `audio_bursts_raw`→tag→`audio_bursts` relay ahead of the detector is retired; producers (ingest/sim) write `audio_bursts` directly. **Ack-after-durable-verdict** (`5e37c06`): a burst is XACKed only once its `voice:<msg_id>` verdict is written (else left in PEL for reclaim retry; undecodable → explicit fail-closed verdict) so the archiver's fail-closed strip can't silently delete healthy audio. Source dir, TF vars (`ast_filter_*`), env prefix (`AST_*`), group (`ast`) unchanged |
 | `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips | — → `audio_bursts` (Redis) | Python | ⏹ **staged OFF** (500-sensor test concluded 2026-06-12; app destroyed via `simulator_enabled=false`, hot-path mins reverted to steady state). Image `simulator:staggered-v1` stays in ACR; re-enable with `-var=simulator_enabled=true -var=simulator_image=...` targeted apply |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`shaw-bridge:cleanwav-v1`, live-pull; **2026-06-15 clean-WAV fix:** `qst.py fetch_audio` now pulls the EXTERNAL **`/api/v1/audio`** (clean RIFF/WAVE; sample rate from the `fmt` chunk), NOT the internal **`/api/stream/audio`** whose FRAMED binary/JSON frame headers leaked into the PCM as full-scale spikes = the **clicks / vertical lines**. Verified live SH006: stream-as-int16 = 56 spikes (header length fields 257/284 as samples) vs `/api/v1/audio` 0 spikes; post-deploy Shaw bursts all clean. Canonical fix in `jwehlen-cell/qst-client` (`qst.py` gitignored here, staged at build). **Archived pre-fix `prod/ARGOS-SHAW-*` FLAC still carry the clicks — re-backfill pending (Status).** Prior: `SHAW_WINDOW_SECONDS=120` > `POLL=15` for catch-up headroom — window==poll drifted live stations hours behind. **2026-06-13 odd-byte fix:** `qst.py fetch_audio` now trims an odd trailing byte before `np.frombuffer(<i2)` and swallows QST 404 as "no audio" — previously every odd-length QST response crashed the pull, was caught as a generic failure, and the cursor skipped the whole window, silently dropping ~half of every active station's audio. **Closer-to-live (same day):** `SHAW_LAG_SECONDS` 45→**20** (freshest burst ~27 s old vs ~55 s); made lossless by a cursor rule that **waits** (doesn't advance) on a partial sub-burst sliver at QST's frontier — cursor only **skips** on a *confirmed-empty* (404/empty) window, holds on a transient error, advances on real bursts. **Paced emission (`shaw-bridge:paced-v1`):** when caught up to the frontier the bridge now spaces each burst's POST ~`burst_seconds` apart (`PACE_EMISSION`/`PACE_MAX_BURSTS`) instead of dumping a poll's worth at once — bursts ARRIVE one-per-5 s like a phone, so the review/QST **Live** spectrogram renders a smooth stream instead of clumps-with-black-gaps; a backlog > `PACE_MAX_BURSTS` still flushes fast so catch-up is never throttled (trailing poll-wait absorbs the pacing time). Costs ~10 s of edge freshness (~40 s vs 27 s) for smoothness) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
 | `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
-| `ingest/` | HTTPS burst receiver, **per-device bearer auth** | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed REAL-AUTH** (`ingest:perdev-auth-v2`, per-device tokens ENFORCED live 2026-06-13 — see Status) |
+| `ingest/` | HTTPS burst receiver, **per-device bearer auth** | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed REAL-AUTH** (`ingest:sidecar-v1`, per-device tokens ENFORCED live; **writes `audio_bursts` directly** since the 2026-06-18 sidecar cutover — the old `audio_bursts_raw` relay is retired; `INGEST_AUTH_TOKENS` set out-of-band, not in TF — see Status) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
-| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **at flush joins the voice gate's `voice:<msg_id>` verdict by stream id, then strips a voice burst unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container; missing verdict ⇒ fail-closed) | `audio_bursts` (+ `voice:<msg_id>`) → Blob | Python | ✅ **deployed** (`archiver:leak-fix-v3`, writing to Blob). 🟡 **verdict-join staged (2026-06-13), NOT YET ROLLED** — pairs with the voice_filter sidecar rewire (`ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED`); roll with the gate + producers |
+| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **at flush joins the voice gate's `voice:<msg_id>` verdict by stream id, then strips a voice burst unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container; missing verdict ⇒ fail-closed) | `audio_bursts` (+ `voice:<msg_id>`) → Blob | Python | ✅ **deployed** (`archiver:sidecar-v1`, writing to Blob). **Verdict-join LIVE 2026-06-18** with the voice sidecar (`ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED=true`): at flush MGETs `voice:<msg_id>` per burst; a present verdict sets is_voice, a missing one is fail-closed (treated as voice). Also carries the hourly-blob **dedup fix** (`HourBucket.add` dedups by stream id; reclaim idle-threshold raised above the bucket window) — stopped the ~2.5× duplication |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
-| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:secfix-v2`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). ✅ **Triple Oak (−50 dBFS RMS floor) LIVE** since 2026-06-13 (shipped in `detector:secfix-v2` at code defaults `rms_floor=-50`/`model_version=triple-oak`; verified killing quiet-room FPs) — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS`; see Status |
+| `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:sidecar-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). ✅ **Triple Oak (−50 dBFS RMS floor) LIVE** since 2026-06-13 (shipped at code defaults `rms_floor=-50`/`model_version=triple-oak`; verified killing quiet-room FPs) — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS`; see Status |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label `ganon-v6p`; `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=tak → `tak_receiver`** (2026-06-13) — sends CoT over internal TCP to the test receiver (`TAKPUB_TAK_HOST=drone-audio-tak-receiver`); heartbeat/PEL-redelivery/dedup retained. Set `tak_sink=drop` to log-only |
 | `tak_receiver/` | **CoT test receiver**: asyncio TCP server, parses newline-delimited CoT from tak_publisher → Redis `cot_received` (shown in admin **TAK** tab). NOT a real TAK server (no relay/EUD mgmt) | TCP 8087 (internal) → Redis `cot_received` | Python | ✅ **deployed** (`tak-receiver:v1`, `tak_receiver.tf`, internal TCP ingress, min=max=1) — replaces the removed FreeTAKServer for transport testing |
 | ~~`infra/terraform/fts.tf`~~ | **REMOVED 2026-06-13** — FreeTAKServer core + web UI deleted (apps, `fts.tf`, `fts_proxy/` nginx sidecar, `fts_*` vars, TF state). It was external + open (default admin/password, ephemeral state, broken status widget) and unused (no real TAK client ever connected). tak_publisher reverted to `drop`. | — | — | ❌ **deleted** |
-| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), **TAK** (received CoT from `tak_receiver` — table + map, transport diagnostic), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:tak-tab-v1`, HTTPS; Detections/Availability/TAK behind admin auth + site-RBAC; Detections + Availability ported from the retired `review/`; Replay bundles the GANON v6p pkg) |
+| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), **TAK** (received CoT from `tak_receiver` — table + map, transport diagnostic), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:sidecar-v1`, HTTPS; Detections/Availability/TAK behind admin auth + site-RBAC; Detections + Availability ported from the retired `review/`; Replay bundles the GANON v6p pkg) |
 | ~~`review/`~~ | **RETIRED 2026-06-13** — QST-analog operator UI was external + **unauthenticated** (open detection data + audio); deleted. Its **Detections + Availability** views moved into the authenticated `admin/`. Live spectrogram / Multi grid / signatures / time-window audio were NOT ported (removed with the app). Code in git history. | — | — | ❌ **deleted** (app, code, `review.tf`, CI matrix, TF state all removed) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
@@ -668,28 +668,36 @@ Still open:
   v4/v6/v6p per-chunk outputs — FP counts 58/108/114, all false positives) lives
   in `data/examples/quiet_room_patrick_2026-06-12/` for regression testing.
   Disable with `DETECTOR_RMS_FLOOR_DBFS=-120`.
-- **Voice gate → SIDECAR (off the detection hot path) — IN CODE, NOT YET ROLLED
-  (2026-06-13).** The voice gate was a serial relay (`audio_bursts_raw` → tag →
-  `audio_bursts`) sitting *ahead* of the detector, adding ~17 ms (+ a Redis hop +
-  its batch wait) to data→detect for a verdict nothing reads until archive time.
-  Rewired to a **parallel consumer group** (`ast`) on `audio_bursts`: it scores
-  voice and writes `voice:<msg_id>` (TTL'd, keyed by the stream entry id); the
-  **archiver joins that verdict at flush** to do the PII strip. The
-  `audio_bursts_raw` stream is **retired** — producers (ingest/sim) write
-  `audio_bursts` directly. The gate no longer forwards audio or XDELs. Detector
-  now sees a burst the instant it's XADDed. **This is a coordinated roll** (the
-  voice_filter, both producers, and the archiver must go together; mid-roll an
-  old serial voice_filter + new direct producers would double-deliver to
-  `audio_bursts`). **To roll:** build the three images
-  (`az acr build ... -t voice-filter:sidecar-v1 ./ast_filter`, `ingest`,
-  `simulator`, `archiver`) → roll `archiver` + `ingest` (+ `simulator` if on)
-  first (they tolerate both topologies) → then roll voice-filter; the same
-  voice-filter apply also **renames the container app** `drone-audio-voice-filter`
-  (force-new). New knobs: `AST_VERDICT_PREFIX`/`AST_VERDICT_TTL_S` (gate),
-  `ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED` (archiver). Fail-closed:
-  a burst with no verdict at flush is treated as voice (kept only if a detection
-  covers it). Net: ~one Redis hop + the gate's batch wait off the data→detect
-  latency floor.
+- **Voice gate → SIDECAR (off the detection hot path) — ROLLED 2026-06-18.** The
+  voice gate was a serial relay (`audio_bursts_raw` → tag → `audio_bursts`) sitting
+  *ahead* of the detector, adding ~17 ms (+ a Redis hop + its batch wait) to
+  data→detect for a verdict nothing reads until archive time. Now a **parallel
+  consumer group** (`ast`) on `audio_bursts`: it scores voice and writes
+  `voice:<msg_id>` (TTL 3 h, keyed by the stream entry id); the **archiver joins
+  that verdict at flush** to do the PII strip. `audio_bursts_raw` is **retired** —
+  producers (ingest/sim) write `audio_bursts` directly; the detector sees a burst
+  the instant it's XADDed. **Blocker found + fixed before rolling
+  (`5e37c06`):** the gate had `xack(*all_ids)` unconditionally while verdicts were
+  only written for decoded/scored bursts — with the archiver's fail-closed strip
+  (`ARCHIVER_VOICE_FAIL_CLOSED=true`) that silently deleted healthy audio (acked ⇒
+  out of PEL ⇒ never re-scored). Now **ack-after-durable-verdict**: a burst is
+  acked only once its verdict is in Redis; transient failures stay pending for the
+  reclaim path; an undecodable burst gets an explicit fail-closed verdict so it
+  acks terminally. Covered by `ast_filter/tests/test_pipeline_ack.py`.
+  **Cutover sequence run (R&D, downtime OK):** (A) rolled ingest out-of-band to
+  `sidecar-v1` + `INGEST_REDIS_STREAM=audio_bursts` (preserving `INGEST_AUTH_TOKENS`
+  — a full ingest TF apply would strip it; left as known drift) so the detector
+  never starved; (B) **targeted** `terraform apply -target=azurerm_container_app.ast_filter`
+  (force-new rename `drone-audio-ast-filter` → `drone-audio-voice-filter`,
+  `-var=ast_filter_image=…voice-filter:sidecar-v1`); (C) rolled `archiver` +
+  `detector` + `admin` to `sidecar-v1`. **Verified:** `audio_bursts` groups =
+  `[archiver, ast, detector, resampler]`, gate `ast` pending=0 (keeping up),
+  verdicts writing, detector hot, `audio_bursts_raw` empty. Knobs:
+  `AST_VERDICT_PREFIX`/`AST_VERDICT_TTL_S` (gate),
+  `ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED` (archiver). Net: ~one Redis
+  hop + the gate's batch wait off the data→detect latency floor. NOTE: simulator
+  (`simulator_enabled=false`) was left out of the TF apply — targeting it would
+  destroy the staged-off app; its `audio_bursts` env applies when re-enabled.
 - ~~resampler + archiver have no cloud Container App yet~~ — **both deployed**
   (`resampler:reclaim-v1` min3, `archiver:leak-fix-v3`); `audio_bursts_8k` is
   produced in cloud and the review live-tap is hot.
@@ -988,7 +996,7 @@ via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.m
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| voice-filter (was ast-filter) | 0.5 | 1Gi | 2 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail. App renamed `drone-audio-voice-filter` on next apply |
+| voice-filter | 0.5 | 1Gi | 2 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail. App `drone-audio-voice-filter` (renamed from `ast-filter` 2026-06-18); parallel `ast` consumer of `audio_bursts` |
 | detector | 1.0 | 2Gi | 2 | 6 | REAL Angels Envy **Triple Oak** (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; −50 dBFS RMS floor) |
 | validator | 0.5 | 1Gi | 2 | 4 | REAL GANON v6p (in-process, 8 kHz, candidates-only; peak ~0.44Gi) |
 | ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |

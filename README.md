@@ -110,7 +110,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | Dir | Role | In → Out |
 |---|---|---|
 | `ingest/` | HTTPS burst receiver, **per-device bearer auth** | HTTPS → `audio_bursts` |
-| `ast_filter/` (a.k.a. voice-filter) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver | `audio_bursts` → `voice:<msg_id>` |
+| `ast_filter/` (app **`drone-audio-voice-filter`**) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver; XACKs a burst only once its verdict is durably written (ack-after-verdict) | `audio_bursts` → `voice:<msg_id>` |
 | `detector/` | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate | `audio_bursts` → `detection_candidates` |
 | `resampler/` | antialias 16 k→8 k (soxr) for the Kilo path / Live tap | `audio_bursts` → `audio_bursts_8k` |
 | `validator/` | **GANON v6p "Phantom"** — template match + RF TP/FP gate; confirms candidates | `detection_candidates` → `detections` + Cosmos |
