@@ -919,18 +919,27 @@ Still open:
   recall tradeoff).** The validator's detection config was flipped from the RF gate
   (`drone_8.2WAV.json`, single RandomForest @0.60) to the **HGB cascade**
   (`cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json`, 2-stage HistGradientBoosting,
-  stage1 @0.98). **Env-only, no rebuild** (`GANON_V4_DET_CONFIG=cascade_…json` +
-  `GANON_V4_NAME=ganon-v6p-cascade`); the cascade config + `models/…__stage{1,2,3}.joblib`
-  are bundled in `win10s-v1`, and the cascade config's hardcoded `/home/kgoddard/…`
-  model path auto-resolves to the bundled `models/` (`_resolve_tp_model_bundle_path`).
-  Verified: rev 0000057 Running, warmup `detect()` loaded the stage models with no
-  error, consumer/publisher/cosmos up. **TRADEOFF (measured, flagged, overridden):**
-  the cascade **roughly halves Shaw recall** — on the 87 Shaw field positives,
-  RF 38/87 (44%) @10 s → cascade **21/87 (24%)**; it's a much tighter TP/FP gate,
-  not a recall win. The quiet-room FP class it suppresses is *already* prevented
-  upstream by the Triple Oak −50 dBFS floor, so the FP benefit is largely redundant
-  — recommendation had been to KEEP RF, user chose cascade anyway. **Reversible:**
-  set `GANON_V4_DET_CONFIG=drone_8.2WAV.json` (+ `GANON_V4_NAME=ganon-v6p`) to revert.
+  stage1 @0.98 / stage2 @0.0 — thresholds confirmed intended; the `…stage10.0…`
+  filename is misleading, content is authoritative). **ENV-VAR-PREFIX GOTCHA (cost
+  ~the whole flip): the validator config reads `VALIDATOR_`-prefixed env** (`_env` →
+  `os.environ["VALIDATOR_"+name]`). The first flip set **bare** `GANON_V4_DET_CONFIG`/
+  `GANON_V4_NAME` — silently ignored, so the validator stayed on the **RF default**
+  (`drone_8.2WAV.json`) for ~2 h while a dead bare env sat next to it (the
+  `backend=ganon-v6p` log was the tell, not "stale"). Fixed by setting the correctly
+  prefixed **`VALIDATOR_GANON_V4_DET_CONFIG=cascade_…json` + `VALIDATOR_GANON_V4_NAME=ganon-v6p-cascade`**
+  and removing the bare ones — log now reads **`backend=ganon-v6p-cascade`** (genuinely
+  on cascade). The cascade config + `models/…__stage{1,2,3}.joblib` are bundled in
+  `win10s-v1`; the hardcoded `/home/kgoddard/…` path auto-resolves to the bundled
+  `models/`. **TEMPLATE-BANK NOTE:** production also has out-of-band
+  **`VALIDATOR_GANON_V4_BANK=templates_shaw_drones_2temps.npz`** (the SHAW-tuned bank),
+  but the offline eval + the `shaw_known_positives` fixture used the GENERIC
+  `templates_drones_2temps.npz` — so the fixture's recall (RF 38/87, cascade 21/87)
+  does NOT reflect production's bank; re-run with the Shaw bank for true prod recall.
+  **TRADEOFF (measured w/ generic bank):** the cascade **roughly halves Shaw recall**
+  vs RF on the 87 positives; tighter TP/FP gate, not a recall win. Quiet-room FP class
+  it suppresses is already floored out (−50 dBFS), so the FP benefit is largely
+  redundant — recommendation was KEEP RF, user chose cascade. **Reversible:** set
+  `VALIDATOR_GANON_V4_DET_CONFIG=drone_8.2WAV.json` (+ `VALIDATOR_GANON_V4_NAME=ganon-v6p`).
   Cascade `detect()` uses multiprocessing (vs RF's in-process no-pool) → heavier per
   candidate; watch validator CPU/latency. Fixture: `data/examples/shaw_known_positives_2026-06-19`.
   **10 s window — IMPLEMENTED + DEPLOYED 2026-06-19 (`validator:win10s-v1`).**
