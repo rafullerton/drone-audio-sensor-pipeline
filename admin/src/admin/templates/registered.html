@@ -18,10 +18,10 @@
             <td><span class="state {{ d.state }}">{{ d.state }}</span></td>
             <td><span class="dot {{ d.online }}"></span>{{ d.online }}</td>
             <td>
-                {% if d.battery_percent is not none %}
+                {% if d.battery_percent is number %}
                     {{ d.battery_percent }}%{% if d.charging %} ⚡{% endif %}
-                    {% if d.battery_temp_c is not none %} · {{ '%.1f'|format(d.battery_temp_c) }}°C{% endif %}
-                    {% if d.cell_rssi_dbm is not none and d.cell_rssi_dbm != 0 %} · {{ d.cell_rssi_dbm }}dBm{% endif %}
+                    {% if d.battery_temp_c is number %} · {{ '%.1f'|format(d.battery_temp_c) }}°C{% endif %}
+                    {% if d.cell_rssi_dbm is number and d.cell_rssi_dbm != 0 %} · {{ d.cell_rssi_dbm }}dBm{% endif %}
                 {% else %}<span class="muted">N/A</span>{% endif %}
             </td>
             <td>{{ d.app_version or '—' }}</td>
