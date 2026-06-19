@@ -555,14 +555,18 @@ ever paid when you deliberately pull audio back for re-processing.
   reverse-maps codeword→IoT identity for lifecycle actions. `admin/config.py`
   (`device_alias`/`device_alias_reverse`) + `repos/devices.py`. Out-of-band env (not
   in `admin.tf`) — same drift caveat.
-  **IoT-identity rename — PHONE 4 DONE on-cable (2026-06-19); PHONE 3 pending its
-  visit.** The IoT Hub device identity is the only thing that was still PATRICK
-  (the management/recovery anchor). Azure can't rename in place — it's create-new +
-  delete-old + re-key the device — and a *remote* re-key is a chicken-and-egg brick
-  risk (the phone reads the new connection string over the very connection being
-  replaced), so it's a physical-visit op. **PHONE-PATRICK-004 → GRANITE-004 completed
-  while physically connected** (full method, the runbook for PHONE-PATRICK-003 at its
-  visit):
+  **IoT-identity rename — BOTH PHONES DONE on-cable (2026-06-19). No PATRICK
+  identities remain.** Final state: IoT identities = `GRANITE-003` + `GRANITE-004`
+  (both Connected); `ADMIN_DEVICE_ALIAS` **removed** (identity==codeword, no alias
+  needed); `INGEST_DEVICE_MAP` trimmed to `{GRANITE-003, GRANITE-004}`; allowlist
+  owners + per-device OTA blobs + twins all GRANITE. The phones are fully GRANITE
+  end-to-end; only the **site grouping stays "Patrick"** (server-side, by design).
+  The IoT Hub device identity was the last PATRICK reference (the management/recovery
+  anchor). Azure can't rename in place — it's create-new + delete-old + re-key the
+  device — and a *remote* re-key is a chicken-and-egg brick risk (the phone reads the
+  new connection string over the very connection being replaced), so it was a
+  physical-visit op done on each phone while cabled. **Method (kept as the runbook
+  for any future site rename):**
     1. `az iot hub device-identity create -d GRANITE-004` (+ mirror twin tags
        `origin`/`fleet`); grab its connection string.
     2. Build the **debug** APK with GRANITE-004 provisioning baked
@@ -573,19 +577,18 @@ ever paid when you deliberately pull audio back for re-processing.
        (debuggable build ⇒ run-as works) → resets `buildProvisioned`.
     5. **`adb reboot`** (NOT `am force-stop` — the kiosk resists it; only a reboot
        gives a clean process so `DroneSensorApplication` re-provisions from the
-       baked GRANITE-004 BuildConfig). On boot the empty prefs fall back to the
-       baked GRANITE-004 conn string and it connects as GRANITE-004.
-    6. Verify GRANITE-004 `connectionState=Connected` + provisioning log; then
-       `az iot hub device-identity delete -d PHONE-PATRICK-004`, `revoke-ota
-       PHONE-PATRICK-004` (orphan blob), set GRANITE-004 twin recovery payload
-       (`ota_push push … GRANITE-004` + desired.config ingest_token/url), and drop
-       the device's entry from `ADMIN_DEVICE_ALIAS`.
-  **Live state:** identities = `PHONE-PATRICK-003` + `GRANITE-004`. `ADMIN_DEVICE_ALIAS`
-  now `{"PHONE-PATRICK-003":"GRANITE-003"}` only (GRANITE-004 needs none —
-  identity==codeword). The allowlist owner + `INGEST_DEVICE_MAP` already carry
-  GRANITE-004 (the dead `PHONE-PATRICK-004` map entry is harmless, clean up later).
-  Phone-4 verified: re-provisioned (`device=GRANITE-004`), IoT CONNECTED as
-  GRANITE-004, uploading (Tx bytes climbing), kiosk + Device Owner intact.
+       baked GRANITE BuildConfig). On boot the empty prefs fall back to the baked
+       GRANITE conn string and it connects under the new identity.
+    6. Verify GRANITE `connectionState=Connected` + provisioning log; then
+       `az iot hub device-identity delete -d PHONE-PATRICK-00X`, `revoke-ota
+       PHONE-PATRICK-00X` (orphan blob), set the GRANITE twin recovery payload
+       (`ota_push push … GRANITE-00X` + desired.config ingest_token/url), and
+       remove the device's `ADMIN_DEVICE_ALIAS` entry.
+  **Live state (both phones converted):** identities = `GRANITE-003` + `GRANITE-004`
+  (both Connected, vc20, uploading; kiosk + Device Owner intact). `ADMIN_DEVICE_ALIAS`
+  **removed** entirely (identity==codeword now); `INGEST_DEVICE_MAP` =
+  `{GRANITE-003, GRANITE-004}`; allowlist owners + per-device OTA blobs + twins all
+  GRANITE. No PATRICK identity remains.
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
