@@ -353,6 +353,17 @@ object ServiceStatus {
     private val _connectionPhase = MutableStateFlow(ConnectionPhase.NO_NETWORK)
     val connectionPhase: StateFlow<ConnectionPhase> = _connectionPhase.asStateFlow()
 
+    // Field WiFi-recovery: set by the connectivity watchdog when the device has
+    // had no usable network long enough that the known AP is presumed gone. The
+    // UI surfaces the WiFi picker (inside kiosk) so an on-site operator can join
+    // a new network without leaving lock-task.
+    private val _recoveryActive = MutableStateFlow(false)
+    val recoveryActive: StateFlow<Boolean> = _recoveryActive.asStateFlow()
+
+    internal fun setRecovery(v: Boolean) {
+        _recoveryActive.value = v
+    }
+
     internal fun setRunning(v: Boolean) {
         _running.value = v
         if (!v) _state.value = StreamState.IDLE

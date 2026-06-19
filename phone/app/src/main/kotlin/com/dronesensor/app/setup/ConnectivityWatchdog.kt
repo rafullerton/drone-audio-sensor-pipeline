@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.dronesensor.app.admin.DeviceOwnerReceiver
 import com.dronesensor.app.audio.AudioCaptureService
+import com.dronesensor.app.audio.ServiceStatus
 import com.dronesensor.app.config.AppConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,11 +45,31 @@ class ConnectivityWatchdog(
             while (isActive) {
                 delay(checkIntervalMs)
                 val nowMs = System.currentTimeMillis()
-                if (phaseFlow.value == ConnectionPhase.CLOUD_AUTHENTICATED) {
+                val phase = phaseFlow.value
+                if (phase == ConnectionPhase.CLOUD_AUTHENTICATED) {
                     lastAuthenticatedAtMs = nowMs
+                    if (ServiceStatus.recoveryActive.value) ServiceStatus.setRecovery(false)
                     continue
                 }
                 val sinceAuthMs = nowMs - lastAuthenticatedAtMs
+
+                // No usable network (WiFi-only fleet: AP gone) for long enough =>
+                // a reboot can't fix a vanished AP, so DON'T reboot-loop. Surface
+                // the in-kiosk WiFi picker so an on-site operator can join a new
+                // network. Recovery clears as soon as a network returns (phase
+                // leaves no-network) or cloud auth succeeds.
+                val noNetwork = phase == ConnectionPhase.NO_NETWORK ||
+                    phase == ConnectionPhase.NO_SIM_NO_WIFI
+                if (noNetwork) {
+                    if (sinceAuthMs >= config.wifiRecoveryTimeoutMs && !ServiceStatus.recoveryActive.value) {
+                        Log.w(TAG, "no network for ${sinceAuthMs / 1000}s — entering WiFi recovery (picker), not rebooting")
+                        ServiceStatus.setRecovery(true)
+                    }
+                    continue
+                }
+                // Network present but no cloud => a hang reboot may help; also
+                // leave recovery mode (a network is back).
+                if (ServiceStatus.recoveryActive.value) ServiceStatus.setRecovery(false)
                 if (sinceAuthMs < config.connectivityRebootTimeoutMs) continue
 
                 val sinceLastRebootMs = nowMs - config.lastRebootMs

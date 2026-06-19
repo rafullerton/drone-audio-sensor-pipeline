@@ -41,6 +41,7 @@
     <string name="setup_cancel_button">Cancel</string>
     <string name="setup_signed_in">Cloud check-in succeeded. Switching to active mode…</string>
     <string name="setup_searching">Searching networks…</string>
+    <string name="recovery_pick_wifi">Connection lost — select a Wi-Fi network to reconnect this sensor.</string>
     <string name="setup_attempting">Connecting to %s…</string>
     <string name="setup_failed">Couldn\'t connect: %s</string>
     <string name="setup_no_sim">No SIM card detected — use Wi-Fi to connect.</string>

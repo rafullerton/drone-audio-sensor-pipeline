@@ -109,6 +109,11 @@ class AppConfig private constructor(context: Context) {
     // ---- Tunables ----
     val minRebootIntervalMs: Long = 10 * 60 * 1000
     val connectivityRebootTimeoutMs: Long = 5 * 60 * 1000
+    // No usable network for this long => presume the known WiFi AP is gone and
+    // surface the in-kiosk WiFi picker for an on-site operator. Shorter than the
+    // reboot timeout so recovery is offered before (and instead of) a reboot loop
+    // that can't fix a vanished AP.
+    val wifiRecoveryTimeoutMs: Long = 3 * 60 * 1000
     val setupCellularGraceMs: Long = 30 * 1000
     val healthReportIntervalMs: Long = 60_000
 

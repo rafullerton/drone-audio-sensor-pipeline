@@ -61,6 +61,14 @@ class MainActivity : AppCompatActivity() {
         kiosk = KioskController(this)
         kiosk.applyKioskPolicies()
 
+        // Production kiosk (Device Owner) is cloud-controlled only: no manual
+        // Start/Stop on-device — capture is driven by IoT Hub C2D set-state from
+        // the admin. The buttons stay for dev/installer (non-Device-Owner) builds.
+        if (kiosk.isDeviceOwner) {
+            binding.buttonStart.visibility = View.GONE
+            binding.buttonStop.visibility = View.GONE
+        }
+
         wifiSetup = WifiSetupHelper(this)
         binding.setupScanButton.setOnClickListener { wifiSetup.scan() }
         binding.setupJoinButton.setOnClickListener { onJoinClicked() }
@@ -68,6 +76,18 @@ class MainActivity : AppCompatActivity() {
         observeServiceStatus()
         observeSetupSignals()
         observeUptime()
+        observeRecovery()
+    }
+
+    /** Field WiFi recovery: when the watchdog flags no-network (AP presumed
+     *  gone), surface the WiFi picker — inside lock-task — so an on-site operator
+     *  can join a new network without a reboot loop or leaving kiosk. */
+    private fun observeRecovery() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                ServiceStatus.recoveryActive.collect { renderViewMode() }
+            }
+        }
     }
 
     private fun observeUptime() {
@@ -109,14 +129,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderViewMode() {
         val setupComplete = AppConfig.get(this).setupComplete
-        if (setupComplete) {
-            binding.setupContainer.visibility = View.GONE
-            binding.statusContainer.visibility = View.VISIBLE
-            kiosk.enterLockTask(this)
-        } else {
-            binding.setupContainer.visibility = View.VISIBLE
-            binding.statusContainer.visibility = View.GONE
-            kiosk.exitLockTask(this)
+        val recovery = ServiceStatus.recoveryActive.value
+        when {
+            recovery -> {
+                // WiFi recovery: show the picker but STAY in lock-task (no escape
+                // to other apps) so an on-site operator can safely join a new
+                // network. Auto-scan so SSIDs appear immediately.
+                binding.statusContainer.visibility = View.GONE
+                binding.setupContainer.visibility = View.VISIBLE
+                binding.setupResultLabel.text = getString(R.string.recovery_pick_wifi)
+                if (setupComplete) kiosk.enterLockTask(this)
+                wifiSetup.scan()
+            }
+            setupComplete -> {
+                binding.setupContainer.visibility = View.GONE
+                binding.statusContainer.visibility = View.VISIBLE
+                kiosk.enterLockTask(this)
+            }
+            else -> {
+                binding.setupContainer.visibility = View.VISIBLE
+                binding.statusContainer.visibility = View.GONE
+                kiosk.exitLockTask(this)
+            }
         }
     }
 

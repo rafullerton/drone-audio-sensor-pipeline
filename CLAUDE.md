@@ -604,6 +604,22 @@ ever paid when you deliberately pull audio back for re-processing.
   **removed** entirely (identity==codeword now); `INGEST_DEVICE_MAP` =
   `{GRANITE-003, GRANITE-004}`; allowlist owners + per-device OTA blobs + twins all
   GRANITE. No PATRICK identity remains.
+- **Field WiFi recovery + production Start/Stop (Gen 3.22) — OTA'd 2026-06-19.**
+  Two field-hardening fixes. **(1) WiFi recovery:** a WiFi-only phone whose known AP
+  vanished used to reboot-loop (`ConnectivityWatchdog` rebooted at 5 min, but a
+  reboot can't fix a gone AP, and the kiosk only showed the status screen so an
+  on-site operator couldn't add a network). Now: after `wifiRecoveryTimeoutMs`
+  (3 min) of **no usable network**, the watchdog sets `ServiceStatus.recoveryActive`
+  and **does NOT reboot** (reboot is reserved for network-present-but-no-cloud
+  hangs); `MainActivity` surfaces the **WiFi picker inside lock-task** ("Connection
+  lost — select a Wi-Fi") so an operator joins a new SSID **without leaving kiosk**
+  (no settings access, no security bypass). Auto-reverts to status when a network
+  returns. **(2) Start/Stop:** on a **Device Owner** (production kiosk) the on-device
+  Start/Stop buttons are **hidden** — capture is cloud-only via IoT Hub C2D
+  set-state from the admin; buttons remain for dev/installer (non-DO) builds.
+  Shipped debug-signed `app-3.22.apk` (vc22 — bumped past the vc21 burned on
+  GRANITE-004 by the expired-SAS test), per-device OTA to GRANITE-003/004 (3.20's
+  receiver self-heals kiosk on install).
 - **Phone security hardening (from the red-team review).** Implemented in code +
   build-verified, but **NOT yet on the live phones** (see deploy caveat):
   - **Secrets at rest:** `AppConfig` now uses Keystore-backed
