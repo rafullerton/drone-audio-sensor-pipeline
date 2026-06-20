@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Gov dual-path receiver — A/B latency harness for the government zip feed.
+
+Receives the SAME payload two ways and tags each as a DISTINCT device so the
+pipeline's per-device timestamps (received_ms -> confirmed_ms) let you compare
+ingress performance:
+
+  * **SAS path**  : sender uploads zip to Azure Gov blob; we POLL + download.
+                    device "<src>-SAS", origin "gov"          -> ARCHIVED.
+  * **DIRECT path**: sender POSTs zip to our HTTP endpoint (in-memory, no blob).
+                    device "<src>-RDS", origin "gov-noarchive" -> NOT archived
+                    (archiver SKIP_ORIGINS includes gov-noarchive).
+
+Both unzip {1 json, 1 wav} (wav metadata in the json), slice into 5 s FLAC
+bursts, and XADD straight to the Redis `audio_bursts` stream (same downstream),
+so the only difference measured is the INGRESS (blob round-trip + poll vs direct).
+
+ONE shared secret (the container SAS string) authenticates both sender handshakes:
+the blob query string AND the HTTP `Authorization: Bearer <SAS>`.
+
+Env:
+  RECV_REDIS_URL      Redis (rediss://...) for XADD
+  RECV_ACCOUNT        gov blob account (govinboundmchmr)
+  RECV_CONTAINER      gov blob container (inbound)
+  RECV_ACCOUNT_KEY    account key (OURS — poller list/read/delete; NOT the sender's)
+  RECV_SAS            the container SAS token string (sender's one secret; also the HTTP bearer)
+  RECV_HTTP_PORT      direct-path port (default 8099)
+  RECV_POLL_S         blob poll interval seconds (default 3)
+"""
+from __future__ import annotations
+
+import io
+import json as jsonlib
+import logging
+import os
+import threading
+import time
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import numpy as np
+import redis
+import soundfile as sf
+from azure.storage.blob import ContainerClient
+
+log = logging.getLogger("gov_receiver")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+REDIS_URL = os.environ["RECV_REDIS_URL"]
+ACCOUNT = os.environ.get("RECV_ACCOUNT", "govinboundmchmr")
+CONTAINER = os.environ.get("RECV_CONTAINER", "inbound")
+ACCOUNT_KEY = os.environ.get("RECV_ACCOUNT_KEY", "")
+SAS = os.environ.get("RECV_SAS", "")           # sender's one secret + HTTP bearer
+HTTP_PORT = int(os.environ.get("RECV_HTTP_PORT", "8099"))
+POLL_S = float(os.environ.get("RECV_POLL_S", "3"))
+STREAM = os.environ.get("RECV_STREAM", "audio_bursts")
+MAXLEN = int(os.environ.get("RECV_MAXLEN", "2000"))
+BURST_S = float(os.environ.get("RECV_BURST_S", "5"))
+BLOB_HOST = f"https://{ACCOUNT}.blob.core.usgovcloudapi.net"
+
+_r = redis.from_url(REDIS_URL, decode_responses=False)
+
+
+def _flac(samples: np.ndarray, sr: int) -> bytes:
+    buf = io.BytesIO()
+    sf.write(buf, samples, sr, format="FLAC")
+    return buf.getvalue()
+
+
+def _xadd(*, device_id, seq, sr, captured_ms, audio, site, origin, transport, duration_ms):
+    now_ms = int(time.time() * 1000)
+    fields = {
+        b"device_id": device_id.encode(), b"session_id": b"gov",
+        b"seq": str(seq).encode(), b"sample_rate": str(sr).encode(), b"codec": b"flac",
+        b"duration_ms": str(duration_ms).encode(), b"captured_ms": str(captured_ms).encode(),
+        b"received_ms": str(now_ms).encode(),
+        b"lat": b"", b"lon": b"", b"alt": b"",
+        b"site": site.encode(), b"origin": origin.encode(),
+        b"message_id": str(uuid.uuid4()).encode(), b"boot_id": b"gov",
+        b"kid": b"", b"signature_verified": b"0", b"transport": transport.encode(),
+        b"audio": audio,
+    }
+    _r.xadd(STREAM, fields, maxlen=MAXLEN, approximate=True)
+
+
+def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int) -> None:
+    """Unzip {json, wav}, slice to 5 s FLAC bursts, XADD as '<src>-<path_tag>'."""
+    t0 = time.time()
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        jname = next(n for n in z.namelist() if n.lower().endswith(".json"))
+        wname = next(n for n in z.namelist() if n.lower().endswith(".wav"))
+        meta = jsonlib.loads(z.read(jname))
+        wav_bytes = z.read(wname)
+    src = str(meta.get("device_id") or "GOV").strip()
+    site = str(meta.get("group") or "").strip()
+    captured_ms = int(meta.get("captured_ms") or ingress_ms)
+    device_id = f"{src}-{path_tag}"
+
+    data, sr = sf.read(io.BytesIO(wav_bytes), dtype="int16", always_2d=True)
+    data = data[:, 0]  # mono (channel 0)
+    sr = int(meta.get("sample_rate") or sr)  # json wav-info wins if present
+    step = int(sr * BURST_S)
+    n = 0
+    for i in range(0, len(data), step):
+        chunk = data[i:i + step]
+        if len(chunk) < step // 2:  # drop a tiny trailing remainder
+            break
+        _xadd(device_id=device_id, seq=n, sr=sr, captured_ms=captured_ms + int(n * BURST_S * 1000),
+              audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
+              duration_ms=int(BURST_S * 1000))
+        n += 1
+    ingress_lat = int(time.time() * 1000) - ingress_ms
+    log.info("[%s] %s: %d bursts, ingress->xadd %dms, decode+enc %.0fms (site=%s)",
+             path_tag, device_id, n, ingress_lat, (time.time() - t0) * 1000, site)
+
+
+# ---- SAS path: poll the gov blob, download, process, delete -----------------
+def poll_blob() -> None:
+    cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
+    log.info("SAS path: polling %s/%s every %.0fs", ACCOUNT, CONTAINER, POLL_S)
+    while True:
+        try:
+            for b in cc.list_blobs():
+                if not b.name.lower().endswith(".zip"):
+                    continue
+                up_ms = int(b.last_modified.timestamp() * 1000) if b.last_modified else int(time.time() * 1000)
+                data = cc.download_blob(b.name).readall()
+                try:
+                    handle(data, "SAS", "gov", "gov-sas", up_ms)
+                finally:
+                    cc.delete_blob(b.name)  # consume
+        except Exception as e:  # noqa: BLE001
+            log.warning("SAS poll error: %s", e)
+        time.sleep(POLL_S)
+
+
+# ---- DIRECT path: HTTP endpoint the sender POSTs the zip to ------------------
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):  # quiet default access log
+        pass
+
+    def do_POST(self):
+        if self.path.rstrip("/") != "/gov/upload":
+            self.send_error(404); return
+        auth = self.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        if not SAS or token != SAS:
+            self.send_error(401, "bad bearer"); return
+        n = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(n)
+        try:
+            handle(body, "RDS", "gov-noarchive", "gov-direct", int(time.time() * 1000))
+        except Exception as e:  # noqa: BLE001
+            self.send_error(400, str(e)[:120]); return
+        self.send_response(202); self.end_headers(); self.wfile.write(b'{"ok":true}')
+
+
+def serve_http() -> None:
+    srv = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), Handler)
+    log.info("DIRECT path: POST :%d/gov/upload (Bearer <SAS>)", HTTP_PORT)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    _r.ping()
+    log.info("gov dual-receiver up — stream=%s", STREAM)
+    threading.Thread(target=poll_blob, daemon=True).start()
+    serve_http()
