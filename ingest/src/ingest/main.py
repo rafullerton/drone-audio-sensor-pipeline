@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 
 import uvicorn
@@ -13,7 +14,14 @@ from .deps import build_all
 _cfg = Config()
 # Build the registry-backed resolver + enrollment from config (both None unless
 # COSMOS_ENDPOINT / ENROLLMENT_ENABLED are set — verification stays inert then).
-_resolver, _enrollment = build_all(_cfg)
+# A misconfig MUST NOT take ingest down: on any failure, run INERT (unsigned),
+# exactly as before, so audio ingestion keeps working.
+try:
+    _resolver, _enrollment = build_all(_cfg)
+except Exception as exc:  # noqa: BLE001 — fail safe, never crash startup
+    logging.getLogger("ingest.main").error(
+        "device-signing deps disabled (%s); running inert/unsigned", exc)
+    _resolver, _enrollment = None, None
 app = create_app(cfg=_cfg, resolver=_resolver, enrollment=_enrollment)
 
 

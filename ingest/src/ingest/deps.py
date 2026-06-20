@@ -42,15 +42,20 @@ def build_registry(cfg: Config) -> CosmosDeviceRegistry | None:
     """
     if not cfg.cosmos_endpoint:
         return None
-    from azure.cosmos import CosmosClient, PartitionKey  # lazy: SDK optional
+    from azure.cosmos import CosmosClient  # lazy: SDK optional
     from azure.identity import DefaultAzureCredential
 
-    client = CosmosClient(cfg.cosmos_endpoint, credential=DefaultAzureCredential())
-    db = client.create_database_if_not_exists(cfg.cosmos_database)
-    slots = db.create_container_if_not_exists(
-        cfg.cosmos_slots_container, PartitionKey(path="/device_id"))
-    keys = db.create_container_if_not_exists(
-        cfg.cosmos_keys_container, PartitionKey(path="/kid"))
+    cred = (DefaultAzureCredential(managed_identity_client_id=cfg.managed_identity_client_id)
+            if cfg.managed_identity_client_id else DefaultAzureCredential())
+    client = CosmosClient(cfg.cosmos_endpoint, credential=cred)
+    # Use plain client handles (no create_*): the managed identity holds DATA-plane
+    # Cosmos rights, not control-plane, so it must NOT try to create the database /
+    # containers at startup (that would 403 and crash). The two containers are
+    # pre-created out-of-band (device_slots /device_id, device_keys /kid); a missing
+    # container simply reads as "unknown kid" in shadow mode.
+    db = client.get_database_client(cfg.cosmos_database)
+    slots = db.get_container_client(cfg.cosmos_slots_container)
+    keys = db.get_container_client(cfg.cosmos_keys_container)
     log.info("cosmos registry: db=%s slots=%s keys=%s",
              cfg.cosmos_database, cfg.cosmos_slots_container, cfg.cosmos_keys_container)
     return CosmosDeviceRegistry.from_clients(slots, keys)

@@ -121,6 +121,12 @@ def create_app(
                 if cfg.require_signature:
                     raise HTTPException(status_code=401, detail=f"signature: {exc}") from exc
                 log.warning("shadow: signature verify failed; publishing unsigned: %s", exc)
+            except Exception as exc:  # noqa: BLE001 — registry/Cosmos/auth failure
+                # Infra failure (e.g. registry unreachable). Enforce fails CLOSED
+                # (503); shadow never drops — publish unsigned and keep flowing.
+                if cfg.require_signature:
+                    raise HTTPException(status_code=503, detail="verification unavailable") from exc
+                log.error("shadow: verification error; publishing unsigned: %s", exc)
 
         # ENFORCE: a valid signature is mandatory; use the atomic replay path.
         if cfg.require_signature:

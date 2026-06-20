@@ -118,6 +118,9 @@ class Config:
     cosmos_slots_container: str = field(default_factory=lambda: _env("COSMOS_SLOTS_CONTAINER", "device_slots"))
     cosmos_keys_container: str = field(default_factory=lambda: _env("COSMOS_KEYS_CONTAINER", "device_keys"))
     key_cache_ttl_s: float = field(default_factory=lambda: float(_env("KEY_CACHE_TTL_S", "60")))
+    # User-assigned managed identity client id for DefaultAzureCredential (the
+    # shared drone-audio-ingest-id). Empty => system-assigned / az-CLI fallback.
+    managed_identity_client_id: str = field(default_factory=lambda: _env("MANAGED_IDENTITY_CLIENT_ID", ""))
 
     # Enrollment (/v1/enrollment/*). Mounted when ENROLLMENT_ENABLED and an Azure
     # config-signing key is available. The signing key is a PEM here for R&D;
