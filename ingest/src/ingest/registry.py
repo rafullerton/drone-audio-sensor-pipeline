@@ -55,6 +55,11 @@ class KeyRecord:
     public_key: ec.EllipticCurvePublicKey
     status: str
     attestation_level: str = "unknown"
+    expires_at: float | None = None   # epoch seconds; None = no time-based expiry
+    enrolled_at: float | None = None  # epoch seconds; when this key was registered/rotated-in
+
+    def is_expired(self, now: float) -> bool:
+        return self.expires_at is not None and now >= self.expires_at
 
 
 @dataclass
@@ -97,6 +102,8 @@ class InMemoryDeviceRegistry:
         device_id: str,
         public_key_jwk: dict,
         attestation_level: str = "unknown",
+        expires_at: float | None = None,
+        enrolled_at: float | None = None,
     ) -> KeyRecord:
         """Atomic conditional redemption (§2): first kid wins the slot; same OTP +
         same kid is idempotent; same OTP + different kid raises [OtpIncident]."""
@@ -113,17 +120,53 @@ class InMemoryDeviceRegistry:
             raise OtpIncident(f"OTP already consumed by a different kid ({consumed})")
 
         record = KeyRecord(
-            kid=kid,
-            device_id=device_id,
+            kid=kid, device_id=device_id,
             public_key=jwk_to_public_key(public_key_jwk),
-            status=STATUS_ACTIVE,
-            attestation_level=attestation_level,
+            status=STATUS_ACTIVE, attestation_level=attestation_level,
+            expires_at=expires_at, enrolled_at=enrolled_at,
         )
         self._keys[kid] = record
         slot = self._slots.setdefault(device_id, _Slot(device_id=device_id))
         slot.active_kid = kid
         rec_otp["consumed_by"] = kid
         return record
+
+    def rotate(
+        self,
+        device_id: str,
+        *,
+        new_kid: str,
+        public_key_jwk: dict,
+        expires_at: float | None = None,
+        enrolled_at: float | None = None,
+        attestation_level: str = "unknown",
+    ) -> KeyRecord:
+        """Roll the device's key: the new key becomes active and the outgoing key
+        is REVOKED. The device waits for the rotate ACK before switching, so the
+        sub-second window is negligible (and shadow never drops). The caller
+        (Rickhouse) has already proven continuity (the rotate request was signed by
+        the current active key)."""
+        slot = self._slots.get(device_id)
+        if slot is None or slot.active_kid is None:
+            raise RegistryError("cannot rotate a slot with no active key")
+        old = slot.active_kid
+        record = KeyRecord(
+            kid=new_kid, device_id=device_id,
+            public_key=jwk_to_public_key(public_key_jwk),
+            status=STATUS_ACTIVE, attestation_level=attestation_level,
+            expires_at=expires_at, enrolled_at=enrolled_at,
+        )
+        self._keys[new_kid] = record
+        if old and old in self._keys:
+            self._keys[old] = self._replace_status(self._keys[old], STATUS_REVOKED)
+        slot.active_kid = new_kid
+        slot.pending_kid = None
+        return record
+
+    def accepts_kid(self, device_id: str, kid: str) -> bool:
+        """True if kid is the slot's active OR pending (overlap) key."""
+        slot = self._slots.get(device_id)
+        return slot is not None and kid in (slot.active_kid, slot.pending_kid)
 
     # --- rotation state machine --------------------------------------------
 
@@ -208,6 +251,10 @@ class CachedKeyResolver:
         # Slot binding is not cached: it changes on rotation and is read once per
         # burst alongside the (cached) key, which is the expensive part.
         return self._registry.active_kid_for_device(device_id)
+
+    def accepts_kid(self, device_id: str, kid: str) -> bool:
+        # Active OR pending (rotation overlap). Not cached — see above.
+        return self._registry.accepts_kid(device_id, kid)
 
     def invalidate(self, kid: str) -> None:
         self._cache.pop(kid, None)

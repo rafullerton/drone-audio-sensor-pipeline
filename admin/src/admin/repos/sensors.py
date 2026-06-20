@@ -51,6 +51,7 @@ class SensorsRepo:
         counts = await self._r.hgetall(self._cfg.heartbeat_count_hash)
         # Per-device Barrel Proof (signature) state, stamped by ingest:
         #   verified -> green, failed -> red, unsigned/absent -> yellow.
+        # Value is JSON {state, expires_at, enrolled_at, at} (legacy: a bare string).
         try:
             keystates = await self._r.hgetall("sensors:keystate")
         except Exception:
@@ -81,7 +82,7 @@ class SensorsRepo:
                 "bursts": bursts,
                 "last_audio_ms": last_ms,
                 "online": online,
-                "key_state": keystates.get(dev, ""),
+                **_key_fields(keystates.get(dev, "")),
             })
         return sorted(out, key=lambda d: d["device_id"])
 
@@ -96,3 +97,23 @@ def _float_or_none(value):
         return float(value) if value not in (None, "") else None
     except (TypeError, ValueError):
         return None
+
+
+def _key_fields(raw: str) -> dict:
+    """Parse the Barrel Proof keystate (JSON {state,expires_at,enrolled_at}; legacy
+    bare string) into row fields for the Sensors stoplight + expire/last-register."""
+    if not raw:
+        return {"key_state": "", "key_expires_ms": None, "key_enrolled_ms": None}
+    try:
+        d = json.loads(raw)
+        if isinstance(d, dict):
+            exp = d.get("expires_at")
+            enr = d.get("enrolled_at")
+            return {
+                "key_state": d.get("state", ""),
+                "key_expires_ms": int(exp) * 1000 if exp else None,
+                "key_enrolled_ms": int(enr) * 1000 if enr else None,
+            }
+    except (TypeError, ValueError):
+        pass
+    return {"key_state": raw, "key_expires_ms": None, "key_enrolled_ms": None}

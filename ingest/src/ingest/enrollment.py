@@ -112,6 +112,10 @@ class EnrollmentService:
     attestation: AttestationVerifier = field(default_factory=PermissiveAttestationVerifier)
     config_version: int = 1
     status_ttl_s: int = 3600
+    # Key validity policy: a registered/rotated key expires after this many
+    # seconds (server-authoritative). The device may REQUEST shorter, never longer
+    # (clamped). 0 = no expiry.
+    key_ttl_s: int = 7200
     clock: Callable[[], float] = time.time
     _sig: DeviceSignatureVerifier = field(default_factory=DeviceSignatureVerifier, init=False)
     _pending: list[dict] = field(default_factory=list, init=False)
@@ -141,13 +145,18 @@ class EnrollmentService:
         device_id = str(payload["device_id"])
         otp = str(payload.get("otp", ""))
         request_nonce = str(payload["challenge"])
+        now = self.clock()
+        expires_at = self._key_expiry(now, payload.get("requested_ttl_s"))
 
+        key_expires_at = None
         try:
             self.registry.redeem_otp(
                 otp, kid=kid, device_id=device_id,
                 public_key_jwk=payload["public_key_jwk"], attestation_level=level,
+                expires_at=expires_at, enrolled_at=now,
             )
             status = STATUS_ACTIVE
+            key_expires_at = expires_at
         except OtpIncident:
             # Same OTP, different kid — a relay/clone race. Reject + record.
             status = STATUS_REJECTED
@@ -159,10 +168,71 @@ class EnrollmentService:
 
         return EnrollmentResult(
             status=status,
-            response_jws=self._sign_status(kid, device_id, status, request_nonce),
+            response_jws=self._sign_status(kid, device_id, status, request_nonce, key_expires_at),
             device_id=device_id,
             kid=kid,
         )
+
+    # --- rotate -------------------------------------------------------------
+
+    def rotate(self, request_jws: str) -> EnrollmentResult:
+        """Roll a device's key. The request is a JWS signed by the device's CURRENT
+        active key (continuity proof); its payload carries the NEW public key. The
+        new key becomes active with a fresh expiry; the old is revoked. Returns an
+        Azure-signed ACK with the new `key_expires_at` the device must verify before
+        switching to the new key."""
+        # The request is signed by the OLD (current active) key — verify with the
+        # OLD public key resolved from the registry by the header kid (continuity).
+        try:
+            header = self._sig.parse_header(request_jws)
+        except SignatureError as exc:
+            raise RequestError(f"malformed rotate request: {exc}") from exc
+        old_kid = header.get("kid")
+        if not old_kid:
+            raise RequestError("rotate request missing kid")
+        old = self.registry.resolve(old_kid)
+        if old is None or old.status != STATUS_ACTIVE:
+            raise RequestError("rotate must be signed by an active key")
+        device_id = old.device_id
+        if self.registry.active_kid_for_device(device_id) != old_kid:
+            raise RequestError("signing key is not the device's current active key")
+        try:
+            verified = self._sig.verify_compact(request_jws, old.public_key)
+        except SignatureError as exc:
+            raise RequestError(f"rotate not signed by the current key: {exc}") from exc
+        payload = verified.payload_json()
+        if str(payload.get("device_id", device_id)) != device_id:
+            raise RequestError("rotate device_id mismatch")
+        if "new_public_key_jwk" not in payload:
+            raise RequestError("rotate missing new_public_key_jwk")
+
+        new_jwk = payload["new_public_key_jwk"]
+        new_kid = kid_for_public_key(jwk_to_public_key(new_jwk))
+        now = self.clock()
+        expires_at = self._key_expiry(now, payload.get("requested_ttl_s"))
+        self.registry.rotate(
+            device_id, new_kid=new_kid, public_key_jwk=new_jwk,
+            expires_at=expires_at, enrolled_at=now, attestation_level=old.attestation_level,
+        )
+        return EnrollmentResult(
+            status="rotated",
+            response_jws=self._sign_status(new_kid, device_id, "rotated",
+                                           str(payload.get("nonce", "")), expires_at),
+            device_id=device_id, kid=new_kid,
+        )
+
+    def _key_expiry(self, now: float, requested_ttl_s) -> float | None:
+        """Server policy with device-may-request-shorter clamping."""
+        if not self.key_ttl_s:
+            return None
+        ttl = self.key_ttl_s
+        try:
+            req = float(requested_ttl_s)
+            if req > 0:
+                ttl = min(ttl, req)  # device may shorten, never extend
+        except (TypeError, ValueError):
+            pass
+        return now + ttl
 
     # --- status -------------------------------------------------------------
 
@@ -170,15 +240,17 @@ class EnrollmentService:
         header, payload = self._verify_self_signed(request_jws)
         kid = kid_for_public_key(jwk_to_public_key(payload["public_key_jwk"]))
         record = self.registry.resolve(kid)
+        key_expires_at = None
         if record is not None and self.registry.active_kid_for_device(record.device_id) == kid:
             status, device_id = STATUS_ACTIVE, record.device_id
+            key_expires_at = record.expires_at
         else:
             pending = next((p for p in self._pending if p["kid"] == kid), None)
             if pending is None:
                 raise RequestError("unknown kid")
             status, device_id = STATUS_PENDING, pending["device_id"]
         nonce = str(payload.get("challenge", ""))
-        return EnrollmentResult(status, self._sign_status(kid, device_id, status, nonce),
+        return EnrollmentResult(status, self._sign_status(kid, device_id, status, nonce, key_expires_at),
                                 device_id, kid)
 
     def pending(self) -> list[dict]:
@@ -203,7 +275,8 @@ class EnrollmentService:
             raise RequestError(f"request not self-signed by its key: {exc}") from exc
         return header, payload
 
-    def _sign_status(self, kid: str, device_id: str, status: str, request_nonce: str) -> str:
+    def _sign_status(self, kid: str, device_id: str, status: str, request_nonce: str,
+                     key_expires_at: float | None = None) -> str:
         now = int(self.clock())
         azure_kid = kid_for_public_key(self.azure_signing_key.public_key())
         header = {"alg": "ES256", "typ": "azure-config", "kid": azure_kid}
@@ -214,9 +287,11 @@ class EnrollmentService:
             "status": status,
             "request_nonce": request_nonce,
             "issued_at": now,
-            "expires_at": now + self.status_ttl_s,
+            "expires_at": now + self.status_ttl_s,   # freshness of THIS message
             "config_version": self.config_version,
         }
+        if key_expires_at is not None:
+            payload["key_expires_at"] = int(key_expires_at)  # validity of the DEVICE KEY
         body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
         return sign_compact(self.azure_signing_key, header, body)
 
