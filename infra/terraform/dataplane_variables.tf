@@ -60,6 +60,51 @@ variable "ingest_auth_token" {
   sensitive   = true
 }
 
+# ── Device-signing ("Barrel Proof") plane — the IoT-cutover auth/mgmt env. ──
+variable "ingest_auth_tokens" {
+  description = "JSON {token: owner} of per-device/gateway bearer tokens (GRANITE phones, ARGOS-SH* Shaw, GOV-* feeder). Pass from Key Vault at apply; empty -> secret omitted."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "azure_signing_key_pem" {
+  description = "EC P-256 PEM the enrollment service (Rickhouse) signs config/status/rotate responses with. Pass from Key Vault at apply; empty -> enrollment disabled."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "ingest_cosmos_endpoint" {
+  description = "Cosmos endpoint for the device-signing registry (device_slots/device_keys/device_config)."
+  type        = string
+  default     = "https://drone-audio-detections-mchmr-tx.documents.azure.us:443/"
+}
+
+variable "ingest_managed_identity_client_id" {
+  description = "User-assigned MI client id ingest uses for passwordless Cosmos (DefaultAzureCredential)."
+  type        = string
+  default     = "9dfd30e6-bba4-4a9a-a66d-20f50b783f4f"
+}
+
+variable "ingest_enforce_signed_prefixes" {
+  description = "Comma-separated device-id prefixes that MUST carry a valid signature (per-origin enforce). Phones (GRANITE-) enforced; token feeders (ARGOS-SH*) exempt."
+  type        = string
+  default     = "GRANITE-"
+}
+
+variable "ingest_key_ttl_s" {
+  description = "Server-authoritative validity (s) of a registered/rotated device key."
+  type        = number
+  default     = 7200
+}
+
+variable "ingest_device_map" {
+  description = "JSON {device_id: {site, origin}} — server-stamped site/origin (a captured phone sends neither). Trailing-* keys are prefixes."
+  type        = string
+  default     = "{\"GRANITE-003\":{\"site\":\"Patrick\",\"origin\":\"gateway\"},\"GRANITE-004\":{\"site\":\"Patrick\",\"origin\":\"device\"},\"BLANTONS-*\":{\"site\":\"Buffalo Trace\",\"origin\":\"sim\"}}"
+}
+
 variable "ingest_enable_probes" {
   description = "Enable HTTP liveness/readiness probes (/healthz, /readyz). The public placeholder image doesn't serve them, so keep false until the real ingest image is deployed."
   type        = bool

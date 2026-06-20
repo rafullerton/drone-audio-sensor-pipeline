@@ -127,11 +127,12 @@ resource "azurerm_container_app" "admin" {
         name  = "ADMIN_COSMOS_CONTAINER"
         value = azurerm_cosmosdb_sql_container.detections.name
       }
-      # Registry + connection state from IoT Hub when a conn string is supplied,
-      # else detection-derived (local). The Sensors page is always audio-based.
+      # Registered tab from the SIGNING registry (Cosmos device_slots/device_keys
+      # + signed SoH) post-IoT-cutover. The Sensors page is always audio-based.
+      # (Legacy: "iothub" when a conn string was supplied; IoT Hub is decommissioned.)
       env {
         name  = "ADMIN_DEVICES_SOURCE"
-        value = var.admin_iothub_connection_string != "" ? "iothub" : "local"
+        value = "registry"
       }
       dynamic "env" {
         for_each = var.admin_iothub_connection_string != "" ? [1] : []

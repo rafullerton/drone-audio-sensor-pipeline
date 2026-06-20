@@ -128,6 +128,12 @@ resource "azurerm_container_app" "simulator" {
         name  = "SIM_AUDIO_REAL_CLIP_DIR"
         value = "/app/data/sim_positives"
       }
+      # Per-device sample-clip overrides: JSON {device_id: dir}. e.g. BLANTONS-002
+      # streams the baked 4h Shaw-empty recording instead of the shared sim_clips.
+      env {
+        name  = "SIM_AUDIO_SAMPLE_CLIP_DIR_OVERRIDES"
+        value = var.simulator_clip_dir_overrides
+      }
     }
   }
 
@@ -164,6 +170,12 @@ variable "simulator_drone_mode" {
   description = "Fleet drone scheduling: round_robin, random, all_noise, all_drone. Use 'random' with simulator_drone_prob for a bounded positive-injection rate."
   type        = string
   default     = "random"
+}
+
+variable "simulator_clip_dir_overrides" {
+  description = "Per-device sample-clip dirs as JSON {device_id: dir}. Empty -> all devices use the shared sim_clips. The override dirs must be baked into the image (simulator/data/...)."
+  type        = string
+  default     = "{\"BLANTONS-002\":\"/app/data/sim_shaw_empty_4h\"}"
 }
 
 variable "simulator_drone_prob" {
