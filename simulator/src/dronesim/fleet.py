@@ -23,6 +23,7 @@ from .config import Config
 from .dataplane import RedisDataPlane
 from .device import SimulatedDevice
 from .fixtures import build_fleet
+from .ingest_plane import IngestDataPlane
 
 log = logging.getLogger("dronesim.fleet")
 
@@ -30,7 +31,9 @@ log = logging.getLogger("dronesim.fleet")
 class Fleet:
     def __init__(self, cfg: Config) -> None:
         self._cfg = cfg
-        self._data = RedisDataPlane(cfg)
+        # Signed mode: sign + POST to ingest like a real phone (Barrel Proof);
+        # else XADD straight to Redis (the stress-test fast path).
+        self._data = IngestDataPlane(cfg) if cfg.ingest.signed else RedisDataPlane(cfg)
         self._devices: list[SimulatedDevice] = []
         self._cycle = 0
         self._gt = None  # ground-truth file handle
