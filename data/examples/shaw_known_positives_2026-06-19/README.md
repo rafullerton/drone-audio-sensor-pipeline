@@ -59,3 +59,12 @@ live validator's result on the 16 k candidate.
 > Source audio: `jwehlen-cell/yamnet-drone-detector` `detection-audio/`. Regenerate
 > with `generate.py` (paths point at the sibling `yamnet-drone-detector` and
 > `ganon-v4` checkouts).
+
+## Cascade JSONL (`ganon-v6p-cascade-{5s,10s}.jsonl`)
+Generated like the quiet-room `ganon-v6p-cascade.jsonl`: HGB cascade with **both
+stage thresholds = 0.0**, so every detection-peak chunk fires and reports real
+`ProbTPStage1` + `ProbTPStage2` (`null/null` = no peak). This is a **diagnostic**
+view of the stage-prob distribution — **production gates at `stage1=0.98, stage2=0.0`**
+(recall in `summary.json`). Diagnostic shows 65/87 clips have a peak (10s) but only
+21/87 reach stage1≥0.98, and the failures score tiny (not near-misses) — the stage1
+model, not the threshold, is the recall limiter.
