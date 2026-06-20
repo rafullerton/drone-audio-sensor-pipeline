@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.dronesensor.app.iot.ConnectionStatus
 import com.dronesensor.app.stream.StreamState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,17 +22,16 @@ import kotlinx.coroutines.launch
 
 /**
  * Joins network state, SIM presence, the audio uploader's stream state, and the
- * IoT Hub "first cloud check-in seen" signal into a single ConnectionPhase.
+ * current IoT Hub connection state into a single ConnectionPhase.
  * Owned by AudioCaptureService for the life of the service.
  *
- * `firstAuthSeen` is fed from IoT Hub (first successful management connection)
- * — that is the authoritative "we reached the cloud" signal in the Azure
- * design; `streamState` reflects the data-plane uploader for finer status.
+ * Current connection state is required here: a sticky "authenticated once"
+ * signal would mask a later network loss and prevent field Wi-Fi recovery.
  */
 class ConnectivityMonitor(
     private val context: Context,
     private val streamState: StateFlow<StreamState>,
-    private val firstAuthSeen: StateFlow<Boolean>,
+    private val iotStatus: StateFlow<ConnectionStatus>,
 ) {
     private val cm = ContextCompat.getSystemService(context, ConnectivityManager::class.java)
     private val tm = ContextCompat.getSystemService(context, TelephonyManager::class.java)
@@ -72,9 +72,9 @@ class ConnectivityMonitor(
 
         job = scope.launch {
             combine(
-                _cellularUp, _wifiUp, _internetValidated, streamState, firstAuthSeen,
-            ) { cellular, wifi, validated, stream, authed ->
-                phaseFor(cellular, wifi, validated, stream, authed, hasSim())
+                _cellularUp, _wifiUp, _internetValidated, streamState, iotStatus,
+            ) { cellular, wifi, validated, stream, status ->
+                connectionPhaseFor(cellular, wifi, validated, stream, status, hasSim())
             }.collect { _phase.value = it }
         }
     }
@@ -119,27 +119,36 @@ class ConnectivityMonitor(
         Log.d(TAG, "net caps: cellular=${_cellularUp.value} wifi=${_wifiUp.value} validated=${_internetValidated.value}")
     }
 
-    private fun phaseFor(
-        cellular: Boolean,
-        wifi: Boolean,
-        validated: Boolean,
-        stream: StreamState,
-        firstAuth: Boolean,
-        sim: Boolean,
-    ): ConnectionPhase {
-        if (firstAuth || stream == StreamState.STREAMING) return ConnectionPhase.CLOUD_AUTHENTICATED
-        if (stream == StreamState.CONNECTING || stream == StreamState.RECONNECTING) {
-            return ConnectionPhase.CLOUD_REACHABLE
-        }
-        if (wifi && validated) return ConnectionPhase.WIFI_CONNECTED
-        if (wifi) return ConnectionPhase.WIFI_AVAILABLE
-        if (cellular && validated) return ConnectionPhase.CELLULAR_AVAILABLE
-        if (cellular) return ConnectionPhase.SEARCHING_CELLULAR
-        if (!sim) return ConnectionPhase.NO_SIM_NO_WIFI
-        return ConnectionPhase.NO_NETWORK
-    }
-
     companion object {
         private const val TAG = "ConnectivityMonitor"
     }
+}
+
+/** Pure state reduction, kept outside the Android wrapper so recovery precedence
+ * can be unit-tested. A missing or unusable transport must beat stale uploader
+ * state; otherwise RECONNECTING hides the exact condition that should show the
+ * in-kiosk Wi-Fi picker. */
+internal fun connectionPhaseFor(
+    cellular: Boolean,
+    wifi: Boolean,
+    validated: Boolean,
+    stream: StreamState,
+    iotStatus: ConnectionStatus,
+    sim: Boolean,
+): ConnectionPhase {
+    if (!wifi && !cellular) {
+        return if (sim) ConnectionPhase.NO_NETWORK else ConnectionPhase.NO_SIM_NO_WIFI
+    }
+    if (iotStatus == ConnectionStatus.CONNECTED || stream == StreamState.STREAMING) {
+        return ConnectionPhase.CLOUD_AUTHENTICATED
+    }
+    // A transport without validated internet is not usable. Surface that before
+    // CONNECTING/RECONNECTING so the watchdog can offer a different Wi-Fi network.
+    if (!validated) {
+        return if (wifi) ConnectionPhase.WIFI_AVAILABLE else ConnectionPhase.SEARCHING_CELLULAR
+    }
+    if (stream == StreamState.CONNECTING || stream == StreamState.RECONNECTING) {
+        return ConnectionPhase.CLOUD_REACHABLE
+    }
+    return if (wifi) ConnectionPhase.WIFI_CONNECTED else ConnectionPhase.CELLULAR_AVAILABLE
 }
