@@ -31,6 +31,8 @@
                 {% set kc = {'verified':'#22c55e','failed':'#ef4444'}.get(s.key_state, '#f59e0b') %}
                 {% set kt = {'verified':'key validated (Barrel Proof)','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
                 <span class="dot" style="background:{{ kc }}" title="{{ kt }}"></span>
+                {% if s.key_expires_ms %}<br><small class="muted" title="key expires">exp {{ s.key_expires_ms | ms }}</small>{% endif %}
+                {% if s.key_enrolled_ms %}<br><small class="muted" title="last re-register / rotation">reg {{ s.key_enrolled_ms | ms }}</small>{% endif %}
             </td>
             <td><strong>{{ s.device_id }}</strong></td>
             <td>{{ s.device_type or '—' }}</td>

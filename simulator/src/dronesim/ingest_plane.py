@@ -2,9 +2,15 @@
 
 A drop-in for :class:`RedisDataPlane` (same ``connect``/``publish_burst``/``close``)
 that makes the simulated fleet behave like real phones — sign the burst manifest
-with the device's P-256 key, attach it as ``X-Device-JWS``, and POST to the ingest
-HTTPS endpoint. Selected by ``SIM_SIGNED=1``; otherwise the simulator XADDs to
-Redis directly.
+with the device's P-256 key, attach it as ``X-Device-JWS``, and POST to ingest.
+
+Key rotation (test): each device starts on its bootstrap key (the `sim-signing-keys`
+secret). On its first burst it **re-registers** (rotates) to a fresh in-process
+key with a server-set expiry, learning ``key_expires_at`` from the signed ACK.
+Thereafter, when within ``ROTATE_LEAD_S`` of expiry, it rolls again: generate a new
+keypair, send the new public key **signed by the current private key**, wait for the
+server ACK, and only then sign with the new key — exactly the handshake the real
+Bonded phone will use.
 """
 
 from __future__ import annotations
@@ -13,28 +19,46 @@ import json
 import logging
 import time
 import uuid
+from dataclasses import dataclass
 
 import aiohttp
 
-from .signing import burst_jws, kid_for, load_private_key, sha256_b64url
+from .signing import (
+    burst_jws,
+    kid_for,
+    load_private_key,
+    new_keypair,
+    public_key_to_jwk,
+    sha256_b64url,
+    sign_compact,
+)
 
 log = logging.getLogger("dronesim.ingest")
+
+
+@dataclass
+class _KeyState:
+    private_key: object
+    kid: str
+    expires_at: float | None  # None until the first (re-register) rotation
+
+
+def _b64url_decode(text: str) -> bytes:
+    import base64
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 class IngestDataPlane:
     def __init__(self, cfg) -> None:
         self._cfg = cfg.ingest
         self._session: aiohttp.ClientSession | None = None
-        # One boot_id for this sim process (like a phone's boot); device_id keeps
-        # each device's replay/sequence space distinct.
         self._boot_id = str(uuid.uuid4())
-        # device_id -> (private_key, kid)
-        self._keys: dict[str, tuple] = {}
+        self._keys: dict[str, _KeyState] = {}
         if self._cfg.signing_keys:
             try:
                 for dev, pem in json.loads(self._cfg.signing_keys).items():
                     pk = load_private_key(pem)
-                    self._keys[dev] = (pk, kid_for(pk))
+                    self._keys[dev] = _KeyState(pk, kid_for(pk), None)
             except (ValueError, TypeError) as e:
                 log.error("SIM_SIGNING_KEYS is not a valid {device_id: pem} map: %s", e)
 
@@ -42,8 +66,51 @@ class IngestDataPlane:
         if not self._cfg.url:
             raise RuntimeError("SIM_SIGNED is on but SIM_INGEST_URL is empty")
         self._session = aiohttp.ClientSession()
-        log.info("signed data plane -> %s (%d device keys loaded)",
-                 self._cfg.url, len(self._keys))
+        log.info("signed data plane -> %s (%d device keys; rotate ttl=%ss lead=%ss)",
+                 self._cfg.url, len(self._keys), self._cfg.rotate_ttl_s, self._cfg.rotate_lead_s)
+
+    @property
+    def _rotate_url(self) -> str:
+        return self._cfg.rotate_url or self._cfg.url.replace("/v1/bursts", "/v1/enrollment/rotate")
+
+    async def _ensure_key(self, device_id: str) -> _KeyState:
+        """Re-register/roll the device's key if it's new (no expiry yet) or within
+        the rotation lead of expiry. Failures keep the current key (retry next burst)."""
+        st = self._keys[device_id]
+        now = time.time()
+        due = st.expires_at is None or now >= (st.expires_at - self._cfg.rotate_lead_s)
+        if not due:
+            return st
+        try:
+            new_pk = new_keypair()
+            payload = {
+                "device_id": device_id,
+                "new_public_key_jwk": public_key_to_jwk(new_pk),
+                "requested_ttl_s": self._cfg.rotate_ttl_s,
+                "nonce": str(uuid.uuid4()),
+            }
+            header = {"alg": "ES256", "typ": "rotate", "kid": st.kid}
+            req = sign_compact(st.private_key, header,
+                               json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+            assert self._session is not None
+            async with self._session.post(self._rotate_url, data=req.encode("ascii"),
+                                          headers={"Content-Type": "application/jose"}) as resp:
+                if resp.status != 200:
+                    log.warning("[%s] rotate failed %s (keeping current key)", device_id, resp.status)
+                    return st
+                ack = await resp.text()
+            # Read key_expires_at from the Azure-signed ACK payload (a real phone
+            # would also verify the Azure signature; the sim trusts the 200 + TLS).
+            ack_payload = json.loads(_b64url_decode(ack.split(".")[1]))
+            new_exp = float(ack_payload.get("key_expires_at") or (now + self._cfg.rotate_ttl_s))
+            new_state = _KeyState(new_pk, kid_for(new_pk), new_exp)
+            self._keys[device_id] = new_state
+            log.info("[%s] rotated: new kid=%s… expires in %.0fs",
+                     device_id, new_state.kid[:12], new_exp - now)
+            return new_state
+        except Exception as e:  # noqa: BLE001 — never let rotation break the burst loop
+            log.warning("[%s] rotate error (keeping current key): %s", device_id, e)
+            return st
 
     async def publish_burst(
         self,
@@ -62,13 +129,12 @@ class IngestDataPlane:
         altitude: float | None = None,
     ) -> bytes:
         assert self._session is not None, "connect() first"
-        keypair = self._keys.get(device_id)
-        if keypair is None:
+        if device_id not in self._keys:
             raise RuntimeError(f"no signing key for {device_id}")
-        private_key, kid = keypair
+        st = await self._ensure_key(device_id)
 
         jws = burst_jws(
-            private_key, kid, device_id=device_id, message_id=str(uuid.uuid4()),
+            st.private_key, st.kid, device_id=device_id, message_id=str(uuid.uuid4()),
             boot_id=self._boot_id, sequence=seq, captured_ms=captured_ms,
             sample_rate=sample_rate, duration_ms=duration_ms, codec="flac",
             latitude=latitude, longitude=longitude, altitude=altitude,
@@ -83,8 +149,6 @@ class IngestDataPlane:
             "x-sample-rate": str(sample_rate),
             "x-duration-ms": str(duration_ms),
             "x-codec": "flac",
-            # Server stamps site/origin for mapped devices; sent as a fallback for
-            # the unsigned path (so a not-yet-verified sim burst still tags sim).
             "x-origin": origin or "sim",
             "x-site": site_label,
             "x-lat": repr(latitude),
@@ -98,7 +162,7 @@ class IngestDataPlane:
             if resp.status not in (200, 202):
                 text = (await resp.text())[:200]
                 raise RuntimeError(f"ingest {resp.status}: {text}")
-            return str(captured_ms).encode()  # opaque id; the sim doesn't use it
+            return str(captured_ms).encode()
 
     async def close(self) -> None:
         if self._session is not None:

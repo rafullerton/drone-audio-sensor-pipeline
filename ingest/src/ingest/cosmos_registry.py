@@ -119,6 +119,8 @@ class CosmosDeviceRegistry:
         device_id: str,
         public_key_jwk: dict,
         attestation_level: str = "unknown",
+        expires_at: float | None = None,
+        enrolled_at: float | None = None,
     ) -> KeyRecord:
         otp_id = f"otp:{_otp_hash(otp)}"
         doc = self._slots.read(otp_id, device_id)
@@ -128,8 +130,10 @@ class CosmosDeviceRegistry:
             raise OtpError("OTP not bound to this device slot")
 
         consumed = doc.get("consumed_by")
+        extra = {"attestation_level": attestation_level,
+                 "expires_at": expires_at, "enrolled_at": enrolled_at}
         if consumed == kid:
-            return self._ensure_bound(kid, device_id, public_key_jwk, attestation_level)
+            return self._ensure_bound(kid, device_id, public_key_jwk, extra)
         if consumed is not None:
             raise OtpIncident(f"OTP already consumed by a different kid ({consumed})")
 
@@ -148,13 +152,45 @@ class CosmosDeviceRegistry:
             else:
                 raise OtpIncident(f"OTP already consumed by a different kid ({winner})") from None
 
-        return self._ensure_bound(kid, device_id, public_key_jwk, attestation_level)
+        return self._ensure_bound(kid, device_id, public_key_jwk, extra)
 
-    def _ensure_bound(self, kid, device_id, jwk, level) -> KeyRecord:
+    def rotate(
+        self,
+        device_id: str,
+        *,
+        new_kid: str,
+        public_key_jwk: dict,
+        expires_at: float | None = None,
+        enrolled_at: float | None = None,
+        attestation_level: str = "unknown",
+    ) -> KeyRecord:
+        """New key active; outgoing key REVOKED (device waits for the ACK before
+        switching, so the gap is negligible and shadow never drops)."""
+        slot = self._slots.read(device_id, device_id)
+        if slot is None or not slot.get("active_kid"):
+            raise RegistryError("cannot rotate a slot with no active key")
+        old = slot.get("active_kid")
+        self._keys.upsert({
+            "id": new_kid, "kid": new_kid, "device_id": device_id, "status": STATUS_ACTIVE,
+            "public_key_jwk": public_key_jwk, "attestation_level": attestation_level,
+            "expires_at": expires_at, "enrolled_at": enrolled_at,
+        })
+        if old:
+            self._set_status(old, STATUS_REVOKED)
+        slot["active_kid"] = new_kid
+        slot["pending_kid"] = None
+        self._slots.upsert(slot)
+        return self._record_from(self._keys.read(new_kid, new_kid))
+
+    def accepts_kid(self, device_id: str, kid: str) -> bool:
+        slot = self._slots.read(device_id, device_id)
+        return slot is not None and kid in (slot.get("active_kid"), slot.get("pending_kid"))
+
+    def _ensure_bound(self, kid, device_id, jwk, extra: dict) -> KeyRecord:
         """Idempotent follow-on: write the key doc + point the slot at it."""
         self._keys.upsert({
             "id": kid, "kid": kid, "device_id": device_id, "status": STATUS_ACTIVE,
-            "public_key_jwk": jwk, "attestation_level": level,
+            "public_key_jwk": jwk, **extra,
         })
         slot = self._slots.read(device_id, device_id) or {
             "id": device_id, "device_id": device_id, "type": "slot", "pending_kid": None,
@@ -226,4 +262,6 @@ class CosmosDeviceRegistry:
             public_key=jwk_to_public_key(doc["public_key_jwk"]),
             status=doc["status"],
             attestation_level=doc.get("attestation_level", "unknown"),
+            expires_at=doc.get("expires_at"),
+            enrolled_at=doc.get("enrolled_at"),
         )

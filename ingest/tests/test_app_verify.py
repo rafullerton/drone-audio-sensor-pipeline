@@ -39,8 +39,8 @@ class FakeSink:
         self.unsigned.append(kw)
         return b"200-0"
 
-    async def set_key_state(self, device_id, state):
-        self.keystate = (device_id, state)
+    async def set_key_state(self, device_id, state, expires_at=None, enrolled_at=None):
+        self.keystate = (device_id, state, expires_at, enrolled_at)
 
 
 def _resolver(vectors, device_id):

@@ -145,7 +145,7 @@ def create_app(
                 )
             except ReplayRejected as exc:
                 raise HTTPException(status_code=409, detail=f"replay: {exc.reason}") from exc
-            await sink.set_key_state(vb.device_id, "verified")
+            await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
             return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
 
         # SHADOW: a verified burst is stamped signature_verified=1 (authoritative
@@ -162,7 +162,7 @@ def create_app(
                 message_id=vb.message_id, boot_id=vb.boot_id, kid=vb.kid,
                 signature_verified=True, transport=transport,
             )
-            await sink.set_key_state(vb.device_id, "verified")
+            await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
             return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
 
         # No (valid) signature: unsigned publish (legacy / pre-enrollment).
@@ -210,6 +210,15 @@ def create_app(
                 result = enrollment.status(jws)
             except EnrollmentError as exc:
                 raise HTTPException(status_code=404, detail=f"enrollment: {exc}") from exc
+            return _jose(result.response_jws, 200)
+
+        @app.post("/v1/enrollment/rotate")
+        async def enrollment_rotate(request: Request) -> Response:
+            jws = (await request.body()).decode("ascii", "replace")
+            try:
+                result = enrollment.rotate(jws)
+            except EnrollmentError as exc:
+                raise HTTPException(status_code=400, detail=f"rotate: {exc}") from exc
             return _jose(result.response_jws, 200)
 
     return app

@@ -18,6 +18,7 @@ Two write paths:
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 
@@ -234,14 +235,24 @@ class RedisSink:
             return result[1]
         raise ReplayRejected(status)
 
-    async def set_key_state(self, device_id: str, state: str) -> None:
-        """Stamp the device's Barrel Proof (signature) state for the admin Sensors
-        stoplight: 'verified' (green) / 'failed' (red) / 'unsigned' (yellow).
-        Best-effort — a telemetry write must never break ingestion."""
+    async def set_key_state(
+        self, device_id: str, state: str,
+        expires_at: float | None = None, enrolled_at: float | None = None,
+    ) -> None:
+        """Stamp the device's Barrel Proof state for the admin Sensors stoplight:
+        'verified' (green) / 'failed' (red) / 'unsigned' (yellow), plus the key's
+        expiry + last-register (enrolled) times. Stored as compact JSON. Best-effort
+        — a telemetry write must never break ingestion."""
         if self._client is None or not device_id:
             return
+        rec = {"state": state, "at": int(time.time())}
+        if expires_at is not None:
+            rec["expires_at"] = int(expires_at)
+        if enrolled_at is not None:
+            rec["enrolled_at"] = int(enrolled_at)
         try:
-            await self._client.hset(self._cfg.keystate_hash, device_id, state)
+            await self._client.hset(self._cfg.keystate_hash, device_id,
+                                    json.dumps(rec, separators=(",", ":")))
         except Exception as exc:  # noqa: BLE001
             log.debug("key-state write failed: %s", exc)
 

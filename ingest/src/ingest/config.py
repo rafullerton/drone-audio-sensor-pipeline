@@ -131,5 +131,8 @@ class Config:
     azure_signing_key_pem: str = field(default_factory=lambda: _env("AZURE_SIGNING_KEY_PEM", ""))
     challenge_ttl_s: float = field(default_factory=lambda: float(_env("CHALLENGE_TTL_S", "300")))
     config_version: int = field(default_factory=lambda: _env_int("CONFIG_VERSION", 1))
+    # Key validity policy: a registered/rotated key expires after this many seconds
+    # (server-authoritative; device may request shorter). 0 = no expiry.
+    key_ttl_s: int = field(default_factory=lambda: _env_int("KEY_TTL_S", 7200))
 
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))

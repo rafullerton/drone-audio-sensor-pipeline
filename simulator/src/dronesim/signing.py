@@ -38,6 +38,17 @@ def kid_for(private_key: ec.EllipticCurvePrivateKey) -> str:
     return b64url(hashlib.sha256(spki).digest())
 
 
+def public_key_to_jwk(private_key: ec.EllipticCurvePrivateKey) -> dict:
+    n = private_key.public_key().public_numbers()
+    return {"kty": "EC", "crv": "P-256",
+            "x": b64url(n.x.to_bytes(_COORD, "big")),
+            "y": b64url(n.y.to_bytes(_COORD, "big"))}
+
+
+def new_keypair() -> ec.EllipticCurvePrivateKey:
+    return ec.generate_private_key(ec.SECP256R1())
+
+
 def _der_to_jose(der: bytes) -> bytes:
     r, s = decode_dss_signature(der)
     return r.to_bytes(_COORD, "big") + s.to_bytes(_COORD, "big")

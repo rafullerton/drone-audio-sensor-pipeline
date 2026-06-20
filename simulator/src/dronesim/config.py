@@ -137,6 +137,12 @@ class IngestConfig:
     url: str = field(default_factory=lambda: _env("INGEST_URL", ""))
     token: str = field(default_factory=lambda: _env("INGEST_TOKEN", ""))
     signing_keys: str = field(default_factory=lambda: _env("SIGNING_KEYS", ""))
+    # Key rotation (test): each device requests this key TTL (server clamps to its
+    # policy), and rolls its key when within ROTATE_LEAD_S of expiry. The first
+    # burst forces a "reregister" rotation off the bootstrap key.
+    rotate_url: str = field(default_factory=lambda: _env("ROTATE_URL", ""))
+    rotate_ttl_s: int = field(default_factory=lambda: _env_int("ROTATE_TTL_S", 7200))
+    rotate_lead_s: int = field(default_factory=lambda: _env_int("ROTATE_LEAD_S", 3600))
 
 
 @dataclass

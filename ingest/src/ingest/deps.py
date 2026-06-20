@@ -79,6 +79,7 @@ def build_enrollment(cfg: Config, registry) -> EnrollmentService | None:
         challenges=ChallengeStore(ttl_s=cfg.challenge_ttl_s),
         azure_signing_key=signing_key,
         config_version=cfg.config_version,
+        key_ttl_s=cfg.key_ttl_s,
     )
 
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import time
 from dataclasses import dataclass
 
 from .registry import STATUS_ACTIVE, STATUS_REVOKED, CachedKeyResolver
@@ -45,6 +46,10 @@ class InactiveKeyError(VerificationError):
     pass
 
 
+class ExpiredKeyError(VerificationError):
+    pass
+
+
 class DeviceBindingError(VerificationError):
     pass
 
@@ -58,6 +63,8 @@ class VerifiedBurst:
     device_id: str
     kid: str
     payload: dict
+    expires_at: float | None = None
+    enrolled_at: float | None = None
 
     def _i(self, key: str, default: int = 0) -> int:
         try:
@@ -131,10 +138,14 @@ class BurstVerifier:
             raise RevokedKeyError(f"revoked kid {kid}")
         if record.status != STATUS_ACTIVE:
             raise InactiveKeyError(f"kid {kid} is {record.status}, not active")
-        # Slot binding: the kid must be the device's CURRENT active key, not just a
-        # known key (rejects a staged/pending or superseded key on the hot path).
-        if self._resolver.active_kid_for_device(record.device_id) != kid:
-            raise InactiveKeyError(f"kid {kid} is not the active key for {record.device_id}")
+        # Time-based expiry (server-authoritative, never trusts the device clock).
+        if record.is_expired(time.time()):
+            raise ExpiredKeyError(f"kid {kid} expired at {record.expires_at}")
+        # Slot binding: the kid must be the device's active OR pending key — pending
+        # covers the rotation overlap so in-flight old-key bursts aren't dropped
+        # while the device switches to the new key.
+        if not self._resolver.accepts_kid(record.device_id, kid):
+            raise InactiveKeyError(f"kid {kid} is not active/pending for {record.device_id}")
 
         verified = self._sig.verify_compact(jws_compact, record.public_key)
         payload = verified.payload_json()
@@ -150,4 +161,5 @@ class BurstVerifier:
         if not expected or not hmac.compare_digest(expected, actual):
             raise AudioHashMismatch("audio_sha256 does not match body")
 
-        return VerifiedBurst(device_id=record.device_id, kid=kid, payload=payload)
+        return VerifiedBurst(device_id=record.device_id, kid=kid, payload=payload,
+                             expires_at=record.expires_at, enrolled_at=record.enrolled_at)
