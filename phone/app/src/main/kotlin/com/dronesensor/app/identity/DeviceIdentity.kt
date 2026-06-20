@@ -45,6 +45,17 @@ class DeviceIdentity private constructor(context: Context) {
 
     init {
         ensureKeyPair()
+        if (com.dronesensor.app.BuildConfig.DEBUG) {
+            // Debug-only: surface the (non-secret) public key + kid so it can be
+            // enrolled in the registry during bring-up. The private key never
+            // leaves the secure element. Stripped from release builds.
+            runCatching {
+                android.util.Log.i(
+                    "DeviceEnroll",
+                    "kid=${kid()} pem=${publicKeyPem().replace("\n", "\\n")}",
+                )
+            }
+        }
     }
 
     fun overrideDeviceId(newId: String) {
