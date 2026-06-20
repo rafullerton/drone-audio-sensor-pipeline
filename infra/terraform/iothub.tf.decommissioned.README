@@ -1,0 +1,12 @@
+DECOMMISSIONED 2026-06-20 — IoT Hub fully removed by the IoT cutover.
+
+The management plane moved entirely to the SIGNED data plane:
+  - identity/keys  -> device_keys/device_slots (Cosmos) + KeyRotator (phone)
+  - config/capture -> /v1/device-config (ConfigPoller)
+  - SoH            -> /v1/soh (SohUploader) -> sensors:soh
+  - OTA + commands -> signed /v1/device-config descriptor/commands
+
+Both hubs (drone-audio-hub-mchmr S1, drone-sim-hub-mchmr F1) were deleted via az;
+azurerm_iothub.main was `terraform state rm`'d so a future apply won't recreate it.
+The old resource/output definitions are preserved in iothub.tf.decommissioned for
+reference. To bring IoT back, restore that file + re-import or re-apply.
