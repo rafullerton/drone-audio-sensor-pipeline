@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.wifi.ScanResult
+import android.net.wifi.SupplicantState
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSuggestion
@@ -25,7 +26,10 @@ import kotlinx.coroutines.flow.asStateFlow
  *      (skips the approval prompt for Device Owner installs)
  * Scan results require ACCESS_FINE_LOCATION at runtime.
  */
-class WifiSetupHelper(private val context: Context) {
+class WifiSetupHelper(
+    private val context: Context,
+    private val onReplacementConnected: (String) -> Unit = {},
+) {
 
     private val wifi: WifiManager? =
         context.applicationContext.getSystemService(WifiManager::class.java)
@@ -40,6 +44,7 @@ class WifiSetupHelper(private val context: Context) {
     val lastAttemptedSsid: StateFlow<String?> = _lastAttemptedSsid.asStateFlow()
 
     private var scanReceiver: BroadcastReceiver? = null
+    private var pendingReplacement: PendingReplacement? = null
 
     fun hasScanPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -60,8 +65,9 @@ class WifiSetupHelper(private val context: Context) {
         return true
     }
 
-    fun suggest(ssid: String, password: String?): SuggestionResult {
+    fun suggest(ssid: String, password: String?, replaceExisting: Boolean = false): SuggestionResult {
         val mgr = wifi ?: return SuggestionResult.Error("WifiManager unavailable")
+        registerReceiver()
         _lastAttemptedSsid.value = ssid
         // API 29+ (Android 10+): WifiNetworkSuggestion. Below that (the S8 fleet
         // runs Android 9) the suggestion API doesn't exist, so use the legacy
@@ -70,7 +76,7 @@ class WifiSetupHelper(private val context: Context) {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             joinViaSuggestion(mgr, ssid, password)
         } else {
-            joinLegacy(mgr, ssid, password)
+            joinLegacy(mgr, ssid, password, replaceExisting)
         }
     }
 
@@ -101,14 +107,19 @@ class WifiSetupHelper(private val context: Context) {
      * the new network (disableOthers=true).
      */
     @Suppress("DEPRECATION")
-    private fun joinLegacy(mgr: WifiManager, ssid: String, password: String?): SuggestionResult {
+    private fun joinLegacy(
+        mgr: WifiManager,
+        ssid: String,
+        password: String?,
+        replaceExisting: Boolean,
+    ): SuggestionResult {
         return runCatching {
             if (!mgr.isWifiEnabled) mgr.isWifiEnabled = true   // API < 29: app may toggle the radio
             val quoted = "\"$ssid\""
+            val existing = runCatching { mgr.configuredNetworks }.getOrNull().orEmpty()
             // Drop any existing config the app created for this SSID (avoid dupes).
-            runCatching { mgr.configuredNetworks }.getOrNull()
-                ?.filter { it.SSID == quoted }
-                ?.forEach { runCatching { mgr.removeNetwork(it.networkId) } }
+            existing.filter { it.SSID == quoted }
+                .forEach { runCatching { mgr.removeNetwork(it.networkId) } }
 
             val conf = WifiConfiguration().apply {
                 SSID = quoted
@@ -121,10 +132,21 @@ class WifiSetupHelper(private val context: Context) {
             }
             val netId = mgr.addNetwork(conf)
             if (netId < 0) return SuggestionResult.Error("addNetwork failed (netId=$netId)")
+            pendingReplacement = if (replaceExisting) {
+                PendingReplacement(
+                    targetNetworkId = netId,
+                    targetSsid = ssid,
+                    oldNetworkIds = existing.map { it.networkId }.filter { it != netId }.toSet(),
+                )
+            } else null
             mgr.disconnect()
             val enabled = mgr.enableNetwork(netId, true)       // true = disable other networks
             mgr.reconnect()
-            if (!enabled) return SuggestionResult.Error("enableNetwork failed")
+            if (!enabled) {
+                pendingReplacement = null
+                return SuggestionResult.Error("enableNetwork failed")
+            }
+            finishReplacementIfConnected(mgr)
             _lastError.value = null
             SuggestionResult.Submitted
         }.getOrElse { e ->
@@ -145,15 +167,36 @@ class WifiSetupHelper(private val context: Context) {
         val rx = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
                 val mgr = wifi ?: return
-                _scanResults.value = mgr.scanResults.mapNotNull(::toCandidate).distinctSorted()
+                when (intent?.action) {
+                    WifiManager.SCAN_RESULTS_AVAILABLE_ACTION -> {
+                        _scanResults.value = mgr.scanResults.mapNotNull(::toCandidate).distinctSorted()
+                    }
+                    WifiManager.NETWORK_STATE_CHANGED_ACTION -> finishReplacementIfConnected(mgr)
+                }
             }
         }
         ContextCompat.registerReceiver(
             context, rx,
-            IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION),
+            IntentFilter().apply {
+                addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+                addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         scanReceiver = rx
+    }
+
+    @Suppress("DEPRECATION")
+    private fun finishReplacementIfConnected(mgr: WifiManager) {
+        val pending = pendingReplacement ?: return
+        val info = runCatching { mgr.connectionInfo }.getOrNull() ?: return
+        if (info.networkId != pending.targetNetworkId || info.supplicantState != SupplicantState.COMPLETED) return
+
+        pending.oldNetworkIds.forEach { id -> runCatching { mgr.removeNetwork(id) } }
+        runCatching { mgr.saveConfiguration() }
+        pendingReplacement = null
+        Log.i(TAG, "connected to ${pending.targetSsid}; removed ${pending.oldNetworkIds.size} old WiFi configs")
+        onReplacementConnected(pending.targetSsid)
     }
 
     private fun toCandidate(sr: ScanResult): WifiCandidate? {
@@ -177,6 +220,12 @@ class WifiSetupHelper(private val context: Context) {
         private const val TAG = "WifiSetupHelper"
     }
 }
+
+private data class PendingReplacement(
+    val targetNetworkId: Int,
+    val targetSsid: String,
+    val oldNetworkIds: Set<Int>,
+)
 
 data class WifiCandidate(
     val ssid: String,

@@ -127,9 +127,11 @@ class AudioCaptureService : Service() {
             val cm = ConnectivityMonitor(
                 context = this,
                 streamState = up.state,
-                // No IoT: treat the management link as "connected" so connectivity
-                // health rides the upload stream (STREAMING) alone, not a dead IoT.
-                iotStatus = hub?.status ?: MutableStateFlow(ConnectionStatus.CONNECTED),
+                // No IoT means there is no management connection to authenticate.
+                // Keep this DISCONNECTED so an associated AP without validated
+                // internet can still enter Wi-Fi recovery; successful audio
+                // uploads (STREAMING) remain the cloud-reachability signal.
+                iotStatus = hub?.status ?: MutableStateFlow(ConnectionStatus.DISCONNECTED),
             )
             val cwd = ConnectivityWatchdog(this, cm.phase)
             connectivityMonitor = cm

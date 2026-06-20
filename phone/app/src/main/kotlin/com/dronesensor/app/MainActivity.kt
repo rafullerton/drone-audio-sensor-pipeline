@@ -21,6 +21,7 @@ import com.dronesensor.app.databinding.ActivityMainBinding
 import com.dronesensor.app.health.DeviceHealthSnapshot
 import com.dronesensor.app.identity.DeviceIdentity
 import com.dronesensor.app.setup.ConnectionPhase
+import com.dronesensor.app.setup.SuggestionResult
 import com.dronesensor.app.setup.WifiCandidate
 import com.dronesensor.app.setup.WifiSetupHelper
 import com.dronesensor.app.stream.StreamMetrics
@@ -69,7 +70,11 @@ class MainActivity : AppCompatActivity() {
             binding.buttonStop.visibility = View.GONE
         }
 
-        wifiSetup = WifiSetupHelper(this)
+        wifiSetup = WifiSetupHelper(this) { ssid ->
+            ServiceStatus.setRecovery(false)
+            binding.setupResultLabel.text = getString(R.string.setup_attempting, ssid)
+            renderViewMode()
+        }
         binding.setupScanButton.setOnClickListener { wifiSetup.scan() }
         binding.setupJoinButton.setOnClickListener { onJoinClicked() }
 
@@ -268,7 +273,17 @@ class MainActivity : AppCompatActivity() {
             return
         }
         binding.setupResultLabel.text = getString(R.string.setup_attempting, candidate.ssid)
-        wifiSetup.suggest(candidate.ssid, pwd?.takeIf { candidate.secured })
+        val replacing = ServiceStatus.recoveryActive.value
+        when (val result = wifiSetup.suggest(
+            candidate.ssid,
+            pwd?.takeIf { candidate.secured },
+            replaceExisting = replacing,
+        )) {
+            SuggestionResult.Submitted -> Unit
+            is SuggestionResult.Error -> {
+                binding.setupResultLabel.text = getString(R.string.setup_failed, result.message)
+            }
+        }
     }
 
     private fun ensurePermissionsThenStart() {
