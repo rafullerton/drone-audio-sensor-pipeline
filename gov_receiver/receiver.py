@@ -140,6 +140,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quiet default access log
         pass
 
+    def do_GET(self):
+        if self.path.rstrip("/") in ("/healthz", ""):
+            self.send_response(200); self.end_headers(); self.wfile.write(b'{"ok":true}')
+        else:
+            self.send_error(404)
+
     def do_POST(self):
         if self.path.rstrip("/") != "/gov/upload":
             self.send_error(404); return

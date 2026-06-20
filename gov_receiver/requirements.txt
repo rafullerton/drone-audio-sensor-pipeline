@@ -1,0 +1,4 @@
+redis==5.2.1
+azure-storage-blob==12.24.0
+soundfile==0.13.1
+numpy==2.2.1
