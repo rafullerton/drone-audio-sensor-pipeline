@@ -1,0 +1,229 @@
+"""Cosmos-backed device registry (the production form of registry.py's two-model).
+
+Mirrors [InMemoryDeviceRegistry] over two Cosmos containers:
+
+  * slots container (partition `/device_id`): the slot doc (`id = device_id`) plus
+    the OTP docs (`id = "otp:<sha256(otp)>"`) — co-partitioned by device_id so a
+    slot and its OTPs live together.
+  * keys container (partition `/kid`): one doc per key (`id = kid`).
+
+**Atomicity (plan §2/§7).** The OTP doc is the claim gate: redemption flips its
+`consumed_by` from null -> kid with an **ETag-guarded conditional replace**
+(`IfNotModified`), so exactly one kid can win even under concurrency; a 412 means
+someone else won (re-read decides idempotent-retry vs incident). The key + slot
+writes are idempotent follow-ons keyed off the winning claim, so a crash between
+steps is recovered by the same kid retrying. Cross-doc *transactional* atomicity
+isn't needed: the single ETag flip is the linearization point.
+
+Container I/O is behind [ContainerLike] so the redemption/rotation logic is
+unit-tested against a fake with real ETag semantics; only [AzureCosmosContainer]
+touches the azure-cosmos SDK (lazily imported, so this module loads without it).
+
+NOT integration-tested here (no Cosmos emulator in this environment) — the logic
+is covered against the fake; the live SDK adapter needs an emulator/dev account
+pass before production. See tests/test_cosmos_registry.py.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Protocol
+
+from .registry import (
+    STATUS_ACTIVE,
+    STATUS_PENDING,
+    STATUS_REVOKED,
+    KeyRecord,
+    OtpError,
+    OtpIncident,
+    RegistryError,
+)
+from .signing import jwk_to_public_key
+
+
+def _otp_hash(otp: str) -> str:
+    return hashlib.sha256(otp.encode("utf-8")).hexdigest()
+
+
+class PreconditionFailed(Exception):
+    """ETag mismatch on a conditional replace (Cosmos 412)."""
+
+
+class ContainerLike(Protocol):
+    def read(self, item_id: str, partition_key: str) -> dict | None: ...
+    def upsert(self, doc: dict) -> dict: ...
+    def create(self, doc: dict) -> dict: ...
+    def replace_if_match(self, item_id: str, partition_key: str, doc: dict, etag: str) -> dict: ...
+
+
+class AzureCosmosContainer:
+    """Adapter over an azure-cosmos ContainerProxy (lazy import keeps the SDK
+    optional for tests). Translates not-found -> None and 412 -> PreconditionFailed."""
+
+    def __init__(self, container) -> None:  # azure.cosmos ContainerProxy
+        self._c = container
+
+    def read(self, item_id: str, partition_key: str) -> dict | None:
+        from azure.cosmos.exceptions import CosmosResourceNotFoundError
+        try:
+            return self._c.read_item(item=item_id, partition_key=partition_key)
+        except CosmosResourceNotFoundError:
+            return None
+
+    def upsert(self, doc: dict) -> dict:
+        return self._c.upsert_item(body=doc)
+
+    def create(self, doc: dict) -> dict:
+        return self._c.create_item(body=doc)
+
+    def replace_if_match(self, item_id: str, partition_key: str, doc: dict, etag: str) -> dict:
+        from azure.core import MatchConditions
+        from azure.cosmos.exceptions import CosmosAccessConditionFailedError
+        try:
+            return self._c.replace_item(
+                item=item_id, body=doc, etag=etag,
+                match_condition=MatchConditions.IfNotModified,
+            )
+        except CosmosAccessConditionFailedError as exc:
+            raise PreconditionFailed() from exc
+
+
+class CosmosDeviceRegistry:
+    def __init__(self, slots: ContainerLike, keys: ContainerLike) -> None:
+        self._slots = slots
+        self._keys = keys
+
+    @classmethod
+    def from_clients(cls, slots_container, keys_container) -> "CosmosDeviceRegistry":
+        """Build from two azure-cosmos ContainerProxy objects."""
+        return cls(AzureCosmosContainer(slots_container), AzureCosmosContainer(keys_container))
+
+    # --- enrollment ---------------------------------------------------------
+
+    def issue_otp(self, otp: str, device_id: str) -> None:
+        self._slots.upsert({
+            "id": f"otp:{_otp_hash(otp)}", "device_id": device_id,
+            "type": "otp", "consumed_by": None,
+        })
+        if self._slots.read(device_id, device_id) is None:
+            self._slots.upsert({
+                "id": device_id, "device_id": device_id, "type": "slot",
+                "active_kid": None, "pending_kid": None,
+            })
+
+    def redeem_otp(
+        self,
+        otp: str,
+        *,
+        kid: str,
+        device_id: str,
+        public_key_jwk: dict,
+        attestation_level: str = "unknown",
+    ) -> KeyRecord:
+        otp_id = f"otp:{_otp_hash(otp)}"
+        doc = self._slots.read(otp_id, device_id)
+        if doc is None:
+            raise OtpError("unknown or expired OTP")
+        if doc.get("device_id") != device_id:
+            raise OtpError("OTP not bound to this device slot")
+
+        consumed = doc.get("consumed_by")
+        if consumed == kid:
+            return self._ensure_bound(kid, device_id, public_key_jwk, attestation_level)
+        if consumed is not None:
+            raise OtpIncident(f"OTP already consumed by a different kid ({consumed})")
+
+        # Atomic claim: flip consumed_by null -> kid, guarded by the doc ETag.
+        doc["consumed_by"] = kid
+        try:
+            self._slots.replace_if_match(otp_id, device_id, doc, doc["_etag"])
+        except PreconditionFailed:
+            # Someone wrote concurrently — re-read and let the new state decide.
+            fresh = self._slots.read(otp_id, device_id) or {}
+            winner = fresh.get("consumed_by")
+            if winner == kid:
+                pass  # we actually won a retry
+            elif winner is None:
+                raise OtpError("OTP claim lost a race; retry") from None
+            else:
+                raise OtpIncident(f"OTP already consumed by a different kid ({winner})") from None
+
+        return self._ensure_bound(kid, device_id, public_key_jwk, attestation_level)
+
+    def _ensure_bound(self, kid, device_id, jwk, level) -> KeyRecord:
+        """Idempotent follow-on: write the key doc + point the slot at it."""
+        self._keys.upsert({
+            "id": kid, "kid": kid, "device_id": device_id, "status": STATUS_ACTIVE,
+            "public_key_jwk": jwk, "attestation_level": level,
+        })
+        slot = self._slots.read(device_id, device_id) or {
+            "id": device_id, "device_id": device_id, "type": "slot", "pending_kid": None,
+        }
+        slot["active_kid"] = kid
+        slot.setdefault("type", "slot")
+        self._slots.upsert(slot)
+        return self._record_from(self._keys.read(kid, kid))
+
+    # --- rotation -----------------------------------------------------------
+
+    def stage_pending(self, device_id: str, *, new_kid: str, public_key_jwk: dict,
+                      attestation_level: str = "unknown") -> None:
+        slot = self._slots.read(device_id, device_id)
+        if slot is None or not slot.get("active_kid"):
+            raise RegistryError("cannot rotate a slot with no active key")
+        self._keys.upsert({
+            "id": new_kid, "kid": new_kid, "device_id": device_id,
+            "status": STATUS_PENDING, "public_key_jwk": public_key_jwk,
+            "attestation_level": attestation_level,
+        })
+        slot["pending_kid"] = new_kid
+        self._slots.upsert(slot)
+
+    def activate_pending(self, device_id: str) -> None:
+        slot = self._slots.read(device_id, device_id)
+        if slot is None or not slot.get("pending_kid"):
+            raise RegistryError("no pending key to activate")
+        old, new = slot.get("active_kid"), slot["pending_kid"]
+        self._set_status(new, STATUS_ACTIVE)
+        if old:
+            self._set_status(old, STATUS_REVOKED)
+        slot["active_kid"], slot["pending_kid"] = new, None
+        self._slots.upsert(slot)
+
+    def revoke(self, kid: str) -> None:
+        doc = self._keys.read(kid, kid)
+        if doc is None:
+            return
+        self._set_status(kid, STATUS_REVOKED)
+        slot = self._slots.read(doc["device_id"], doc["device_id"])
+        if slot is not None and slot.get("active_kid") == kid:
+            slot["active_kid"] = None
+            self._slots.upsert(slot)
+
+    # --- reads (hot path goes through CachedKeyResolver) ---------------------
+
+    def resolve(self, kid: str) -> KeyRecord | None:
+        doc = self._keys.read(kid, kid)
+        return self._record_from(doc) if doc is not None else None
+
+    def active_kid_for_device(self, device_id: str) -> str | None:
+        slot = self._slots.read(device_id, device_id)
+        return slot.get("active_kid") if slot else None
+
+    # --- helpers ------------------------------------------------------------
+
+    def _set_status(self, kid: str, status: str) -> None:
+        doc = self._keys.read(kid, kid)
+        if doc is not None:
+            doc["status"] = status
+            self._keys.upsert(doc)
+
+    @staticmethod
+    def _record_from(doc: dict) -> KeyRecord:
+        return KeyRecord(
+            kid=doc["kid"],
+            device_id=doc["device_id"],
+            public_key=jwk_to_public_key(doc["public_key_jwk"]),
+            status=doc["status"],
+            attestation_level=doc.get("attestation_level", "unknown"),
+        )
