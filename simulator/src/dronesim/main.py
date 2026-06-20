@@ -63,6 +63,10 @@ async def _amain(cfg: Config) -> None:
         level=getattr(logging, cfg.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # The azure-iot-device MQTT client floods logs (connect/disconnect churn) and
+    # buries our own lines + inflates Log Analytics. Quiet it to WARNING.
+    for noisy in ("azure.iot", "azure.cosmos", "paho", "uamqp"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     fleet = Fleet(cfg)
     await fleet.start()
 

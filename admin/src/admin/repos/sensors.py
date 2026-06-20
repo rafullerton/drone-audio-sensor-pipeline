@@ -86,6 +86,40 @@ class SensorsRepo:
             })
         return sorted(out, key=lambda d: d["device_id"])
 
+    async def read_soh(self) -> dict[str, dict]:
+        """Per-device SoH from the signed `/v1/soh` path (Redis sensors:soh), mapped
+        to the admin's snake_case fields — the transport-neutral replacement for IoT
+        twin SoH (devices.py does the same mapping from twins)."""
+        if self._r is None:
+            return {}
+        try:
+            raw = await self._r.hgetall("sensors:soh")
+        except Exception:
+            return {}
+        out: dict[str, dict] = {}
+        for dev, blob in raw.items():
+            try:
+                d = json.loads(blob)
+            except (TypeError, ValueError):
+                continue
+            bp = d.get("batteryPercent")
+            temp_dc = d.get("batteryTemperatureDeciC")
+            out[dev] = {
+                "battery_percent": bp if isinstance(bp, (int, float)) and bp >= 0 else None,
+                "battery_temp_c": (temp_dc / 10.0) if isinstance(temp_dc, (int, float)) else None,
+                "charging": d.get("charging"),
+                "cell_rssi_dbm": d.get("cellularRssiDbm"),
+                "wifi_rssi_dbm": d.get("wifiRssiDbm"),
+                "network_type": (d.get("networkType") or "").lower(),
+                "soh_reported_ms": d.get("sohReportedAtMs"),
+                "device_type": d.get("deviceType"),
+                "lat": d.get("latitude"),
+                "lon": d.get("longitude"),
+                "altitude": d.get("altitude"),
+                "soh_at": d.get("at"),
+            }
+        return out
+
     async def close(self) -> None:
         if self._r is not None:
             await self._r.aclose()

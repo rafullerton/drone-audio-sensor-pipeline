@@ -211,6 +211,9 @@ class SimulatedDevice:
         # a D2C SoH telemetry message AND a twin reported-property patch (the
         # admin Registered tab reads SoH from the twin, not from telemetry).
         self._health.tick()
+        # Signed SoH over the data plane (the IoT-twin replacement; admin reads
+        # sensors:soh first). IoT telemetry/twin kept during the cutover transition.
+        await self._data.send_soh(self._station.device_id, self._soh_twin())
         await self._mgmt.send_telemetry(self._soh())
         await self._mgmt.report_twin(self._soh_twin())
 

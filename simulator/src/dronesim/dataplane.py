@@ -88,6 +88,21 @@ class RedisDataPlane:
             approximate=True,
         )
 
+    async def send_soh(self, device_id: str, soh: dict) -> None:
+        """Local-dev path writes SoH straight to Redis sensors:soh (the signed
+        /v1/soh path is only meaningful through cloud ingest)."""
+        if self._client is None or not device_id:
+            return
+        import json as _json
+        import time as _time
+        rec = {**soh, "captured_ms": int(_time.time() * 1000),
+               "signature_verified": False, "at": int(_time.time())}
+        try:
+            await self._client.hset("sensors:soh", device_id,
+                                    _json.dumps(rec, separators=(",", ":")))
+        except Exception:  # noqa: BLE001
+            pass
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()
