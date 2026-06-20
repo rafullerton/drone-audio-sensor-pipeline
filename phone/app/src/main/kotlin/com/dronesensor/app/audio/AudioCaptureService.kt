@@ -99,6 +99,7 @@ class AudioCaptureService : Service() {
 
             val wd = AudioWatchdog(p)
             val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
+            val kr = com.dronesensor.app.identity.KeyRotator(this)
 
             producer = p
             timeSync = ts
@@ -124,6 +125,7 @@ class AudioCaptureService : Service() {
             hub.start()
             wd.start()
             hr.start()
+            kr.start()
             cm.start()
             cwd.start()
 
