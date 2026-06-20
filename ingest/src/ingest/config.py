@@ -76,6 +76,14 @@ class Config:
             except (ValueError, AttributeError) as e:
                 log.error("INGEST_DEVICE_MAP is not a valid JSON object: %s", e)
         self.device_map = dmap
+        self.enforce_signed_prefixes = [p.strip() for p in self.enforce_prefixes_raw.split(",")
+                                        if p.strip()]
+
+    def must_sign(self, device_id: str) -> bool:
+        """A burst from this device MUST carry a valid signature (else 401)."""
+        if self.require_signature:
+            return True
+        return any(device_id.startswith(p) for p in self.enforce_signed_prefixes)
 
     def site_origin_for(self, device_id: str, x_site: str | None,
                         x_origin: str | None) -> tuple[str, str]:
@@ -101,6 +109,12 @@ class Config:
     # present-but-INVALID signature is always 401 regardless of REQUIRE.
     verify_signature: bool = field(default_factory=lambda: _env_bool("VERIFY_SIGNATURE", False))
     require_signature: bool = field(default_factory=lambda: _env_bool("REQUIRE_SIGNATURE", False))
+    # PER-ORIGIN enforce: device-id prefixes that MUST carry a valid signature
+    # (e.g. "GRANITE-" = the signed phone fleet) while token-auth feeders
+    # (ARGOS-SH* Shaw gateway, webcam) keep flowing unsigned. Comma-separated.
+    # require_signature=True still enforces globally. Empty => prefix enforce off.
+    enforce_prefixes_raw: str = field(default_factory=lambda: _env("ENFORCE_SIGNED_PREFIXES", ""))
+    enforce_signed_prefixes: list = field(default_factory=list)
 
     # Atomic replay/dedup (§6). Sizes must outlast gateway buffering/retry reorder.
     revoked_set: str = field(default_factory=lambda: _env("REVOKED_SET", "revoked_kids"))
