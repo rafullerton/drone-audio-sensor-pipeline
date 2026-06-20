@@ -58,9 +58,11 @@ class ConnectivityWatchdog(
                 // the in-kiosk WiFi picker so an on-site operator can join a new
                 // network. Recovery clears as soon as a network returns (phase
                 // leaves no-network) or cloud auth succeeds.
-                val noNetwork = phase == ConnectionPhase.NO_NETWORK ||
-                    phase == ConnectionPhase.NO_SIM_NO_WIFI
-                if (noNetwork) {
+                val noUsableNetwork = phase == ConnectionPhase.NO_NETWORK ||
+                    phase == ConnectionPhase.NO_SIM_NO_WIFI ||
+                    phase == ConnectionPhase.WIFI_AVAILABLE ||
+                    phase == ConnectionPhase.SEARCHING_CELLULAR
+                if (noUsableNetwork) {
                     if (sinceAuthMs >= config.wifiRecoveryTimeoutMs && !ServiceStatus.recoveryActive.value) {
                         Log.w(TAG, "no network for ${sinceAuthMs / 1000}s — entering WiFi recovery (picker), not rebooting")
                         ServiceStatus.setRecovery(true)
