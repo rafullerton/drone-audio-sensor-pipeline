@@ -46,3 +46,4 @@ phone/keystore.properties
 
 # Local-only working docs (e.g. in-progress design plans, not for the shared repo)
 *.local.md
+data/sim_shaw_empty_4h/*.wav

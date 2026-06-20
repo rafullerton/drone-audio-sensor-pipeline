@@ -1,0 +1,502 @@
+{
+  "sample_rate_hz": 8000,
+  "total_seconds": 14400,
+  "frame_seconds": 1,
+  "background": {
+    "source": "real empty/negative Shaw windows (flyover-data/clips_neg)",
+    "station": "SH002",
+    "n_unique_windows": 2580,
+    "note": "real empty-Shaw 4 s windows in time order, looped to fill; treat as negative (not hand-verified)"
+  },
+  "splice": {
+    "slot_seconds": 900,
+    "drone_seconds": 60,
+    "placement": "one distinct real flyby centered in each 15-min slot, overwriting the bed"
+  },
+  "flybys": [
+    {
+      "start_s": 420.0,
+      "end_s": 480.0,
+      "cpa_s": 450.0
+    },
+    {
+      "start_s": 1320.0,
+      "end_s": 1380.0,
+      "cpa_s": 1350.0
+    },
+    {
+      "start_s": 2220.0,
+      "end_s": 2280.0,
+      "cpa_s": 2250.0
+    },
+    {
+      "start_s": 3120.0,
+      "end_s": 3180.0,
+      "cpa_s": 3150.0
+    },
+    {
+      "start_s": 4020.0,
+      "end_s": 4080.0,
+      "cpa_s": 4050.0
+    },
+    {
+      "start_s": 4920.0,
+      "end_s": 4980.0,
+      "cpa_s": 4950.0
+    },
+    {
+      "start_s": 5820.0,
+      "end_s": 5880.0,
+      "cpa_s": 5850.0
+    },
+    {
+      "start_s": 6720.0,
+      "end_s": 6780.0,
+      "cpa_s": 6750.0
+    },
+    {
+      "start_s": 7620.0,
+      "end_s": 7680.0,
+      "cpa_s": 7650.0
+    },
+    {
+      "start_s": 8520.0,
+      "end_s": 8580.0,
+      "cpa_s": 8550.0
+    },
+    {
+      "start_s": 9420.0,
+      "end_s": 9480.0,
+      "cpa_s": 9450.0
+    },
+    {
+      "start_s": 10320.0,
+      "end_s": 10380.0,
+      "cpa_s": 10350.0
+    },
+    {
+      "start_s": 11220.0,
+      "end_s": 11280.0,
+      "cpa_s": 11250.0
+    },
+    {
+      "start_s": 12120.0,
+      "end_s": 12180.0,
+      "cpa_s": 12150.0
+    },
+    {
+      "start_s": 13020.0,
+      "end_s": 13080.0,
+      "cpa_s": 13050.0
+    },
+    {
+      "start_s": 13920.0,
+      "end_s": 13980.0,
+      "cpa_s": 13950.0
+    }
+  ],
+  "n_real_drones": 16,
+  "n_false_positives": 0,
+  "events": [
+    {
+      "kind": "real_drone",
+      "sensor": "SH003",
+      "source_ts": "2026-04-09T18:40:48Z",
+      "start_s": 420.0,
+      "end_s": 480.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH003.Scell.20260409_184048.wav",
+        "SH.SH003.Scell.20260409_184052.wav",
+        "SH.SH003.Scell.20260409_184056.wav",
+        "SH.SH003.Scell.20260409_184101.wav",
+        "SH.SH003.Scell.20260409_184105.wav",
+        "SH.SH003.Scell.20260409_184109.wav",
+        "SH.SH003.Scell.20260409_184113.wav",
+        "SH.SH003.Scell.20260409_184117.wav",
+        "SH.SH003.Scell.20260409_184121.wav",
+        "SH.SH003.Scell.20260409_184125.wav",
+        "SH.SH003.Scell.20260409_184129.wav",
+        "SH.SH003.Scell.20260409_184133.wav",
+        "SH.SH003.Scell.20260409_184137.wav",
+        "SH.SH003.Scell.20260409_184141.wav",
+        "SH.SH003.Scell.20260409_184146.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH016",
+      "source_ts": "2026-04-09T15:13:26Z",
+      "start_s": 1320.0,
+      "end_s": 1380.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH016.Scell.20260409_151326.wav",
+        "SH.SH016.Scell.20260409_151330.wav",
+        "SH.SH016.Scell.20260409_151334.wav",
+        "SH.SH016.Scell.20260409_151338.wav",
+        "SH.SH016.Scell.20260409_151343.wav",
+        "SH.SH016.Scell.20260409_151347.wav",
+        "SH.SH016.Scell.20260409_151351.wav",
+        "SH.SH016.Scell.20260409_151355.wav",
+        "SH.SH016.Scell.20260409_151359.wav",
+        "SH.SH016.Scell.20260409_151403.wav",
+        "SH.SH016.Scell.20260409_151407.wav",
+        "SH.SH016.Scell.20260409_151411.wav",
+        "SH.SH016.Scell.20260409_151415.wav",
+        "SH.SH016.Scell.20260409_151419.wav",
+        "SH.SH016.Scell.20260409_151424.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH008",
+      "source_ts": "2026-04-15T15:49:45Z",
+      "start_s": 2220.0,
+      "end_s": 2280.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH008.Scell.20260415_154945.wav",
+        "SH.SH008.Scell.20260415_154949.wav",
+        "SH.SH008.Scell.20260415_154953.wav",
+        "SH.SH008.Scell.20260415_154957.wav",
+        "SH.SH008.Scell.20260415_155001.wav",
+        "SH.SH008.Scell.20260415_155005.wav",
+        "SH.SH008.Scell.20260415_155009.wav",
+        "SH.SH008.Scell.20260415_155013.wav",
+        "SH.SH008.Scell.20260415_155017.wav",
+        "SH.SH008.Scell.20260415_155021.wav",
+        "SH.SH008.Scell.20260415_155026.wav",
+        "SH.SH008.Scell.20260415_155030.wav",
+        "SH.SH008.Scell.20260415_155034.wav",
+        "SH.SH008.Scell.20260415_155038.wav",
+        "SH.SH008.Scell.20260415_155042.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH011",
+      "source_ts": "2026-04-14T17:53:19Z",
+      "start_s": 3120.0,
+      "end_s": 3180.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH011.Scell.20260414_175319.wav",
+        "SH.SH011.Scell.20260414_175323.wav",
+        "SH.SH011.Scell.20260414_175327.wav",
+        "SH.SH011.Scell.20260414_175331.wav",
+        "SH.SH011.Scell.20260414_175335.wav",
+        "SH.SH011.Scell.20260414_175339.wav",
+        "SH.SH011.Scell.20260414_175343.wav",
+        "SH.SH011.Scell.20260414_175347.wav",
+        "SH.SH011.Scell.20260414_175351.wav",
+        "SH.SH011.Scell.20260414_175355.wav",
+        "SH.SH011.Scell.20260414_175400.wav",
+        "SH.SH011.Scell.20260414_175404.wav",
+        "SH.SH011.Scell.20260414_175408.wav",
+        "SH.SH011.Scell.20260414_175412.wav",
+        "SH.SH011.Scell.20260414_175416.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH004",
+      "source_ts": "2026-04-09T18:43:21Z",
+      "start_s": 4020.0,
+      "end_s": 4080.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH004.Scell.20260409_184321.wav",
+        "SH.SH004.Scell.20260409_184326.wav",
+        "SH.SH004.Scell.20260409_184330.wav",
+        "SH.SH004.Scell.20260409_184334.wav",
+        "SH.SH004.Scell.20260409_184338.wav",
+        "SH.SH004.Scell.20260409_184342.wav",
+        "SH.SH004.Scell.20260409_184346.wav",
+        "SH.SH004.Scell.20260409_184350.wav",
+        "SH.SH004.Scell.20260409_184354.wav",
+        "SH.SH004.Scell.20260409_184358.wav",
+        "SH.SH004.Scell.20260409_184402.wav",
+        "SH.SH004.Scell.20260409_184406.wav",
+        "SH.SH004.Scell.20260409_184411.wav",
+        "SH.SH004.Scell.20260409_184415.wav",
+        "SH.SH004.Scell.20260409_184419.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH015",
+      "source_ts": "2026-04-09T13:02:48Z",
+      "start_s": 4920.0,
+      "end_s": 4980.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH015.Scell.20260409_130248.wav",
+        "SH.SH015.Scell.20260409_130252.wav",
+        "SH.SH015.Scell.20260409_130256.wav",
+        "SH.SH015.Scell.20260409_130300.wav",
+        "SH.SH015.Scell.20260409_130304.wav",
+        "SH.SH015.Scell.20260409_130308.wav",
+        "SH.SH015.Scell.20260409_130312.wav",
+        "SH.SH015.Scell.20260409_130316.wav",
+        "SH.SH015.Scell.20260409_130321.wav",
+        "SH.SH015.Scell.20260409_130325.wav",
+        "SH.SH015.Scell.20260409_130329.wav",
+        "SH.SH015.Scell.20260409_130333.wav",
+        "SH.SH015.Scell.20260409_130337.wav",
+        "SH.SH015.Scell.20260409_130341.wav",
+        "SH.SH015.Scell.20260409_130345.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH013",
+      "source_ts": "2026-04-14T17:58:39Z",
+      "start_s": 5820.0,
+      "end_s": 5880.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH013.Scell.20260414_175839.wav",
+        "SH.SH013.Scell.20260414_175843.wav",
+        "SH.SH013.Scell.20260414_175847.wav",
+        "SH.SH013.Scell.20260414_175851.wav",
+        "SH.SH013.Scell.20260414_175855.wav",
+        "SH.SH013.Scell.20260414_175859.wav",
+        "SH.SH013.Scell.20260414_175903.wav",
+        "SH.SH013.Scell.20260414_175908.wav",
+        "SH.SH013.Scell.20260414_175912.wav",
+        "SH.SH013.Scell.20260414_175916.wav",
+        "SH.SH013.Scell.20260414_175920.wav",
+        "SH.SH013.Scell.20260414_175924.wav",
+        "SH.SH013.Scell.20260414_175928.wav",
+        "SH.SH013.Scell.20260414_175932.wav",
+        "SH.SH013.Scell.20260414_175936.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH007",
+      "source_ts": "2026-04-14T18:39:13Z",
+      "start_s": 6720.0,
+      "end_s": 6780.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH007.Scell.20260414_183913.wav",
+        "SH.SH007.Scell.20260414_183917.wav",
+        "SH.SH007.Scell.20260414_183921.wav",
+        "SH.SH007.Scell.20260414_183925.wav",
+        "SH.SH007.Scell.20260414_183929.wav",
+        "SH.SH007.Scell.20260414_183933.wav",
+        "SH.SH007.Scell.20260414_183937.wav",
+        "SH.SH007.Scell.20260414_183941.wav",
+        "SH.SH007.Scell.20260414_183945.wav",
+        "SH.SH007.Scell.20260414_183950.wav",
+        "SH.SH007.Scell.20260414_183954.wav",
+        "SH.SH007.Scell.20260414_183958.wav",
+        "SH.SH007.Scell.20260414_184002.wav",
+        "SH.SH007.Scell.20260414_184006.wav",
+        "SH.SH007.Scell.20260414_184010.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH003",
+      "source_ts": "2026-04-14T18:35:33Z",
+      "start_s": 7620.0,
+      "end_s": 7680.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH003.Scell.20260414_183533.wav",
+        "SH.SH003.Scell.20260414_183537.wav",
+        "SH.SH003.Scell.20260414_183541.wav",
+        "SH.SH003.Scell.20260414_183545.wav",
+        "SH.SH003.Scell.20260414_183549.wav",
+        "SH.SH003.Scell.20260414_183553.wav",
+        "SH.SH003.Scell.20260414_183557.wav",
+        "SH.SH003.Scell.20260414_183601.wav",
+        "SH.SH003.Scell.20260414_183605.wav",
+        "SH.SH003.Scell.20260414_183609.wav",
+        "SH.SH003.Scell.20260414_183613.wav",
+        "SH.SH003.Scell.20260414_183618.wav",
+        "SH.SH003.Scell.20260414_183622.wav",
+        "SH.SH003.Scell.20260414_183626.wav",
+        "SH.SH003.Scell.20260414_183630.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH016",
+      "source_ts": "2026-04-14T17:52:54Z",
+      "start_s": 8520.0,
+      "end_s": 8580.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH016.Scell.20260414_175254.wav",
+        "SH.SH016.Scell.20260414_175258.wav",
+        "SH.SH016.Scell.20260414_175303.wav",
+        "SH.SH016.Scell.20260414_175307.wav",
+        "SH.SH016.Scell.20260414_175311.wav",
+        "SH.SH016.Scell.20260414_175315.wav",
+        "SH.SH016.Scell.20260414_175319.wav",
+        "SH.SH016.Scell.20260414_175323.wav",
+        "SH.SH016.Scell.20260414_175327.wav",
+        "SH.SH016.Scell.20260414_175331.wav",
+        "SH.SH016.Scell.20260414_175335.wav",
+        "SH.SH016.Scell.20260414_175339.wav",
+        "SH.SH016.Scell.20260414_175344.wav",
+        "SH.SH016.Scell.20260414_175348.wav",
+        "SH.SH016.Scell.20260414_175352.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH008",
+      "source_ts": "2026-04-09T13:01:21Z",
+      "start_s": 9420.0,
+      "end_s": 9480.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH008.Scell.20260409_130121.wav",
+        "SH.SH008.Scell.20260409_130125.wav",
+        "SH.SH008.Scell.20260409_130129.wav",
+        "SH.SH008.Scell.20260409_130133.wav",
+        "SH.SH008.Scell.20260409_130137.wav",
+        "SH.SH008.Scell.20260409_130141.wav",
+        "SH.SH008.Scell.20260409_130145.wav",
+        "SH.SH008.Scell.20260409_130150.wav",
+        "SH.SH008.Scell.20260409_130154.wav",
+        "SH.SH008.Scell.20260409_130158.wav",
+        "SH.SH008.Scell.20260409_130202.wav",
+        "SH.SH008.Scell.20260409_130206.wav",
+        "SH.SH008.Scell.20260409_130210.wav",
+        "SH.SH008.Scell.20260409_130214.wav",
+        "SH.SH008.Scell.20260409_130218.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH011",
+      "source_ts": "2026-04-15T15:45:24Z",
+      "start_s": 10320.0,
+      "end_s": 10380.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH011.Scell.20260415_154524.wav",
+        "SH.SH011.Scell.20260415_154528.wav",
+        "SH.SH011.Scell.20260415_154532.wav",
+        "SH.SH011.Scell.20260415_154536.wav",
+        "SH.SH011.Scell.20260415_154540.wav",
+        "SH.SH011.Scell.20260415_154544.wav",
+        "SH.SH011.Scell.20260415_154548.wav",
+        "SH.SH011.Scell.20260415_154552.wav",
+        "SH.SH011.Scell.20260415_154556.wav",
+        "SH.SH011.Scell.20260415_154601.wav",
+        "SH.SH011.Scell.20260415_154605.wav",
+        "SH.SH011.Scell.20260415_154609.wav",
+        "SH.SH011.Scell.20260415_154613.wav",
+        "SH.SH011.Scell.20260415_154617.wav",
+        "SH.SH011.Scell.20260415_154621.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH004",
+      "source_ts": "2026-04-09T13:03:36Z",
+      "start_s": 11220.0,
+      "end_s": 11280.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH004.Scell.20260409_130336.wav",
+        "SH.SH004.Scell.20260409_130340.wav",
+        "SH.SH004.Scell.20260409_130344.wav",
+        "SH.SH004.Scell.20260409_130348.wav",
+        "SH.SH004.Scell.20260409_130352.wav",
+        "SH.SH004.Scell.20260409_130356.wav",
+        "SH.SH004.Scell.20260409_130400.wav",
+        "SH.SH004.Scell.20260409_130404.wav",
+        "SH.SH004.Scell.20260409_130408.wav",
+        "SH.SH004.Scell.20260409_130412.wav",
+        "SH.SH004.Scell.20260409_130417.wav",
+        "SH.SH004.Scell.20260409_130421.wav",
+        "SH.SH004.Scell.20260409_130425.wav",
+        "SH.SH004.Scell.20260409_130429.wav",
+        "SH.SH004.Scell.20260409_130433.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH015",
+      "source_ts": "2026-04-09T13:05:52Z",
+      "start_s": 12120.0,
+      "end_s": 12180.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH015.Scell.20260409_130552.wav",
+        "SH.SH015.Scell.20260409_130556.wav",
+        "SH.SH015.Scell.20260409_130600.wav",
+        "SH.SH015.Scell.20260409_130604.wav",
+        "SH.SH015.Scell.20260409_130608.wav",
+        "SH.SH015.Scell.20260409_130613.wav",
+        "SH.SH015.Scell.20260409_130617.wav",
+        "SH.SH015.Scell.20260409_130621.wav",
+        "SH.SH015.Scell.20260409_130625.wav",
+        "SH.SH015.Scell.20260409_130629.wav",
+        "SH.SH015.Scell.20260409_130633.wav",
+        "SH.SH015.Scell.20260409_130637.wav",
+        "SH.SH015.Scell.20260409_130641.wav",
+        "SH.SH015.Scell.20260409_130645.wav",
+        "SH.SH015.Scell.20260409_130649.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH013",
+      "source_ts": "2026-04-14T17:59:49Z",
+      "start_s": 13020.0,
+      "end_s": 13080.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH013.Scell.20260414_175949.wav",
+        "SH.SH013.Scell.20260414_175953.wav",
+        "SH.SH013.Scell.20260414_175957.wav",
+        "SH.SH013.Scell.20260414_180001.wav",
+        "SH.SH013.Scell.20260414_180005.wav",
+        "SH.SH013.Scell.20260414_180009.wav",
+        "SH.SH013.Scell.20260414_180013.wav",
+        "SH.SH013.Scell.20260414_180017.wav",
+        "SH.SH013.Scell.20260414_180021.wav",
+        "SH.SH013.Scell.20260414_180025.wav",
+        "SH.SH013.Scell.20260414_180030.wav",
+        "SH.SH013.Scell.20260414_180034.wav",
+        "SH.SH013.Scell.20260414_180038.wav",
+        "SH.SH013.Scell.20260414_180042.wav",
+        "SH.SH013.Scell.20260414_180046.wav"
+      ]
+    },
+    {
+      "kind": "real_drone",
+      "sensor": "SH003",
+      "source_ts": "2026-04-14T17:50:29Z",
+      "start_s": 13920.0,
+      "end_s": 13980.0,
+      "n_src_windows": 15,
+      "src_windows": [
+        "SH.SH003.Scell.20260414_175029.wav",
+        "SH.SH003.Scell.20260414_175033.wav",
+        "SH.SH003.Scell.20260414_175037.wav",
+        "SH.SH003.Scell.20260414_175041.wav",
+        "SH.SH003.Scell.20260414_175046.wav",
+        "SH.SH003.Scell.20260414_175050.wav",
+        "SH.SH003.Scell.20260414_175054.wav",
+        "SH.SH003.Scell.20260414_175058.wav",
+        "SH.SH003.Scell.20260414_175102.wav",
+        "SH.SH003.Scell.20260414_175106.wav",
+        "SH.SH003.Scell.20260414_175110.wav",
+        "SH.SH003.Scell.20260414_175114.wav",
+        "SH.SH003.Scell.20260414_175118.wav",
+        "SH.SH003.Scell.20260414_175122.wav",
+        "SH.SH003.Scell.20260414_175126.wav"
+      ]
+    }
+  ]
+}
