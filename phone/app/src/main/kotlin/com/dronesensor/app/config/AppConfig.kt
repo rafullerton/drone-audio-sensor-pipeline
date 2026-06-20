@@ -112,6 +112,14 @@ class AppConfig private constructor(context: Context) {
         get() = prefs.getString(KEY_LAST_COMMAND, "")!!
         set(value) = prefs.edit { putString(KEY_LAST_COMMAND, value) }
 
+    /** IoT-cutover flag: when false (default, post-cutover) the phone does NOT
+     * connect to IoT Hub — identity/config/SoH/OTA/commands all run over the
+     * signed paths (KeyRotator / ConfigPoller / SohUploader). Set true only to
+     * fall back to the legacy IoT management plane. */
+    var iotEnabled: Boolean
+        get() = prefs.getBoolean(KEY_IOT_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(KEY_IOT_ENABLED, value) }
+
     // ---- Tunables ----
     val minRebootIntervalMs: Long = 10 * 60 * 1000
     val connectivityRebootTimeoutMs: Long = 5 * 60 * 1000
@@ -177,6 +185,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_BUILD_PROVISIONED = "build_provisioned"
         private const val KEY_OTA_VERSION = "last_ota_version_code"
         private const val KEY_LAST_COMMAND = "last_command_id"
+        private const val KEY_IOT_ENABLED = "iot_enabled"
 
         @Volatile private var instance: AppConfig? = null
 

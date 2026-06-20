@@ -23,6 +23,7 @@ import com.dronesensor.app.admin.WipeHandler
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.health.HealthReporter
 import com.dronesensor.app.identity.DeviceIdentity
+import com.dronesensor.app.iot.ConnectionStatus
 import com.dronesensor.app.iot.DeviceCommand
 import com.dronesensor.app.iot.IotHubManager
 import com.dronesensor.app.location.LocationProvider
@@ -91,11 +92,15 @@ class AudioCaptureService : Service() {
             // Management plane — IoT Hub. Commands and twin (config + OTA) flow
             // down; SoH telemetry flows up.
             val otaUpdater = OtaUpdater(this) { props -> iotHub?.reportTwin(props) }
-            val hub = IotHubManager(
+            // IoT cutover: the management plane is OFF by default — identity/config/
+            // SoH/OTA/commands all run over the signed paths (KeyRotator /
+            // ConfigPoller / SohUploader). hub is null unless iotEnabled is set
+            // (legacy fallback). When null nothing touches IoT Hub.
+            val hub = if (config.iotEnabled) IotHubManager(
                 context = this,
                 onCommand = { cmd -> handleCommand(cmd) },
                 onDesired = { desired -> handleDesired(desired, otaUpdater) },
-            )
+            ) else null
 
             val wd = AudioWatchdog(p)
             val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
@@ -122,7 +127,9 @@ class AudioCaptureService : Service() {
             val cm = ConnectivityMonitor(
                 context = this,
                 streamState = up.state,
-                iotStatus = hub.status,
+                // No IoT: treat the management link as "connected" so connectivity
+                // health rides the upload stream (STREAMING) alone, not a dead IoT.
+                iotStatus = hub?.status ?: MutableStateFlow(ConnectionStatus.CONNECTED),
             )
             val cwd = ConnectivityWatchdog(this, cm.phase)
             connectivityMonitor = cm
@@ -131,7 +138,7 @@ class AudioCaptureService : Service() {
             loc.start()
             p.start()
             up.start()
-            hub.start()
+            hub?.start()
             wd.start()
             hr.start()
             kr.start()

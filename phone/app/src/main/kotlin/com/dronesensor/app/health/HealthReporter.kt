@@ -23,7 +23,7 @@ class HealthReporter(
     private val context: Context,
     private val producer: AudioFrameProducer,
     private val uploader: AudioUploader,
-    private val iotHub: IotHubManager,
+    private val iotHub: IotHubManager?,
     private val locationProvider: LocationProvider?,
     private val intervalMs: Long,
 ) {
@@ -51,8 +51,8 @@ class HealthReporter(
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
                 // the loop before the signed SoH path runs. This decoupling is the
                 // point of the cutover: the new path must not depend on IoT working.
-                runCatching { iotHub.sendTelemetry(json) }
-                runCatching { iotHub.reportTwin(reportedSoh) }
+                runCatching { iotHub?.sendTelemetry(json) }
+                runCatching { iotHub?.reportTwin(reportedSoh) }
                 // Transport-neutral SIGNED SoH (the IoT-replacement path) — POST a
                 // device-signed SoH to /v1/soh. Becomes the sole SoH channel once
                 // the IoT calls above are removed at cutover.

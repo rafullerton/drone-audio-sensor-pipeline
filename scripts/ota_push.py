@@ -99,11 +99,42 @@ def cmd_push(args):
                    "--account-name", STORAGE, "--account-key", key, "-o", "tsv")
         # Hand-built URL — never --full-uri (it %2F-encodes the path -> 400).
         url = f"https://{STORAGE}.blob.{BLOB_SUFFIX}/{APKS_CONTAINER}/{blob}?{token}"
-        desired = json.dumps({"ota": {"versionCode": args.version_code,
-                                      "versionName": args.version_name, "url": url, "sha256": sha}})
-        az("iot", "hub", "device-twin", "update", "-n", IOT_HUB, "-d", dev, "--desired", desired, check=True)
-        print(f"  set desired.ota on {dev} (blob {blob}, own SAS)")
+        # SIGNED-CONFIG OTA (the IoT-free path, post-cutover): write the descriptor
+        # to the Cosmos device_config doc — the phone reads it Azure-signed via
+        # /v1/device-config and version-gates + sha256-verifies. This is what
+        # actually reaches an IoT-free phone.
+        try:
+            write_device_config_ota(dev, args.version_code, url, sha)
+            print(f"  set device_config.ota on {dev} (signed-config OTA path)")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  WARN device_config.ota write failed for {dev}: {exc}")
+        # Legacy IoT twin desired.ota — for any device still on the IoT plane.
+        if not args.no_iot:
+            desired = json.dumps({"ota": {"versionCode": args.version_code,
+                                          "versionName": args.version_name, "url": url, "sha256": sha}})
+            az("iot", "hub", "device-twin", "update", "-n", IOT_HUB, "-d", dev,
+               "--desired", desired, check=False)
+            print(f"  set desired.ota on {dev} (legacy IoT twin)")
     print(f"  done — per-device SAS, all expire {expiry}")
+
+
+COSMOS_ENDPOINT = "https://drone-audio-detections-mchmr-tx.documents.azure.us:443/"
+
+
+def write_device_config_ota(dev, version_code, url, sha):
+    """Upsert the OTA descriptor into the Cosmos device_config doc (signed-config
+    OTA path). Uses az-CLI auth (data-plane Cosmos)."""
+    from azure.cosmos import CosmosClient
+    from azure.identity import AzureCliCredential
+    c = CosmosClient(COSMOS_ENDPOINT, credential=AzureCliCredential())
+    cont = c.get_database_client("drone").get_container_client("device_config")
+    try:
+        doc = cont.read_item(dev, partition_key=dev)
+    except Exception:  # noqa: BLE001
+        doc = {"id": dev, "device_id": dev, "config_version": 0}
+    doc["ota"] = {"version_code": int(version_code), "url": url, "sha256": sha}
+    doc["config_version"] = int(doc.get("config_version", 0)) + 1
+    cont.upsert_item(doc)
 
 
 def cmd_revoke_ota(args):
@@ -138,6 +169,8 @@ def main():
     pu.add_argument("devices", nargs="+")
     pu.add_argument("--sas-hours", type=int, default=DEFAULT_SAS_HOURS)
     pu.add_argument("--blob-name", default="")
+    pu.add_argument("--no-iot", action="store_true",
+                    help="skip the legacy IoT twin desired.ota (signed-config OTA only)")
     pu.set_defaults(func=cmd_push)
     rv = sub.add_parser("revoke-ota", help="delete ONE device's per-device OTA blob(s)")
     rv.add_argument("device"); rv.set_defaults(func=cmd_revoke_ota)

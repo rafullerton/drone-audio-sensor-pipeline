@@ -47,6 +47,41 @@ class DeviceConfigRepo:
         await self._container.upsert_item(doc)
         return doc["config_version"]
 
+    async def set_command(self, device_id: str, action: str, by: str = "") -> str | None:
+        """Queue a remote command (wipe/reboot/active/inactive) the phone reads via
+        signed /v1/device-config — the C2D replacement. The id makes it run once."""
+        if self._container is None:
+            return None
+        import secrets
+        cmd_id = f"{action}-{int(time.time())}-{secrets.token_hex(3)}"
+        try:
+            doc = await self._container.read_item(device_id, partition_key=device_id)
+        except Exception:  # noqa: BLE001
+            doc = {"id": device_id, "device_id": device_id, "config_version": 0}
+        doc["command"] = {"id": cmd_id, "action": action}
+        doc["config_version"] = int(doc.get("config_version", 0)) + 1
+        doc["updated_ms"] = int(time.time() * 1000)
+        doc["updated_by"] = by
+        await self._container.upsert_item(doc)
+        return cmd_id
+
+    async def set_ota(self, device_id: str, version_code: int, url: str,
+                      sha256: str, by: str = "") -> int | None:
+        """Set the OTA descriptor the phone reads via signed /v1/device-config —
+        the IoT-twin-OTA replacement. The phone version-gates + sha256-verifies."""
+        if self._container is None:
+            return None
+        try:
+            doc = await self._container.read_item(device_id, partition_key=device_id)
+        except Exception:  # noqa: BLE001
+            doc = {"id": device_id, "device_id": device_id, "config_version": 0}
+        doc["ota"] = {"version_code": int(version_code), "url": url, "sha256": sha256}
+        doc["config_version"] = int(doc.get("config_version", 0)) + 1
+        doc["updated_ms"] = int(time.time() * 1000)
+        doc["updated_by"] = by
+        await self._container.upsert_item(doc)
+        return doc["config_version"]
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.close()

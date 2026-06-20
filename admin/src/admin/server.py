@@ -533,6 +533,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         await auth.audit.record(actor=p.email, action="device_state", target=device_id,
                                 detail=state, ip=client_ip(request))
         if state == "wipe_requested":
+            # Signed-config command (phones are IoT-free post-cutover) + IoT C2D
+            # for any device still on IoT.
+            try:
+                await device_config.set_command(device_id, "wipe", by=p.email)
+            except Exception as e:  # pragma: no cover
+                log.warning("device_config set_command(wipe) failed: %s", e)
             await devices.send_command(device_id, "wipe")
         else:
             # Write the transport-neutral config (phone reads via signed
