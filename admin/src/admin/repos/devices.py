@@ -15,6 +15,7 @@ on first real run (not exercised in this environment).
 
 from __future__ import annotations
 
+import json
 import logging
 
 from ..site import normalize_site
@@ -216,7 +217,111 @@ def _iso_to_ms(value) -> int:
         return 0
 
 
+class SigningRegistryDeviceRepo:
+    """Registered tab from the SIGNING registry (Cosmos device_slots/device_keys)
+    + signed SoH (Redis sensors:soh) — the IoT-Hub-registry replacement. Lists the
+    enrolled signed fleet with key status + SoH; lifecycle is via the device_config
+    store (server.py set_state), so command methods here are no-ops."""
+    source = "registry"
+    can_command = True  # via device_config writes, not IoT
+
+    def __init__(self, cfg) -> None:
+        self._cfg = cfg
+        self._client = None
+        self._slots = None
+        self._keys = None
+        self._redis = None
+
+    async def connect(self) -> None:
+        from azure.cosmos.aio import CosmosClient
+        from azure.identity.aio import DefaultAzureCredential
+        import redis.asyncio as aioredis
+
+        self._cred = DefaultAzureCredential()
+        self._client = CosmosClient(self._cfg.cosmos_endpoint, credential=self._cred)
+        db = self._client.get_database_client(self._cfg.cosmos_database)
+        self._slots = db.get_container_client(self._cfg.cosmos_slots_container)
+        self._keys = db.get_container_client(self._cfg.cosmos_keys_container)
+        self._redis = aioredis.from_url(self._cfg.redis_url, decode_responses=True)
+        log.info("devices from signing registry (%s/%s)", self._cfg.cosmos_database,
+                 self._cfg.cosmos_slots_container)
+
+    async def list_devices(self) -> list[dict]:
+        import time
+        soh_raw = {}
+        try:
+            soh_raw = await self._redis.hgetall("sensors:soh")
+        except Exception:  # noqa: BLE001
+            pass
+        out: list[dict] = []
+        now = time.time()
+        async for slot in self._slots.read_all_items():
+            dev = slot.get("device_id") or slot.get("id")
+            if not dev:
+                continue
+            kid = slot.get("active_kid")
+            key = {}
+            if kid:
+                try:
+                    key = await self._keys.read_item(kid, partition_key=kid)
+                except Exception:  # noqa: BLE001
+                    key = {}
+            exp = key.get("expires_at")
+            key_state = ("expired" if exp and exp < now else key.get("status", "active"))
+            row = {
+                "device_id": dev,
+                "site": normalize_site("", dev, slot.get("origin", "device")),
+                "state": "active",
+                "app_version": "",
+                "device_type": "",
+                "key_state": key_state,
+                "key_expires_ms": int(exp) * 1000 if exp else None,
+                "key_enrolled_ms": int(key["enrolled_at"]) * 1000 if key.get("enrolled_at") else None,
+                "attestation_level": key.get("attestation_level", ""),
+            }
+            s = soh_raw.get(dev)
+            if s:
+                try:
+                    d = json.loads(s)
+                    bp = d.get("batteryPercent")
+                    tdc = d.get("batteryTemperatureDeciC")
+                    row.update({
+                        "battery_percent": bp if isinstance(bp, (int, float)) and bp >= 0 else None,
+                        "battery_temp_c": (tdc / 10.0) if isinstance(tdc, (int, float)) else None,
+                        "charging": d.get("charging"),
+                        "cell_rssi_dbm": d.get("cellularRssiDbm"),
+                        "wifi_rssi_dbm": d.get("wifiRssiDbm"),
+                        "network_type": (d.get("networkType") or "").lower(),
+                        "soh_reported_ms": d.get("sohReportedAtMs"),
+                        "device_type": d.get("deviceType", ""),
+                        "lat": d.get("latitude"), "lon": d.get("longitude"),
+                    })
+                    fresh = (now - d.get("at", 0)) < 300
+                    row["connection_state"] = "Connected" if fresh else "Disconnected"
+                except (TypeError, ValueError):
+                    pass
+            row.setdefault("connection_state", "Disconnected")
+            out.append(row)
+        return sorted(out, key=lambda d: d["device_id"])
+
+    async def set_state(self, device_id: str, state: str) -> bool:
+        return True  # lifecycle via device_config (server.py)
+
+    async def send_command(self, device_id: str, command: str) -> bool:
+        return True  # lifecycle via device_config (server.py)
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.close()
+        if getattr(self, "_cred", None) is not None:
+            await self._cred.close()
+        if self._redis is not None:
+            await self._redis.aclose()
+
+
 def build_device_repo(cfg, detection_repo):
     if cfg.devices_source == "iothub":
         return IoTHubDeviceRepo(cfg)
+    if cfg.devices_source == "registry":
+        return SigningRegistryDeviceRepo(cfg)
     return LocalDeviceRepo(cfg, detection_repo)
