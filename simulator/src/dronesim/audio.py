@@ -174,7 +174,7 @@ class BurstSynth:
     Source precedence: a sample-clip directory (sequential replay of one real
     hour) > a real-clip directory (random positive segments) > synthetic."""
 
-    def __init__(self, cfg, device_index: int) -> None:
+    def __init__(self, cfg, device_index: int, sample_clip_dir: str | None = None) -> None:
         self._cfg = cfg
         seed = cfg.fleet.seed + device_index
         self._np = np.random.default_rng(seed)
@@ -184,7 +184,8 @@ class BurstSynth:
         self.last_label = ""
 
         self._sample: SampleClipPlayer | None = None
-        sd = cfg.audio.sample_clip_dir
+        # Per-device clip dir (override) wins over the fleet default.
+        sd = sample_clip_dir if sample_clip_dir is not None else cfg.audio.sample_clip_dir
         if sd and glob.glob(os.path.join(sd, "*.wav")):
             self._sample = SampleClipPlayer(
                 sd,

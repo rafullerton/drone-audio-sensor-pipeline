@@ -7,6 +7,7 @@ dataclass plus ``os.environ`` rather than a settings framework.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 
@@ -90,10 +91,28 @@ class AudioConfig:
     # precedence over real_clip_dir / synthetic. Read on demand (5s/burst), so
     # the hour-long files are never fully loaded into memory.
     sample_clip_dir: str = field(default_factory=lambda: _env("AUDIO_SAMPLE_CLIP_DIR", "data/sim_clips"))
+    # PER-DEVICE sample-clip overrides: JSON {device_id: dir}. A device listed here
+    # streams from its own clip dir instead of sample_clip_dir (e.g. give BLANTONS-002
+    # a dedicated clip set). env SIM_AUDIO_SAMPLE_CLIP_DIR_OVERRIDES.
+    sample_clip_dir_overrides_raw: str = field(
+        default_factory=lambda: _env("AUDIO_SAMPLE_CLIP_DIR_OVERRIDES", ""))
+    sample_clip_dir_overrides: dict = field(default_factory=dict)
     # Directory of short real drone .wav clips — random 5s segment per burst
     # (the older positive-injection mode). Empty -> synthetic propeller buzz.
     real_clip_dir: str = field(default_factory=lambda: _env("AUDIO_REAL_CLIP_DIR", ""))
     noise_dbfs: float = field(default_factory=lambda: _env_float("AUDIO_NOISE_DBFS", -32.0))
+
+    def __post_init__(self) -> None:
+        if self.sample_clip_dir_overrides_raw:
+            try:
+                self.sample_clip_dir_overrides = {
+                    str(k): str(v) for k, v in json.loads(self.sample_clip_dir_overrides_raw).items()}
+            except (ValueError, AttributeError):
+                self.sample_clip_dir_overrides = {}
+
+    def clip_dir_for(self, device_id: str) -> str:
+        """Per-device sample-clip dir: an override if set, else the fleet default."""
+        return self.sample_clip_dir_overrides.get(device_id, self.sample_clip_dir)
 
 
 @dataclass
