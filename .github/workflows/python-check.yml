@@ -3,10 +3,11 @@ name: python-check
 # Fast sanity gate for the Python services: byte-compile every module so a
 # syntax/import-structure break is caught before an image build.
 
+# Manual-only: local/test-phone development is intentionally high-frequency and
+# should not fan out seven GitHub jobs on every commit or PR. Run this workflow
+# explicitly when a repository-wide Python syntax check is wanted.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   compile:

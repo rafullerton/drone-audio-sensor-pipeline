@@ -12,15 +12,9 @@ name: build-images
 #   ACR_NAME               registry name (e.g. droneaudioacr)
 # See docs/CI.md for the one-time federated-credential setup.
 
+# Manual-only: image publication changes Azure state and should happen only when
+# an operator explicitly requests a build/deploy, never as a side effect of push.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "ingest/**"
-      - "detector/**"
-      - "validator/**"
-      - "tak_publisher/**"
-      - ".github/workflows/build-images.yml"
   workflow_dispatch:
     inputs:
       deploy:
