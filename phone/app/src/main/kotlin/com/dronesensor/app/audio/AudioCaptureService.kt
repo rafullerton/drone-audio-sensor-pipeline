@@ -6,10 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
@@ -60,6 +63,8 @@ class AudioCaptureService : Service() {
     private var connectivityMonitor: ConnectivityMonitor? = null
     private var connectivityWatchdog: ConnectivityWatchdog? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var restrictionsReceiver: BroadcastReceiver? = null
+    private var simKnoxReceiver: BroadcastReceiver? = null
     private var observerJob: Job? = null
     private var phaseObserverJob: Job? = null
 
@@ -147,6 +152,40 @@ class AudioCaptureService : Service() {
             cp.start()
             cm.start()
             cwd.start()
+
+            // Knox batch enrollment (Case 1): pick up a managed-config OTP now, and
+            // react to Knox pushing/changing it. EnrollmentProvisioner reads
+            // RestrictionsManager and (re)enrolls with a fresh key when the OTP is new.
+            val ep = com.dronesensor.app.identity.EnrollmentProvisioner(this)
+            scope.launch { ep.maybeEnroll() }
+            val rc = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, i: Intent?) { scope.launch { ep.maybeEnroll() } }
+            }
+            ContextCompat.registerReceiver(this, rc,
+                IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED)
+            restrictionsReceiver = rc
+            if (com.dronesensor.app.BuildConfig.DEBUG) {
+                // TEST-ONLY: simulate Knox delivering the OTP via managed config —
+                // as Device Owner, set our own enrollment_otp restriction, which
+                // fires ACTION_APPLICATION_RESTRICTIONS_CHANGED -> maybeEnroll().
+                val sim = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context?, i: Intent?) {
+                        val otp = i?.getStringExtra("otp")?.takeIf { it.isNotBlank() } ?: return
+                        val dpm = ContextCompat.getSystemService(this@AudioCaptureService, DevicePolicyManager::class.java)
+                        val admin = DeviceOwnerReceiver.componentName(this@AudioCaptureService)
+                        if (dpm?.isDeviceOwnerApp(packageName) == true) {
+                            dpm.setApplicationRestrictions(admin, packageName,
+                                Bundle().apply { putString("enrollment_otp", otp) })
+                            Log.i(TAG, "SIM_KNOX_OTP: set managed-config OTP (DO)")
+                        }
+                        scope.launch { ep.maybeEnroll() }
+                    }
+                }
+                ContextCompat.registerReceiver(this, sim,
+                    IntentFilter("com.dronesensor.app.SIM_KNOX_OTP"), ContextCompat.RECEIVER_EXPORTED)
+                simKnoxReceiver = sim
+            }
 
             observerJob = scope.launch {
                 combine(up.state, up.metrics) { state, metrics -> state to metrics }
@@ -269,6 +308,10 @@ class AudioCaptureService : Service() {
     override fun onDestroy() {
         observerJob?.cancel()
         phaseObserverJob?.cancel()
+        restrictionsReceiver?.let { runCatching { unregisterReceiver(it) } }
+        simKnoxReceiver?.let { runCatching { unregisterReceiver(it) } }
+        restrictionsReceiver = null
+        simKnoxReceiver = null
         connectivityWatchdog?.stop()
         connectivityMonitor?.stop()
         healthReporter?.stop()

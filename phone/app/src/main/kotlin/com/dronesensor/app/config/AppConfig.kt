@@ -112,6 +112,12 @@ class AppConfig private constructor(context: Context) {
         get() = prefs.getString(KEY_LAST_COMMAND, "")!!
         set(value) = prefs.edit { putString(KEY_LAST_COMMAND, value) }
 
+    /** Last enrollment OTP consumed (Knox batch enrollment) — so a managed-config
+     * OTP triggers re-enrollment once, not on every restart. "" = none. */
+    var lastConsumedOtp: String
+        get() = prefs.getString(KEY_LAST_OTP, "")!!
+        set(value) = prefs.edit { putString(KEY_LAST_OTP, value) }
+
     /** IoT-cutover flag: when false (default, post-cutover) the phone does NOT
      * connect to IoT Hub — identity/config/SoH/OTA/commands all run over the
      * signed paths (KeyRotator / ConfigPoller / SohUploader). Set true only to
@@ -185,6 +191,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_BUILD_PROVISIONED = "build_provisioned"
         private const val KEY_OTA_VERSION = "last_ota_version_code"
         private const val KEY_LAST_COMMAND = "last_command_id"
+        private const val KEY_LAST_OTP = "last_consumed_otp"
         private const val KEY_IOT_ENABLED = "iot_enabled"
 
         @Volatile private var instance: AppConfig? = null
