@@ -105,9 +105,10 @@ class Config:
     batch: BatchConfig = field(default_factory=BatchConfig)
     catalog: CatalogConfig = field(default_factory=CatalogConfig)
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
-    # Origins whose audio is NEVER archived (acked + dropped, no blob/catalog) —
-    # e.g. high-volume load-test simulators. Comma-separated. Detection still runs;
-    # only the archive write is skipped.
+    # Origins whose audio is NEVER archived (acked + dropped, no blob/catalog).
+    # Simulated data (origin=sim) is skipped by default — the "Sim" source is an
+    # archive-prevention flag, not real audio to keep. Comma-separated; detection
+    # still runs on these, only the archive write is skipped.
     skip_origins: frozenset = field(
         default_factory=lambda: frozenset(
-            o.strip() for o in _env("SKIP_ORIGINS", "").split(",") if o.strip()))
+            o.strip() for o in _env("SKIP_ORIGINS", "sim").split(",") if o.strip()))
