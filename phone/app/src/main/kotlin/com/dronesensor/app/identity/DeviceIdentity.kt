@@ -45,6 +45,17 @@ class DeviceIdentity private constructor(context: Context) {
 
     init {
         ensureKeyPair()
+        if (com.dronesensor.app.BuildConfig.DEBUG) {
+            // Debug-only: surface the (non-secret) public key + kid so it can be
+            // enrolled in the registry during bring-up. The private key never
+            // leaves the secure element. Stripped from release builds.
+            runCatching {
+                android.util.Log.i(
+                    "DeviceEnroll",
+                    "kid=${kid()} pem=${publicKeyPem().replace("\n", "\\n")}",
+                )
+            }
+        }
     }
 
     fun overrideDeviceId(newId: String) {
@@ -67,6 +78,23 @@ class DeviceIdentity private constructor(context: Context) {
         sig.update(data)
         return sig.sign()
     }
+
+    /**
+     * Key id used in the JWS protected header: base64url(SHA-256(SPKI DER)).
+     * Stable for the lifetime of the Keystore key; the registry binds it to a
+     * `device_id`. See [Es256Jws.kidForSpki].
+     */
+    fun kid(): String = Es256Jws.kidForSpki(loadPublicKey().encoded)
+
+    /**
+     * Sign [payload] as a compact ES256 JWS with the given serialized protected
+     * header. The Keystore private key never leaves the secure element — only its
+     * DER signature does, which [Es256Jws] converts to the JOSE form. This is the
+     * `X-Device-JWS` the phone attaches to each burst/SoH; Azure verifies it with
+     * `ingest/src/ingest/signing.py`.
+     */
+    fun signJws(protectedHeaderJson: String, payload: ByteArray): String =
+        Es256Jws.signCompact(protectedHeaderJson, payload, ::signSha256Der)
 
     private fun generateDeviceIdAndPersist(): String {
         val id = "DRONE-SENSOR-" + UUID.randomUUID().toString().take(8).uppercase()

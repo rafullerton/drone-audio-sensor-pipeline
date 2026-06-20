@@ -19,19 +19,26 @@
     {% if sensors %}
     <table>
         <thead><tr>
-            <th>Status</th><th>Sensor</th><th>Site</th><th title="how the audio reaches the pipeline: phone direct, routed via a gateway, pulled from QST/stream, or local sim">Source</th><th>Origin</th>
-            <th>Rate</th><th>Bursts</th><th title="battery % · temp · charging · WiFi/cell signal (phones report it; Argos sensors have no SoH)">SoH</th><th>Version</th><th>Last audio</th>
+            <th>Status</th><th title="Barrel Proof signature: green = key validated, red = signature present but NOT validated, yellow = unsigned / no key">Key</th><th>Sensor</th><th>Device</th><th>Site</th><th title="how the audio reaches the pipeline: phone direct, routed via a gateway, pulled from QST/stream, or local sim">Source</th>
+            <th>Latitude</th><th>Longitude</th><th>Altitude</th>
+            <th title="battery % · temp · charging · WiFi/cell signal (phones report it; Argos sensors have no SoH)">SoH</th><th>Version</th><th>Last audio</th>
         </tr></thead>
         <tbody>
         {% for s in sensors %}
         <tr>
             <td><span class="dot {{ s.online }}"></span> {{ s.online }}</td>
+            <td>
+                {% set kc = {'verified':'#22c55e','failed':'#ef4444'}.get(s.key_state, '#f59e0b') %}
+                {% set kt = {'verified':'key validated (Barrel Proof)','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
+                <span class="dot" style="background:{{ kc }}" title="{{ kt }}"></span>
+            </td>
             <td><strong>{{ s.device_id }}</strong></td>
+            <td>{{ s.device_type or '—' }}</td>
             <td>{{ s.site or '—' }}</td>
             <td>{{ s.routing or '—' }}</td>
-            <td>{{ s.origin or '—' }}</td>
-            <td>{{ s.sample_rate or '—' }}</td>
-            <td>{{ s.bursts }}</td>
+            <td>{% if s.lat is number %}{{ '%.6f'|format(s.lat) }}{% else %}—{% endif %}</td>
+            <td>{% if s.lon is number %}{{ '%.6f'|format(s.lon) }}{% else %}—{% endif %}</td>
+            <td>{% if s.altitude is number %}{{ '%.1f'|format(s.altitude) }} m{% else %}—{% endif %}</td>
             <td>
                 {% if s.battery_percent is number %}
                     {{ s.battery_percent }}%{% if s.charging %} ⚡{% endif %}

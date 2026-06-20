@@ -29,12 +29,14 @@ class HealthReporter(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    private val sohUploader = SohUploader(context)
 
     fun start() {
         if (job?.isActive == true) return
         job = scope.launch {
             while (isActive) {
                 val m = uploader.metrics.value
+                val location = locationProvider?.state?.value
                 val json = DeviceHealthSnapshot.captureJson(
                     context = context,
                     deviceId = DeviceIdentity.get(context).deviceId,
@@ -43,13 +45,19 @@ class HealthReporter(
                     framesSent = m.framesSent,
                     lastSequence = m.lastAckedSequence,
                     microphoneActive = producer.isActive.value,
-                    location = locationProvider?.state?.value,
+                    location = location,
                 )
                 iotHub.sendTelemetry(json)
                 // Also persist the SoH subset to twin REPORTED properties so
                 // last-known health survives without telemetry routing and the
                 // admin can read battery/temp/RSSI straight off the twin.
-                iotHub.reportTwin(DeviceHealthSnapshot.reportedSoh(context))
+                val reportedSoh = DeviceHealthSnapshot.reportedSoh(context, location)
+                iotHub.reportTwin(reportedSoh)
+                // Transport-neutral SIGNED SoH (the IoT-replacement path). Runs
+                // alongside the IoT path during transition; best-effort, never
+                // throws. Becomes the sole SoH channel once /v1/soh is live and
+                // the IoT calls above are removed at cutover.
+                sohUploader.post(reportedSoh, System.currentTimeMillis(), location)
                 delay(intervalMs)
             }
         }

@@ -27,6 +27,10 @@ log = logging.getLogger("gateway.app")
 FORWARD_HEADERS = (
     "x-device-id", "x-seq", "x-captured-ms", "x-sample-rate", "x-duration-ms",
     "x-codec", "x-origin", "x-site", "x-lat", "x-lon", "x-session-id",
+    # Device signature (§5): the relay is opaque — it forwards the JWS verbatim
+    # and never parses/mints it. Without this the signature is dropped and a
+    # gateway-funneled phone can't be verified.
+    "x-device-jws",
 )
 
 

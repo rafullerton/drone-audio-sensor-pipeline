@@ -18,7 +18,10 @@ import logging
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
 from .config import Config
-from .redis_sink import RedisSink
+from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
+from .redis_sink import RedisSink, ReplayRejected
+from .registry import CachedKeyResolver
+from .verify import BurstVerifier, VerificationError
 
 log = logging.getLogger("ingest.app")
 
@@ -32,15 +35,25 @@ def _f(value: str | None) -> float | None:
         return None
 
 
-def create_app(cfg: Config | None = None) -> FastAPI:
+def create_app(
+    cfg: Config | None = None,
+    resolver: CachedKeyResolver | None = None,
+    sink: RedisSink | None = None,
+    enrollment: EnrollmentService | None = None,
+) -> FastAPI:
     cfg = cfg or Config()
     # Public endpoint — don't advertise the schema. openapi_url=None also disables
     # the /docs + /redoc UIs that render from it.
     app = FastAPI(title="drone-audio-ingest", version="0.1.0",
                   openapi_url=None, docs_url=None, redoc_url=None)
-    sink = RedisSink(cfg)
+    sink = sink if sink is not None else RedisSink(cfg)
     app.state.cfg = cfg
     app.state.sink = sink
+    # Signature verification is active only when turned on AND a key resolver is
+    # wired (the Cosmos-backed registry; a CachedKeyResolver in tests). Without
+    # one, bursts are published unsigned (signature_verified=0) as before.
+    app.state.verifier = BurstVerifier(resolver) if resolver is not None else None
+    app.state.enrollment = enrollment
 
     @app.on_event("startup")
     async def _startup() -> None:
@@ -69,6 +82,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def post_burst(
         request: Request,
         authorization: str | None = Header(default=None),
+        x_device_jws: str | None = Header(default=None),
+        x_relay_route: str | None = Header(default=None),
         x_device_id: str | None = Header(default=None),
         x_seq: str | None = Header(default=None),
         x_captured_ms: str | None = Header(default=None),
@@ -82,8 +97,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         x_session_id: str | None = Header(default=None),
     ) -> dict:
         _check_auth(cfg, authorization, x_device_id)
-        if not x_device_id:
-            raise HTTPException(status_code=400, detail="missing x-device-id")
 
         body = await request.body()
         if not body:
@@ -91,25 +104,113 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if len(body) > cfg.max_body_bytes:
             raise HTTPException(status_code=413, detail="burst too large")
 
+        verifier = app.state.verifier
+        # transport is derived from the relay (server-side), never trusted from a
+        # phone; "direct" when no relay forwarded it.
+        transport = (x_relay_route or "direct")
+
+        # Verify when a JWS is present and verification is on. Under ENFORCE a bad
+        # signature is fatal (401); under SHADOW (verify on, require off) it is
+        # logged and the burst is published UNSIGNED — shadow never drops traffic,
+        # so a not-yet-enrolled phone keeps flowing while we observe verify rates.
+        vb = None
+        if cfg.verify_signature and verifier is not None and x_device_jws:
+            try:
+                vb = verifier.verify(x_device_jws, body)
+            except VerificationError as exc:
+                if cfg.require_signature:
+                    raise HTTPException(status_code=401, detail=f"signature: {exc}") from exc
+                log.warning("shadow: signature verify failed; publishing unsigned: %s", exc)
+            except Exception as exc:  # noqa: BLE001 — registry/Cosmos/auth failure
+                # Infra failure (e.g. registry unreachable). Enforce fails CLOSED
+                # (503); shadow never drops — publish unsigned and keep flowing.
+                if cfg.require_signature:
+                    raise HTTPException(status_code=503, detail="verification unavailable") from exc
+                log.error("shadow: verification error; publishing unsigned: %s", exc)
+
+        # ENFORCE: a valid signature is mandatory; use the atomic replay path.
+        if cfg.require_signature:
+            if vb is None:
+                raise HTTPException(status_code=401, detail="signature required")
+            site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
+            try:
+                msg_id = await sink.publish_burst_verified(
+                    device_id=vb.device_id, session_id=x_session_id or "live",
+                    seq=vb.sequence, sample_rate=vb.sample_rate, codec=vb.codec,
+                    duration_ms=vb.duration_ms, captured_ms=vb.captured_ms,
+                    latitude=vb.latitude, longitude=vb.longitude, altitude=vb.altitude,
+                    site_label=site_label, origin=origin, audio=body,
+                    message_id=vb.message_id, boot_id=vb.boot_id, kid=vb.kid,
+                    transport=transport,
+                )
+            except ReplayRejected as exc:
+                raise HTTPException(status_code=409, detail=f"replay: {exc.reason}") from exc
+            await sink.set_key_state(vb.device_id, "verified")
+            return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
+
+        # SHADOW: a verified burst is stamped signature_verified=1 (authoritative
+        # identity/location from the manifest) but published via the plain path —
+        # no replay enforcement, nothing dropped.
+        if vb is not None:
+            site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
+            msg_id = await sink.publish_burst(
+                device_id=vb.device_id, session_id=x_session_id or "live",
+                seq=vb.sequence, sample_rate=vb.sample_rate, codec=vb.codec,
+                duration_ms=vb.duration_ms, captured_ms=vb.captured_ms,
+                latitude=vb.latitude, longitude=vb.longitude, altitude=vb.altitude,
+                site_label=site_label, origin=origin, audio=body,
+                message_id=vb.message_id, boot_id=vb.boot_id, kid=vb.kid,
+                signature_verified=True, transport=transport,
+            )
+            await sink.set_key_state(vb.device_id, "verified")
+            return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
+
+        # No (valid) signature: unsigned publish (legacy / pre-enrollment).
+        if not x_device_id:
+            raise HTTPException(status_code=400, detail="missing x-device-id")
         # Site + origin are SERVER info: assigned here from the device id for
         # mapped devices (phones send neither), else the client header (feeders).
         site_label, origin = cfg.site_origin_for(x_device_id, x_site, x_origin)
-
         msg_id = await sink.publish_burst(
-            device_id=x_device_id,
-            session_id=x_session_id or "live",
-            seq=int(x_seq or 0),
-            sample_rate=int(x_sample_rate or 16000),
-            codec=x_codec or "flac",
-            duration_ms=int(x_duration_ms or 5000),
-            captured_ms=int(x_captured_ms or 0),
-            latitude=_f(x_lat),
-            longitude=_f(x_lon),
-            site_label=site_label,
-            origin=origin,
-            audio=body,
+            device_id=x_device_id, session_id=x_session_id or "live",
+            seq=int(x_seq or 0), sample_rate=int(x_sample_rate or 16000),
+            codec=x_codec or "flac", duration_ms=int(x_duration_ms or 5000),
+            captured_ms=int(x_captured_ms or 0), latitude=_f(x_lat), longitude=_f(x_lon),
+            site_label=site_label, origin=origin, audio=body, transport=transport,
         )
-        return {"id": msg_id.decode(), "bytes": len(body)}
+        # A JWS that was present but didn't verify => 'failed' (red); none => 'unsigned' (yellow).
+        await sink.set_key_state(x_device_id, "failed" if x_device_jws else "unsigned")
+        return {"id": msg_id.decode(), "bytes": len(body), "verified": False}
+
+    if enrollment is not None:
+
+        def _jose(jws: str, code: int) -> Response:
+            return Response(content=jws, media_type="application/jose", status_code=code)
+
+        @app.post("/v1/enrollment/challenge")
+        async def enrollment_challenge() -> dict:
+            challenge, ttl = enrollment.issue_challenge()
+            return {"challenge": challenge, "expires_in": ttl}
+
+        @app.post("/v1/enrollment/register")
+        async def enrollment_register(request: Request) -> Response:
+            jws = (await request.body()).decode("ascii", "replace")
+            try:
+                result = enrollment.register(jws)
+            except EnrollmentError as exc:
+                raise HTTPException(status_code=400, detail=f"enrollment: {exc}") from exc
+            code = (200 if result.status == STATUS_ACTIVE
+                    else 202 if result.status == STATUS_PENDING else 403)
+            return _jose(result.response_jws, code)
+
+        @app.post("/v1/enrollment/status")
+        async def enrollment_status(request: Request) -> Response:
+            jws = (await request.body()).decode("ascii", "replace")
+            try:
+                result = enrollment.status(jws)
+            except EnrollmentError as exc:
+                raise HTTPException(status_code=404, detail=f"enrollment: {exc}") from exc
+            return _jose(result.response_jws, 200)
 
     return app
 

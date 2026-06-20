@@ -20,6 +20,7 @@ enum class LocationStatus { CURRENT, LAST_KNOWN, UNAVAILABLE }
 data class GeoPoint(
     val latitude: Double,
     val longitude: Double,
+    val altitude: Double?,
     val accuracyM: Float?,
     val provider: String,
     val timestampMs: Long,
@@ -112,6 +113,7 @@ class LocationProvider(private val context: Context) {
 private fun Location.toGeoPoint(status: LocationStatus): GeoPoint = GeoPoint(
     latitude = latitude,
     longitude = longitude,
+    altitude = if (hasAltitude()) altitude else null,
     accuracyM = if (hasAccuracy()) accuracy else null,
     provider = provider ?: "unknown",
     timestampMs = time,

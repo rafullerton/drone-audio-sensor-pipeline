@@ -60,6 +60,7 @@ class RedisDataPlane:
         site_label: str,
         flac: bytes,
         origin: str = "sim",
+        altitude: float | None = None,
     ) -> bytes:
         assert self._client is not None, "connect() first"
         fields = {
@@ -75,6 +76,7 @@ class RedisDataPlane:
             b"received_ms": str(int(time.time() * 1000)).encode(),
             b"lat": repr(latitude).encode(),
             b"lon": repr(longitude).encode(),
+            b"alt": (repr(altitude) if altitude is not None else "").encode(),
             b"site": site_label.encode(),
             b"origin": origin.encode(),
             b"audio": flac,

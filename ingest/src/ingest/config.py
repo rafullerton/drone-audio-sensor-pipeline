@@ -18,6 +18,10 @@ def _env_int(name: str, default: int) -> int:
     return int(_env(name, str(default)))
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    return _env(name, "1" if default else "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass
 class Config:
     # Data plane (Redis) — same stream the simulator writes.
@@ -90,5 +94,42 @@ class Config:
     # Reject absurd payloads early. A 5s 16kHz FLAC burst is ~80-160 KB; cap
     # generously so a misbehaving client can't push huge bodies into Redis.
     max_body_bytes: int = field(default_factory=lambda: _env_int("MAX_BODY_BYTES", 2_000_000))
+
+    # Device-signature verification (§6). VERIFY_SIGNATURE turns on JWS checking
+    # when an X-Device-JWS is present (and a registry is wired); REQUIRE_SIGNATURE
+    # additionally rejects unsigned phone traffic (the post-cutover state). A
+    # present-but-INVALID signature is always 401 regardless of REQUIRE.
+    verify_signature: bool = field(default_factory=lambda: _env_bool("VERIFY_SIGNATURE", False))
+    require_signature: bool = field(default_factory=lambda: _env_bool("REQUIRE_SIGNATURE", False))
+
+    # Atomic replay/dedup (§6). Sizes must outlast gateway buffering/retry reorder.
+    revoked_set: str = field(default_factory=lambda: _env("REVOKED_SET", "revoked_kids"))
+    dedup_prefix: str = field(default_factory=lambda: _env("DEDUP_PREFIX", "dedup:msgid:"))
+    seq_prefix: str = field(default_factory=lambda: _env("SEQ_PREFIX", "seq:"))
+    msgid_ttl_ms: int = field(default_factory=lambda: _env_int("MSGID_TTL_MS", 600_000))
+    seq_ttl_ms: int = field(default_factory=lambda: _env_int("SEQ_TTL_MS", 3_600_000))
+    replay_window: int = field(default_factory=lambda: _env_int("REPLAY_WINDOW", 256))
+    # Per-device Barrel Proof (signature) state for the admin Sensors stoplight.
+    keystate_hash: str = field(default_factory=lambda: _env("KEYSTATE_HASH", "sensors:keystate"))
+
+    # Device registry (Cosmos). When COSMOS_ENDPOINT is set, ingest builds a
+    # CosmosDeviceRegistry (passwordless via DefaultAzureCredential) -> a
+    # CachedKeyResolver for the hot path. Empty => verification stays inert.
+    cosmos_endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))
+    cosmos_database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))
+    cosmos_slots_container: str = field(default_factory=lambda: _env("COSMOS_SLOTS_CONTAINER", "device_slots"))
+    cosmos_keys_container: str = field(default_factory=lambda: _env("COSMOS_KEYS_CONTAINER", "device_keys"))
+    key_cache_ttl_s: float = field(default_factory=lambda: float(_env("KEY_CACHE_TTL_S", "60")))
+    # User-assigned managed identity client id for DefaultAzureCredential (the
+    # shared drone-audio-ingest-id). Empty => system-assigned / az-CLI fallback.
+    managed_identity_client_id: str = field(default_factory=lambda: _env("MANAGED_IDENTITY_CLIENT_ID", ""))
+
+    # Enrollment (/v1/enrollment/*). Mounted when ENROLLMENT_ENABLED and an Azure
+    # config-signing key is available. The signing key is a PEM here for R&D;
+    # production should source it from Key Vault (a Key Vault ref is a TODO).
+    enrollment_enabled: bool = field(default_factory=lambda: _env_bool("ENROLLMENT_ENABLED", False))
+    azure_signing_key_pem: str = field(default_factory=lambda: _env("AZURE_SIGNING_KEY_PEM", ""))
+    challenge_ttl_s: float = field(default_factory=lambda: float(_env("CHALLENGE_TTL_S", "300")))
+    config_version: int = field(default_factory=lambda: _env_int("CONFIG_VERSION", 1))
 
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))

@@ -2,3 +2,8 @@
 fastapi>=0.110
 uvicorn[standard]>=0.29
 redis>=5.0
+# Device-signature verification (ES256 compact JWS); see ingest/src/ingest/signing.py
+cryptography>=42.0
+# Device registry (Cosmos) + passwordless auth; only loaded when COSMOS_ENDPOINT set
+azure-cosmos>=4.5
+azure-identity>=1.15
