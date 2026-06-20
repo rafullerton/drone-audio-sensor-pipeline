@@ -94,6 +94,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     sensors = SensorsRepo(cfg)
     catalog = CatalogRepo(cfg)
     cot = CotReceivedRepo(cfg)
+    from .repos.config_store import DeviceConfigRepo
+    device_config = DeviceConfigRepo(cfg)
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
     pipeline = PipelineStatus(cfg)
@@ -160,6 +162,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await cot.connect()
         except Exception as e:
             log.warning("cot_received reader unavailable (%s); TAK tab degraded", e)
+        try:
+            await device_config.connect()
+        except Exception as e:
+            log.warning("device config store unavailable (%s); capture writes IoT-only", e)
         yield
         await cot.close()
         await catalog.close()
@@ -529,6 +535,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if state == "wipe_requested":
             await devices.send_command(device_id, "wipe")
         else:
+            # Write the transport-neutral config (phone reads via signed
+            # /v1/device-config) AND the IoT path during the cutover transition.
+            try:
+                await device_config.set_capture(device_id, state == "active", by=p.email)
+            except Exception as e:  # pragma: no cover
+                log.warning("device_config set_capture failed: %s", e)
             await devices.set_state(device_id, state)
         return RedirectResponse("/registered", status_code=303)
 

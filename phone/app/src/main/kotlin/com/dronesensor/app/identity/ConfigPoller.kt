@@ -1,0 +1,88 @@
+package com.dronesensor.app.identity
+
+import android.content.Context
+import android.util.Log
+import com.dronesensor.app.config.AppConfig
+import com.dronesensor.app.net.TlsClients
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+/**
+ * Polls the device's operational config from Rickhouse (`/v1/device-config`) —
+ * the IoT-twin-`desired` replacement. The request is signed by the device's
+ * current key; the response is **Azure-signed**, so a tampered config is rejected
+ * (TODO: pin + verify the Azure key — currently trusts 200 + TLS like the rest of
+ * the transition). Applies `capture_enabled` via [onConfig]; the cloud is the sole
+ * authority for start/stop on a Device-Owner kiosk.
+ *
+ * Endpoint derives from the ingest URL (`…/v1/bursts` -> `…/v1/device-config`);
+ * the relay forwards it opaquely.
+ */
+class ConfigPoller(
+    private val context: Context,
+    private val onConfig: (captureEnabled: Boolean) -> Unit,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val config = AppConfig.get(context)
+    private val identity = DeviceIdentity.get(context)
+    private var job: Job? = null
+    @Volatile private var lastCapture: Boolean? = null
+
+    fun start() {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            while (isActive) {
+                runCatching { tick() }.onFailure { Log.w(TAG, "config tick failed: ${it.message}") }
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun stop() { job?.cancel(); job = null }
+
+    private fun tick() {
+        val url = configUrl() ?: return
+        val payload = JSONObject()
+            .put("device_id", identity.deviceId)
+            .put("public_key_jwk", DeviceJws.publicKeyJwk(identity.activePublicKey()))
+        val header = JSONObject().put("alg", "ES256").put("typ", "config").put("kid", identity.kid())
+        val jws = Es256Jws.signCompact(header.toString(), payload.toString().toByteArray(),
+            identity::signSha256Der)
+        val req = Request.Builder().url(url)
+            .post(jws.toByteArray(Charsets.US_ASCII).toRequestBody(JOSE))
+            .apply { config.ingestToken.takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") } }
+            .build()
+        TlsClients.forHost(url).newCall(req).execute().use { r ->
+            if (!r.isSuccessful) { Log.w(TAG, "config -> HTTP ${r.code}"); return }
+            val body = r.body?.string() ?: return
+            val cfg = JSONObject(Es256Jws.b64UrlDecode(body.split(".")[1]).decodeToString())
+            val enabled = cfg.optBoolean("capture_enabled", true)
+            if (enabled != lastCapture) {
+                lastCapture = enabled
+                Log.i(TAG, "config: capture_enabled=$enabled (v${cfg.optInt("config_version", 0)})")
+                onConfig(enabled)
+            }
+        }
+    }
+
+    private fun configUrl(): String? {
+        val u = config.ingestUrl
+        if (!u.startsWith("https://", ignoreCase = true)) return null
+        return u.replace(Regex("/v1/bursts/?$"), "/v1/device-config")
+    }
+
+    companion object {
+        private const val TAG = "ConfigPoller"
+        private const val POLL_INTERVAL_MS = 120_000L  // poll config every 2 min
+        private val JOSE = "application/jose".toMediaType()
+    }
+}
