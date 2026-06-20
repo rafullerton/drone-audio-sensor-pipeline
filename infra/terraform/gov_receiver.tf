@@ -1,3 +1,28 @@
+# ============================================================================
+# TEMPORARY A/B LATENCY HARNESS — REMOVE WHEN THE GOV INGRESS PATH IS CHOSEN.
+# This receiver + its blob backend exist to compare SAS/blob vs direct/Redis
+# ingress. It is NOT permanent infra. Once a single path wins, fold it into the
+# normal feeder pattern and tear ALL of this down:
+#
+#   1. This container app (TF-managed):
+#        terraform destroy -target=azurerm_container_app.gov_receiver
+#        (or: az containerapp delete -g BattleLabAFTAC -n drone-audio-gov-receiver)
+#      ...then delete this file + the gov_receiver_image/gov_account_key/gov_sas vars.
+#
+#   2. Out-of-band backend (created via `az`, NOT in TF state):
+#        az storage account delete -n govinboundmchmr -g BattleLabAFTAC
+#          (removes the inbound container + the gov-write SAS stored-access policy)
+#        az storage container delete -n gov-inbound --account-name droneaudioarchmchmr
+#          (the throwaway 7-day test SAS container; expires ~2026-06-27 anyway)
+#
+#   3. Revert the archiver env: ARCHIVER_SKIP_ORIGINS back to "sim"
+#      (drop "gov-noarchive"), and remove any GOV-*-SAS / GOV-*-RDS rows from the
+#      sensors:* Redis hashes + the device_slots/device_keys registry.
+#
+# NOTE: the storage account, container, stored-access policy, and SAS were created
+# out-of-band, so `terraform destroy` will NOT remove them — do step 2 manually.
+# ============================================================================
+
 # Gov dual-path receiver — the SAS/blob vs direct/Redis A/B latency harness, as a
 # managed Container App. EXTERNAL HTTP ingress = the DIRECT path (POST /gov/upload,
 # Bearer = the container SAS); a background thread polls the gov blob for the SAS
