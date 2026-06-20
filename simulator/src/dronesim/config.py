@@ -120,11 +120,32 @@ class FleetConfig:
 
 
 @dataclass
+class IngestConfig:
+    """Signed-feeder mode: instead of XADD-ing to Redis, each device signs its
+    burst (Barrel Proof ES256 JWS) and POSTs to the `ingest` HTTPS endpoint, just
+    like a real phone — so the sim exercises the full verify/registry path.
+
+      * ``signed``        — turn the path on (else the simulator XADDs to Redis).
+      * ``url``           — ingest /v1/bursts endpoint.
+      * ``token``         — bearer token (ingest allowlist owner must cover the
+                            sim device ids, e.g. ``BLANTONS-*``).
+      * ``signing_keys``  — JSON ``{device_id: PKCS8 PEM}`` map of per-device
+                            private keys (the `sim-signing-keys` secret).
+    """
+
+    signed: bool = field(default_factory=lambda: _env_bool("SIGNED", False))
+    url: str = field(default_factory=lambda: _env("INGEST_URL", ""))
+    token: str = field(default_factory=lambda: _env("INGEST_TOKEN", ""))
+    signing_keys: str = field(default_factory=lambda: _env("SIGNING_KEYS", ""))
+
+
+@dataclass
 class Config:
     redis: RedisConfig = field(default_factory=RedisConfig)
     management: ManagementConfig = field(default_factory=ManagementConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
     fleet: FleetConfig = field(default_factory=FleetConfig)
+    ingest: IngestConfig = field(default_factory=IngestConfig)
     # Provenance tag stamped on every burst. The archiver routes bursts whose
     # origin is "sim" under a dedicated blob prefix so simulator data can carry
     # a cheap, self-deleting storage lifecycle, distinct from real devices.

@@ -4,3 +4,6 @@ azure-iot-device>=2.13,<3
 redis>=5.0
 numpy>=1.26
 soundfile>=0.12
+# Signed-feeder mode (SIM_SIGNED): sign bursts (Barrel Proof) + POST to ingest
+cryptography>=42.0
+aiohttp>=3.9
