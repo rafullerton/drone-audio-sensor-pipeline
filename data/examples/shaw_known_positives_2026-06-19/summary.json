@@ -58,22 +58,40 @@
   "production_note": "2026-06-19: production validator FLIPPED to the HGB cascade gate (cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json) per user directive. The 'results' below are the RF gate (drone_8.2WAV.json). 'cascade_results' is the now-production gate \u2014 it roughly HALVES recall vs RF (a tighter FP gate, not a recall win). Reversible: GANON_V4_DET_CONFIG=drone_8.2WAV.json.",
   "cascade_results": {
     "config": "cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json (HGB) \u2014 PRODUCTION gate as of 2026-06-19; CONFIRMED intended thresholds stage1=0.98 / stage2=0.0 (the '...stage10.0_stage20.0' filename is misleading; the config CONTENT is authoritative).",
-    "jsonl": "ganon-v6p-cascade-{5s,10s}.jsonl (per-chunk, with ProbTPStage1 + ProbTPStage2)",
+    "jsonl": "ganon-v6p-cascade-{5s,10s}.jsonl (per-chunk; ProbTPStage1/2 populated for FIRED and gate-REJECTED detections via _tp_cascade_get_last; null only when no detection peak was found)",
     "5s": {
       "clips": 87,
       "confirmed": 20,
       "recall": 0.23,
       "chunks": 599,
-      "fired_chunks": 36
+      "fired_chunks": 36,
+      "rejected_but_scored_chunks": 147
     },
     "10s": {
       "clips": 87,
       "confirmed": 21,
       "recall": 0.241,
       "chunks": 298,
-      "fired_chunks": 42
+      "fired_chunks": 42,
+      "rejected_but_scored_chunks": 119
     },
-    "note": "Two-stage HGB gate; each chunk carries ProbTPStage1 + ProbTPStage2 (null on non-fired, as in the quiet-room cascade). Fired chunks have ProbTPStage1>=0.98 (stage1 gate); stage2@0.0 passes through (informational). The strict stage1 is why Shaw recall is ~half the RF gate (RF: 5s 32/87, 10s 38/87) \u2014 the intended FP-tightness tradeoff, not a misconfig."
+    "note": "Two-stage HGB gate. ProbTPStage1/2 now show the actual scores even on non-fired chunks where a detection was found but rejected (e.g. stage1=0.9466 is a near-miss on the 0.98 gate). null = no detection peak in that chunk (nothing to score). Stage1 gate @0.98, stage2 @0.0.",
+    "stage1_threshold_sensitivity": {
+      "current_gate": 0.98,
+      "10s": {
+        "recall_at_0.98": "21/87",
+        "recall_if_0.90": "23/87 (+2: SH003,SH004)",
+        "near_miss_chunks_stage1>=0.95": 8,
+        ">=0.90": 12
+      },
+      "5s": {
+        "recall_at_0.98": "20/87",
+        "recall_if_0.90": "23/87 (+3: SH003,SH004,SH011)",
+        "near_miss_chunks_stage1>=0.95": 10,
+        ">=0.90": 14
+      },
+      "finding": "Lowering the stage1 gate 0.98->0.90 recovers only +2-3 clips. The cascade's recall loss is NOT mostly near-misses: of the non-fired chunks, the majority are TRULY-NULL (no detection peak found at all \u2014 137/256 non-fired @10s) or rejected far below 0.90, not 0.90-0.98 near-misses. So the bottleneck is upstream detection/template coverage (the 2-template bank), not the stage1 threshold. Threshold tuning ~ marginal."
+    }
   },
   "shaw_bank_results": {
     "finding": "templates_shaw_drones_2temps.npz (the production VALIDATOR_GANON_V4_BANK) is BYTE-IDENTICAL to templates_drones_2temps.npz (same sha256 0f58a32a\u2026, same 2 templates) \u2014 they are two copies of the same bank.",
