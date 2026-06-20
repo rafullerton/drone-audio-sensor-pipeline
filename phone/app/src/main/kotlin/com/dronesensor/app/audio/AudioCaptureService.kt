@@ -101,10 +101,14 @@ class AudioCaptureService : Service() {
             val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
             val kr = com.dronesensor.app.identity.KeyRotator(this)
             // Operational config via the signed /v1/device-config path (IoT-twin
-            // `desired` replacement): cloud-authoritative capture on/off.
-            val cp = com.dronesensor.app.identity.ConfigPoller(this) { enabled ->
-                if (enabled) up.start() else up.stop()
-            }
+            // `desired` + C2D + OTA replacement): cloud-authoritative capture
+            // on/off, OTA descriptor, and remote commands (wipe/reboot).
+            val cp = com.dronesensor.app.identity.ConfigPoller(
+                this,
+                onConfig = { enabled -> if (enabled) up.start() else up.stop() },
+                onOta = { desired -> otaUpdater.onDesired(desired) },
+                onCommand = { action -> executeRemoteAction(action) },
+            )
 
             producer = p
             timeSync = ts
@@ -145,6 +149,24 @@ class AudioCaptureService : Service() {
         }
 
         return START_STICKY
+    }
+
+    /**
+     * Remote command from the SIGNED config path (/v1/device-config) — the C2D
+     * replacement. Same actions as the IoT command dispatch, keyed by string.
+     */
+    private fun executeRemoteAction(action: String) {
+        when (action) {
+            "wipe" -> {
+                Log.w(TAG, "signed-config wipe command")
+                runCatching { WipeHandler(this).execute(reason = "signed-config-command") }
+                    .onFailure { Log.e(TAG, "WipeHandler failed", it) }
+            }
+            "reboot" -> reboot()
+            "active" -> uploader?.start()
+            "inactive", "stop" -> uploader?.stop()
+            else -> Log.d(TAG, "unknown remote action: $action")
+        }
     }
 
     /** IoT Hub command dispatch (wipe / set-state / reboot). */

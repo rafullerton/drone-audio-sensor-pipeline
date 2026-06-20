@@ -88,8 +88,8 @@ def build_config_provider(cfg: Config):
             doc = container.read_item(item=device_id, partition_key=device_id)
         except Exception:  # noqa: BLE001 — missing doc/container => defaults
             return {}
-        return {k: doc[k] for k in ("capture_enabled", "soh_interval_s", "config_version")
-                if k in doc}
+        return {k: doc[k] for k in ("capture_enabled", "soh_interval_s", "config_version",
+                                    "ota", "command") if k in doc}
 
     return provider
 
