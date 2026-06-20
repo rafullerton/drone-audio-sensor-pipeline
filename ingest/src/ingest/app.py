@@ -109,62 +109,66 @@ def create_app(
         # phone; "direct" when no relay forwarded it.
         transport = (x_relay_route or "direct")
 
+        # Verify when a JWS is present and verification is on. Under ENFORCE a bad
+        # signature is fatal (401); under SHADOW (verify on, require off) it is
+        # logged and the burst is published UNSIGNED — shadow never drops traffic,
+        # so a not-yet-enrolled phone keeps flowing while we observe verify rates.
+        vb = None
         if cfg.verify_signature and verifier is not None and x_device_jws:
-            # Signed path: the manifest is authoritative. Identity + location come
-            # from the verified payload, NOT the unsigned x-* headers.
             try:
                 vb = verifier.verify(x_device_jws, body)
             except VerificationError as exc:
-                raise HTTPException(status_code=401, detail=f"signature: {exc}") from exc
+                if cfg.require_signature:
+                    raise HTTPException(status_code=401, detail=f"signature: {exc}") from exc
+                log.warning("shadow: signature verify failed; publishing unsigned: %s", exc)
+
+        # ENFORCE: a valid signature is mandatory; use the atomic replay path.
+        if cfg.require_signature:
+            if vb is None:
+                raise HTTPException(status_code=401, detail="signature required")
             site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
             try:
                 msg_id = await sink.publish_burst_verified(
-                    device_id=vb.device_id,
-                    session_id=x_session_id or "live",
-                    seq=vb.sequence,
-                    sample_rate=vb.sample_rate,
-                    codec=vb.codec,
-                    duration_ms=vb.duration_ms,
-                    captured_ms=vb.captured_ms,
-                    latitude=vb.latitude,
-                    longitude=vb.longitude,
-                    altitude=vb.altitude,
-                    site_label=site_label,
-                    origin=origin,
-                    audio=body,
-                    message_id=vb.message_id,
-                    boot_id=vb.boot_id,
-                    kid=vb.kid,
+                    device_id=vb.device_id, session_id=x_session_id or "live",
+                    seq=vb.sequence, sample_rate=vb.sample_rate, codec=vb.codec,
+                    duration_ms=vb.duration_ms, captured_ms=vb.captured_ms,
+                    latitude=vb.latitude, longitude=vb.longitude, altitude=vb.altitude,
+                    site_label=site_label, origin=origin, audio=body,
+                    message_id=vb.message_id, boot_id=vb.boot_id, kid=vb.kid,
                     transport=transport,
                 )
             except ReplayRejected as exc:
-                # Duplicate / stale / revoked — idempotent reject, not an error.
                 raise HTTPException(status_code=409, detail=f"replay: {exc.reason}") from exc
             return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
 
-        # Unsigned path. Post-cutover, reject it entirely.
-        if cfg.require_signature:
-            raise HTTPException(status_code=401, detail="signature required")
+        # SHADOW: a verified burst is stamped signature_verified=1 (authoritative
+        # identity/location from the manifest) but published via the plain path —
+        # no replay enforcement, nothing dropped.
+        if vb is not None:
+            site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
+            msg_id = await sink.publish_burst(
+                device_id=vb.device_id, session_id=x_session_id or "live",
+                seq=vb.sequence, sample_rate=vb.sample_rate, codec=vb.codec,
+                duration_ms=vb.duration_ms, captured_ms=vb.captured_ms,
+                latitude=vb.latitude, longitude=vb.longitude, altitude=vb.altitude,
+                site_label=site_label, origin=origin, audio=body,
+                message_id=vb.message_id, boot_id=vb.boot_id, kid=vb.kid,
+                signature_verified=True, transport=transport,
+            )
+            return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
+
+        # No (valid) signature: unsigned publish (legacy / pre-enrollment).
         if not x_device_id:
             raise HTTPException(status_code=400, detail="missing x-device-id")
-
         # Site + origin are SERVER info: assigned here from the device id for
         # mapped devices (phones send neither), else the client header (feeders).
         site_label, origin = cfg.site_origin_for(x_device_id, x_site, x_origin)
         msg_id = await sink.publish_burst(
-            device_id=x_device_id,
-            session_id=x_session_id or "live",
-            seq=int(x_seq or 0),
-            sample_rate=int(x_sample_rate or 16000),
-            codec=x_codec or "flac",
-            duration_ms=int(x_duration_ms or 5000),
-            captured_ms=int(x_captured_ms or 0),
-            latitude=_f(x_lat),
-            longitude=_f(x_lon),
-            site_label=site_label,
-            origin=origin,
-            audio=body,
-            transport=transport,
+            device_id=x_device_id, session_id=x_session_id or "live",
+            seq=int(x_seq or 0), sample_rate=int(x_sample_rate or 16000),
+            codec=x_codec or "flac", duration_ms=int(x_duration_ms or 5000),
+            captured_ms=int(x_captured_ms or 0), latitude=_f(x_lat), longitude=_f(x_lon),
+            site_label=site_label, origin=origin, audio=body, transport=transport,
         )
         return {"id": msg_id.decode(), "bytes": len(body), "verified": False}
 

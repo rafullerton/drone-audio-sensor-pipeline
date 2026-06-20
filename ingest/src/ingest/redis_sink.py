@@ -151,16 +151,22 @@ class RedisSink:
         audio: bytes,
         altitude: float | None = None,
         transport: str = "direct",
+        message_id: str = "",
+        boot_id: str = "",
+        kid: str = "",
+        signature_verified: bool = False,
     ) -> bytes:
-        """Unsigned/legacy path: plain XADD, signature_verified=0."""
+        """Plain XADD (no replay check). Used for unsigned bursts and for SHADOW
+        mode (verified-but-not-enforced): pass signature_verified + the signed
+        fields for observability without dropping anything."""
         assert self._client is not None, "connect() first"
         fields = self._fields(
             device_id=device_id, session_id=session_id, seq=seq,
             sample_rate=sample_rate, codec=codec, duration_ms=duration_ms,
             captured_ms=captured_ms, latitude=latitude, longitude=longitude,
             altitude=altitude, site_label=site_label, origin=origin, audio=audio,
-            message_id="", boot_id="", kid="", signature_verified=False,
-            transport=transport,
+            message_id=message_id, boot_id=boot_id, kid=kid,
+            signature_verified=signature_verified, transport=transport,
         )
         return await self._client.xadd(
             self._cfg.stream_key, fields, maxlen=self._cfg.maxlen, approximate=True

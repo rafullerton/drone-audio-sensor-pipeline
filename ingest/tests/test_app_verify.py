@@ -52,51 +52,83 @@ def _client(cfg, resolver, sink):
     return TestClient(create_app(cfg=cfg, resolver=resolver, sink=sink))
 
 
-def test_signed_burst_accepted_and_uses_verified_fields(vectors, private_key, device_id):
-    cfg = Config()
-    cfg.verify_signature = True
-    sink = FakeSink()
-    jws = make_burst_jws(private_key, kid=KID, device_id=device_id, audio=BODY)
-    with _client(cfg, _resolver(vectors, device_id), sink) as c:
-        r = c.post("/v1/bursts", content=BODY, headers={"X-Device-JWS": jws})
-    assert r.status_code == 202
-    assert r.json()["verified"] is True
-    assert len(sink.verified) == 1
-    pub = sink.verified[0]
-    assert pub["device_id"] == device_id  # from the signed manifest, not a header
-    assert pub["kid"] == KID
-    assert pub["message_id"] == "msg-0001"
-    assert pub["site_label"] == "Patrick" or pub["site_label"] == ""  # server-stamped
-
-
-def test_tampered_body_rejected_401(vectors, private_key, device_id):
-    cfg = Config()
-    cfg.verify_signature = True
-    sink = FakeSink()
-    jws = make_burst_jws(private_key, kid=KID, device_id=device_id, audio=BODY)
-    with _client(cfg, _resolver(vectors, device_id), sink) as c:
-        r = c.post("/v1/bursts", content=BODY + b"X", headers={"X-Device-JWS": jws})
-    assert r.status_code == 401
-    assert not sink.verified
-
-
-def test_unsigned_rejected_when_required(vectors, device_id):
+def _enforce_cfg() -> Config:
     cfg = Config()
     cfg.verify_signature = True
     cfg.require_signature = True
+    return cfg
+
+
+def _shadow_cfg() -> Config:
+    cfg = Config()
+    cfg.verify_signature = True
+    cfg.require_signature = False
+    return cfg
+
+
+# --- ENFORCE (require_signature=True) --------------------------------------
+
+
+def test_enforce_signed_burst_uses_verified_fields(vectors, private_key, device_id):
     sink = FakeSink()
-    with _client(cfg, _resolver(vectors, device_id), sink) as c:
+    jws = make_burst_jws(private_key, kid=KID, device_id=device_id, audio=BODY)
+    with _client(_enforce_cfg(), _resolver(vectors, device_id), sink) as c:
+        r = c.post("/v1/bursts", content=BODY, headers={"X-Device-JWS": jws})
+    assert r.status_code == 202 and r.json()["verified"] is True
+    assert len(sink.verified) == 1  # atomic replay path
+    pub = sink.verified[0]
+    assert pub["device_id"] == device_id  # from the signed manifest, not a header
+    assert pub["kid"] == KID and pub["message_id"] == "msg-0001"
+
+
+def test_enforce_tampered_rejected_401(vectors, private_key, device_id):
+    sink = FakeSink()
+    jws = make_burst_jws(private_key, kid=KID, device_id=device_id, audio=BODY)
+    with _client(_enforce_cfg(), _resolver(vectors, device_id), sink) as c:
+        r = c.post("/v1/bursts", content=BODY + b"X", headers={"X-Device-JWS": jws})
+    assert r.status_code == 401 and not sink.verified
+
+
+def test_enforce_unsigned_rejected_401(vectors, device_id):
+    sink = FakeSink()
+    with _client(_enforce_cfg(), _resolver(vectors, device_id), sink) as c:
         r = c.post("/v1/bursts", content=BODY, headers={"x-device-id": device_id})
     assert r.status_code == 401
 
 
-def test_unsigned_allowed_during_transition(vectors, device_id):
-    cfg = Config()
-    cfg.verify_signature = True
-    cfg.require_signature = False
+# --- SHADOW (verify on, require off): never drops -----------------------------
+
+
+def test_shadow_valid_sig_stamped_verified(vectors, private_key, device_id):
     sink = FakeSink()
-    with _client(cfg, _resolver(vectors, device_id), sink) as c:
+    jws = make_burst_jws(private_key, kid=KID, device_id=device_id, audio=BODY)
+    with _client(_shadow_cfg(), _resolver(vectors, device_id), sink) as c:
+        r = c.post("/v1/bursts", content=BODY, headers={"X-Device-JWS": jws})
+    assert r.status_code == 202 and r.json()["verified"] is True
+    # Shadow uses the plain publish path (no replay enforcement) but stamps it.
+    assert len(sink.unsigned) == 1 and not sink.verified
+    pub = sink.unsigned[0]
+    assert pub["signature_verified"] is True
+    assert pub["device_id"] == device_id and pub["kid"] == KID
+
+
+def test_shadow_tampered_published_unsigned_not_dropped(vectors, private_key, device_id):
+    sink = FakeSink()
+    jws = make_burst_jws(private_key, kid=KID, device_id=device_id, audio=BODY)
+    with _client(_shadow_cfg(), _resolver(vectors, device_id), sink) as c:
+        # bad signature AND no x-device-id header would 400; provide the header so
+        # the unsigned fallback can publish (this is the pre-enrollment case).
+        r = c.post("/v1/bursts", content=BODY + b"X",
+                   headers={"X-Device-JWS": jws, "x-device-id": device_id})
+    assert r.status_code == 202 and r.json()["verified"] is False
+    # unsigned fallback omits the kwarg; the real sink defaults it to False.
+    assert len(sink.unsigned) == 1
+    assert sink.unsigned[0].get("signature_verified", False) is False
+
+
+def test_shadow_unsigned_flows(vectors, device_id):
+    sink = FakeSink()
+    with _client(_shadow_cfg(), _resolver(vectors, device_id), sink) as c:
         r = c.post("/v1/bursts", content=BODY, headers={"x-device-id": device_id})
-    assert r.status_code == 202
-    assert r.json()["verified"] is False
+    assert r.status_code == 202 and r.json()["verified"] is False
     assert len(sink.unsigned) == 1
