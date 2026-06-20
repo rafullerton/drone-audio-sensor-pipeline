@@ -42,6 +42,9 @@ class FakeSink:
     async def set_key_state(self, device_id, state, expires_at=None, enrolled_at=None):
         self.keystate = (device_id, state, expires_at, enrolled_at)
 
+    async def set_soh(self, device_id, soh):
+        self.soh = (device_id, soh)
+
 
 def _resolver(vectors, device_id):
     reg = InMemoryDeviceRegistry()
@@ -127,6 +130,33 @@ def test_shadow_tampered_published_unsigned_not_dropped(vectors, private_key, de
     # unsigned fallback omits the kwarg; the real sink defaults it to False.
     assert len(sink.unsigned) == 1
     assert sink.unsigned[0].get("signature_verified", False) is False
+
+
+def _soh_jws(private_key, device_id):
+    import json as _json
+    from ingest.signing import sign_compact
+    payload = {"v": 1, "type": "soh", "device_id": device_id, "captured_ms": 1,
+               "battery_percent": 84, "charging": True}
+    return sign_compact(private_key, {"alg": "ES256", "typ": "soh", "kid": KID},
+                        _json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+
+
+def test_soh_signed_stored(vectors, private_key, device_id):
+    cfg = _shadow_cfg()
+    sink = FakeSink()
+    with _client(cfg, _resolver(vectors, device_id), sink) as c:
+        r = c.post("/v1/soh", content=_soh_jws(private_key, device_id))
+    assert r.status_code == 202 and r.json()["stored"] is True
+    dev, soh = sink.soh
+    assert dev == device_id and soh["battery_percent"] == 84 and soh["signature_verified"] is True
+
+
+def test_soh_device_binding_rejected(vectors, private_key, device_id):
+    cfg = _shadow_cfg()
+    sink = FakeSink()
+    with _client(cfg, _resolver(vectors, device_id), sink) as c:
+        r = c.post("/v1/soh", content=_soh_jws(private_key, "SOMEONE-ELSE"))
+    assert r.status_code == 401  # signed device_id != registry binding
 
 
 def test_shadow_unsigned_flows(vectors, device_id):

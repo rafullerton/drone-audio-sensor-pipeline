@@ -256,6 +256,18 @@ class RedisSink:
         except Exception as exc:  # noqa: BLE001
             log.debug("key-state write failed: %s", exc)
 
+    async def set_soh(self, device_id: str, soh: dict) -> None:
+        """Store a device's verified SoH (battery/temp/charging/RSSI/loc) for the
+        admin — the transport-neutral replacement for IoT-Hub twin SoH. Best-effort."""
+        if self._client is None or not device_id:
+            return
+        rec = {**soh, "at": int(time.time())}
+        try:
+            await self._client.hset(self._cfg.soh_hash, device_id,
+                                    json.dumps(rec, separators=(",", ":")))
+        except Exception as exc:  # noqa: BLE001
+            log.debug("soh write failed: %s", exc)
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()

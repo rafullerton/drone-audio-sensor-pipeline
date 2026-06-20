@@ -118,12 +118,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # burst was shed — still 202 so the phone stays current.
         return JSONResponse({"queued": True, "buffer_full": not accepted}, status_code=202)
 
-    @app.post("/v1/enrollment/{path}")
-    async def enrollment_proxy(path: str, request: Request) -> Response:
-        if path not in ENROLLMENT_PATHS:
-            raise HTTPException(status_code=404, detail="unknown enrollment path")
+    async def _proxy(target_path: str, request: Request) -> Response:
         body = await request.body()
-        url = cfg.upstream_url.replace("/v1/bursts", f"/v1/enrollment/{path}")
+        url = cfg.upstream_url.replace("/v1/bursts", target_path)
         ct = request.headers.get("content-type", "application/jose")
         try:
             async with httpx.AsyncClient(timeout=20) as c:
@@ -131,6 +128,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=f"upstream: {exc}") from exc
         return Response(content=r.content, status_code=r.status_code,
-                        media_type=r.headers.get("content-type", "application/jose"))
+                        media_type=r.headers.get("content-type", "application/json"))
+
+    @app.post("/v1/enrollment/{path}")
+    async def enrollment_proxy(path: str, request: Request) -> Response:
+        if path not in ENROLLMENT_PATHS:
+            raise HTTPException(status_code=404, detail="unknown enrollment path")
+        return await _proxy(f"/v1/enrollment/{path}", request)
+
+    @app.post("/v1/soh")
+    async def soh_proxy(request: Request) -> Response:
+        return await _proxy("/v1/soh", request)
 
     return app

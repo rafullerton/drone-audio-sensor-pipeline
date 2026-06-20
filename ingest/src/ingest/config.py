@@ -111,6 +111,8 @@ class Config:
     replay_window: int = field(default_factory=lambda: _env_int("REPLAY_WINDOW", 256))
     # Per-device Barrel Proof (signature) state for the admin Sensors stoplight.
     keystate_hash: str = field(default_factory=lambda: _env("KEYSTATE_HASH", "sensors:keystate"))
+    # Signed SoH (battery/temp/charging/RSSI) — the IoT-twin SoH replacement.
+    soh_hash: str = field(default_factory=lambda: _env("SOH_HASH", "sensors:soh"))
 
     # Device registry (Cosmos). When COSMOS_ENDPOINT is set, ingest builds a
     # CosmosDeviceRegistry (passwordless via DefaultAzureCredential) -> a

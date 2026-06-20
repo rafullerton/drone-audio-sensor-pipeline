@@ -182,6 +182,27 @@ def create_app(
         await sink.set_key_state(x_device_id, "failed" if x_device_jws else "unsigned")
         return {"id": msg_id.decode(), "bytes": len(body), "verified": False}
 
+    # Signed SoH (the IoT-twin SoH replacement). The phone POSTs a compact JWS
+    # (its SoH manifest signed by its key); we verify it and store the SoH fields
+    # to Redis for the admin. Runs alongside IoT during the cutover.
+    @app.post("/v1/soh", status_code=202)
+    async def post_soh(request: Request) -> dict:
+        jws = (await request.body()).decode("ascii", "replace")
+        verifier = app.state.verifier
+        if not (cfg.verify_signature and verifier is not None):
+            raise HTTPException(status_code=503, detail="soh verification not configured")
+        try:
+            vb = verifier.verify_signed(jws)
+        except VerificationError as exc:
+            raise HTTPException(status_code=401, detail=f"soh signature: {exc}") from exc
+        # Keep only the SoH fields (drop envelope keys); device_id is authoritative.
+        drop = {"v", "type", "device_id", "captured_ms", "audio_sha256"}
+        soh = {k: v for k, v in vb.payload.items() if k not in drop}
+        soh["captured_ms"] = vb.payload.get("captured_ms")
+        soh["signature_verified"] = True
+        await sink.set_soh(vb.device_id, soh)
+        return {"device_id": vb.device_id, "stored": True}
+
     if enrollment is not None:
 
         def _jose(jws: str, code: int) -> Response:
