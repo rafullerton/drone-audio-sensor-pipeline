@@ -7,8 +7,14 @@ import os
 import uvicorn
 
 from .app import create_app
+from .config import Config
+from .deps import build_all
 
-app = create_app()
+_cfg = Config()
+# Build the registry-backed resolver + enrollment from config (both None unless
+# COSMOS_ENDPOINT / ENROLLMENT_ENABLED are set — verification stays inert then).
+_resolver, _enrollment = build_all(_cfg)
+app = create_app(cfg=_cfg, resolver=_resolver, enrollment=_enrollment)
 
 
 def main() -> None:

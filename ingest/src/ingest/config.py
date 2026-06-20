@@ -110,4 +110,21 @@ class Config:
     seq_ttl_ms: int = field(default_factory=lambda: _env_int("SEQ_TTL_MS", 3_600_000))
     replay_window: int = field(default_factory=lambda: _env_int("REPLAY_WINDOW", 256))
 
+    # Device registry (Cosmos). When COSMOS_ENDPOINT is set, ingest builds a
+    # CosmosDeviceRegistry (passwordless via DefaultAzureCredential) -> a
+    # CachedKeyResolver for the hot path. Empty => verification stays inert.
+    cosmos_endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))
+    cosmos_database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))
+    cosmos_slots_container: str = field(default_factory=lambda: _env("COSMOS_SLOTS_CONTAINER", "device_slots"))
+    cosmos_keys_container: str = field(default_factory=lambda: _env("COSMOS_KEYS_CONTAINER", "device_keys"))
+    key_cache_ttl_s: float = field(default_factory=lambda: float(_env("KEY_CACHE_TTL_S", "60")))
+
+    # Enrollment (/v1/enrollment/*). Mounted when ENROLLMENT_ENABLED and an Azure
+    # config-signing key is available. The signing key is a PEM here for R&D;
+    # production should source it from Key Vault (a Key Vault ref is a TODO).
+    enrollment_enabled: bool = field(default_factory=lambda: _env_bool("ENROLLMENT_ENABLED", False))
+    azure_signing_key_pem: str = field(default_factory=lambda: _env("AZURE_SIGNING_KEY_PEM", ""))
+    challenge_ttl_s: float = field(default_factory=lambda: float(_env("CHALLENGE_TTL_S", "300")))
+    config_version: int = field(default_factory=lambda: _env_int("CONFIG_VERSION", 1))
+
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
