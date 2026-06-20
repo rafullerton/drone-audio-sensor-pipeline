@@ -1,33 +1,25 @@
 """Fleet fixtures — the simulated sensor stations.
 
-For load testing the cloud pipeline, ``build_fleet`` spreads the requested
-number of devices across **10 US bases**, ringing each base with a small grid of
-sensors (deterministic jitter, ~km-scale spread) so they don't stack on one
-point. Each device's ``site_label`` is its base name; lat/lon is the jittered
-position. Simulator bursts carry ``origin=sim`` so the archiver skips them (no
-blob churn) and the admin groups them as R&D — load-test gear, not real sensors.
+The fleet is the **BLANTONS** sensors ringing the **Buffalo Trace Distillery**
+(Frankfort, KY). ``build_fleet`` lays the requested number of devices on a small
+deterministic grid around the distillery (~km-scale spread, with light per-device
+altitude variation) so positions are distinct. Each device is ``BLANTONS-NNN``
+with ``site_label = "Buffalo Trace"``. Simulator bursts carry ``origin=sim`` so
+the archiver skips them (no blob churn) and the admin groups them as R&D.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-# 10 US military bases (name, lat, lon). Assorted across the country so the fleet
-# maps to a realistic CONUS spread rather than one coastline.
-_BASES = (
-    ("Patrick SFB",          28.2350,  -80.6100),
-    ("Eglin AFB",            30.4830,  -86.5250),
-    ("Shaw AFB",             33.9730,  -80.4700),
-    ("Fort Liberty",         35.1390,  -79.0060),
-    ("Wright-Patterson AFB", 39.8260,  -84.0480),
-    ("Fort Cavazos",         31.1390,  -97.7760),
-    ("Nellis AFB",           36.2360, -115.0340),
-    ("Edwards AFB",          34.9050, -117.8830),
-    ("Hill AFB",             41.1240, -111.9730),
-    ("JB Lewis-McChord",     47.1080, -122.5780),
-)
-_GRID = 8           # devices per row in a base's ring before wrapping
-_STEP = 0.012       # ~1.2 km per grid step (so a ring spans a few km)
+# Buffalo Trace Distillery, Frankfort KY (Kentucky River valley, ~140 m).
+_BASE_NAME = "Buffalo Trace"
+_BASE_LAT = 38.2009
+_BASE_LON = -84.8731
+_BASE_ALT_M = 140.0
+_GRID = 8           # devices per row in the ring before wrapping
+_STEP = 0.0015      # ~150 m per grid step (the distillery campus is small)
+_ALT_STEP_M = 3.0   # gentle altitude variation across the grid
 
 
 @dataclass(frozen=True)
@@ -36,19 +28,22 @@ class Station:
     latitude: float
     longitude: float
     site_label: str
+    altitude: float
 
 
 def build_fleet(size: int) -> list[Station]:
-    """Return ``size`` stations spread across the 10 bases (round-robin), each
-    jittered onto a small grid around its base so positions are distinct."""
+    """Return ``size`` BLANTONS stations on a small grid around Buffalo Trace."""
     if size <= 0:
         raise ValueError("fleet size must be positive")
-    n = len(_BASES)
     stations: list[Station] = []
     for i in range(size):
-        name, blat, blon = _BASES[i % n]
-        k = i // n  # this device's index among the sensors at this base
-        lat = blat + ((k % _GRID) - _GRID / 2) * _STEP
-        lon = blon + ((k // _GRID) - _GRID / 2) * _STEP
-        stations.append(Station(f"DRONE-SENSOR-{i + 1:03d}", round(lat, 5), round(lon, 5), name))
+        row = (i % _GRID) - _GRID / 2
+        col = (i // _GRID) - _GRID / 2
+        lat = _BASE_LAT + row * _STEP
+        lon = _BASE_LON + col * _STEP
+        alt = _BASE_ALT_M + (row + col) * _ALT_STEP_M
+        stations.append(Station(
+            f"BLANTONS-{i + 1:03d}", round(lat, 5), round(lon, 5),
+            _BASE_NAME, round(alt, 1),
+        ))
     return stations

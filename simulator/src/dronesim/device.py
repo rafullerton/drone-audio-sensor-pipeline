@@ -192,6 +192,7 @@ class SimulatedDevice:
             captured_ms=_now_ms(),
             latitude=self._station.latitude,
             longitude=self._station.longitude,
+            altitude=self._station.altitude,
             site_label=self._station.site_label,
             flac=flac,
             origin=self._cfg.origin,
