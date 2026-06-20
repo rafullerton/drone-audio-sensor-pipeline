@@ -293,6 +293,15 @@ class EnrollmentService:
         }
         if key_expires_at is not None:
             payload["key_expires_at"] = int(key_expires_at)
+        # OTA descriptor + remote command (wipe/reboot) ride the same Azure-signed
+        # config — the IoT-twin-OTA + C2D replacement. Pass through verbatim; the
+        # device compares the OTA version itself and dedups a command by its id.
+        ota = cfg.get("ota")
+        if isinstance(ota, dict) and ota.get("version_code"):
+            payload["ota"] = {k: ota[k] for k in ("version_code", "url", "sha256") if k in ota}
+        command = cfg.get("command")
+        if isinstance(command, dict) and command.get("id") and command.get("action"):
+            payload["command"] = {"id": str(command["id"]), "action": str(command["action"])}
         body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
         return sign_compact(self.azure_signing_key, header, body)
 

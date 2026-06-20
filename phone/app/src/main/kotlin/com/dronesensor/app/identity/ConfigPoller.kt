@@ -30,6 +30,8 @@ import org.json.JSONObject
 class ConfigPoller(
     private val context: Context,
     private val onConfig: (captureEnabled: Boolean) -> Unit,
+    private val onOta: (JSONObject) -> Unit = {},
+    private val onCommand: (action: String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val config = AppConfig.get(context)
@@ -70,6 +72,30 @@ class ConfigPoller(
                 lastCapture = enabled
                 Log.i(TAG, "config: capture_enabled=$enabled (v${cfg.optInt("config_version", 0)})")
                 onConfig(enabled)
+            }
+            // OTA descriptor (IoT-twin-OTA replacement). The server uses snake_case
+            // version_code; translate to the desired shape OtaDescriptor expects.
+            cfg.optJSONObject("ota")?.let { ota ->
+                val vc = ota.optInt("version_code", 0)
+                if (vc > 0) {
+                    val desired = JSONObject().put("ota", JSONObject()
+                        .put("versionCode", vc)
+                        .put("url", ota.optString("url"))
+                        .put("sha256", ota.optString("sha256")))
+                    Log.i(TAG, "config OTA descriptor v$vc")
+                    onOta(desired)
+                }
+            }
+            // Remote command (wipe/reboot) — the C2D replacement. Dedup by id so it
+            // runs once, not on every poll.
+            cfg.optJSONObject("command")?.let { cmd ->
+                val id = cmd.optString("id")
+                val action = cmd.optString("action")
+                if (id.isNotBlank() && id != config.lastCommandId && action.isNotBlank()) {
+                    config.lastCommandId = id
+                    Log.w(TAG, "config command id=$id action=$action")
+                    onCommand(action)
+                }
             }
         }
     }

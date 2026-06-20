@@ -106,6 +106,12 @@ class AppConfig private constructor(context: Context) {
         get() = prefs.getInt(KEY_OTA_VERSION, 0)
         set(value) = prefs.edit { putInt(KEY_OTA_VERSION, value) }
 
+    /** id of the last remote command (wipe/reboot) executed via signed config —
+     * dedups so a command isn't re-run on every poll. "" = none. */
+    var lastCommandId: String
+        get() = prefs.getString(KEY_LAST_COMMAND, "")!!
+        set(value) = prefs.edit { putString(KEY_LAST_COMMAND, value) }
+
     // ---- Tunables ----
     val minRebootIntervalMs: Long = 10 * 60 * 1000
     val connectivityRebootTimeoutMs: Long = 5 * 60 * 1000
@@ -170,6 +176,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_LAST_REBOOT_REASON = "last_reboot_reason"
         private const val KEY_BUILD_PROVISIONED = "build_provisioned"
         private const val KEY_OTA_VERSION = "last_ota_version_code"
+        private const val KEY_LAST_COMMAND = "last_command_id"
 
         @Volatile private var instance: AppConfig? = null
 

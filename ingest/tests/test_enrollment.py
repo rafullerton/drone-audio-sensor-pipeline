@@ -182,6 +182,24 @@ def test_device_config_defaults_capture_on(service):
     assert payload["capture_enabled"] is True and payload["soh_interval_s"] == 60
 
 
+def test_device_config_carries_ota_and_command(service):
+    import base64
+
+    service.registry.issue_otp("OTP-1", DEVICE)
+    challenge, _ = service.issue_challenge()
+    priv = _device_key()
+    service.register(make_request(priv, device_id=DEVICE, otp="OTP-1", challenge=challenge))
+    service.config_provider = lambda d: {
+        "ota": {"version_code": 25, "url": "https://blob/app-25.apk", "sha256": "abc"},
+        "command": {"id": "c-1", "action": "reboot"},
+    }
+    req = make_request(priv, device_id=DEVICE, otp="", challenge="")
+    pb = service.device_config(req).response_jws.split(".")[1]
+    payload = json.loads(base64.urlsafe_b64decode(pb + "=" * (-len(pb) % 4)))
+    assert payload["ota"]["version_code"] == 25 and payload["ota"]["sha256"] == "abc"
+    assert payload["command"] == {"id": "c-1", "action": "reboot"}
+
+
 # --- endpoint tests --------------------------------------------------------
 
 
