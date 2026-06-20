@@ -45,11 +45,13 @@ STATIONS: dict[str, tuple[float, float, str]] = {
 
 
 def device_id_for(short_id: str) -> str:
-    """ARGOS-SHAW-SH### device id from a raw Argos sensor id."""
+    """ARGOS-SH### device id from a raw Argos sensor id. The site label (carried
+    separately, e.g. "ARGOS - Shaw AFB …") keeps "Shaw"; the device id does NOT —
+    a captured/inspected device shouldn't name its site."""
     s = short_id.upper()
     if not s.startswith("SH"):
         s = "SH" + s
-    return f"ARGOS-SHAW-{s}"
+    return f"ARGOS-{s}"
 
 
 def location_for(short_id: str) -> tuple[float, float, str] | None:
