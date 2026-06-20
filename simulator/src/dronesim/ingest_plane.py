@@ -164,6 +164,32 @@ class IngestDataPlane:
                 raise RuntimeError(f"ingest {resp.status}: {text}")
             return str(captured_ms).encode()
 
+    @property
+    def _soh_url(self) -> str:
+        return self._cfg.url.replace("/v1/bursts", "/v1/soh")
+
+    async def send_soh(self, device_id: str, soh: dict) -> None:
+        """Signed SoH over the data plane (the IoT-twin replacement) — sign the SoH
+        with the device's current key and POST /v1/soh. Best-effort; never raises."""
+        if device_id not in self._keys or self._session is None:
+            return
+        try:
+            st = await self._ensure_key(device_id)
+            payload = {"v": 1, "type": "soh", "device_id": device_id,
+                       "captured_ms": int(time.time() * 1000), **soh}
+            header = {"alg": "ES256", "typ": "soh", "kid": st.kid}
+            jws = sign_compact(st.private_key, header,
+                               json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+            headers = {"Content-Type": "application/jose"}
+            if self._cfg.token:
+                headers["Authorization"] = f"Bearer {self._cfg.token}"
+            async with self._session.post(self._soh_url, data=jws.encode("ascii"),
+                                          headers=headers) as resp:
+                if resp.status not in (200, 202):
+                    log.warning("[%s] soh post %s", device_id, resp.status)
+        except Exception as e:  # noqa: BLE001 — SoH must never break the sim loop
+            log.warning("[%s] soh error: %s", device_id, e)
+
     async def close(self) -> None:
         if self._session is not None:
             await self._session.close()

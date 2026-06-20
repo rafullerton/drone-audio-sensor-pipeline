@@ -426,13 +426,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def sensors_page(request: Request):
         p = await require(request)
         sensor_list = filter_by_site(await sensors.list_sensors(), p)
-        # Join SoH from the IoT Hub device twins (phones report battery/temp/RSSI;
-        # Argos sensors have none). Best-effort — never block the liveness view.
+        # Join SoH. PRIMARY source is the signed `/v1/soh` path (Redis sensors:soh,
+        # transport-neutral — the IoT-cutover replacement); IoT-Hub twins are a
+        # transition fallback for any device not yet on the signed path. Best-effort.
         try:
-            soh_by_id = {d["device_id"]: d for d in await devices.list_devices()}
+            soh_by_id = await sensors.read_soh()
         except Exception as e:  # pragma: no cover
-            log.warning("sensors SoH join failed: %s", e)
+            log.warning("sensors signed-SoH read failed: %s", e)
             soh_by_id = {}
+        try:
+            for d in await devices.list_devices():  # twin fallback (device not in sensors:soh)
+                soh_by_id.setdefault(d["device_id"], d)
+        except Exception as e:  # pragma: no cover
+            log.warning("sensors twin-SoH fallback failed: %s", e)
         for s in sensor_list:
             d = soh_by_id.get(s["device_id"]) or {}
             s["battery_percent"] = d.get("battery_percent")
