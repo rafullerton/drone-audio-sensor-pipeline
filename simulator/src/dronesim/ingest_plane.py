@@ -172,6 +172,7 @@ class IngestDataPlane:
         """Signed SoH over the data plane (the IoT-twin replacement) — sign the SoH
         with the device's current key and POST /v1/soh. Best-effort; never raises."""
         if device_id not in self._keys or self._session is None:
+            log.warning("[%s] soh skipped (no key / no session)", device_id)
             return
         try:
             st = await self._ensure_key(device_id)
@@ -186,7 +187,10 @@ class IngestDataPlane:
             async with self._session.post(self._soh_url, data=jws.encode("ascii"),
                                           headers=headers) as resp:
                 if resp.status not in (200, 202):
-                    log.warning("[%s] soh post %s", device_id, resp.status)
+                    log.warning("[%s] soh post %s -> %s", device_id, self._soh_url,
+                                (await resp.text())[:160])
+                else:
+                    log.info("[%s] soh posted ok", device_id)
         except Exception as e:  # noqa: BLE001 — SoH must never break the sim loop
             log.warning("[%s] soh error: %s", device_id, e)
 
