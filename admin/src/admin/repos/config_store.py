@@ -1,0 +1,54 @@
+"""Per-device operational config store (Cosmos `device_config`, PK /device_id).
+
+The IoT-twin-`desired` replacement: the admin writes `capture_enabled` here; the
+phone reads it Azure-signed via ingest `/v1/device-config`. Best-effort — wired
+alongside the IoT path during the cutover.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+
+log = logging.getLogger("admin.config_store")
+
+
+class DeviceConfigRepo:
+    def __init__(self, cfg) -> None:
+        self._cfg = cfg
+        self._client = None
+        self._container = None
+
+    async def connect(self) -> None:
+        if not self._cfg.cosmos_endpoint:
+            return
+        from azure.cosmos.aio import CosmosClient
+        from azure.identity.aio import DefaultAzureCredential
+
+        self._credential = DefaultAzureCredential()
+        self._client = CosmosClient(self._cfg.cosmos_endpoint, credential=self._credential)
+        db = self._client.get_database_client(self._cfg.cosmos_database)
+        self._container = db.get_container_client(self._cfg.cosmos_config_container)
+        log.info("device config store -> %s/%s", self._cfg.cosmos_database,
+                 self._cfg.cosmos_config_container)
+
+    async def set_capture(self, device_id: str, enabled: bool, by: str = "") -> int | None:
+        """Set capture_enabled, bumping config_version (monotonic, anti-rollback)."""
+        if self._container is None:
+            return None
+        try:
+            doc = await self._container.read_item(device_id, partition_key=device_id)
+        except Exception:  # noqa: BLE001 — first write / missing doc
+            doc = {"id": device_id, "device_id": device_id, "config_version": 0}
+        doc["capture_enabled"] = bool(enabled)
+        doc["config_version"] = int(doc.get("config_version", 0)) + 1
+        doc["updated_ms"] = int(time.time() * 1000)
+        doc["updated_by"] = by
+        await self._container.upsert_item(doc)
+        return doc["config_version"]
+
+    async def close(self) -> None:
+        if self._client is not None:
+            await self._client.close()
+        if getattr(self, "_credential", None) is not None:
+            await self._credential.close()

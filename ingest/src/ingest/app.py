@@ -242,6 +242,15 @@ def create_app(
                 raise HTTPException(status_code=400, detail=f"rotate: {exc}") from exc
             return _jose(result.response_jws, 200)
 
+        @app.post("/v1/device-config")
+        async def device_config(request: Request) -> Response:
+            jws = (await request.body()).decode("ascii", "replace")
+            try:
+                result = enrollment.device_config(jws)
+            except EnrollmentError as exc:
+                raise HTTPException(status_code=400, detail=f"config: {exc}") from exc
+            return _jose(result.response_jws, 200)
+
     return app
 
 

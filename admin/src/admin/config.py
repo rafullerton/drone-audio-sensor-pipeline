@@ -34,6 +34,9 @@ class Config:
     cosmos_endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))
     cosmos_database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))
     cosmos_container: str = field(default_factory=lambda: _env("COSMOS_CONTAINER", "detections"))
+    # Per-device operational config the phone reads via signed /v1/device-config
+    # (the IoT-twin-`desired` replacement). The admin writes capture_enabled here.
+    cosmos_config_container: str = field(default_factory=lambda: _env("COSMOS_CONFIG_CONTAINER", "device_config"))
 
     # ---- devices source ----
     # "local" (derive from recent detections — dev) or "iothub" (prod).

@@ -121,6 +121,10 @@ class Config:
     cosmos_database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))
     cosmos_slots_container: str = field(default_factory=lambda: _env("COSMOS_SLOTS_CONTAINER", "device_slots"))
     cosmos_keys_container: str = field(default_factory=lambda: _env("COSMOS_KEYS_CONTAINER", "device_keys"))
+    # Per-device operational config (the IoT-twin-`desired` replacement): the admin
+    # writes {capture_enabled, soh_interval_s, config_version}, the device reads it
+    # Azure-signed via /v1/device-config. Missing doc => defaults (capture on).
+    cosmos_config_container: str = field(default_factory=lambda: _env("COSMOS_CONFIG_CONTAINER", "device_config"))
     key_cache_ttl_s: float = field(default_factory=lambda: float(_env("KEY_CACHE_TTL_S", "60")))
     # User-assigned managed identity client id for DefaultAzureCredential (the
     # shared drone-audio-ingest-id). Empty => system-assigned / az-CLI fallback.

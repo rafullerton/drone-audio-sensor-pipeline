@@ -67,7 +67,34 @@ def build_resolver(cfg: Config, registry) -> CachedKeyResolver | None:
     return CachedKeyResolver(registry, ttl_s=cfg.key_cache_ttl_s)
 
 
-def build_enrollment(cfg: Config, registry) -> EnrollmentService | None:
+def build_config_provider(cfg: Config):
+    """A callable device_id -> operational config dict, read from the Cosmos
+    `device_config` container (PK /device_id). Missing doc / no container / any
+    error => {} (the service then applies safe defaults: capture on). DATA-plane
+    only (no create); the container is pre-created out-of-band by the admin."""
+    if not cfg.cosmos_endpoint:
+        return None
+    from azure.cosmos import CosmosClient
+    from azure.identity import DefaultAzureCredential
+
+    cred = (DefaultAzureCredential(managed_identity_client_id=cfg.managed_identity_client_id)
+            if cfg.managed_identity_client_id else DefaultAzureCredential())
+    client = CosmosClient(cfg.cosmos_endpoint, credential=cred)
+    container = (client.get_database_client(cfg.cosmos_database)
+                 .get_container_client(cfg.cosmos_config_container))
+
+    def provider(device_id: str) -> dict:
+        try:
+            doc = container.read_item(item=device_id, partition_key=device_id)
+        except Exception:  # noqa: BLE001 — missing doc/container => defaults
+            return {}
+        return {k: doc[k] for k in ("capture_enabled", "soh_interval_s", "config_version")
+                if k in doc}
+
+    return provider
+
+
+def build_enrollment(cfg: Config, registry, config_provider=None) -> EnrollmentService | None:
     if registry is None or not cfg.enrollment_enabled:
         return None
     signing_key = load_signing_key(cfg.azure_signing_key_pem)
@@ -80,10 +107,12 @@ def build_enrollment(cfg: Config, registry) -> EnrollmentService | None:
         azure_signing_key=signing_key,
         config_version=cfg.config_version,
         key_ttl_s=cfg.key_ttl_s,
+        config_provider=config_provider,
     )
 
 
 def build_all(cfg: Config):
     """Returns (resolver, enrollment) — either may be None when not configured."""
     registry = build_registry(cfg)
-    return build_resolver(cfg, registry), build_enrollment(cfg, registry)
+    provider = build_config_provider(cfg) if cfg.enrollment_enabled else None
+    return build_resolver(cfg, registry), build_enrollment(cfg, registry, provider)

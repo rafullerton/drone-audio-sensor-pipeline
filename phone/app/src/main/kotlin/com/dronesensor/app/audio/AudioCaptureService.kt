@@ -100,6 +100,11 @@ class AudioCaptureService : Service() {
             val wd = AudioWatchdog(p)
             val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
             val kr = com.dronesensor.app.identity.KeyRotator(this)
+            // Operational config via the signed /v1/device-config path (IoT-twin
+            // `desired` replacement): cloud-authoritative capture on/off.
+            val cp = com.dronesensor.app.identity.ConfigPoller(this) { enabled ->
+                if (enabled) up.start() else up.stop()
+            }
 
             producer = p
             timeSync = ts
@@ -113,7 +118,7 @@ class AudioCaptureService : Service() {
             val cm = ConnectivityMonitor(
                 context = this,
                 streamState = up.state,
-                firstAuthSeen = hub.firstAuthSeen,
+                iotStatus = hub.status,
             )
             val cwd = ConnectivityWatchdog(this, cm.phase)
             connectivityMonitor = cm
@@ -126,6 +131,7 @@ class AudioCaptureService : Service() {
             wd.start()
             hr.start()
             kr.start()
+            cp.start()
             cm.start()
             cwd.start()
 
