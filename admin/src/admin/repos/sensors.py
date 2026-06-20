@@ -49,6 +49,12 @@ class SensorsRepo:
             return []
         meta = await self._r.hgetall(self._cfg.heartbeat_hash)
         counts = await self._r.hgetall(self._cfg.heartbeat_count_hash)
+        # Per-device Barrel Proof (signature) state, stamped by ingest:
+        #   verified -> green, failed -> red, unsigned/absent -> yellow.
+        try:
+            keystates = await self._r.hgetall("sensors:keystate")
+        except Exception:
+            keystates = {}
         out: list[dict] = []
         for dev, blob in meta.items():
             try:
@@ -70,9 +76,12 @@ class SensorsRepo:
                 "origin": m.get("origin", ""),
                 "routing": classify_routing(m.get("origin", ""), dev),
                 "sample_rate": m.get("sample_rate", ""),
+                "lat": _float_or_none(m.get("lat")),
+                "lon": _float_or_none(m.get("lon")),
                 "bursts": bursts,
                 "last_audio_ms": last_ms,
                 "online": online,
+                "key_state": keystates.get(dev, ""),
             })
         return sorted(out, key=lambda d: d["device_id"])
 
@@ -80,3 +89,10 @@ class SensorsRepo:
         if self._r is not None:
             await self._r.aclose()
             self._r = None
+
+
+def _float_or_none(value):
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
