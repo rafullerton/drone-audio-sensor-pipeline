@@ -12,7 +12,9 @@ import com.microsoft.azure.sdk.iot.device.transport.IotHubConnectionStatus
 import com.microsoft.azure.sdk.iot.device.twin.DirectMethodResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +48,9 @@ class IotHubManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val config = AppConfig.get(context)
+    @Volatile private var shouldRun = false
+    @Volatile private var connectJob: Job? = null
+    private val connectLock = Any()
     private var client: DeviceClient? = null
 
     private val _status = MutableStateFlow(ConnectionStatus.DISCONNECTED)
@@ -55,19 +60,46 @@ class IotHubManager(
     val firstAuthSeen: StateFlow<Boolean> = _firstAuthSeen.asStateFlow()
 
     fun start() {
-        scope.launch {
-            val connStr = ensureConnectionString() ?: run {
-                Log.e(TAG, "No IoT Hub connection string and DPS provisioning failed")
-                _status.value = ConnectionStatus.DISCONNECTED
-                return@launch
-            }
+        synchronized(connectLock) {
+            if (shouldRun) return
+            shouldRun = true
+        }
+        scheduleConnect(initialDelayMs = 0)
+    }
+
+    /**
+     * The Azure SDK retries transient transport failures itself, but eventually
+     * transitions to terminal DISCONNECTED and closes the client. Recreate the
+     * client here so a temporary DNS/network outage cannot strand management
+     * while the independent audio uploader later recovers.
+     */
+    private fun scheduleConnect(initialDelayMs: Long = RECONNECT_BASE_MS) {
+        synchronized(connectLock) {
+            if (!shouldRun || connectJob?.isActive == true) return
+            connectJob = scope.launch { connectLoop(initialDelayMs) }
+        }
+    }
+
+    private suspend fun connectLoop(initialDelayMs: Long) {
+        var backoffMs = initialDelayMs
+        while (shouldRun) {
+            if (backoffMs > 0) delay(backoffMs)
             try {
+                runCatching { client?.close() }
+                client = null
+                val connStr = ensureConnectionString()
+                    ?: error("No IoT Hub connection string and DPS provisioning failed")
                 connectAndSubscribe(connStr)
+                synchronized(connectLock) { connectJob = null }
+                return
             } catch (t: Throwable) {
                 Log.e(TAG, "IoT Hub connect failed", t)
                 _status.value = ConnectionStatus.DISCONNECTED
+                backoffMs = if (backoffMs <= 0) RECONNECT_BASE_MS
+                    else (backoffMs * 2).coerceAtMost(RECONNECT_MAX_MS)
             }
         }
+        synchronized(connectLock) { connectJob = null }
     }
 
     /**
@@ -104,7 +136,10 @@ class IotHubManager(
                     ConnectionStatus.CONNECTED
                 }
                 IotHubConnectionStatus.DISCONNECTED_RETRYING -> ConnectionStatus.CONNECTING
-                else -> ConnectionStatus.DISCONNECTED
+                else -> {
+                    scheduleConnect()
+                    ConnectionStatus.DISCONNECTED
+                }
             }
             Log.i(TAG, "IoT Hub status: ${ctx.newStatus}")
         }, null)
@@ -196,12 +231,20 @@ class IotHubManager(
     }
 
     fun stop() {
-        runCatching { client?.close() }
+        shouldRun = false
+        synchronized(connectLock) {
+            connectJob?.cancel()
+            connectJob = null
+        }
+        val old = client
         client = null
+        runCatching { old?.close() }
         _status.value = ConnectionStatus.DISCONNECTED
     }
 
     companion object {
         private const val TAG = "IotHubManager"
+        private const val RECONNECT_BASE_MS = 5_000L
+        private const val RECONNECT_MAX_MS = 60_000L
     }
 }
