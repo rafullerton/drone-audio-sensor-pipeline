@@ -47,15 +47,14 @@ class HealthReporter(
                     microphoneActive = producer.isActive.value,
                     location = location,
                 )
-                iotHub.sendTelemetry(json)
-                // Also persist the SoH subset to twin REPORTED properties so
-                // last-known health survives without telemetry routing and the
-                // admin can read battery/temp/RSSI straight off the twin.
                 val reportedSoh = DeviceHealthSnapshot.reportedSoh(context, location)
-                iotHub.reportTwin(reportedSoh)
-                // Transport-neutral SIGNED SoH (the IoT-replacement path). Runs
-                // alongside the IoT path during transition; best-effort, never
-                // throws. Becomes the sole SoH channel once /v1/soh is live and
+                // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
+                // the loop before the signed SoH path runs. This decoupling is the
+                // point of the cutover: the new path must not depend on IoT working.
+                runCatching { iotHub.sendTelemetry(json) }
+                runCatching { iotHub.reportTwin(reportedSoh) }
+                // Transport-neutral SIGNED SoH (the IoT-replacement path) — POST a
+                // device-signed SoH to /v1/soh. Becomes the sole SoH channel once
                 // the IoT calls above are removed at cutover.
                 sohUploader.post(reportedSoh, System.currentTimeMillis(), location)
                 delay(intervalMs)
