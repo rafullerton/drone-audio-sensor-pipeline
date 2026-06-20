@@ -162,6 +162,9 @@ class _NoopSink:
     async def ping(self):
         return True
 
+    async def set_key_state(self, *a, **k):
+        pass
+
 
 def _client(service):
     return TestClient(create_app(cfg=Config(), enrollment=service, sink=_NoopSink()))

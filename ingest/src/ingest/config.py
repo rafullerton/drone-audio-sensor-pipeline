@@ -109,6 +109,8 @@ class Config:
     msgid_ttl_ms: int = field(default_factory=lambda: _env_int("MSGID_TTL_MS", 600_000))
     seq_ttl_ms: int = field(default_factory=lambda: _env_int("SEQ_TTL_MS", 3_600_000))
     replay_window: int = field(default_factory=lambda: _env_int("REPLAY_WINDOW", 256))
+    # Per-device Barrel Proof (signature) state for the admin Sensors stoplight.
+    keystate_hash: str = field(default_factory=lambda: _env("KEYSTATE_HASH", "sensors:keystate"))
 
     # Device registry (Cosmos). When COSMOS_ENDPOINT is set, ingest builds a
     # CosmosDeviceRegistry (passwordless via DefaultAzureCredential) -> a

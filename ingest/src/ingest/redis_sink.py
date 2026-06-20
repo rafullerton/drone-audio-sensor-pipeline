@@ -234,6 +234,17 @@ class RedisSink:
             return result[1]
         raise ReplayRejected(status)
 
+    async def set_key_state(self, device_id: str, state: str) -> None:
+        """Stamp the device's Barrel Proof (signature) state for the admin Sensors
+        stoplight: 'verified' (green) / 'failed' (red) / 'unsigned' (yellow).
+        Best-effort — a telemetry write must never break ingestion."""
+        if self._client is None or not device_id:
+            return
+        try:
+            await self._client.hset(self._cfg.keystate_hash, device_id, state)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("key-state write failed: %s", exc)
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()

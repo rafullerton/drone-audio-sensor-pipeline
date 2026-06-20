@@ -145,6 +145,7 @@ def create_app(
                 )
             except ReplayRejected as exc:
                 raise HTTPException(status_code=409, detail=f"replay: {exc.reason}") from exc
+            await sink.set_key_state(vb.device_id, "verified")
             return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
 
         # SHADOW: a verified burst is stamped signature_verified=1 (authoritative
@@ -161,6 +162,7 @@ def create_app(
                 message_id=vb.message_id, boot_id=vb.boot_id, kid=vb.kid,
                 signature_verified=True, transport=transport,
             )
+            await sink.set_key_state(vb.device_id, "verified")
             return {"id": msg_id.decode(), "bytes": len(body), "verified": True}
 
         # No (valid) signature: unsigned publish (legacy / pre-enrollment).
@@ -176,6 +178,8 @@ def create_app(
             captured_ms=int(x_captured_ms or 0), latitude=_f(x_lat), longitude=_f(x_lon),
             site_label=site_label, origin=origin, audio=body, transport=transport,
         )
+        # A JWS that was present but didn't verify => 'failed' (red); none => 'unsigned' (yellow).
+        await sink.set_key_state(x_device_id, "failed" if x_device_jws else "unsigned")
         return {"id": msg_id.decode(), "bytes": len(body), "verified": False}
 
     if enrollment is not None:

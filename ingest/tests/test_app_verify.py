@@ -39,6 +39,9 @@ class FakeSink:
         self.unsigned.append(kw)
         return b"200-0"
 
+    async def set_key_state(self, device_id, state):
+        self.keystate = (device_id, state)
+
 
 def _resolver(vectors, device_id):
     reg = InMemoryDeviceRegistry()
