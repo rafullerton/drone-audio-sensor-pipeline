@@ -442,6 +442,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             s["wifi_rssi_dbm"] = d.get("wifi_rssi_dbm")
             s["network_type"] = d.get("network_type")
             s["app_version"] = d.get("app_version")
+            s["device_type"] = d.get("device_type")
+            s["lat"] = d.get("lat") if d.get("lat") is not None else s.get("lat")
+            s["lon"] = d.get("lon") if d.get("lon") is not None else s.get("lon")
+            s["altitude"] = d.get("altitude") if d.get("altitude") is not None else s.get("altitude")
         counts = {
             "online": sum(1 for s in sensor_list if s["online"] == "online"),
             "stale": sum(1 for s in sensor_list if s["online"] == "stale"),

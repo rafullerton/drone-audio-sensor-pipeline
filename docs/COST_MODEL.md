@@ -1,6 +1,6 @@
 # Cost model — drone-audio-sensor (Azure Government)
 
-Derived from the live deployed footprint (see CLAUDE.md → "Deployed footprint").
+Derived from the live deployed footprint (see LLM_CONTEXT.md → "Deployed footprint").
 Figures are **USD, commercial Consumption rates** with a flagged **Gov uplift**;
 confirm against the Azure **Government** price sheet before quoting.
 

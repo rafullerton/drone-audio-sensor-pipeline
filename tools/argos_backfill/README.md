@@ -18,7 +18,7 @@ Azure  audio/prod/ARGOS-SHAW-<station>/YYYY/MM/DD/daily.flac        (tier: Cool*
 ```
 \* `FLAC_TIER` configurable: `Cool` (online, cheap) · `Cold` · `Archive` (cheapest, offline) · `Hot`.
 
-This reuses the exact storage + lookup scheme from CLAUDE.md → **Audio archive —
+This reuses the exact storage + lookup scheme from LLM_CONTEXT.md → **Audio archive —
 storage & lookup**, so backfilled audio is queryable/available identically to
 live audio (catalog query or age-derivation; no rehydration to find it).
 

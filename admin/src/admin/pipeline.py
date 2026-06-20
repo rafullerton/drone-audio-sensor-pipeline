@@ -2,8 +2,8 @@
 
 Two data sources, both in Redis (no Cosmos dependency, survives the data-plane
 move): live stream depths queried on each page load, and the last few narrative
-reports the operator (Claude) POSTs every ~30 min. The page is meant to be read
-from a network where Claude itself isn't reachable.
+reports an LLM operator POSTs every ~30 min. The page is meant to be read from a
+network where the LLM operator itself isn't reachable.
 """
 
 from __future__ import annotations

@@ -79,6 +79,8 @@ class AstFilter:
             "site": fields.get(b"site", b"").decode(errors="replace"),
             "origin": fields.get(b"origin", b"device").decode(errors="replace"),
             "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
+            "lat": fields.get(b"lat", b"").decode(errors="replace"),
+            "lon": fields.get(b"lon", b"").decode(errors="replace"),
         })
         try:
             await self._r.hset(rc.heartbeat_hash, dev, meta)
@@ -286,6 +288,8 @@ class AstFilter:
                 "site": fields.get(b"site", b"").decode(errors="replace"),
                 "origin": fields.get(b"origin", b"device").decode(errors="replace"),
                 "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
+                "lat": fields.get(b"lat", b"").decode(errors="replace"),
+                "lon": fields.get(b"lon", b"").decode(errors="replace"),
             })
             entries.append((dev, meta))
         if not entries:
