@@ -139,6 +139,8 @@ class Config:
     # writes {capture_enabled, soh_interval_s, config_version}, the device reads it
     # Azure-signed via /v1/device-config. Missing doc => defaults (capture on).
     cosmos_config_container: str = field(default_factory=lambda: _env("COSMOS_CONFIG_CONTAINER", "device_config"))
+    # Pending enrollments (manual-approval queue) for the admin "accept phones" page.
+    cosmos_pending_container: str = field(default_factory=lambda: _env("COSMOS_PENDING_CONTAINER", "pending_enrollments"))
     key_cache_ttl_s: float = field(default_factory=lambda: float(_env("KEY_CACHE_TTL_S", "60")))
     # User-assigned managed identity client id for DefaultAzureCredential (the
     # shared drone-audio-ingest-id). Empty => system-assigned / az-CLI fallback.

@@ -121,6 +121,9 @@ class EnrollmentService:
     # None => defaults (capture on). The admin writes this store; the device reads
     # it (Azure-signed) via /v1/device-config.
     config_provider: Callable[[str], dict] | None = None
+    # Persistent pending-enrollment queue (admin "accept phones" page). None => the
+    # in-memory list only (tests). A CosmosPendingStore in production.
+    pending_store: object | None = None
     clock: Callable[[], float] = time.time
     _sig: DeviceSignatureVerifier = field(default_factory=DeviceSignatureVerifier, init=False)
     _pending: list[dict] = field(default_factory=list, init=False)
@@ -165,11 +168,11 @@ class EnrollmentService:
         except OtpIncident:
             # Same OTP, different kid — a relay/clone race. Reject + record.
             status = STATUS_REJECTED
-            self._record_pending(device_id, kid, level, reason="otp_incident")
+            self._record_pending(device_id, kid, level, reason="otp_incident", payload=payload)
         except OtpError:
             # No valid device-bound OTP -> manual-review queue (case 3).
             status = STATUS_PENDING
-            self._record_pending(device_id, kid, level, reason="no_valid_otp")
+            self._record_pending(device_id, kid, level, reason="no_valid_otp", payload=payload)
 
         return EnrollmentResult(
             status=status,
@@ -251,6 +254,8 @@ class EnrollmentService:
             key_expires_at = record.expires_at
         else:
             pending = next((p for p in self._pending if p["kid"] == kid), None)
+            if pending is None and self.pending_store is not None:
+                pending = self.pending_store.get(kid)  # survives restart / other replica
             if pending is None:
                 raise RequestError("unknown kid")
             status, device_id = STATUS_PENDING, pending["device_id"]
@@ -347,8 +352,16 @@ class EnrollmentService:
         body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
         return sign_compact(self.azure_signing_key, header, body)
 
-    def _record_pending(self, device_id: str, kid: str, level: str, *, reason: str) -> None:
+    def _record_pending(self, device_id: str, kid: str, level: str, *, reason: str,
+                        payload: dict | None = None) -> None:
         self._pending.append(
             {"device_id": device_id, "kid": kid, "attestation_level": level,
              "reason": reason, "first_seen": int(self.clock())}
         )
+        if self.pending_store is not None:
+            p = payload or {}
+            self.pending_store.record(
+                kid=kid, device_id=device_id, attestation_level=level, reason=reason,
+                public_key_jwk=p.get("public_key_jwk", {}),
+                model=str(p.get("model", "")), app_version=str(p.get("app_version", "")),
+            )

@@ -18,6 +18,7 @@
             <a href="/tak">TAK</a>
             <a href="/sensors">Sensors</a>
             <a href="/registered">Registered</a>
+            {% if principal is defined and principal.is_admin %}<a href="/pending">Pending Phones</a>{% endif %}
             <a href="/replay">Replay</a>
             <a href="/pipeline">Pipeline Status</a>
             {% if principal is defined and principal.is_admin %}<a href="/users">Users</a>{% endif %}

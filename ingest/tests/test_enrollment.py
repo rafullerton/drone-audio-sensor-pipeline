@@ -200,6 +200,31 @@ def test_device_config_carries_ota_and_command(service):
     assert payload["command"] == {"id": "c-1", "action": "reboot"}
 
 
+class _FakePendingStore:
+    def __init__(self): self.rows = {}
+    def record(self, *, kid, **kw): self.rows[kid] = {"kid": kid, **kw}
+    def get(self, kid): return self.rows.get(kid)
+
+
+def test_pending_persisted_and_status_reads_store(azure_key):
+    reg = InMemoryDeviceRegistry()
+    store = _FakePendingStore()
+    svc = EnrollmentService(reg, ChallengeStore(clock=lambda: 0.0), azure_key,
+                            clock=lambda: 1000.0, pending_store=store)
+    # No OTP issued -> register lands in pending and is persisted to the store.
+    challenge, _ = svc.issue_challenge()
+    priv = _device_key()
+    res = svc.register(make_request(priv, device_id=DEVICE, otp="", challenge=challenge))
+    assert res.status == STATUS_PENDING
+    assert res.kid in store.rows and store.rows[res.kid]["device_id"] == DEVICE
+    # A fresh service (restart) with the same store still resolves status=pending.
+    svc2 = EnrollmentService(reg, ChallengeStore(clock=lambda: 0.0), azure_key,
+                             clock=lambda: 1000.0, pending_store=store)
+    c2, _ = svc2.issue_challenge()
+    st = svc2.status(make_request(priv, device_id=DEVICE, otp="", challenge=c2))
+    assert st.status == STATUS_PENDING
+
+
 # --- endpoint tests --------------------------------------------------------
 
 

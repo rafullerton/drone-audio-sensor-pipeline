@@ -96,6 +96,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     cot = CotReceivedRepo(cfg)
     from .repos.config_store import DeviceConfigRepo
     device_config = DeviceConfigRepo(cfg)
+    from .repos.pending import PendingRepo
+    pending_repo = PendingRepo(cfg)
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
     pipeline = PipelineStatus(cfg)
@@ -166,6 +168,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await device_config.connect()
         except Exception as e:
             log.warning("device config store unavailable (%s); capture writes IoT-only", e)
+        try:
+            await pending_repo.connect()
+        except Exception as e:
+            log.warning("pending-enrollment queue unavailable (%s); accept-phones degraded", e)
         yield
         await cot.close()
         await catalog.close()
@@ -549,6 +555,44 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 log.warning("device_config set_capture failed: %s", e)
             await devices.set_state(device_id, state)
         return RedirectResponse("/registered", status_code=303)
+
+    @app.get("/pending", response_class=HTMLResponse)
+    async def pending_page(request: Request):
+        p = await require(request)
+        if not p.is_admin:
+            raise HTTPException(status_code=403, detail="admin only")
+        try:
+            rows = await pending_repo.list_pending()
+        except Exception as e:  # pragma: no cover
+            log.warning("pending list failed: %s", e)
+            rows = []
+        return templates.TemplateResponse(
+            request, "pending.html",
+            {"pending": rows, "count": len(rows), "cfg": cfg, "principal": p},
+        )
+
+    @app.post("/pending/{kid}/approve")
+    async def pending_approve(request: Request, kid: str, device_id: str = Form(...)):
+        p = await require(request)
+        if not p.is_admin:
+            raise HTTPException(status_code=403, detail="admin only")
+        device_id = device_id.strip()
+        if not device_id:
+            raise HTTPException(status_code=400, detail="device_id required")
+        await auth.audit.record(actor=p.email, action="enroll_approve", target=device_id,
+                                detail=f"kid={kid[:16]}", ip=client_ip(request))
+        await pending_repo.approve(kid, device_id, by=p.email)
+        return RedirectResponse("/pending", status_code=303)
+
+    @app.post("/pending/{kid}/reject")
+    async def pending_reject(request: Request, kid: str):
+        p = await require(request)
+        if not p.is_admin:
+            raise HTTPException(status_code=403, detail="admin only")
+        await auth.audit.record(actor=p.email, action="enroll_reject", target=kid[:16],
+                                detail="", ip=client_ip(request))
+        await pending_repo.reject(kid, by=p.email)
+        return RedirectResponse("/pending", status_code=303)
 
     @app.get("/api/detections")
     async def api_detections(request: Request):

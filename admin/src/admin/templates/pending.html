@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Pending Phones · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section class="summary">
+    <div class="pill det">{{ count }} awaiting approval</div>
+</section>
+
+<p class="empty" style="margin:0 0 1rem">
+    Phones that registered <strong>without a valid OTP</strong> (field claim / anomaly)
+    land here untrusted — they cannot publish audio or SoH until approved. OTP-batch
+    (Knox) phones auto-accept and never appear. <strong>Compare the readback code</strong>
+    shown on the phone's kiosk screen before approving, then assign its fleet device id.
+    All self-reported fields are <em>untrusted</em>.
+</p>
+
+<section>
+    <h2>Pending ({{ pending|length }})</h2>
+    {% if pending %}
+    <table>
+        <thead><tr>
+            <th>First seen</th>
+            <th title="compare this against the code on the phone's screen">Readback</th>
+            <th title="self-reported — untrusted">Device</th>
+            <th>App ver</th>
+            <th>Attestation</th>
+            <th>Reason</th>
+            <th>Attempts</th>
+            <th>Approve as device id</th>
+            <th></th>
+        </tr></thead>
+        <tbody>
+        {% for r in pending %}
+        <tr>
+            <td>{% if r.first_seen %}{{ (r.first_seen * 1000) | ms }}{% else %}—{% endif %}</td>
+            <td><code>{{ r.readback or '—' }}</code></td>
+            <td>{{ r.model or r.device_id or '—' }}</td>
+            <td>{{ r.app_version or '—' }}</td>
+            <td>{{ r.attestation_level or '—' }}</td>
+            <td>{% if r.reason == 'otp_incident' %}<span style="color:#ef4444" title="same OTP, different key — clone/relay race">otp incident</span>{% else %}{{ r.reason or '—' }}{% endif %}</td>
+            <td>{{ r.attempts or 1 }}</td>
+            <td>
+                <form method="post" action="/pending/{{ r.kid }}/approve" style="display:flex;gap:.4rem">
+                    <input name="device_id" placeholder="e.g. GRANITE-005" value="{{ r.device_id or '' }}"
+                           required style="width:11rem" autocomplete="off">
+                    <button type="submit"
+                            onclick="return confirm('Approve {{ r.readback }} as ' + this.form.device_id.value + '?\nConfirm the readback matches the phone screen.')">
+                        Approve
+                    </button>
+                </form>
+            </td>
+            <td>
+                <form method="post" action="/pending/{{ r.kid }}/reject"
+                      onsubmit="return confirm('Reject + remove this pending phone?')">
+                    <button type="submit" style="color:#ef4444">Reject</button>
+                </form>
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No phones awaiting approval.</p>
+    {% endif %}
+</section>
+{% endblock %}

@@ -40,6 +40,8 @@ class Config:
     # Signing registry (the IoT-Hub-registry replacement for the Registered tab).
     cosmos_slots_container: str = field(default_factory=lambda: _env("COSMOS_SLOTS_CONTAINER", "device_slots"))
     cosmos_keys_container: str = field(default_factory=lambda: _env("COSMOS_KEYS_CONTAINER", "device_keys"))
+    # Pending-enrollment queue backing the "accept phones" page.
+    cosmos_pending_container: str = field(default_factory=lambda: _env("COSMOS_PENDING_CONTAINER", "pending_enrollments"))
 
     # ---- devices source ----
     # "local" (derive from recent detections — dev) or "iothub" (prod).

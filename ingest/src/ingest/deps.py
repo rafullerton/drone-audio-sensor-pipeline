@@ -94,7 +94,24 @@ def build_config_provider(cfg: Config):
     return provider
 
 
-def build_enrollment(cfg: Config, registry, config_provider=None) -> EnrollmentService | None:
+def build_pending_store(cfg: Config):
+    """Cosmos-backed pending-enrollment queue for the admin accept-phones page,
+    or None if Cosmos isn't configured."""
+    if not cfg.cosmos_endpoint:
+        return None
+    from azure.cosmos import CosmosClient
+    from azure.identity import DefaultAzureCredential
+
+    from .pending_store import CosmosPendingStore
+    cred = (DefaultAzureCredential(managed_identity_client_id=cfg.managed_identity_client_id)
+            if cfg.managed_identity_client_id else DefaultAzureCredential())
+    client = CosmosClient(cfg.cosmos_endpoint, credential=cred)
+    container = (client.get_database_client(cfg.cosmos_database)
+                 .get_container_client(cfg.cosmos_pending_container))
+    return CosmosPendingStore(container)
+
+
+def build_enrollment(cfg: Config, registry, config_provider=None, pending_store=None) -> EnrollmentService | None:
     if registry is None or not cfg.enrollment_enabled:
         return None
     signing_key = load_signing_key(cfg.azure_signing_key_pem)
@@ -108,6 +125,7 @@ def build_enrollment(cfg: Config, registry, config_provider=None) -> EnrollmentS
         config_version=cfg.config_version,
         key_ttl_s=cfg.key_ttl_s,
         config_provider=config_provider,
+        pending_store=pending_store,
     )
 
 
@@ -115,4 +133,5 @@ def build_all(cfg: Config):
     """Returns (resolver, enrollment) — either may be None when not configured."""
     registry = build_registry(cfg)
     provider = build_config_provider(cfg) if cfg.enrollment_enabled else None
-    return build_resolver(cfg, registry), build_enrollment(cfg, registry, provider)
+    pending = build_pending_store(cfg) if cfg.enrollment_enabled else None
+    return build_resolver(cfg, registry), build_enrollment(cfg, registry, provider, pending)
