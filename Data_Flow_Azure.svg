@@ -18,7 +18,7 @@
 
   <rect x="0" y="0" width="1740" height="800" fill="#ffffff"/>
   <text x="28" y="30" class="title">Drone Audio Sensor — Azure Government · end-to-end data flow</text>
-  <text x="28" y="50" class="cap">Target architecture — voice-gate SIDECAR rewire staged 2026-06-13 (in code, not yet rolled). Source of truth: CLAUDE.md.</text>
+  <text x="28" y="50" class="cap">Target architecture — voice-gate SIDECAR rewire staged 2026-06-13 (in code, not yet rolled). Source of truth: LLM_CONTEXT.md.</text>
 
   <!-- grouping bands -->
   <rect x="614" y="532" width="640" height="158" rx="12" fill="#FFF7F6" stroke="#E0B4AE" stroke-dasharray="3 4"/>

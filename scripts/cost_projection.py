@@ -62,7 +62,7 @@ def total(s, month):
 # --- UNTESTED scenario: pre-allocated (reserved-VM) compute at >=300 sensors -
 # Assumption (NOT yet validated): above PREALLOC_THRESHOLD we stop horizontal
 # Container Apps autoscale and run the whole compute footprint on a pre-allocated
-# (reserved) VM pool billed FLAT 24/7. Rate anchored to CLAUDE.md's 500-sensor
+# (reserved) VM pool billed FLAT 24/7. Rate anchored to LLM_CONTEXT.md's 500-sensor
 # crossover (~$8.3k/yr reserved at ~14.75 vCPU => ~$47/vCPU/mo Gov, ~1-yr
 # reserved incl. mem/overhead). Provision vCPU = 8 baseline + 0.02/sensor (peak
 # hot-path); HA/peak headroom (~+20%) and the orchestration layer (AKS/VMSS) are

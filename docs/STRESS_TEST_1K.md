@@ -76,7 +76,7 @@ curl -s -X POST "https://<admin-fqdn>/api/pipeline/report" \
    note it in the admin report, continue the ramp;
 2. not obvious: **hold fleet size** (skip the next +50), post a `paused` report
    with the evidence, investigate;
-3. either way, document every change here + CLAUDE.md in the same session.
+3. either way, document every change here + LLM_CONTEXT.md in the same session.
 
 **Known walls, in expected order of appearance:**
 1. **Redis C1 server load** — MEASURED at 500 sensors (Azure Monitor,

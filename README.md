@@ -7,7 +7,7 @@ build for Azure Government**.
 
 > **This README is the developer guide** — architecture, build/deploy, and the
 > common "how do I…" tasks. For the detailed change history, live deploy status,
-> and the "why" behind every decision, see **[CLAUDE.md](CLAUDE.md)** (the
+> and the "why" behind every decision, see **[LLM_CONTEXT.md](LLM_CONTEXT.md)** (the
 > canonical source of truth) and the deep-dives in **[docs/](docs/)**.
 
 ---
@@ -109,7 +109,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 
 | Dir | Role | In → Out |
 |---|---|---|
-| `ingest/` | HTTPS burst receiver, **per-device bearer auth** | HTTPS → `audio_bursts` |
+| `ingest/` | HTTPS burst receiver; per-device bearer auth + **Barrel Proof signature verify (shadow)** + device registry/enrollment | HTTPS → `audio_bursts` |
 | `ast_filter/` (app **`drone-audio-voice-filter`**) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver; XACKs a burst only once its verdict is durably written (ack-after-verdict) | `audio_bursts` → `voice:<msg_id>` |
 | `detector/` | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate | `audio_bursts` → `detection_candidates` |
 | `resampler/` | antialias 16 k→8 k (soxr) for the Kilo path / Live tap | `audio_bursts` → `audio_bursts_8k` |
@@ -118,10 +118,11 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `tak_publisher/` | detections → CoT XML → sink (`drop` / `file` / `tak`) | `detections` → TAK |
 | `tak_receiver/` | **test-only** CoT receiver (TCP 8087 → Redis `cot_received`, shown in admin TAK tab) | TCP → Redis |
 | `admin/` | operator dashboard (Status, Detections, Availability, Sensors, Replay, TAK, Users); auth + site-RBAC | Cosmos + Redis + Blob |
-| `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio (Kotlin) | → ingest + IoT Hub |
-| `shaw_bridge/` | QST live-pull → ingest (a pull-API feeder) | QST → ingest |
+| `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), IoT mgmt + twin/OTA, HTTPS audio (Kotlin) | → ingest + IoT Hub |
+| `gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
+| `shaw_bridge/` | QST live-pull → ingest (pull-API feeder; device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
 | `webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
-| `simulator/` | **test-only** fake-phone fleet (stress rig) | → `audio_bursts` |
+| `simulator/` | **test-only** fake-phone fleet — **BLANTONS** @ Buffalo Trace (never archived) | → `audio_bursts` |
 | `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed) | Blob → Cosmos |
 | `infra/terraform/` | all Azure IaC (one RG, one state) | — |
 
@@ -129,6 +130,21 @@ a `src/<pkg>/` layout and a per-service env prefix.
 modes, the bootstrap admin) are tagged `tier = "test"` and count-gated on
 `*_enabled` flags. See **[docs/TEST_COMPONENTS.md](docs/TEST_COMPONENTS.md)** for
 the production deploy checklist.
+
+### Device signing (Barrel Proof)
+
+Phones (**Bonded**) sign every burst/SoH with a P-256 key held in Android
+Keystore and attach it as a compact **ES256 JWS** in `X-Device-JWS`; the signed
+manifest binds the exact audio via `audio_sha256`. Azure (`ingest`) verifies
+before trusting any metadata: resolve the device fingerprint (**Proofmark**,
+`kid`) against a two-model Cosmos registry, check the ES256 signature + device
+binding + audio hash, then stamp `signature_verified`. Relays (GCP/AWS `gateway/`)
+forward the JWS opaquely — they can't mint identity. Enrollment is **Rickhouse**
+(`/v1/enrollment/*`).
+
+Currently **shadow** (verify + stamp, never drop); the admin Sensors page shows a
+per-device stoplight (🟢 verified / 🔴 failed / 🟡 unsigned). Full design:
+[docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md](docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md).
 
 ### Redis stream contracts
 
@@ -169,7 +185,7 @@ gateway/                                                        # phone→ingest
 infra/terraform/                                                # all Azure IaC
 scripts/                                                        # ops helpers (stage_components, redis_stream_check, …)
 docs/                                                           # AUTH, CI, COST_MODEL, TEST_COMPONENTS, STRESS_TEST_1K
-CLAUDE.md                                                       # canonical history + live status
+LLM_CONTEXT.md                                                  # canonical history + live status
 ```
 
 **De-vendored model components.** The proprietary/reusable model code lives in
@@ -599,7 +615,7 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
 
 | Doc | What |
 |---|---|
-| **[CLAUDE.md](CLAUDE.md)** | Canonical source of truth — full history, live deploy status, every decision's "why" |
+| **[LLM_CONTEXT.md](LLM_CONTEXT.md)** | Canonical source of truth — full history, live deploy status, every decision's "why" |
 | [docs/AUTH.md](docs/AUTH.md) | Admin auth + site-RBAC runbook |
 | [docs/CI.md](docs/CI.md) | CI / OIDC federated-credential setup |
 | [docs/COST_MODEL.md](docs/COST_MODEL.md) | Cost model + fleet×time projections |
