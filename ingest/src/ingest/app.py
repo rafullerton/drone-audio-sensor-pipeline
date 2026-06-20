@@ -18,6 +18,7 @@ import logging
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
 from .config import Config
+from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
 from .redis_sink import RedisSink, ReplayRejected
 from .registry import CachedKeyResolver
 from .verify import BurstVerifier, VerificationError
@@ -38,6 +39,7 @@ def create_app(
     cfg: Config | None = None,
     resolver: CachedKeyResolver | None = None,
     sink: RedisSink | None = None,
+    enrollment: EnrollmentService | None = None,
 ) -> FastAPI:
     cfg = cfg or Config()
     # Public endpoint — don't advertise the schema. openapi_url=None also disables
@@ -51,6 +53,7 @@ def create_app(
     # wired (the Cosmos-backed registry; a CachedKeyResolver in tests). Without
     # one, bursts are published unsigned (signature_verified=0) as before.
     app.state.verifier = BurstVerifier(resolver) if resolver is not None else None
+    app.state.enrollment = enrollment
 
     @app.on_event("startup")
     async def _startup() -> None:
@@ -164,6 +167,36 @@ def create_app(
             transport=transport,
         )
         return {"id": msg_id.decode(), "bytes": len(body), "verified": False}
+
+    if enrollment is not None:
+
+        def _jose(jws: str, code: int) -> Response:
+            return Response(content=jws, media_type="application/jose", status_code=code)
+
+        @app.post("/v1/enrollment/challenge")
+        async def enrollment_challenge() -> dict:
+            challenge, ttl = enrollment.issue_challenge()
+            return {"challenge": challenge, "expires_in": ttl}
+
+        @app.post("/v1/enrollment/register")
+        async def enrollment_register(request: Request) -> Response:
+            jws = (await request.body()).decode("ascii", "replace")
+            try:
+                result = enrollment.register(jws)
+            except EnrollmentError as exc:
+                raise HTTPException(status_code=400, detail=f"enrollment: {exc}") from exc
+            code = (200 if result.status == STATUS_ACTIVE
+                    else 202 if result.status == STATUS_PENDING else 403)
+            return _jose(result.response_jws, code)
+
+        @app.post("/v1/enrollment/status")
+        async def enrollment_status(request: Request) -> Response:
+            jws = (await request.body()).decode("ascii", "replace")
+            try:
+                result = enrollment.status(jws)
+            except EnrollmentError as exc:
+                raise HTTPException(status_code=404, detail=f"enrollment: {exc}") from exc
+            return _jose(result.response_jws, 200)
 
     return app
 
