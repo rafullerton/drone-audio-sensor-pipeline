@@ -128,10 +128,14 @@ def create_app(
                     raise HTTPException(status_code=503, detail="verification unavailable") from exc
                 log.error("shadow: verification error; publishing unsigned: %s", exc)
 
-        # ENFORCE: a valid signature is mandatory; use the atomic replay path.
-        if cfg.require_signature:
+        # PER-ORIGIN ENFORCE: a burst from a signed-fleet device (e.g. GRANITE-*)
+        # MUST carry a valid signature; token-auth feeders (ARGOS-SH*) keep flowing
+        # unsigned. The effective id is the signed manifest's when verified, else
+        # the header. Uses the atomic replay path when enforced.
+        effective_id = vb.device_id if vb is not None else (x_device_id or "")
+        if cfg.must_sign(effective_id):
             if vb is None:
-                raise HTTPException(status_code=401, detail="signature required")
+                raise HTTPException(status_code=401, detail="signature required for this device")
             site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
             try:
                 msg_id = await sink.publish_burst_verified(

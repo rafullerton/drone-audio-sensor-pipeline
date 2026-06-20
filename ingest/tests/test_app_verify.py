@@ -159,6 +159,26 @@ def test_soh_device_binding_rejected(vectors, private_key, device_id):
     assert r.status_code == 401  # signed device_id != registry binding
 
 
+def test_per_origin_enforce_signed_device_rejected_unsigned(vectors, device_id):
+    # device_id is enforced by prefix; an unsigned burst for it is rejected.
+    cfg = _shadow_cfg()
+    cfg.enforce_signed_prefixes = [device_id[:4]]  # prefix of the test device id
+    sink = FakeSink()
+    with _client(cfg, _resolver(vectors, device_id), sink) as c:
+        r = c.post("/v1/bursts", content=BODY, headers={"x-device-id": device_id})
+    assert r.status_code == 401 and not sink.unsigned  # enforced -> dropped
+
+
+def test_per_origin_feeder_still_flows_unsigned(vectors, device_id):
+    # A device NOT matching an enforce prefix (a token feeder) still flows unsigned.
+    cfg = _shadow_cfg()
+    cfg.enforce_signed_prefixes = ["GRANITE-"]
+    sink = FakeSink()
+    with _client(cfg, _resolver(vectors, device_id), sink) as c:
+        r = c.post("/v1/bursts", content=BODY, headers={"x-device-id": "ARGOS-SH001"})
+    assert r.status_code == 202 and len(sink.unsigned) == 1
+
+
 def test_shadow_unsigned_flows(vectors, device_id):
     sink = FakeSink()
     with _client(_shadow_cfg(), _resolver(vectors, device_id), sink) as c:

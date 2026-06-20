@@ -186,11 +186,22 @@ checklist: **`docs/TEST_COMPONENTS.md`** (`az resource list --tag tier=test`).
 
 ## Two planes (the core design split)
 
-- **Management plane → Azure IoT Hub.** Device identity (DPS, symmetric key),
-  SoH telemetry (60 s), C2D commands (wipe/set_state/reboot), device twin
-  (desired = config + OTA descriptor; reported = version/state). **Never carries
-  audio.** Why not audio: 256 KB cap + 4 KB metering make it the wrong/expensive
-  pipe for ~100 KB/5 s bursts.
+- **Management plane → SIGNED data-plane endpoints (IoT Hub DECOMMISSIONED
+  2026-06-20).** The IoT-cutover replaced Azure IoT Hub entirely with the
+  device-signed "Barrel Proof" HTTPS endpoints on `ingest`. Both hubs were deleted;
+  `azurerm_iothub.main` was `terraform state rm`'d and `iothub.tf` tombstoned
+  (`iothub.tf.decommissioned`). Management functions now map to:
+  identity/keys → `device_keys`/`device_slots` Cosmos registry + phone `KeyRotator`
+  (ES256 rotation via `/v1/enrollment/*`); **SoH** → signed `/v1/soh` → `sensors:soh`;
+  **config + capture on/off** → Azure-signed `/v1/device-config` (`ConfigPoller`);
+  **OTA descriptor + remote commands (wipe/reboot)** → the same `/v1/device-config`.
+  The phone runs **IoT-free** (`AppConfig.iotEnabled` default false; `IotHubManager`
+  gated off). `ingest` enforces signatures **per-origin**
+  (`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-` → phones must be signed; `ARGOS-SH*`
+  Shaw feeders stay token-auth). Admin Registered tab reads the signing registry
+  (`ADMIN_DEVICES_SOURCE=registry`). See the IoT-cutover Status entry. (Historical:
+  IoT Hub carried device identity/DPS, SoH 60 s, C2D, twin desired/reported; it
+  never carried audio — 256 KB cap + 4 KB metering made it wrong for ~100 KB bursts.)
 - **Data plane → Redis Streams (memory-only).** `audio_bursts` is the hot path.
   TLS-only Azure Cache for Redis, **no persistence (no AOF/RDB)** — audio never
   lands on disk by design. Streams are length-trimmed (`MAXLEN`):

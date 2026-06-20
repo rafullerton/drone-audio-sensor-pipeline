@@ -37,6 +37,9 @@ class Config:
     # Per-device operational config the phone reads via signed /v1/device-config
     # (the IoT-twin-`desired` replacement). The admin writes capture_enabled here.
     cosmos_config_container: str = field(default_factory=lambda: _env("COSMOS_CONFIG_CONTAINER", "device_config"))
+    # Signing registry (the IoT-Hub-registry replacement for the Registered tab).
+    cosmos_slots_container: str = field(default_factory=lambda: _env("COSMOS_SLOTS_CONTAINER", "device_slots"))
+    cosmos_keys_container: str = field(default_factory=lambda: _env("COSMOS_KEYS_CONTAINER", "device_keys"))
 
     # ---- devices source ----
     # "local" (derive from recent detections — dev) or "iothub" (prod).
