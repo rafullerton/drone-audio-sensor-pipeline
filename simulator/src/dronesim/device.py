@@ -128,7 +128,8 @@ class SimulatedDevice:
         self._cfg = cfg
         self._station = station
         self._data = data
-        self._synth = BurstSynth(cfg, index)
+        self._synth = BurstSynth(cfg, index,
+                                 sample_clip_dir=cfg.audio.clip_dir_for(station.device_id))
         self._mgmt = build_management(cfg, station.device_id, self._on_command)
         self._rng = random.Random(cfg.fleet.seed + 1000 + index)
         self._health = DeviceHealth(random.Random(cfg.fleet.seed + 5000 + index))
