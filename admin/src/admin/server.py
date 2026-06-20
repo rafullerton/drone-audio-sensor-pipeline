@@ -581,7 +581,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="device_id required")
         await auth.audit.record(actor=p.email, action="enroll_approve", target=device_id,
                                 detail=f"kid={kid[:16]}", ip=client_ip(request))
-        await pending_repo.approve(kid, device_id, by=p.email)
+        try:
+            await pending_repo.approve(kid, device_id, by=p.email)
+        except pending_repo.IncidentNotApprovable as exc:
+            raise HTTPException(status_code=400,
+                detail="otp_incident is a clone/replay flag — reject only, not approvable") from exc
         return RedirectResponse("/pending", status_code=303)
 
     @app.post("/pending/{kid}/reject")

@@ -49,9 +49,16 @@ class PendingRepo:
             out.append(d)
         return sorted(out, key=lambda d: d.get("first_seen", 0), reverse=True)
 
+    class IncidentNotApprovable(Exception):
+        """An otp_incident row is a clone/replay flag — reject-only, never approvable."""
+
     async def approve(self, kid: str, device_id: str, by: str = "") -> str:
         """Bind kid -> device_id: active key + slot pointer, then clear the pending row."""
         p = await self._pending.read_item(kid, partition_key=kid)
+        if p.get("reason") == "otp_incident":
+            # Same OTP, different key — a clone/relay race. Approving binds a key the
+            # legit phone discarded (phantom). These are reject-only.
+            raise self.IncidentNotApprovable(kid)
         now = int(time.time())
         await self._keys.upsert_item({
             "id": kid, "kid": kid, "device_id": device_id,

@@ -39,6 +39,9 @@
             <td>{% if r.reason == 'otp_incident' %}<span style="color:#ef4444" title="same OTP, different key — clone/relay race">otp incident</span>{% else %}{{ r.reason or '—' }}{% endif %}</td>
             <td>{{ r.attempts or 1 }}</td>
             <td>
+                {% if r.reason == 'otp_incident' %}
+                <span style="color:#ef4444" title="same OTP, different key — clone/relay race; the legit phone discarded this key">incident — reject only</span>
+                {% else %}
                 <form method="post" action="/pending/{{ r.kid }}/approve" style="display:flex;gap:.4rem">
                     <input name="device_id" placeholder="e.g. GRANITE-005" value="{{ r.device_id or '' }}"
                            required style="width:11rem" autocomplete="off">
@@ -47,6 +50,7 @@
                         Approve
                     </button>
                 </form>
+                {% endif %}
             </td>
             <td>
                 <form method="post" action="/pending/{{ r.kid }}/reject"
