@@ -1,7 +1,10 @@
 package com.dronesensor.app.identity
 
 import org.json.JSONObject
+import java.math.BigInteger
 import java.security.MessageDigest
+import java.security.PublicKey
+import java.security.interfaces.ECPublicKey
 
 /**
  * Builders for the signed message payloads the phone sends — the burst manifest
@@ -22,6 +25,25 @@ object DeviceJws {
     /** base64url(SHA-256(data)) — used for `audio_sha256` and elsewhere. */
     fun sha256B64Url(data: ByteArray): String =
         Es256Jws.b64UrlEncode(MessageDigest.getInstance("SHA-256").digest(data))
+
+    /** EC P-256 public key as a JWK (for rotate/status request payloads). */
+    fun publicKeyJwk(pub: PublicKey): JSONObject {
+        val w = (pub as ECPublicKey).w
+        return JSONObject()
+            .put("kty", "EC").put("crv", "P-256")
+            .put("x", Es256Jws.b64UrlEncode(_fixed(w.affineX, 32)))
+            .put("y", Es256Jws.b64UrlEncode(_fixed(w.affineY, 32)))
+    }
+
+    /** BigInteger -> fixed-length unsigned big-endian (strip sign byte, left-pad). */
+    private fun _fixed(v: BigInteger, len: Int): ByteArray {
+        var b = v.toByteArray()
+        if (b.size > len) b = b.copyOfRange(b.size - len, b.size)   // drop leading sign byte
+        if (b.size == len) return b
+        val out = ByteArray(len)
+        System.arraycopy(b, 0, out, len - b.size, b.size)            // left-pad
+        return out
+    }
 
     /** Serialized JWS protected header: alg + schema type + key fingerprint. */
     fun protectedHeader(kid: String, schema: String): String =

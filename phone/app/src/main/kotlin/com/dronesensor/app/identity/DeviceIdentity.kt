@@ -15,26 +15,23 @@ import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 
 /**
- * Hardware-backed device identity.
+ * Hardware-backed device identity (Bonded).
  *
- * On first launch an EC P-256 keypair is generated inside `AndroidKeyStore`
- * (StrongBox when available); the private key never leaves the secure element.
- * A human-readable `device_id` is persisted and is the identifier the rest of
- * the system uses.
+ * An EC P-256 keypair lives inside `AndroidKeyStore` (StrongBox when available);
+ * the private key never leaves the secure element. The key signs each burst/SoH
+ * as a Barrel Proof JWS.
  *
- * In the Azure design IoT Hub auth is via a DPS-issued symmetric key (or the
- * cached hub connection string), so the Keystore key isn't on the hot auth
- * path today. It is retained as the device's hardware root: the public-key PEM
- * can be enrolled with DPS for X.509 attestation, and the key can sign
- * artifacts (e.g. an ingest auth challenge) without ever exposing the secret.
+ * **Rotation (rolling keys).** The active signing key is named by an alias stored
+ * in prefs. To roll, [beginRotation] generates a NEW alias key (the old stays
+ * active so in-flight signing keeps working), the caller proves continuity by
+ * signing the rotate request with the OLD key, and on the server's ACK
+ * [commitRotation] switches the active alias to the new key and deletes the old.
+ * On failure [abortRotation] discards the unused new key.
  */
 class DeviceIdentity private constructor(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    // Not `by lazy`: a twin-pushed codeword (overrideDeviceId) must take effect
-    // for the current process immediately (burst headers read deviceId per
-    // upload), not only after the next restart.
     @Volatile private var cachedId: String? = null
 
     val deviceId: String
@@ -44,16 +41,11 @@ class DeviceIdentity private constructor(context: Context) {
         }
 
     init {
-        ensureKeyPair()
+        ensureKeyPair(activeAlias())
         if (com.dronesensor.app.BuildConfig.DEBUG) {
-            // Debug-only: surface the (non-secret) public key + kid so it can be
-            // enrolled in the registry during bring-up. The private key never
-            // leaves the secure element. Stripped from release builds.
             runCatching {
-                android.util.Log.i(
-                    "DeviceEnroll",
-                    "kid=${kid()} pem=${publicKeyPem().replace("\n", "\\n")}",
-                )
+                android.util.Log.i("DeviceEnroll",
+                    "kid=${kid()} pem=${publicKeyPem().replace("\n", "\\n")}")
             }
         }
     }
@@ -63,38 +55,65 @@ class DeviceIdentity private constructor(context: Context) {
         cachedId = newId
     }
 
-    /** Device public key in PEM (SubjectPublicKeyInfo) format. */
-    fun publicKeyPem(): String {
-        val encoded = loadPublicKey().encoded
-        val b64 = Base64.encodeToString(encoded, Base64.NO_WRAP)
-        val wrapped = b64.chunked(64).joinToString("\n")
-        return "-----BEGIN PUBLIC KEY-----\n$wrapped\n-----END PUBLIC KEY-----\n"
+    // --- active-key signing (Barrel Proof) ---------------------------------
+
+    private fun activeAlias(): String = prefs.getString(KEY_ACTIVE_ALIAS, KEY_ALIAS_V1)!!
+
+    /** Active-key public key in PEM (SubjectPublicKeyInfo) format. */
+    fun publicKeyPem(): String = pemOf(loadPublicKey(activeAlias()))
+
+    /** Sign `data` with the ACTIVE Keystore key, returning ASN.1 DER bytes. */
+    fun signSha256Der(data: ByteArray): ByteArray = signWith(activeAlias(), data)
+
+    /** Active-key `kid` = base64url(SHA-256(SPKI DER)). */
+    fun kid(): String = Es256Jws.kidForSpki(loadPublicKey(activeAlias()).encoded)
+
+    /** Active-key public key (for rotate/status request JWKs). */
+    fun activePublicKey(): PublicKey = loadPublicKey(activeAlias())
+
+    /** Sign [payload] as a compact ES256 JWS with the ACTIVE key. */
+    fun signJws(protectedHeaderJson: String, payload: ByteArray): String =
+        Es256Jws.signCompact(protectedHeaderJson, payload, ::signSha256Der)
+
+    // --- rotation ----------------------------------------------------------
+
+    /** Generate a new (not-yet-active) rotation key; returns its alias. */
+    fun beginRotation(): String {
+        val alias = "drone_sensor_signing_key_" + UUID.randomUUID().toString().take(8)
+        ensureKeyPair(alias)
+        return alias
     }
 
-    /** Sign `data` with the Keystore private key, returning ASN.1 DER bytes. */
-    fun signSha256Der(data: ByteArray): ByteArray {
+    fun kidForAlias(alias: String): String = Es256Jws.kidForSpki(loadPublicKey(alias).encoded)
+
+    fun publicKeyOf(alias: String): PublicKey = loadPublicKey(alias)
+
+    /** Sign with a SPECIFIC alias (e.g. the OLD key, to authorize a rotation). */
+    fun signWith(alias: String, data: ByteArray): ByteArray {
         val sig = Signature.getInstance("SHA256withECDSA")
-        sig.initSign(loadPrivateKey())
+        sig.initSign(loadPrivateKey(alias))
         sig.update(data)
         return sig.sign()
     }
 
-    /**
-     * Key id used in the JWS protected header: base64url(SHA-256(SPKI DER)).
-     * Stable for the lifetime of the Keystore key; the registry binds it to a
-     * `device_id`. See [Es256Jws.kidForSpki].
-     */
-    fun kid(): String = Es256Jws.kidForSpki(loadPublicKey().encoded)
+    /** Make [newAlias] the active key and delete the previous one. */
+    fun commitRotation(newAlias: String) {
+        val old = activeAlias()
+        prefs.edit { putString(KEY_ACTIVE_ALIAS, newAlias) }
+        if (old != newAlias) deleteAlias(old)
+    }
 
-    /**
-     * Sign [payload] as a compact ES256 JWS with the given serialized protected
-     * header. The Keystore private key never leaves the secure element — only its
-     * DER signature does, which [Es256Jws] converts to the JOSE form. This is the
-     * `X-Device-JWS` the phone attaches to each burst/SoH; Azure verifies it with
-     * `ingest/src/ingest/signing.py`.
-     */
-    fun signJws(protectedHeaderJson: String, payload: ByteArray): String =
-        Es256Jws.signCompact(protectedHeaderJson, payload, ::signSha256Der)
+    /** Discard an unused rotation key (rotation failed). */
+    fun abortRotation(alias: String) {
+        if (alias != activeAlias()) deleteAlias(alias)
+    }
+
+    // --- internals ---------------------------------------------------------
+
+    private fun pemOf(pub: PublicKey): String {
+        val b64 = Base64.encodeToString(pub.encoded, Base64.NO_WRAP)
+        return "-----BEGIN PUBLIC KEY-----\n${b64.chunked(64).joinToString("\n")}\n-----END PUBLIC KEY-----\n"
+    }
 
     private fun generateDeviceIdAndPersist(): String {
         val id = "DRONE-SENSOR-" + UUID.randomUUID().toString().take(8).uppercase()
@@ -102,46 +121,44 @@ class DeviceIdentity private constructor(context: Context) {
         return id
     }
 
-    private fun ensureKeyPair() {
+    private fun ensureKeyPair(alias: String) {
         val ks = KeyStore.getInstance(KEYSTORE).also { it.load(null) }
-        if (ks.containsAlias(KEY_ALIAS)) return
-
+        if (ks.containsAlias(alias)) return
         val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
         val builder = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
-        )
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+        ).setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 builder.setIsStrongBoxBacked(true)
-                kpg.initialize(builder.build())
-                kpg.generateKeyPair()
-                return
+                kpg.initialize(builder.build()); kpg.generateKeyPair(); return
             } catch (_: Throwable) {
                 builder.setIsStrongBoxBacked(false)
             }
         }
-        kpg.initialize(builder.build())
-        kpg.generateKeyPair()
+        kpg.initialize(builder.build()); kpg.generateKeyPair()
     }
 
-    private fun loadPrivateKey(): PrivateKey {
-        val ks = KeyStore.getInstance(KEYSTORE).also { it.load(null) }
-        return ks.getKey(KEY_ALIAS, null) as PrivateKey
+    private fun deleteAlias(alias: String) {
+        runCatching { KeyStore.getInstance(KEYSTORE).also { it.load(null) }.deleteEntry(alias) }
     }
 
-    private fun loadPublicKey(): PublicKey {
+    private fun loadPrivateKey(alias: String): PrivateKey {
         val ks = KeyStore.getInstance(KEYSTORE).also { it.load(null) }
-        return ks.getCertificate(KEY_ALIAS).publicKey
+        return ks.getKey(alias, null) as PrivateKey
+    }
+
+    private fun loadPublicKey(alias: String): PublicKey {
+        val ks = KeyStore.getInstance(KEYSTORE).also { it.load(null) }
+        return ks.getCertificate(alias).publicKey
     }
 
     companion object {
         private const val PREFS = "drone_sensor_identity"
         private const val KEY_DEVICE_ID = "device_id"
-        private const val KEY_ALIAS = "drone_sensor_signing_key_v1"
+        private const val KEY_ALIAS_V1 = "drone_sensor_signing_key_v1"
+        private const val KEY_ACTIVE_ALIAS = "active_key_alias"
         private const val KEYSTORE = "AndroidKeyStore"
 
         @Volatile private var instance: DeviceIdentity? = null

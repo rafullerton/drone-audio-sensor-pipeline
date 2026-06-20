@@ -13,11 +13,18 @@ import hmac
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Header, HTTPException, Request
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
 from .config import Config
 from .relay import Relay
+
+# Control-plane endpoints proxied SYNCHRONOUSLY (request -> response) to ingest.
+# Unlike bursts (async-buffered), enrollment/rotation need the server's signed
+# reply back to the phone. The relay stays opaque: it forwards the JWS bodies and
+# returns ingest's signed responses verbatim, never parsing/minting them.
+ENROLLMENT_PATHS = frozenset({"challenge", "register", "status", "rotate"})
 
 log = logging.getLogger("gateway.app")
 
@@ -110,5 +117,20 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # hop). 'accepted' is False only if the buffer was full and the oldest
         # burst was shed — still 202 so the phone stays current.
         return JSONResponse({"queued": True, "buffer_full": not accepted}, status_code=202)
+
+    @app.post("/v1/enrollment/{path}")
+    async def enrollment_proxy(path: str, request: Request) -> Response:
+        if path not in ENROLLMENT_PATHS:
+            raise HTTPException(status_code=404, detail="unknown enrollment path")
+        body = await request.body()
+        url = cfg.upstream_url.replace("/v1/bursts", f"/v1/enrollment/{path}")
+        ct = request.headers.get("content-type", "application/jose")
+        try:
+            async with httpx.AsyncClient(timeout=20) as c:
+                r = await c.post(url, content=body, headers={"content-type": ct})
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"upstream: {exc}") from exc
+        return Response(content=r.content, status_code=r.status_code,
+                        media_type=r.headers.get("content-type", "application/jose"))
 
     return app
