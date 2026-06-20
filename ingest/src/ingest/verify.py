@@ -122,7 +122,10 @@ class BurstVerifier:
         self._resolver = resolver
         self._sig = sig_verifier or DeviceSignatureVerifier()
 
-    def verify(self, jws_compact: str, audio: bytes) -> VerifiedBurst:
+    def verify_signed(self, jws_compact: str) -> VerifiedBurst:
+        """Verify a signed device message WITHOUT an audio body (SoH, config) —
+        the shared path: resolve kid, reject unknown/revoked/inactive/expired,
+        slot binding, ES256 signature, signed device_id matches the binding."""
         try:
             header = self._sig.parse_header(jws_compact)
         except SignatureError as exc:
@@ -149,17 +152,19 @@ class BurstVerifier:
 
         verified = self._sig.verify_compact(jws_compact, record.public_key)
         payload = verified.payload_json()
-
         signed_device = payload.get("device_id")
         if signed_device != record.device_id:
             raise DeviceBindingError(
                 f"signed device_id {signed_device!r} != registry binding {record.device_id!r}"
             )
+        return VerifiedBurst(device_id=record.device_id, kid=kid, payload=payload,
+                             expires_at=record.expires_at, enrolled_at=record.enrolled_at)
 
-        expected = str(payload.get("audio_sha256", ""))
+    def verify(self, jws_compact: str, audio: bytes) -> VerifiedBurst:
+        """Verify a burst: the signed path PLUS the audio_sha256 binding."""
+        vb = self.verify_signed(jws_compact)
+        expected = str(vb.payload.get("audio_sha256", ""))
         actual = b64url_encode(hashlib.sha256(audio).digest())
         if not expected or not hmac.compare_digest(expected, actual):
             raise AudioHashMismatch("audio_sha256 does not match body")
-
-        return VerifiedBurst(device_id=record.device_id, kid=kid, payload=payload,
-                             expires_at=record.expires_at, enrolled_at=record.enrolled_at)
+        return vb
