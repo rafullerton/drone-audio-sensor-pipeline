@@ -116,6 +116,11 @@ class EnrollmentService:
     # seconds (server-authoritative). The device may REQUEST shorter, never longer
     # (clamped). 0 = no expiry.
     key_ttl_s: int = 7200
+    # Operational config source (the IoT-twin-`desired` replacement). Called with a
+    # device_id, returns {capture_enabled, soh_interval_s, config_version, ...};
+    # None => defaults (capture on). The admin writes this store; the device reads
+    # it (Azure-signed) via /v1/device-config.
+    config_provider: Callable[[str], dict] | None = None
     clock: Callable[[], float] = time.time
     _sig: DeviceSignatureVerifier = field(default_factory=DeviceSignatureVerifier, init=False)
     _pending: list[dict] = field(default_factory=list, init=False)
@@ -252,6 +257,44 @@ class EnrollmentService:
         nonce = str(payload.get("challenge", ""))
         return EnrollmentResult(status, self._sign_status(kid, device_id, status, nonce, key_expires_at),
                                 device_id, kid)
+
+    def device_config(self, request_jws: str) -> EnrollmentResult:
+        """Return the device's Azure-signed operational config — the IoT-twin
+        `desired` replacement (capture on/off, SoH cadence, config version). The
+        request must be signed by the device's ACTIVE key; the response is signed
+        by the Azure key the device pins, so a tampered config is rejected."""
+        _, payload = self._verify_self_signed(request_jws)
+        kid = kid_for_public_key(jwk_to_public_key(payload["public_key_jwk"]))
+        record = self.registry.resolve(kid)
+        if record is None or self.registry.active_kid_for_device(record.device_id) != kid:
+            raise RequestError("unknown or inactive kid")
+        device_id = record.device_id
+        nonce = str(payload.get("nonce", payload.get("challenge", "")))
+        cfg = (self.config_provider(device_id) if self.config_provider else {}) or {}
+        return EnrollmentResult(
+            "config", self._sign_config(kid, device_id, cfg, nonce, record.expires_at),
+            device_id, kid)
+
+    def _sign_config(self, kid: str, device_id: str, cfg: dict, request_nonce: str,
+                     key_expires_at: float | None) -> str:
+        now = int(self.clock())
+        azure_kid = kid_for_public_key(self.azure_signing_key.public_key())
+        header = {"alg": "ES256", "typ": "azure-config", "kid": azure_kid}
+        payload = {
+            "request_id": secrets.token_urlsafe(12),
+            "device_id": device_id,
+            "kid": kid,
+            "capture_enabled": bool(cfg.get("capture_enabled", True)),
+            "soh_interval_s": int(cfg.get("soh_interval_s", 60)),
+            "config_version": int(cfg.get("config_version", self.config_version)),
+            "request_nonce": request_nonce,
+            "issued_at": now,
+            "expires_at": now + self.status_ttl_s,
+        }
+        if key_expires_at is not None:
+            payload["key_expires_at"] = int(key_expires_at)
+        body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
+        return sign_compact(self.azure_signing_key, header, body)
 
     def pending(self) -> list[dict]:
         return list(self._pending)

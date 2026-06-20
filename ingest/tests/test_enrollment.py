@@ -149,6 +149,39 @@ def test_status_reports_active(service):
     assert result.status == STATUS_ACTIVE
 
 
+def test_device_config_signed_and_sourced(service):
+    import base64
+
+    service.registry.issue_otp("OTP-1", DEVICE)
+    challenge, _ = service.issue_challenge()
+    priv = _device_key()
+    service.register(make_request(priv, device_id=DEVICE, otp="OTP-1", challenge=challenge))
+    # Operator desired config: capture OFF, 30s SoH cadence.
+    service.config_provider = lambda d: {"capture_enabled": False, "soh_interval_s": 30}
+    req = make_request(priv, device_id=DEVICE, otp="", challenge="")
+    result = service.device_config(req)
+    assert result.status == "config" and result.device_id == DEVICE
+    pb = result.response_jws.split(".")[1]
+    payload = json.loads(base64.urlsafe_b64decode(pb + "=" * (-len(pb) % 4)))
+    assert payload["device_id"] == DEVICE
+    assert payload["capture_enabled"] is False and payload["soh_interval_s"] == 30
+    assert payload["request_nonce"] == ""  # echoes request nonce/challenge
+
+
+def test_device_config_defaults_capture_on(service):
+    import base64
+
+    service.registry.issue_otp("OTP-1", DEVICE)
+    challenge, _ = service.issue_challenge()
+    priv = _device_key()
+    service.register(make_request(priv, device_id=DEVICE, otp="OTP-1", challenge=challenge))
+    req = make_request(priv, device_id=DEVICE, otp="", challenge="")
+    result = service.device_config(req)  # no config_provider -> defaults
+    pb = result.response_jws.split(".")[1]
+    payload = json.loads(base64.urlsafe_b64decode(pb + "=" * (-len(pb) % 4)))
+    assert payload["capture_enabled"] is True and payload["soh_interval_s"] == 60
+
+
 # --- endpoint tests --------------------------------------------------------
 
 

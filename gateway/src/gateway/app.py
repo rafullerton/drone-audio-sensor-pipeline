@@ -140,4 +140,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def soh_proxy(request: Request) -> Response:
         return await _proxy("/v1/soh", request)
 
+    @app.post("/v1/device-config")
+    async def device_config_proxy(request: Request) -> Response:
+        return await _proxy("/v1/device-config", request)
+
     return app
