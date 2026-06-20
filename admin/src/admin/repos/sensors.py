@@ -113,6 +113,7 @@ class SensorsRepo:
                 "network_type": (d.get("networkType") or "").lower(),
                 "soh_reported_ms": d.get("sohReportedAtMs"),
                 "device_type": d.get("deviceType"),
+                "app_version": d.get("appVersion"),
                 "lat": d.get("latitude"),
                 "lon": d.get("longitude"),
                 "altitude": d.get("altitude"),

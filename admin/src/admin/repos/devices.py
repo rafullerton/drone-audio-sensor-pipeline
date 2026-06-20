@@ -294,6 +294,7 @@ class SigningRegistryDeviceRepo:
                         "network_type": (d.get("networkType") or "").lower(),
                         "soh_reported_ms": d.get("sohReportedAtMs"),
                         "device_type": d.get("deviceType", ""),
+                        "app_version": d.get("appVersion", ""),
                         "lat": d.get("latitude"), "lon": d.get("longitude"),
                     })
                     fresh = (now - d.get("at", 0)) < 300

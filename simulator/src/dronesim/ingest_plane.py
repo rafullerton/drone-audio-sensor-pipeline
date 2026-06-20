@@ -79,13 +79,53 @@ class IngestDataPlane:
     def _rotate_url(self) -> str:
         return self._cfg.rotate_url or self._cfg.url.replace("/v1/bursts", "/v1/enrollment/rotate")
 
+    @property
+    def _status_url(self) -> str:
+        return self._cfg.url.replace("/v1/bursts", "/v1/enrollment/status")
+
+    async def _learn_expiry(self, device_id: str, st: _KeyState) -> float | None:
+        """Learn the key's server-authoritative expiry via /v1/enrollment/status,
+        instead of force-rotating a fresh (expires_at=None) key on boot. The old
+        force-rotate revoked the bootstrap on every restart -> 'revoked kid' verify
+        failures (the restart dance). Returns key_expires_at, or None if the key
+        isn't active server-side."""
+        try:
+            payload = {"device_id": device_id,
+                       "public_key_jwk": public_key_to_jwk(st.private_key),
+                       "challenge": str(uuid.uuid4())}
+            header = {"alg": "ES256", "typ": "status", "kid": st.kid}
+            req = sign_compact(st.private_key, header,
+                               json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
+            assert self._session is not None
+            async with self._session.post(self._status_url, data=req.encode("ascii"),
+                                          headers={"Content-Type": "application/jose"}) as resp:
+                if resp.status != 200:
+                    return None
+                ack = await resp.text()
+            return json.loads(_b64url_decode(ack.split(".")[1])).get("key_expires_at")
+        except Exception as e:  # noqa: BLE001
+            log.warning("[%s] status learn error: %s", device_id, e)
+            return None
+
     async def _ensure_key(self, device_id: str) -> _KeyState:
         """Re-register/roll the device's key if it's new (no expiry yet) or within
         the rotation lead of expiry. Failures keep the current key (retry next burst)."""
         def _due(state: _KeyState) -> bool:
-            return state.expires_at is None or time.time() >= (state.expires_at - self._cfg.rotate_lead_s)
+            # A key with an unknown expiry is NOT auto-rotated — we learn its expiry
+            # via status first (below). Only a key genuinely near expiry rotates.
+            return state.expires_at is not None and \
+                time.time() >= (state.expires_at - self._cfg.rotate_lead_s)
 
         st = self._keys[device_id]
+        # Fresh key (e.g. the bootstrap after a restart): learn its server expiry
+        # rather than rotating. If it's not active server-side, keep it and let the
+        # operator re-register — never blindly rotate (that revoked the bootstrap).
+        if st.expires_at is None:
+            learned = await self._learn_expiry(device_id, st)
+            if learned is None:
+                return st
+            st = _KeyState(st.private_key, st.kid, float(learned))
+            self._keys[device_id] = st
         if not _due(st):
             return st
         lock = self._rotate_locks.setdefault(device_id, asyncio.Lock())

@@ -61,6 +61,25 @@ resource "azurerm_container_app" "ingest" {
       value = var.ingest_auth_token
     }
   }
+  # Device-signing ("Barrel Proof") secrets — the IoT-cutover auth plane.
+  #   ingest-auth-tokens : JSON {token: owner} per-device/gateway bearer tokens
+  #                        (GRANITE phones, ARGOS-SH* Shaw gateway, GOV-* feeder).
+  #   azure-signing-key  : EC P-256 PEM Rickhouse signs config/status/rotate with.
+  # Pass at apply (sourced from Key Vault out-of-band); empty -> block omitted.
+  dynamic "secret" {
+    for_each = var.ingest_auth_tokens != "" ? [1] : []
+    content {
+      name  = "ingest-auth-tokens"
+      value = var.ingest_auth_tokens
+    }
+  }
+  dynamic "secret" {
+    for_each = var.azure_signing_key_pem != "" ? [1] : []
+    content {
+      name  = "azure-signing-key"
+      value = var.azure_signing_key_pem
+    }
+  }
   dynamic "secret" {
     for_each = var.grant_acr_pull ? [] : [1]
     content {
@@ -114,6 +133,55 @@ resource "azurerm_container_app" "ingest" {
       env {
         name  = "INGEST_REDIS_MAXLEN"
         value = tostring(var.ingest_redis_maxlen)
+      }
+
+      # ── Device-signing ("Barrel Proof") plane — the IoT-cutover auth/mgmt env.
+      # Previously managed out-of-band via `az containerapp update`; landed here so
+      # `terraform apply` (which REPLACES the env list) doesn't drop it. Values
+      # mirror the live revision; the two secrets are passed at apply.
+      env {
+        name        = "INGEST_AUTH_TOKENS"
+        secret_name = "ingest-auth-tokens"
+      }
+      env {
+        name  = "INGEST_COSMOS_ENDPOINT"
+        value = var.ingest_cosmos_endpoint
+      }
+      env {
+        name  = "INGEST_MANAGED_IDENTITY_CLIENT_ID"
+        value = var.ingest_managed_identity_client_id
+      }
+      # Verify signatures (stamp signature_verified); REQUIRE is global-enforce and
+      # stays off — enforcement is PER-ORIGIN via ENFORCE_SIGNED_PREFIXES so the
+      # signed phone fleet (GRANITE-) must sign while ARGOS-SH* feeders use tokens.
+      env {
+        name  = "INGEST_VERIFY_SIGNATURE"
+        value = "1"
+      }
+      env {
+        name  = "INGEST_REQUIRE_SIGNATURE"
+        value = "0"
+      }
+      env {
+        name  = "INGEST_ENFORCE_SIGNED_PREFIXES"
+        value = var.ingest_enforce_signed_prefixes
+      }
+      env {
+        name  = "INGEST_ENROLLMENT_ENABLED"
+        value = "1"
+      }
+      env {
+        name        = "INGEST_AZURE_SIGNING_KEY_PEM"
+        secret_name = "azure-signing-key"
+      }
+      env {
+        name  = "INGEST_KEY_TTL_S"
+        value = tostring(var.ingest_key_ttl_s)
+      }
+      # Server-authoritative device -> {site, origin}; a captured phone sends neither.
+      env {
+        name  = "INGEST_DEVICE_MAP"
+        value = var.ingest_device_map
       }
 
       # Probes hit the real ingest's /healthz + /readyz. The public placeholder

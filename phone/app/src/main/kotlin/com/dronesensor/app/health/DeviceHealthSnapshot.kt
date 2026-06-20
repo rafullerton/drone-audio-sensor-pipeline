@@ -85,6 +85,10 @@ object DeviceHealthSnapshot {
         return linkedMapOf<String, Any?>(
             "sohReportedAtMs" to System.currentTimeMillis(),
             "deviceType" to deviceType(),
+            // App version for the admin Sensors/Registered page (was lost when SoH
+            // moved off the IoT twin to the signed /v1/soh path).
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appVersionCode" to BuildConfig.VERSION_CODE,
             "batteryPercent" to b.percent,
             "charging" to b.charging,
             "batteryTemperatureDeciC" to b.temperatureDeciC,
