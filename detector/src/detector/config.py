@@ -75,13 +75,15 @@ class GateConfig:
         default_factory=lambda: _env_int("SUPPRESSION_WINDOW_SECONDS", 60)
     )
     state_ttl_seconds: int = field(default_factory=lambda: _env_int("STATE_TTL_SECONDS", 300))
-    # Pre-scoring loudness floor (dBFS). A burst whose RMS is below this is
-    # near-silence (quiet-room noise floor) where AE/GANON hallucinate a drone;
-    # it is skipped BEFORE YAMNet scoring, so it is never scored, gated, or
-    # emitted as a candidate. -50 cleanly separates bedroom FPs (~-68 dBFS) from
-    # real drones (~-28 dBFS); validated to kill 22/22 observed FPs with no loss
-    # of 84/84 real Shaw detections. Set very low (e.g. -120) to disable.
-    rms_floor_dbfs: float = field(default_factory=lambda: _env_float("RMS_FLOOR_DBFS", -50.0))
+    # Pre-scoring loudness floor (dBFS). DROPPED by default (2026-06-21): -120 is
+    # below the int16 noise floor (~-90 dBFS) so NOTHING is floored — every burst
+    # reaches YAMNet. The old -50 dropped real Shaw drones at RANGE: faint flybys
+    # sit near the noise floor (~-55 dBFS, often quieter than the ambient bed), so
+    # they were skipped BEFORE scoring and never became candidates. This matches
+    # the live detector (DETECTOR_RMS_FLOOR_DBFS=-120) so a rebuild can't revert to
+    # -50. Set a finite value (e.g. -50) to re-enable the near-silence FP guard
+    # (trades quiet-room FP suppression against losing faint long-range drones).
+    rms_floor_dbfs: float = field(default_factory=lambda: _env_float("RMS_FLOOR_DBFS", -120.0))
 
 
 @dataclass
