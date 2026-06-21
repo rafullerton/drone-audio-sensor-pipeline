@@ -45,15 +45,6 @@ class RedisConfig:
     maintenance_interval_s: int = field(default_factory=lambda: _env_int("MAINTENANCE_INTERVAL_S", 300))
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
     detections_maxlen: int = field(default_factory=lambda: _env_int("DETECTIONS_MAXLEN", 10000))
-    # GANON is calibrated for ~8.2 s windows but candidates are 5 s bursts, which
-    # scores with a less-confident TP gate -> real (esp. Shaw) drones near the gate
-    # are lost. Prepend the device's previous CONTIGUOUS candidate burst so GANON
-    # scores a ~10 s (window_bursts x 5 s) window. 1 = off (5 s, legacy).
-    window_bursts: int = field(default_factory=lambda: _env_int("WINDOW_BURSTS", 2))
-    # Two candidates are "contiguous" if their captured_ms differ by no more than
-    # this (a 5 s cadence => ~5000 ms; allow slack). Beyond it, don't stitch
-    # (avoids splicing a gap or an unrelated earlier event into the window).
-    window_max_gap_ms: int = field(default_factory=lambda: _env_int("WINDOW_MAX_GAP_MS", 7000))
 
 
 @dataclass
@@ -133,4 +124,12 @@ class Config:
     # Heavy validations are bounded per replica; scale OUT via more replicas
     # (KEDA on candidate backlog), not up.
     max_concurrency: int = field(default_factory=lambda: _env_int("MAX_CONCURRENCY", 4))
+    # GANON window stitching — read by the pipeline as top-level cfg.window_* (NOT
+    # cfg.redis.*). GANON is calibrated for ~8.2 s windows but candidates are 5 s
+    # bursts, so real (esp. Shaw) drones near the gate are lost; prepend the device's
+    # previous CONTIGUOUS candidate burst so GANON scores a ~10 s (window_bursts x
+    # 5 s) window. 1 = off (5 s, legacy). Contiguous = captured_ms within
+    # window_max_gap_ms (a 5 s cadence => ~5000 ms; allow slack).
+    window_bursts: int = field(default_factory=lambda: _env_int("WINDOW_BURSTS", 2))
+    window_max_gap_ms: int = field(default_factory=lambda: _env_int("WINDOW_MAX_GAP_MS", 7000))
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
