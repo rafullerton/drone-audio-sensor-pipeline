@@ -1,5 +1,5 @@
 {
-  "dataset": "shaw_flybys_2026-06-17",
+  "dataset": "june_17_drone_tests",
   "date_utc": "2026-06-17",
   "sample_rate": 8000,
   "flyby_source": "merged_output.xlsx (DJI flight telemetry; airborne >15ft AGL)",

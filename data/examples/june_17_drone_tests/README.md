@@ -45,7 +45,7 @@ re-downloads the FLACs/manifests into `_raw/`).
 
 ## Layout
 ```
-shaw_flybys_2026-06-17/
+june_17_drone_tests/
   argos-shaw-sh096.flac     # audio (git-ignored; rebuild via build_dataset.py)
   argos-shaw-sh081.flac
   argos-shaw-sh099.flac

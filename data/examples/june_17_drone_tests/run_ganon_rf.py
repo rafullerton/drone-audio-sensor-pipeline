@@ -15,7 +15,7 @@ import json, os, subprocess, sys
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 PKG = os.path.join(REPO, "validator", "ganon_v4_pkg")
 sys.path.insert(0, PKG)
 SR, CHUNK_S, VER = 8000, 5, "ganon-rf"
