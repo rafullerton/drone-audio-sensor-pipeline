@@ -1,0 +1,362 @@
+{
+  "ganon_harm2_0p5": {
+    "threshold": 0.5,
+    "flybys_total": 34,
+    "flybys_hit": 4,
+    "recall_pct": 11.8,
+    "fired_chunks": 4,
+    "fp_chunks": 0,
+    "fp_rate_pct": 0.0,
+    "precision_pct": 100.0,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 2,
+        "fp": 0,
+        "flybys": 14,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 2,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, s1>=0.5)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ae_0p5": {
+    "threshold": 0.5,
+    "flybys_total": 34,
+    "flybys_hit": 29,
+    "recall_pct": 85.3,
+    "fired_chunks": 948,
+    "fp_chunks": 823,
+    "fp_rate_pct": 19.14,
+    "precision_pct": 13.2,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 411,
+        "fp": 354,
+        "flybys": 14,
+        "flybys_hit": 13
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 421,
+        "fp": 366,
+        "flybys": 10,
+        "flybys_hit": 10
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 116,
+        "fp": 103,
+        "flybys": 10,
+        "flybys_hit": 6
+      }
+    },
+    "label": "Angels Envy YAMNet (drone_score>=0.5)",
+    "harmonic_requirement": null,
+    "score_source": "drone_score"
+  },
+  "ganon_harm2_0p4": {
+    "threshold": 0.4,
+    "flybys_total": 34,
+    "flybys_hit": 4,
+    "recall_pct": 11.8,
+    "fired_chunks": 6,
+    "fp_chunks": 2,
+    "fp_rate_pct": 0.05,
+    "precision_pct": 66.7,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 2,
+        "fp": 0,
+        "flybys": 14,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 3,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, s1>=0.4)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ae_0p4": {
+    "threshold": 0.4,
+    "flybys_total": 34,
+    "flybys_hit": 30,
+    "recall_pct": 88.2,
+    "fired_chunks": 1297,
+    "fp_chunks": 1142,
+    "fp_rate_pct": 26.55,
+    "precision_pct": 12.0,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 604,
+        "fp": 536,
+        "flybys": 14,
+        "flybys_hit": 13
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 539,
+        "fp": 470,
+        "flybys": 10,
+        "flybys_hit": 10
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 154,
+        "fp": 136,
+        "flybys": 10,
+        "flybys_hit": 7
+      }
+    },
+    "label": "Angels Envy YAMNet (drone_score>=0.4)",
+    "harmonic_requirement": null,
+    "score_source": "drone_score"
+  },
+  "ganon_harm2_0p3": {
+    "threshold": 0.3,
+    "flybys_total": 34,
+    "flybys_hit": 4,
+    "recall_pct": 11.8,
+    "fired_chunks": 6,
+    "fp_chunks": 2,
+    "fp_rate_pct": 0.05,
+    "precision_pct": 66.7,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 2,
+        "fp": 0,
+        "flybys": 14,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 3,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, s1>=0.3)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ae_0p3": {
+    "threshold": 0.3,
+    "flybys_total": 34,
+    "flybys_hit": 31,
+    "recall_pct": 91.2,
+    "fired_chunks": 1684,
+    "fp_chunks": 1485,
+    "fp_rate_pct": 34.53,
+    "precision_pct": 11.8,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 846,
+        "fp": 755,
+        "flybys": 14,
+        "flybys_hit": 13
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 636,
+        "fp": 557,
+        "flybys": 10,
+        "flybys_hit": 10
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 202,
+        "fp": 173,
+        "flybys": 10,
+        "flybys_hit": 8
+      }
+    },
+    "label": "Angels Envy YAMNet (drone_score>=0.3)",
+    "harmonic_requirement": null,
+    "score_source": "drone_score"
+  },
+  "ganon_harm2_0p2": {
+    "threshold": 0.2,
+    "flybys_total": 34,
+    "flybys_hit": 4,
+    "recall_pct": 11.8,
+    "fired_chunks": 7,
+    "fp_chunks": 3,
+    "fp_rate_pct": 0.07,
+    "precision_pct": 57.1,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 3,
+        "fp": 1,
+        "flybys": 14,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 3,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, s1>=0.2)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ae_0p2": {
+    "threshold": 0.2,
+    "flybys_total": 34,
+    "flybys_hit": 33,
+    "recall_pct": 97.1,
+    "fired_chunks": 2212,
+    "fp_chunks": 1973,
+    "fp_rate_pct": 45.87,
+    "precision_pct": 10.8,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 1221,
+        "fp": 1109,
+        "flybys": 14,
+        "flybys_hit": 14
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 710,
+        "fp": 623,
+        "flybys": 10,
+        "flybys_hit": 10
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 281,
+        "fp": 241,
+        "flybys": 10,
+        "flybys_hit": 9
+      }
+    },
+    "label": "Angels Envy YAMNet (drone_score>=0.2)",
+    "harmonic_requirement": null,
+    "score_source": "drone_score"
+  },
+  "ganon_harm2_0p1": {
+    "threshold": 0.1,
+    "flybys_total": 34,
+    "flybys_hit": 7,
+    "recall_pct": 20.6,
+    "fired_chunks": 11,
+    "fp_chunks": 4,
+    "fp_rate_pct": 0.09,
+    "precision_pct": 63.6,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 5,
+        "fp": 1,
+        "flybys": 14,
+        "flybys_hit": 4
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 5,
+        "fp": 2,
+        "flybys": 10,
+        "flybys_hit": 3
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, s1>=0.1)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ae_0p1": {
+    "threshold": 0.1,
+    "flybys_total": 34,
+    "flybys_hit": 34,
+    "recall_pct": 100.0,
+    "fired_chunks": 3021,
+    "fp_chunks": 2712,
+    "fp_rate_pct": 63.06,
+    "precision_pct": 10.2,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 1724,
+        "fp": 1578,
+        "flybys": 14,
+        "flybys_hit": 14
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 806,
+        "fp": 711,
+        "flybys": 10,
+        "flybys_hit": 10
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 491,
+        "fp": 423,
+        "flybys": 10,
+        "flybys_hit": 10
+      }
+    },
+    "label": "Angels Envy YAMNet (drone_score>=0.1)",
+    "harmonic_requirement": null,
+    "score_source": "drone_score"
+  }
+}
