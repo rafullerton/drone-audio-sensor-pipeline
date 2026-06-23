@@ -1,0 +1,5 @@
+# Heavy audio — reproducible from build_dataset.py (Azure archive). Track only
+# the ground truth + builder + README.
+*.flac
+*.wav
+_raw/

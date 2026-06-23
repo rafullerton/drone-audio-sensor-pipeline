@@ -1,0 +1,130 @@
+{
+  "cascade": {
+    "label": "ganon-v6p cascade (s1=0.98)",
+    "flybys_total": 34,
+    "flybys_hit": 0,
+    "recall_pct": 0.0,
+    "fired_chunks": 0,
+    "fp_chunks": 0,
+    "fp_rate_pct": 0.0,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 14,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    }
+  },
+  "ganon_rf": {
+    "label": "GANON + RandomForest (0.6)",
+    "flybys_total": 34,
+    "flybys_hit": 1,
+    "recall_pct": 2.9,
+    "fired_chunks": 2,
+    "fp_chunks": 1,
+    "fp_rate_pct": 0.02,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 14,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 1,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 1
+      }
+    }
+  },
+  "kilo": {
+    "label": "Kilo Lani v9 (mean>=0.55)",
+    "flybys_total": 34,
+    "flybys_hit": 0,
+    "recall_pct": 0.0,
+    "fired_chunks": 4,
+    "fp_chunks": 4,
+    "fp_rate_pct": 0.09,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 4,
+        "fp": 4,
+        "flybys": 14,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    }
+  },
+  "ae": {
+    "label": "Angels Envy (>=0.50)",
+    "flybys_total": 34,
+    "flybys_hit": 29,
+    "recall_pct": 85.3,
+    "fired_chunks": 948,
+    "fp_chunks": 823,
+    "fp_rate_pct": 19.14,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 2753,
+        "fired": 411,
+        "fp": 354,
+        "flybys": 14,
+        "flybys_hit": 13
+      },
+      "argos-shaw-sh081": {
+        "chunks": 974,
+        "fired": 421,
+        "fp": 366,
+        "flybys": 10,
+        "flybys_hit": 10
+      },
+      "argos-shaw-sh099": {
+        "chunks": 974,
+        "fired": 116,
+        "fp": 103,
+        "flybys": 10,
+        "flybys_hit": 6
+      }
+    }
+  }
+}

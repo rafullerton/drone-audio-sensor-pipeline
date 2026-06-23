@@ -1,0 +1,33 @@
+{
+  "database": {
+    "connection_string": "a@a.a",
+    "css_table": "wfdisc",
+    "user": "a",
+    "password": "a",
+    "host": "a",
+    "port": 1,
+    "service": "a"
+  },
+  "ndc_defaults": {
+    "station": "a",
+    "channel": "a",
+    "start_time": "2026-11-15 03:00:00",
+    "duration_seconds": 1200
+  },
+  "spectrogram": {
+    "default_decimation": 1,
+    "default_window_seconds": 0.25,
+    "default_overlap_percent": 90,
+    "vertical_whiten": true,
+    "horizontal_whiten": true,
+    "default_colormap": "viridis"
+  },
+  "template_chunking": {
+    "enabled": true,
+    "chunk_duration_seconds": 5.0,
+    "pad_wav_with_zeros": true,
+    "pad_seconds_each_side": 27.5,
+    "chunk_source": "Split loaded WAV",
+    "chunk_wav_directory": ""
+  }
+}

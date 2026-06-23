@@ -1,0 +1,17 @@
+{
+  "argos-shaw-sh096": {
+    "chunks": 2753,
+    "fired": 0,
+    "jsonl": "argos-shaw-sh096.cascade.jsonl"
+  },
+  "argos-shaw-sh081": {
+    "chunks": 974,
+    "fired": 0,
+    "jsonl": "argos-shaw-sh081.cascade.jsonl"
+  },
+  "argos-shaw-sh099": {
+    "chunks": 974,
+    "fired": 0,
+    "jsonl": "argos-shaw-sh099.cascade.jsonl"
+  }
+}
