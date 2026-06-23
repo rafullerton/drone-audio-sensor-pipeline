@@ -88,7 +88,7 @@ def main():
     print(f"flyby block (+5min): {u(block_start)} -> {u(block_end)}Z  ({len(fb)} flybys)")
 
     gt = {
-        "dataset": "shaw_flybys_2026-06-17",
+        "dataset": "june_17_drone_tests",
         "date_utc": "2026-06-17",
         "sample_rate": SR,
         "flyby_source": "merged_output.xlsx (DJI flight telemetry; airborne >15ft AGL)",
