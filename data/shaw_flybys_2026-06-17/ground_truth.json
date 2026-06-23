@@ -1,0 +1,342 @@
+{
+  "dataset": "shaw_flybys_2026-06-17",
+  "date_utc": "2026-06-17",
+  "sample_rate": 8000,
+  "flyby_source": "merged_output.xlsx (DJI flight telemetry; airborne >15ft AGL)",
+  "audio_source": "Azure archive prod/ARGOS-SHAW-SH0XX/2026/06/17/*.flac (8kHz mono)",
+  "block_utc": [
+    "15:13:40",
+    "18:59:52"
+  ],
+  "pad_seconds": 300,
+  "sensors": {
+    "ARGOS-SHAW-SH096": {
+      "file": "argos-shaw-sh096.flac",
+      "clip_start_utc": "15:13:40",
+      "duration_s": 13765.6,
+      "hours_present": [
+        15,
+        16,
+        17,
+        18
+      ],
+      "n_flybys_covered": 14,
+      "flybys": [
+        {
+          "start": "15:18:40",
+          "off_start_s": 255.0,
+          "off_end_s": 281.0,
+          "max_alt_ft": 51
+        },
+        {
+          "start": "16:11:44",
+          "off_start_s": 3542.1,
+          "off_end_s": 3627.1,
+          "max_alt_ft": 152
+        },
+        {
+          "start": "16:18:09",
+          "off_start_s": 3927.1,
+          "off_end_s": 4172.1,
+          "max_alt_ft": 155
+        },
+        {
+          "start": "16:23:14",
+          "off_start_s": 4232.1,
+          "off_end_s": 4292.1,
+          "max_alt_ft": 61
+        },
+        {
+          "start": "17:55:28",
+          "off_start_s": 9894.0,
+          "off_end_s": 9922.0,
+          "max_alt_ft": 54
+        },
+        {
+          "start": "17:56:57",
+          "off_start_s": 9983.0,
+          "off_end_s": 9996.0,
+          "max_alt_ft": 55
+        },
+        {
+          "start": "17:58:05",
+          "off_start_s": 10051.0,
+          "off_end_s": 10070.0,
+          "max_alt_ft": 49
+        },
+        {
+          "start": "18:00:09",
+          "off_start_s": 10175.0,
+          "off_end_s": 10196.0,
+          "max_alt_ft": 50
+        },
+        {
+          "start": "18:02:49",
+          "off_start_s": 10335.0,
+          "off_end_s": 10370.0,
+          "max_alt_ft": 54
+        },
+        {
+          "start": "18:04:09",
+          "off_start_s": 10415.0,
+          "off_end_s": 10459.0,
+          "max_alt_ft": 104
+        },
+        {
+          "start": "18:06:56",
+          "off_start_s": 10582.0,
+          "off_end_s": 10610.0,
+          "max_alt_ft": 60
+        },
+        {
+          "start": "18:52:09",
+          "off_start_s": 13290.0,
+          "off_end_s": 13303.0,
+          "max_alt_ft": 35
+        },
+        {
+          "start": "18:52:37",
+          "off_start_s": 13318.0,
+          "off_end_s": 13358.0,
+          "max_alt_ft": 52
+        },
+        {
+          "start": "18:53:31",
+          "off_start_s": 13372.0,
+          "off_end_s": 13453.0,
+          "max_alt_ft": 103
+        }
+      ]
+    },
+    "ARGOS-SHAW-SH081": {
+      "file": "argos-shaw-sh081.flac",
+      "clip_start_utc": "17:38:54",
+      "duration_s": 4870.0,
+      "hours_present": [
+        17,
+        18
+      ],
+      "n_flybys_covered": 10,
+      "flybys": [
+        {
+          "start": "17:55:28",
+          "off_start_s": 993.5,
+          "off_end_s": 1021.5,
+          "max_alt_ft": 54
+        },
+        {
+          "start": "17:56:57",
+          "off_start_s": 1082.5,
+          "off_end_s": 1095.5,
+          "max_alt_ft": 55
+        },
+        {
+          "start": "17:58:05",
+          "off_start_s": 1150.5,
+          "off_end_s": 1169.5,
+          "max_alt_ft": 49
+        },
+        {
+          "start": "18:00:09",
+          "off_start_s": 1274.5,
+          "off_end_s": 1295.5,
+          "max_alt_ft": 50
+        },
+        {
+          "start": "18:02:49",
+          "off_start_s": 1434.5,
+          "off_end_s": 1469.5,
+          "max_alt_ft": 54
+        },
+        {
+          "start": "18:04:09",
+          "off_start_s": 1514.5,
+          "off_end_s": 1558.5,
+          "max_alt_ft": 104
+        },
+        {
+          "start": "18:06:56",
+          "off_start_s": 1681.5,
+          "off_end_s": 1709.5,
+          "max_alt_ft": 60
+        },
+        {
+          "start": "18:52:09",
+          "off_start_s": 4394.5,
+          "off_end_s": 4407.5,
+          "max_alt_ft": 35
+        },
+        {
+          "start": "18:52:37",
+          "off_start_s": 4422.5,
+          "off_end_s": 4462.5,
+          "max_alt_ft": 52
+        },
+        {
+          "start": "18:53:31",
+          "off_start_s": 4476.5,
+          "off_end_s": 4557.5,
+          "max_alt_ft": 103
+        }
+      ]
+    },
+    "ARGOS-SHAW-SH099": {
+      "file": "argos-shaw-sh099.flac",
+      "clip_start_utc": "17:38:54",
+      "duration_s": 4870.0,
+      "hours_present": [
+        17,
+        18
+      ],
+      "n_flybys_covered": 10,
+      "flybys": [
+        {
+          "start": "17:55:28",
+          "off_start_s": 993.4,
+          "off_end_s": 1021.4,
+          "max_alt_ft": 54
+        },
+        {
+          "start": "17:56:57",
+          "off_start_s": 1082.4,
+          "off_end_s": 1095.4,
+          "max_alt_ft": 55
+        },
+        {
+          "start": "17:58:05",
+          "off_start_s": 1150.4,
+          "off_end_s": 1169.4,
+          "max_alt_ft": 49
+        },
+        {
+          "start": "18:00:09",
+          "off_start_s": 1274.4,
+          "off_end_s": 1295.4,
+          "max_alt_ft": 50
+        },
+        {
+          "start": "18:02:49",
+          "off_start_s": 1434.4,
+          "off_end_s": 1469.4,
+          "max_alt_ft": 54
+        },
+        {
+          "start": "18:04:09",
+          "off_start_s": 1514.4,
+          "off_end_s": 1558.4,
+          "max_alt_ft": 104
+        },
+        {
+          "start": "18:06:56",
+          "off_start_s": 1681.4,
+          "off_end_s": 1709.4,
+          "max_alt_ft": 60
+        },
+        {
+          "start": "18:52:09",
+          "off_start_s": 4394.4,
+          "off_end_s": 4407.4,
+          "max_alt_ft": 35
+        },
+        {
+          "start": "18:52:37",
+          "off_start_s": 4422.4,
+          "off_end_s": 4462.4,
+          "max_alt_ft": 52
+        },
+        {
+          "start": "18:53:31",
+          "off_start_s": 4476.4,
+          "off_end_s": 4557.4,
+          "max_alt_ft": 103
+        }
+      ]
+    }
+  },
+  "flybys_utc": [
+    {
+      "start": "15:18:40",
+      "end": "15:19:06",
+      "dur_s": 26,
+      "max_alt_ft": 51
+    },
+    {
+      "start": "16:11:44",
+      "end": "16:13:09",
+      "dur_s": 85,
+      "max_alt_ft": 152
+    },
+    {
+      "start": "16:18:09",
+      "end": "16:22:14",
+      "dur_s": 245,
+      "max_alt_ft": 155
+    },
+    {
+      "start": "16:23:14",
+      "end": "16:24:14",
+      "dur_s": 60,
+      "max_alt_ft": 61
+    },
+    {
+      "start": "17:55:28",
+      "end": "17:55:56",
+      "dur_s": 28,
+      "max_alt_ft": 54
+    },
+    {
+      "start": "17:56:57",
+      "end": "17:57:10",
+      "dur_s": 13,
+      "max_alt_ft": 55
+    },
+    {
+      "start": "17:58:05",
+      "end": "17:58:24",
+      "dur_s": 19,
+      "max_alt_ft": 49
+    },
+    {
+      "start": "18:00:09",
+      "end": "18:00:30",
+      "dur_s": 21,
+      "max_alt_ft": 50
+    },
+    {
+      "start": "18:02:49",
+      "end": "18:03:24",
+      "dur_s": 35,
+      "max_alt_ft": 54
+    },
+    {
+      "start": "18:04:09",
+      "end": "18:04:53",
+      "dur_s": 44,
+      "max_alt_ft": 104
+    },
+    {
+      "start": "18:06:56",
+      "end": "18:07:24",
+      "dur_s": 28,
+      "max_alt_ft": 60
+    },
+    {
+      "start": "18:52:09",
+      "end": "18:52:22",
+      "dur_s": 13,
+      "max_alt_ft": 35
+    },
+    {
+      "start": "18:52:37",
+      "end": "18:53:17",
+      "dur_s": 40,
+      "max_alt_ft": 52
+    },
+    {
+      "start": "18:53:31",
+      "end": "18:54:52",
+      "dur_s": 81,
+      "max_alt_ft": 103
+    }
+  ]
+}

@@ -1,0 +1,342 @@
+[
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "15:18:40",
+    "max_alt_ft": 51,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "16:11:44",
+    "max_alt_ft": 152,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "16:18:09",
+    "max_alt_ft": 155,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "16:23:14",
+    "max_alt_ft": 61,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "17:55:28",
+    "max_alt_ft": 54,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "17:56:57",
+    "max_alt_ft": 55,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "17:58:05",
+    "max_alt_ft": 49,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "18:00:09",
+    "max_alt_ft": 50,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "18:02:49",
+    "max_alt_ft": 54,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "18:04:09",
+    "max_alt_ft": 104,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "18:06:56",
+    "max_alt_ft": 60,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "18:52:09",
+    "max_alt_ft": 35,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "18:52:37",
+    "max_alt_ft": 52,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH096",
+    "flyby_utc": "18:53:31",
+    "max_alt_ft": 103,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "17:55:28",
+    "max_alt_ft": 54,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "17:56:57",
+    "max_alt_ft": 55,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "17:58:05",
+    "max_alt_ft": 49,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "18:00:09",
+    "max_alt_ft": 50,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "18:02:49",
+    "max_alt_ft": 54,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "18:04:09",
+    "max_alt_ft": 104,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "18:06:56",
+    "max_alt_ft": 60,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "18:52:09",
+    "max_alt_ft": 35,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "18:52:37",
+    "max_alt_ft": 52,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH081",
+    "flyby_utc": "18:53:31",
+    "max_alt_ft": 103,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "17:55:28",
+    "max_alt_ft": 54,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "17:56:57",
+    "max_alt_ft": 55,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "17:58:05",
+    "max_alt_ft": 49,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "18:00:09",
+    "max_alt_ft": 50,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "18:02:49",
+    "max_alt_ft": 54,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "18:04:09",
+    "max_alt_ft": 104,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "18:06:56",
+    "max_alt_ft": 60,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "18:52:09",
+    "max_alt_ft": 35,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "18:52:37",
+    "max_alt_ft": 52,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  },
+  {
+    "sensor": "ARGOS-SHAW-SH099",
+    "flyby_utc": "18:53:31",
+    "max_alt_ft": 103,
+    "fired": false,
+    "corr": 0.0,
+    "ProbTPStage1": null,
+    "ProbTPStage2": null,
+    "confirmed_at_098": false
+  }
+]
