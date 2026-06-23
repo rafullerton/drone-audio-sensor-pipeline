@@ -57,7 +57,7 @@ The system deliberately separates **management** from **data**:
 
 | Plane | Transport | Carries | Why |
 |---|---|---|---|
-| **Management** | **Azure IoT Hub** | device identity (DPS), SoH telemetry (60 s), C2D commands (wipe/reboot/set-state), device twin (config + OTA) | Cheap control channel. **Never carries audio** — IoT Hub's 256 KB cap + 4 KB metering make it the wrong pipe for ~100 KB/5 s bursts. |
+| **Management** | **Device-signed HTTPS on `ingest` (Barrel Proof)** | enrollment + key rotation (`/v1/enrollment/*`), SoH telemetry (`/v1/soh` → `sensors:soh`), config/OTA/commands (Azure-signed `/v1/device-config`: capture on/off, OTA descriptor, remote wipe/reboot) | Rides the existing ingest app + Cosmos registry — no extra service. **Never carries audio** — config payloads only; bursts go on the data plane. |
 | **Data** | **Redis Streams** (Azure Cache for Redis, TLS, **memory-only — no AOF/RDB**) | the `audio_bursts` hot path + downstream streams | Audio never lands on disk by design. Streams are length-trimmed ring buffers (`MAXLEN`). |
 
 ### End-to-end pipeline
@@ -65,7 +65,10 @@ The system deliberately separates **management** from **data**:
 ```
  phones / simulator / bridges (shaw, webcam)
    │  16 kHz audio, 5-second FLAC bursts
-   ├── management ──▶ Azure IoT Hub (identity, SoH, C2D, twin/OTA)
+   ├── management ──▶ device-signed HTTPS on ingest (no IoT Hub):
+   │                    /v1/enrollment/* (identity + key rotation),
+   │                    /v1/soh (SoH → sensors:soh),
+   │                    /v1/device-config (Azure-signed: config + OTA + commands)
    │
    └── data: HTTPS POST ──▶ ingest ──XADD──▶ Redis: audio_bursts (memory-only)
                                               │  FOUR parallel consumer groups read audio_bursts:
@@ -117,8 +120,9 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `archiver/` | hourly FLAC blobs + manifest; voice-strip at flush; tiered lifecycle | `audio_bursts` (+ verdict) → Blob + Cosmos `audio_catalog` |
 | `tak_publisher/` | detections → CoT XML → sink (`drop` / `file` / `tak`) | `detections` → TAK |
 | `tak_receiver/` | **test-only** CoT receiver (TCP 8087 → Redis `cot_received`, shown in admin TAK tab) | TCP → Redis |
-| `admin/` | operator dashboard (Status, Detections, Availability, Sensors, Replay, TAK, Users); auth + site-RBAC | Cosmos + Redis + Blob |
-| `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), IoT mgmt + twin/OTA, HTTPS audio (Kotlin) | → ingest + IoT Hub |
+| `admin/` | operator dashboard (Status, Detections, Availability, Sensors, Registered, **Pending Phones**, Replay, TAK, Users); Registered reads the signing registry (`ADMIN_DEVICES_SOURCE=registry`), Sensors shows signed SoH + key-validation stoplight; auth + site-RBAC | Cosmos + Redis + Blob |
+| `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off) (Kotlin) | → ingest |
+| `gov_receiver/` (app **`drone-audio-gov-receiver`**) | **temporary** dual-path A/B latency harness for a government `zip{json,wav}` feed (SAS/blob path vs direct/Redis path — one archived, one not). Teardown reminder in `gov_receiver.tf` | gov zip → Blob / Redis |
 | `gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
 | `shaw_bridge/` | QST live-pull → ingest (pull-API feeder; device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
 | `webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
@@ -222,7 +226,7 @@ subscription-level role assignments. Terraform is pinned `azurerm 4.60.0`,
 
 ```bash
 cd infra/terraform && terraform init
-terraform apply -var-file=mchmr.auto.tfvars          # provisions Redis, ACR, Cosmos, IoT Hub, Container Apps env + apps (placeholder images)
+terraform apply -var-file=mchmr.auto.tfvars          # provisions Redis, ACR, Cosmos (incl. device-signing registry: device_keys/device_slots), Container Apps env + apps (placeholder images)
 ```
 
 ### Build & roll images
@@ -347,8 +351,8 @@ URL" — **no Azure Container App, no Terraform here.**
 
 > **Ready-to-deploy reference: [`gateway/`](gateway/).** A lean, fast (async
 > accept + warm keep-alive pool to ingest) relay that speaks the same
-> `/v1/bursts` contract — so pointing a phone at it is a twin-config change, not a
-> rebuild. The pipeline token lives **only** in the gateway; phones hold their own
+> `/v1/bursts` contract — so pointing a phone at it is a config change (pushed via
+> the signed `/v1/device-config`), not a rebuild. The pipeline token lives **only** in the gateway; phones hold their own
 > revocable inbound tokens. Runs on a 0.25–0.5 vCPU / 256–512 MB container (or the
 > smallest burstable VM) — see [`gateway/README.md`](gateway/README.md) for config,
 > sizing, and latency notes.
@@ -377,17 +381,19 @@ Two delivery models — pick by sensor type:
   relay/gateway running in **their own VPC** (AWS / GCP / on-prem — *not* Azure),
   which forwards bursts to the public `ingest` endpoint under a `PREFIX-*`
   gateway token. This is the normal path; it needs **no Azure deployment** —
-  just an ingest token + (optionally) IoT Hub registration. See the feeder
-  how-to above.
+  just an ingest token. (A phone instead enrolls itself via the signed
+  `/v1/enrollment/*` flow; no gateway token.) See the feeder how-to above.
 - **Shaw / QST → the temporary `shaw_bridge` Container App.** The *only* feeder
   hosted in this Azure deployment, because it must pull from the upstream QST
   API. Treat it as a **stopgap**, Shaw-specific — see "Adding Shaw (QST) sensors"
   below.
 
-Either way there are two steps: **(a)** issue an ingest token so the sensor can
-POST, and **(b)** register it on the management plane (IoT Hub) for
-visibility/commands. The data path flows **without** (b) — there is no allowlist
-— but register it so the device shows in the dashboard and can take C2D commands.
+Onboarding depends on the origin: **a feeder** (token-bearer) needs only an
+entry in the ingest token allowlist (`INGEST_AUTH_TOKENS`) — feeders are exempt
+from signature enforcement and don't enroll. **A phone** carries no token: it
+**enrolls via the signed `/v1/enrollment/*` flow** (which mints its ES256 key in
+the registry), then signs every burst/SoH; config/OTA/commands reach it via the
+signed `/v1/device-config`. **No IoT Hub registration** anywhere.
 
 ### Issue an ingest token (data-plane auth)
 
@@ -410,44 +416,46 @@ az containerapp update    -g BattleLabAFTAC -n drone-audio-ingest --set-env-vars
 #  - middle-man gateway (other VPC): hold ONE PREFIX-* token as a secret in the
 #    gateway; it sends the bearer on every relayed burst (it never re-issues
 #    per-device — the prefix owner covers the whole fleet)
-#  - phone (direct): push via IoT Hub twin (no rebuild): properties.desired.config.ingestToken
 #  - shaw_bridge: set SHAW_INGEST_TOKEN / INGEST_TOKEN env (as a secret) and restart
-az iot hub device-twin update -n drone-audio-hub-mchmr -d <DEVICE> --desired '{"config":{"ingestToken":"'"$T"'"}}'
+# (Phones don't use ingest tokens — they sign with their enrolled ES256 key, and
+#  receive config via the signed /v1/device-config, not a token push.)
 ```
 
 **Order matters:** push the token to the feeder *first*, then add it to ingest's
 map — otherwise the feeder 401s until it has the token.
 
-### Register on IoT Hub (management plane)
+### Management plane: enrollment (phones) vs. allowlist (feeders)
 
-```bash
-az iot hub device-identity create -n drone-audio-hub-mchmr -d <DEVICE-ID>
-az iot hub device-twin update      -n drone-audio-hub-mchmr -d <DEVICE-ID> \
-  --set tags='{"origin":"<tag>","environment":"prod","fleet":"<fleet>"}'
-```
+There is **no IoT Hub registration**. The management plane is the device-signed
+HTTPS endpoints on `ingest`, and enforcement is **per-origin**:
 
-A feeder runs `MGMT_MODE=local` (logs SoH only) until you mount its per-device
-`.conn` connection string and flip to `MGMT_MODE=iothub`.
+- **Phones** (`GRANITE-*` prefix) **must sign**. A phone enrolls itself through
+  the signed `/v1/enrollment/{challenge,register,status,rotate}` flow — its ES256
+  key lands in the Cosmos signing registry (`device_keys`/`device_slots`). Knox
+  batch OTP auto-accepts; otherwise an admin approves it on the **Pending Phones**
+  page. It then receives config/OTA/commands via the signed `/v1/device-config`.
+- **Token feeders** (Shaw `ARGOS-SH*`, webcam, `GOV-*`) use bearer tokens and are
+  **exempt from signing** — adding one is just the `INGEST_AUTH_TOKENS` allowlist
+  entry above. They don't enroll and aren't in the signing registry.
 
 ### Credentials & expiry — what lasts, what doesn't
 
-Three credentials per managed sensor. **Only the OTA SAS expires** — internalize
-that before onboarding a new site or stepping-stone gateway:
+Credentials per sensor (a phone signs; a token feeder bears a token). **Only the
+OTA SAS expires** — internalize that before onboarding a new site or gateway:
 
 | Credential | Grants | Expires? | Revoke / rotate |
 |---|---|---|---|
-| **IoT Hub identity key** | management plane (twin, OTA delivery, C2D, SoH) — the **durable recovery anchor** | **No** | `sensor_cred.py revoke --compromised` (anchor kill, hand-only) |
-| **Ingest bearer token** | data plane (POST audio) | **No** (static) | `sensor_cred.py revoke` / `rotate` (data-plane only, recoverable) |
-| **OTA SAS** (in twin `desired.ota.url`) | download the APK blob | **Yes — 7 days** | `revoke-ota <device>` (deletes its blob) |
+| **Device signing key** (ES256, Android Keystore; registered in Cosmos `device_keys`) | both planes for a phone — signs bursts (data) **and** SoH/config (mgmt). The **durable recovery anchor** | **No** | set `device_keys` status=`revoked` in the registry; re-enroll via OTP regenerates the key |
+| **Ingest bearer token** (token feeders) | data plane (POST audio) | **No** (static) | `sensor_cred.py revoke` / `rotate` (data-plane only, recoverable) |
+| **OTA SAS** (in the signed `/v1/device-config` OTA descriptor) | download the APK blob | **Yes — 7 days** | `revoke-ota <device>` (deletes its blob) |
 
-- The IoT key is **per-device and can't be renamed in place** — converting a
-  device's identity (e.g. to a site codeword) is a **cable-only re-provision**
-  (remote re-key bricks the management plane: the phone reads the new connection
-  string over the connection being replaced). Runbook in
+- The signing key is **per-device**; a compromised phone is killed by flipping
+  its `device_keys` registry entry to `revoked`, and re-enrolling via OTP
+  regenerates a fresh key — the durable recovery anchor is the registry, not any
+  hub identity. Runbook in
   [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md).
-- The ingest token never lapses, so a sensor **never loses the data plane to
-  expiry** — only to an explicit revoke. Rotation is recovery-safe (the device
-  re-pulls the new token from its twin on reconnect).
+- The ingest token never lapses, so a token feeder **never loses the data plane to
+  expiry** — only to an explicit revoke. Rotation is recovery-safe.
 
 **OTA + the expiring SAS** (`scripts/ota_push.py`):
 
@@ -460,9 +468,9 @@ scripts/ota_push.py --apply revoke-ota GRANITE-004            # kill ONE device'
 Each device gets its **own blob** (`apks/<device>/app-X.apk`) + **own SAS** — no
 shared OTA credential, individually revocable. **A device dark past the 7-day SAS
 keeps running fine; it just can't OTA** until the SAS is re-minted.
-**`scripts/twin_refresh.py`** re-mints each twin's SAS before it lapses (and
-reconciles the twin's ingest token against the live allowlist) — run it on a
-schedule so a months-dark sensor wakes to valid OTA + current token:
+**`scripts/twin_refresh.py`** re-mints each device's OTA SAS in the signed
+`/v1/device-config` descriptor before it lapses — run it on a schedule so a
+months-dark sensor wakes to a valid OTA descriptor:
 
 ```bash
 scripts/twin_refresh.py --apply --interval 21600              # every 6 h; dry-run without --apply
@@ -481,9 +489,9 @@ which live-pulls audio windows from the upstream QST API (`/api/v1/audio`, clean
 WAV) using Keycloak client-credentials, chops them into 5 s FLAC bursts, and POSTs
 to ingest under `origin=argos`. To add/refresh Shaw stations:
 
-1. Register the IoT device identities (above) for the new `ARGOS-SHAW-SH###` ids.
-2. Ensure the Shaw bridge's gateway token owner (`ARGOS-SHAW-*`) is in ingest's map.
-3. The bridge auto-discovers active SH stations from QST inventory — no roster
+1. Ensure the Shaw bridge's gateway token owner (`ARGOS-SHAW-*`) is in ingest's
+   map (token feeders are exempt from signing — no enrollment needed).
+2. The bridge auto-discovers active SH stations from QST inventory — no roster
    edit needed for stations the QST source already serves.
 
 The bridge's Container-App shape (the recipe to copy *only* if you must
@@ -589,10 +597,11 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
 ## Auth & security
 
 - **Ingest:** per-device bearer tokens (above). `openapi.json`/docs are disabled.
-- **Credential lifecycle:** IoT key (durable management/recovery **anchor**) and
-  ingest token (data plane) are **static — they never expire**, only revoke/rotate;
-  the **OTA SAS is the one expiring credential** (7-day, per-device, re-minted by
-  `twin_refresh.py`). A site codeword can be the device id so a captured sensor
+- **Credential lifecycle:** the device signing key (durable management/recovery
+  **anchor**, revoke via `device_keys` status / re-enroll via OTP) and the ingest
+  token (data plane, token feeders) are **static — they never expire**, only
+  revoke/rotate; the **OTA SAS is the one expiring credential** (7-day, per-device,
+  re-minted by `twin_refresh.py`). A site codeword can be the device id so a captured sensor
   reveals no site/mission; `site`/`origin` are stamped server-side
   (`INGEST_DEVICE_MAP`). Full model + tooling (revoke/rotate, OTA hygiene,
   anomaly quarantine, remote recovery): **[docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md)**.

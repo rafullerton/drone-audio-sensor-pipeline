@@ -15,6 +15,13 @@ It speaks the **same `POST /v1/bursts` contract** the phone already uses, so
 adopting it is a phone *config* change (point the phone's ingest URL at the
 gateway), **not a rebuild**.
 
+The gateway is **opaque to device signing**. It forwards the `X-Device-JWS`
+header **verbatim** on `/v1/bursts` and synchronously proxies the device-signed
+management plane —
+`/v1/enrollment/{challenge,register,status,rotate}`, `/v1/soh`, and
+`/v1/device-config` — straight through to `ingest`. It **never parses or mints
+signatures**; all verification happens at `ingest`.
+
 ## Why a middle-man (the credential split)
 
 The high-value **pipeline token lives only in the gateway**. Phones hold their
@@ -106,13 +113,11 @@ only outbound network reach to `ingest` and an open inbound port for the phones.
 
 ### Point the phones at it (no rebuild)
 
-Set each phone's ingest URL to the gateway and give it its **inbound** token —
-both via the IoT Hub twin, applied at runtime:
-
-```bash
-az iot hub device-twin update -n drone-audio-hub-mchmr -d GRANITE-003 \
-  --desired '{"config":{"ingest_url":"https://<gateway-host>/v1/bursts","ingest_token":"<phone-inbound-token>"}}'
-```
+Set each phone's ingest URL to the gateway and give it its **inbound** token.
+With the IoT Hub gone (decommissioned 2026-06-20), this now ships via the
+device-signed config plane: the phone polls `POST /v1/device-config` (proxied
+through the gateway to `ingest`), which returns the Azure-signed operational
+config it applies at runtime.
 
 The gateway then swaps that inbound token for the upstream `PREFIX-*` pipeline
 token. Provision the upstream token once in `ingest`'s allowlist as a `PREFIX-*`
@@ -137,7 +142,8 @@ token*).
 
 ## Endpoints
 
-- `POST /v1/bursts` — same contract as ingest; inbound-auth + prefix check → enqueue → `202`.
+- `POST /v1/bursts` — same contract as ingest; inbound-auth + prefix check → enqueue → `202`. `X-Device-JWS` forwarded verbatim.
+- `POST /v1/enrollment/{challenge,register,status,rotate}`, `POST /v1/soh`, `POST /v1/device-config` — synchronously proxied to ingest (opaque pass-through; no signing here).
 - `GET /healthz` — liveness.
 - `GET /readyz` — `200` when upstream URL+token are set (else `503`), with queue depth.
 - `GET /metrics` — JSON counters: `received / forwarded / rejected_upstream /

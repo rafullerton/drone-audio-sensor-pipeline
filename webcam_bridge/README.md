@@ -10,6 +10,13 @@ exactly like a phone burst.
 This is the Shaw bridge pattern (`../shaw_bridge`) with the QST API swapped for
 `yt-dlp | ffmpeg`. One thread per feed; a single Container App replica.
 
+Like Shaw, webcam_bridge is a **token-auth feeder**: it POSTs bursts under a
+gateway-prefix bearer token and is **exempt** from ingest's signature enforce
+(its prefix is not in `INGEST_ENFORCE_SIGNED_PREFIXES`). There is no IoT Hub /
+DPS / device-twin registration — those were decommissioned 2026-06-20. Device
+identity, site, and origin are **server-stamped** at ingest via
+`INGEST_DEVICE_MAP`.
+
 ## Feed roster
 
 `src/webcam_bridge/feeds.py` maps each feed's **device id → (URL, lat, lon,
@@ -54,18 +61,13 @@ PYTHONPATH=src WEBCAM_MOCK_AUDIO=true python -m webcam_bridge.main
 
 Config is the `WEBCAM_*` env (see `.env.example`).
 
-## Register the IoT Hub sensor
+## Identity (server-stamped)
 
-Each feed is a real IoT Hub device (`origin=webcam`):
-
-```bash
-python scripts/register_sensors.py --hub <HUB> --resource-group BattleLabAFTAC
-# writes .devices/WEBCAM-JACKSON-HOLE.conn; run the bridge with
-#   WEBCAM_MGMT_MODE=iothub WEBCAM_MGMT_CONN_DIR=.devices python -m webcam_bridge.main
-```
-
-In the cloud the Terraform app runs `WEBCAM_MGMT_MODE=local` (logs telemetry,
-still flows audio); flip to `iothub` once the `.conn` files are mounted/baked.
+There is **no device registration step** — the IoT Hub was decommissioned
+2026-06-20. The feed POSTs audio bursts under its gateway-prefix bearer token
+(`origin=webcam`); ingest stamps the device id, site, and origin from
+`INGEST_DEVICE_MAP`. (`scripts/register_sensors.py` and the `WEBCAM_MGMT_*` /
+`management.py` IoT Hub path are legacy and unused.)
 
 ## Deploy
 

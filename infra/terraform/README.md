@@ -20,6 +20,12 @@ Deploys into an **existing** resource group (RG-scoped access to
 - `azurerm_storage_management_policy` — two rules:
   - **`sim/`** → tier to **Cold** immediately, **delete at ~48h** (cost proof).
   - **`prod/`** → **Hot → Cool (1d) → Archive (30d)**, optional delete.
+- `gov_receiver.tf` — `drone-audio-gov-receiver`, a **TEMPORARY** dual-path
+  (SAS/blob vs. direct/Redis) A/B latency harness Container App for a government
+  zip feed. Carries a **teardown reminder block** — remove it after the A/B.
+- `iothub.tf` — **decommissioned 2026-06-20**: tombstoned to
+  `iothub.tf.decommissioned`, both hubs deleted, `azurerm_iothub.main` removed
+  from state. There is no IoT Hub / DPS / twin / C2D.
 
 ## Deploy
 
@@ -34,7 +40,7 @@ terraform apply
 ```
 
 > Requires write rights in the target RG. With RG-scoped Contributor this works;
-> with read-only access `apply` will fail (same wall the IoT Hub hit). If you
+> with read-only access `apply` will fail (same wall the IoT Hub once hit). If you
 > lack role-assignment rights, set `grant_acr_pull = false` and use ACR admin
 > credentials for the image pull.
 
@@ -51,8 +57,12 @@ terraform apply -var="ingest_image=$ACR/ingest:v1"   # roll the ingest revision
 terraform output ingest_url                          # https://<fqdn>/v1/bursts
 ```
 
-Point the phone (and any HTTP producer) at that URL; set `ingest_auth_token` and
-hand the same token to phones via IoT Hub twin config. The resampler/archiver/
+Point the phone (and any HTTP producer) at that URL; set `ingest_auth_token`.
+Phones now authenticate by **signing** each burst (`X-Device-JWS`) after enrolling
+an ES256 key, and pull any config (incl. a token, where used) from the signed
+`/v1/device-config` endpoint — there is **no IoT Hub twin** to hand tokens through
+(decommissioned 2026-06-20; `iothub.tf` is tombstoned as `iothub.tf.decommissioned`
+and `azurerm_iothub.main` was removed from state). The resampler/archiver/
 detector read the same Redis the ingest writes:
 
 ```bash
@@ -65,6 +75,18 @@ export ARCHIVER_REDIS_URL="$(terraform output -raw redis_url)"
 export ARCHIVER_BLOB_ACCOUNT_URL="$(terraform output -raw archiver_account_url)"
 # (managed identity) — or build a connection string from the account key.
 export ARCHIVER_BLOB_CONTAINER="$(terraform output -raw container_name)"
+```
+
+## Out-of-band env (set on apps, not yet in TF)
+
+These are live on the deployed apps but should eventually land in Terraform:
+
+```bash
+INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-   # phones (GRANITE-*) must sign; token feeders
+                                          # (ARGOS-SH* Shaw, webcam, GOV-*) are exempt
+ADMIN_DEVICES_SOURCE=registry             # admin Registered tab = signing registry
+ARCHIVER_SKIP_ORIGINS=sim,gov-noarchive   # don't archive sim / no-archive gov bursts
+SIM_MGMT_MODE=local                       # simulator self-manages (no central mgmt plane)
 ```
 
 ## Observe the cost proof

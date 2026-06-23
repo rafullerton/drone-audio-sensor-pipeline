@@ -12,7 +12,12 @@ confirm against the Azure **Government** price sheet before quoting.
 > now **GANON v6p "Phantom"** (~0.04–0.09 vCPU-s/burst warm, candidates only).
 > The old model assumed the detector cost ~0.4 vCPU/sensor — reality is ~**8×
 > cheaper**. Net: **compute is no longer the scaling driver**; fixed baseline +
-> per-sensor backing services (Log Analytics, Storage, IoT Hub) dominate.
+> per-sensor backing services (Log Analytics, Storage) dominate.
+>
+> **2026-06-20 — IoT Hub decommissioned.** Both IoT hubs (S1 + F1 sim) were
+> deleted; the device-signing management plane now rides the existing ingest
+> Container App + Cosmos at no separate cost. All IoT Hub line items below are
+> **removed** (the S1 ~$25/mo and DPS are gone, not re-homed).
 >
 > **2026-06-13 — baseline RECALCULATED against the live footprint: 4.75 → 8.0
 > vCPU / 9.5 → 16 GiB** (drone-audio, simulator off). The +3.25 vCPU is the
@@ -33,7 +38,7 @@ confirm against the Azure **Government** price sheet before quoting.
 | Container Apps — **idle** vCPU (warm min-replica) | $0.000008 / vCPU-s | Container Apps billing |
 | Container Apps — **idle** memory | $0.000001 / GiB-s | Container Apps billing |
 | Azure Cache for Redis — Standard **C1** (1 GB) | ~$55–101 / mo (used $75) | Redis pricing |
-| IoT Hub — **S1** × 1 unit | $25 / mo (~400k msgs/day) | IoT Hub pricing |
+| ~~IoT Hub — **S1** × 1 unit~~ | ~~$25 / mo~~ — **eliminated 2026-06-20** (decommissioned) | — |
 | Cosmos DB — serverless | $0.25 / M RU + $0.25 / GB-mo (~$15 est) | usage-based |
 | Storage — Standard_LRS Hot | ~$0.018 / GB-mo + ops (~$5 est) | usage-based |
 | ACR — Basic | ~$5 / mo | ACR pricing |
@@ -80,7 +85,8 @@ $ are commercial (×1.25 for Gov).
 > **Live-validated 2026-06-13** (`az`, MCHMR/Gov): deployed footprint —
 > always-on baseline **8.0 vCPU / 16 GiB** (`review`+`admin` min=0, `webcam`+
 > `simulator` off); the hot-path consumers (ast/detector/validator) run **min=2**
-> for the data→detect <1s tail. **IoT Hub S1×1** (+ free F1 sim hub); Redis
+> for the data→detect <1s tail. **No IoT Hub** (S1 + F1 sim hub deleted
+> 2026-06-20; mgmt plane rides ingest + Cosmos); Redis
 > **C1**; Cosmos serverless (usgovtexas); Storage LRS Hot; ACR Basic; **Log
 > Analytics PerGB2018, 30-day retention** (~0.2–0.35 GB/day ≈ ~$30/mo Gov at low
 > load — but now feeds more apps incl. FTS/qst, so watch it). NOTE: billing-API
@@ -94,12 +100,14 @@ replicas above the baseline only under burst load.
 
 ## Fixed backing services
 
-Redis C1 $75 · IoT Hub S1 $25 · Cosmos serverless ~$15 · Storage ~$5 ·
-ACR Basic $5 · Log Analytics ~$50 = **~$175/mo**
+Redis C1 $75 · Cosmos serverless ~$15 · Storage ~$5 ·
+ACR Basic $5 · Log Analytics ~$50 = **~$150/mo** (was ~$175; −$25 IoT Hub eliminated)
 
 ## Totals (current load, ~10 sensors)
 
-Compute (idle floor → active ceiling) + backing ~$175 commercial (~$219 Gov):
+Compute (idle floor → active ceiling) + backing ~$150 commercial (~$188 Gov;
+down from ~$175/~$219 — the −$25 IoT Hub is gone, shaving ~$25/mo commercial /
+~$31/mo Gov off every figure below; the table is not yet re-run):
 
 | | Monthly | Annual |
 |---|---|---|
@@ -116,8 +124,9 @@ baseline; the realistic floor is now ~$478 and the ceiling ~$999.)
 
 Model: **fixed baseline** (~$15/day Gov: always-on min replicas mostly idle +
 backing) **+ per-sensor variable**. Per sensor: compute ~0.025 vCPU ≈ $0.08/day
-Gov + non-compute (IoT msgs, Cosmos, Storage, Log Analytics) ~$1.6/sensor/mo ≈
-$0.05/day ⇒ **~$0.13/sensor/day Gov**.
+Gov + non-compute (SoH-to-Cosmos, Cosmos, Storage, Log Analytics) ~$1.6/sensor/mo ≈
+$0.05/day ⇒ **~$0.13/sensor/day Gov**. (No IoT-msg term — SoH now lands via signed
+`/v1/soh` on ingest, not IoT Hub.)
 
 Single source of truth: **`scripts/cost_projection.py`** (also generates
 `Cost_Projection_Azure.{svg,png}`). Total/mo = Compute(flat) + Platform(grows
@@ -135,8 +144,8 @@ with fleet) + Archive(grows with time); figures below are the **year-1 run-rate*
 Commercial ≈ Gov ÷ 1.25. Annual = 12 × monthly run-rate; **actual year-1 is
 ~5–10% lower** at large fleets (archive ramps from $0), and the **3-year run-rate
 is higher** as prod archive accumulates — see the Fleet×time chart. Band ≈
-**±40%**, now driven by **Log Analytics verbosity + Storage retention + IoT Hub
-units**, NOT compute (which is measured). The 2026-06-13 baseline correction
+**±40%**, now driven by **Log Analytics verbosity + Storage retention + SoH/Cosmos
+volume**, NOT compute (which is measured) and no longer IoT Hub units (decommissioned). The 2026-06-13 baseline correction
 (+8.0 vs 4.75 vCPU) adds ~$105/mo Gov flat — visible at the small end (current
 ~$450 → ~$495), negligible at 1000 (~$5.0k → ~$5.6k incl. fuller platform/archive).
 
@@ -187,8 +196,9 @@ Compute is no longer the driver, so the levers shifted:
    the fuzziest and now likely-largest variable line. Trim log verbosity.
 2. **Storage retention** — archive GB scales with fleet × retention; tier/expire
    aggressively (sim→delete 48h already; tune prod Archive window).
-3. **IoT Hub units** — SoH @ 60 s ≈ 1,440 msgs/day/sensor; an S1 unit covers
-   ~280 sensors. Lengthen the SoH interval to defer unit bumps.
+3. **SoH volume → Cosmos + Log Analytics** — SoH @ 60 s ≈ 1,440 reports/day/sensor
+   now lands via signed `/v1/soh` on ingest (no IoT Hub units to bump). Lengthen the
+   SoH interval to trim Cosmos writes + log lines at large fleets.
 4. **Fixed baseline** — 9 always-on min replicas. Drop more to scale-to-zero
    (admin already) or share processes if idle cost matters at small fleets.
 5. ~~Cheap voice gate~~ ✅ Silero. ~~Measure/optimize the detector~~ ✅ AE/Kilo

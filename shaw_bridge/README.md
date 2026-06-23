@@ -6,7 +6,7 @@ runs through the same detector → validator → TAK cascade as the simulated fl
 
 ```
 QST API ──/api/stream/audio──▶ shaw_bridge ──┬─ 5s FLAC bursts ──HTTPS──▶ ingest ─▶ Redis audio_bursts ─▶ cascade
-(real Argos SH sensors)                      └─ SoH telemetry ──────────▶ IoT Hub (ARGOS-SHAW-SH###, origin=argos)
+(real Argos SH sensors)                      └─ SoH ──POST /v1/soh──────▶ ingest (ARGOS-SH###, origin=argos)
 ```
 
 This is the Azure analog of the GCP `scripts/argos_live_pull` path, but pulls
@@ -15,18 +15,17 @@ instead of Argos Pub/Sub + GCS — no GCP dependency. The audio is **real**, not
 simulated; `origin=argos` keeps it distinct from the `sim` fleet (and gets the
 30-day detection retention vs sim's 1h).
 
-## Register the sensors in IoT Hub (real devices)
+## Auth and identity (token-auth feeder)
 
-```bash
-az login                                    # Azure Government
-python scripts/register_sensors.py --hub <HUB> --resource-group BattleLabAFTAC
-# or, without QST, from the bundled 33-station roster:
-python scripts/register_sensors.py --hub <HUB> --roster
-```
+shaw_bridge is a **bridge feeder**: it POSTs bursts under a gateway-prefix
+**bearer token** (`ARGOS-SH*`), not a device signature. It is **exempt** from
+ingest's signature enforce (the `ARGOS-SH*` prefix is **not** in
+`INGEST_ENFORCE_SIGNED_PREFIXES`). There is no IoT Hub / DPS / device-twin
+registration — those were decommissioned 2026-06-20. Device identity, site, and
+origin are **server-stamped** at ingest via `INGEST_DEVICE_MAP`.
 
-Creates `ARGOS-SHAW-SH###` device identities, tags each twin `origin=argos`, and
-writes `.devices/<id>.conn`. List them:
-`az iot hub query --hub-name <HUB> --query-command "SELECT deviceId FROM devices WHERE tags.origin='argos'"`.
+Device ids are `ARGOS-SH###` (the `SHAW` was dropped from the device id; "Shaw"
+remains the **site** only).
 
 ## Run the bridge
 
@@ -37,7 +36,7 @@ pip install -r requirements.txt
 cp .env.example .env     # fill in QST_* creds + SHAW_INGEST_URL (+ token)
 
 # all SH stations from QST -> the deployed ingest:
-SHAW_INGEST_URL=https://<ingest-fqdn>/v1/bursts SHAW_MGMT_MODE=iothub \
+SHAW_INGEST_URL=https://<ingest-fqdn>/v1/bursts \
     python -m shaw_bridge.main
 
 # subset:
@@ -52,19 +51,19 @@ Each station runs its own thread: pull a `WINDOW_SECONDS` window staying
 `LAG_SECONDS` behind real time (QST clips land with some delay), chop into
 5-second bursts, FLAC-encode, and POST to the ingest (same header/body contract
 as the phone `AudioUploader`). SoH is synthesized per station (Argos sensors
-don't report battery/RSSI) and sent to IoT Hub on the 60 s cadence. Native rate
-is 8 kHz (`Scell` channel); set `SHAW_TARGET_RATE=16000` to upsample.
+don't report battery/RSSI) and POSTed to ingest's `/v1/soh` on the 60 s cadence.
+Native rate is 8 kHz (`Scell` channel); set `SHAW_TARGET_RATE=16000` to upsample.
 
 ## Layout
 ```
 src/shaw_bridge/
-  config.py        QST + ingest + IoT Hub + pull config
+  config.py        QST + ingest + pull config
   qst.py           QST client: auth, source/station discovery, raw-PCM audio
   locations.py     33-station Shaw roster (public Argos positions)
   soh.py           per-station SoH synthesis
-  ingest_client.py 5s FLAC bursts -> Azure ingest (phone contract)
-  management.py     IoT Hub device client (telemetry + commands) + local stub
-  bridge.py        per-station pull -> chop -> post + telemetry loop
+  ingest_client.py 5s FLAC bursts + SoH -> Azure ingest (phone contract, bearer token)
+  bridge.py        per-station pull -> chop -> post + SoH loop
   main.py          discover stations, one thread each
-scripts/register_sensors.py   register SH sensors in IoT Hub (origin=argos)
+  management.py    legacy IoT Hub client (unused since the 2026-06-20 hub decommission)
+scripts/register_sensors.py   legacy IoT Hub registration (unused; identity now server-stamped)
 ```

@@ -19,14 +19,17 @@ Government**.
 - Terraform: `azurerm` **4.60.0 pinned**, `environment = "usgovernment"`,
   `resource_provider_registrations = "none"` (RG-scoped account can't register
   providers). Set `ARM_ENVIRONMENT=usgovernment` + `ARM_SUBSCRIPTION_ID=<MCHMR>`.
-- **Two-region split.** Management/registry/IoT Hub/Log Analytics/Storage live
+- **Two-region split.** Registry/Log Analytics/Storage live
   in **usgovvirginia** (`var.location`). The **compute plane** — Container Apps
   environment + Redis — is in **usgovtexas** (`var.compute_location` in
   `mchmr.auto.tfvars`) because usgovvirginia AKS capacity repeatedly failed.
   **Cosmos is also in usgovtexas** (migrated 2026-06-11 to co-locate with the
   validator's confirm path; account renamed `drone-audio-detections-mchmr-tx`).
-  Cross-region writes (Texas compute → Virginia IoT Hub/Blob) are low-volume
-  and fine. **Cosmos/Log Analytics location is force-new** — and serverless
+  Cross-region writes (Texas compute → Virginia Blob) are low-volume
+  and fine. **(IoT Hub was the other Virginia management resource; it is
+  DECOMMISSIONED — see the cutover note. The device registry is now the Cosmos
+  `device_keys`/`device_slots` containers, in Texas with the rest of Cosmos.)**
+  **Cosmos/Log Analytics location is force-new** — and serverless
   Cosmos is **single-region**, so relocating Cosmos again means a new account +
   data copy + app repoint (see Status), never an in-place apply.
 
@@ -35,7 +38,8 @@ Government**.
 ```
  phones / simulator / bridges (shaw, webcam)
    │  16 kHz audio, 5-second FLAC bursts
-   ├── management ──▶ Azure IoT Hub (identity/DPS, SoH telemetry 60s, C2D commands, twin config + OTA)
+   ├── management ──▶ signed HTTPS endpoints on ingest (NO IoT Hub):
+   │                    enroll/rotate /v1/enrollment/* · SoH /v1/soh · config+OTA+commands /v1/device-config
    │
    └── data: HTTPS POST ──▶ ingest ──XADD──▶ Redis: audio_bursts (16k, memory-only)
                                                 │  FOUR PARALLEL consumer groups read audio_bursts:
@@ -94,21 +98,44 @@ Silero. Real phones go through HTTPS `ingest`, same schema.)
 
 ## Device signing (Barrel Proof) — transport-neutral phone identity
 
-**Status (2026-06-20): built + deployed in SHADOW (verify on, enforce off).** Both
-GRANITE phones enrolled and verifying end-to-end on real Galaxy S8 hardware
-(GRANITE-004 direct, GRANITE-003 via the GCP gateway). Merged to `main` (PRs #3, #4).
-Plan: `docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md` (gitignored, local-only).
+**Status (2026-06-22): this IS the management plane — IoT Hub fully DECOMMISSIONED
+2026-06-20 (both hubs deleted).** Barrel Proof signing + the signed management
+endpoints (enroll/rotate/SoH/config) are the production identity, recovery, and
+control plane — there is no IoT Hub, DPS, device twin, C2D, or D2C telemetry
+anywhere. Both GRANITE phones run IoT-free and verify end-to-end on real Galaxy S8
+hardware (GRANITE-004 direct, GRANITE-003 via the GCP gateway). Enforce is
+**per-origin** (phones `GRANITE-*` MUST sign; token feeders exempt — see modes).
+Merged to `main` (PRs #3, #4). Plan:
+`docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md` (gitignored, local-only).
 
 **Codewords (whiskey theme; see memory `device-signing-codewords`):**
 - **Bonded** — the phone app (signs each burst/SoH with its Android-Keystore P-256 key)
-- **Rickhouse** — the enrollment service (`/v1/enrollment/{challenge,register,status}`)
+- **Rickhouse** — the enrollment service (`/v1/enrollment/{challenge,register,status,rotate}`)
 - **Barrel Proof** — the signed protocol (ES256 compact JWS in `X-Device-JWS`; the signed burst manifest binds the audio via `audio_sha256`)
-- **White Dog** — a pending (un-approved) phone in the enrollment review queue
+- **White Dog** — a pending (un-approved) phone in the enrollment review queue (admin **Pending Phones** page)
 - **Proofmark** — the device fingerprint (`kid` = base64url(SHA-256(SPKI)))
 
 **Why:** replace IoT-Hub-bound identity with a transport-neutral cryptographic one,
 so a phone's audio/SoH is provably from that device regardless of how it reaches
-Azure (direct, GCP relay, future AWS relay).
+Azure (direct, GCP relay, future AWS relay). **It also REPLACED IoT Hub outright**
+(2026-06-20 cutover): identity, key rotation, SoH, config/OTA/commands, and the
+durable recovery anchor all moved onto these signed endpoints + the Cosmos registry.
+
+**Management endpoints (all on `ingest`, all device-signed; Azure-signed ACKs):**
+- **Enrollment (Rickhouse):** `/v1/enrollment/{challenge,register,status,rotate}`.
+  Knox batch OTP → auto-accept; field / no-OTP → manual **Pending Phones** approval
+  in admin. `EnrollmentProvisioner` (phone) reads the Knox managed-config OTP via
+  `RestrictionsManager` and enrolls.
+- **Key rotation (KeyRotator, phone):** learns key expiry via `/v1/enrollment/status`,
+  rotates BEFORE expiry — the new pubkey is signed by the current key → `/v1/enrollment/rotate`
+  → Azure-signed ACK (dual-key handoff; old revoked only after the new confirms).
+- **SoH (SohUploader, phone):** signed `POST /v1/soh` → Redis `sensors:soh` (incl.
+  `appVersion`). Replaces the old twin reported-properties SoH.
+- **Config / OTA / commands (ConfigPoller, phone):** Azure-signed `POST /v1/device-config`
+  carries capture on/off, `soh_interval`, `config_version`, `key_expires_at`, the OTA
+  descriptor, and remote commands (wipe/reboot). Replaces twin `desired` + C2D + IoT OTA.
+- **Burst signing:** `X-Device-JWS` (ES256 compact JWS; `audio_sha256` binds the body);
+  atomic Lua replay/dedup on the ingest side.
 
 **Flow:** Bonded signs the burst manifest (device_id, message_id, per-boot boot_id,
 sequence, captured_ms, sample_rate, duration_ms, codec, lat/lon/alt, audio_sha256)
@@ -116,13 +143,15 @@ sequence, captured_ms, sample_rate, duration_ms, codec, lat/lon/alt, audio_sha25
 `kid` via the Cosmos registry cache → ES256 verify → device-binding check →
 recompute `audio_sha256`). On success the burst is stamped `signature_verified=1`.
 
-**Two ingest modes:**
-- **SHADOW** (`INGEST_VERIFY_SIGNATURE=1`, `INGEST_REQUIRE_SIGNATURE=0`) — verify +
-  stamp, **never drop**: a bad/unknown/unenrolled signature is logged and the burst
-  is published unsigned. **This is the LIVE state** (`ingest:signing-v3`).
-- **ENFORCE** (`REQUIRE_SIGNATURE=1`) — valid signature mandatory (401 bad/absent,
-  409 replay, atomic Lua replay path). **NOT enabled** — gated on a feeder endpoint
-  (else Shaw/feeders 403) + the open items below.
+**Enforcement (PER-ORIGIN — LIVE):** `INGEST_VERIFY_SIGNATURE=1`,
+`INGEST_REQUIRE_SIGNATURE=0` (global require off), and the per-origin gate
+**`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-`** — **phones (`GRANITE-*`) MUST sign**
+(401 on bad/absent, 409 replay, atomic Lua replay path); **token feeders are exempt**
+(`ARGOS-SH*` Shaw, webcam, `GOV-*`) and stay bearer-token-auth. This per-origin
+split is what let enforce go live without 403'ing the Shaw/gov/webcam feeders. (The
+earlier global-SHADOW mode — verify+stamp, never drop — is superseded by per-origin
+enforce; `INGEST_VERIFY_SIGNATURE`/`signature_verified`/`sensors:keystate` stamping
+still apply to every origin.)
 
 **Registry (two-model, Cosmos `drone` DB):** `device_slots` (PK `/device_id` →
 active_kid/pending_kid) + `device_keys` (PK `/kid` → public_key_jwk, status,
@@ -148,22 +177,24 @@ fixed vectors (`test-vectors/device_signing_vectors.json`). Kotlin 19 tests / Py
 the operator principal holds a Cosmos Built-in Data Contributor grant for bring-up
 registration (revocable).
 
-**Open (next build):** Bonded does not yet do the enrollment handshake — keys are
-registered manually during bring-up (a debug startup log emits kid + public-key PEM;
-registered via the registry). JWE-wrapping the OTP (so a relay can't read it), real
-attestation verification, the Easy-Auth-gated admin OTP-issuance API, and the **sim
-signing through ingest for rolling/expired-key testing** remain.
+**Done since the cutover (2026-06-20):** Bonded now does the full enrollment
+handshake (`EnrollmentProvisioner` ← Knox managed-config OTP → `/v1/enrollment/*`;
+no more manual bring-up key registration), `KeyRotator` rotates keys live, and the
+**simulator signs through ingest** (`SIM_SIGNED=1`) for rolling/expired-key testing.
+**Open (next build):** JWE-wrapping the OTP (so a relay can't read it), real
+attestation verification, and the Easy-Auth-gated admin OTP-issuance API remain.
 
 ## Components (each is its own dir + service)
 
 | Dir | Role | In → Out | Lang | Status |
 |---|---|---|---|---|
 | `ast_filter/` (→ **voice_filter**) | **voice SIDECAR scorer** (parallel consumer of `audio_bursts`, not a gate): scores voice, writes per-burst verdict `voice:<msg_id>` (TTL) for the archiver; per-device audio heartbeat; voice→Cosmos `kind=voice` + audit (observability). Forwards no audio, deletes no entries | `audio_bursts` (grp `ast`) → `voice:<msg_id>` keys (+ Redis `sensors:audio`, `voice_suppressed` audit, Cosmos) | Python | ✅ **deployed REAL — sidecar ROLLED 2026-06-18** (`voice-filter:sidecar-v1`, app **`drone-audio-voice-filter`**, **Silero VAD** ONNX, ~17 ms/burst; `AST_BATCH_COUNT=50`; Redis-6.0 PEL reclaim). Now a **parallel consumer** (grp `ast`) on `audio_bursts` — the old serial `audio_bursts_raw`→tag→`audio_bursts` relay ahead of the detector is retired; producers (ingest/sim) write `audio_bursts` directly. **Ack-after-durable-verdict** (`5e37c06`): a burst is XACKed only once its `voice:<msg_id>` verdict is written (else left in PEL for reclaim retry; undecodable → explicit fail-closed verdict) so the archiver's fail-closed strip can't silently delete healthy audio. Source dir, TF vars (`ast_filter_*`), env prefix (`AST_*`), group (`ast`) unchanged |
-| `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips; **realistic SoH** | — → `audio_bursts` (Redis) + IoT Hub twins | Python | ✅ **running 10 sensors** (`simulator:blantons-v1`, **BLANTONS-001..010 @ Buffalo Trace Distillery**, site `Buffalo Trace`). **RENAMED 2026-06-20** from `DRONE-SENSOR-*`: the fleet is ringed around Buffalo Trace (Frankfort KY, 38.2009/-84.8731, ~140 m) **with altitude** (in the burst as `alt`); old `DRONE-SENSOR` IoT identities deleted + 10 `BLANTONS` provisioned (tags `origin=sim`). **Sim site is now SHOWN** (admin no longer collapses sim to R&D — `normalize_site`); the **`origin=sim` SOURCE is the archive-prevention flag** (archiver `SKIP_ORIGINS` defaults to `sim` ⇒ simulated audio is **never archived**). **Realistic SoH LIVE 2026-06-19:** each fake phone runs a stateful `DeviceHealth` model (`device.py`) that evolves per heartbeat (60 s) — battery slowly **discharges** while idle and **recharges** (faster) when it drops to ~18 %, cycling; **temp** drifts to a warmer setpoint while **charging** (phones heat on the charger) and back to ambient when idle; each device seeded out of phase. SoH is reported to **IoT Hub twin reported properties** (`batteryPercent`/`batteryTemperatureDeciC`/`charging`/`networkType`/`wifiRssiDbm`/`cellularRssiDbm`/`sohReportedAtMs` — the names the admin Registered tab reads) plus the existing D2C telemetry. **Radio signal:** `networkType=wifi` (the fleet is WiFi-served — hence the SNTP time-sync); the admin Registered SoH cell shows **both** powers — `· wifi <rssi>dBm · cell <rssi>dBm`. Real phones report a genuine `wifiRssiDbm` with `cellularRssiDbm=0` (cell hidden ⇒ wifi power only); the sim **simulates both** (stable per-device `wifiRssiDbm` + `cellularRssiDbm` bases, light jitter) so both render (`admin:bothrssi-v1`). **Operator control — `set_charging`:** a C2D / direct-method command pins a device's charging state (`{"charging": true|false|null}`, null = release to auto) — e.g. `az iot hub invoke-device-method -d DRONE-SENSOR-006 --method-name set_charging --method-payload '{"charging": true}'`; pinned-on holds near 100 % and warms up. **Caveat:** a sim redeploy restarts all 10 devices, re-randomizing battery and **clearing charging overrides** — re-apply after deploy. To make it visible, the 10 sim phones are registered in the **prod hub** (`drone-audio-hub-mchmr`, tags `origin=sim`) — the one the admin reads — so Registered now lists **46** (36 real + 10 sim, sim→R&D site). Delivery: `SIM_MGMT_MODE=iothub` + **`SIM_MGMT_CONN_JSON`** (a `{device_id: conn_str}` secret map — new `MGMT_CONN_JSON`, avoids mounting per-device `.conn`); both set out-of-band (NOT in `simulator.tf`). NOTE (QST API, probed 2026-06-19): QST has **no device SoH** (battery/temp/charging) — Argos acoustic sensors don't carry it; the closest is *data* health (`/api/inventory/health-summary`: streaming/delayed/offline + coverage %, per-station `latest_end`). The 500-sensor `staggered-v1` image stays in ACR for stress tests (1k runbook `docs/STRESS_TEST_1K.md`) |
+| `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips; **realistic SoH**; signs like a real phone | — → `audio_bursts` (Redis, signed) + signed `/v1/soh` | Python | ✅ **running 10 sensors** (`BLANTONS-001..010 @ Buffalo Trace distillery`, Frankfort KY 38.2009/-84.8731 ~140 m, site `Buffalo Trace`, `origin=sim`). **IoT-FREE post-cutover (2026-06-20):** `SIM_MGMT_MODE=local` (no IoT Hub, no twins) and **`SIM_SIGNED=1`** — the sim signs BOTH bursts AND SoH exactly like a real phone (Barrel Proof), with a **status-learn key model** (learns expiry via `/v1/enrollment/status`; no force-rotate on boot). The fleet is ringed around Buffalo Trace **with altitude** (burst field `alt`). **`origin=sim` is the archive-prevention flag** (archiver `SKIP_ORIGINS` defaults include `sim` ⇒ simulated audio is **never archived**); the sim site is shown (admin no longer collapses sim to R&D). **Per-device clip override:** `SIM_AUDIO_SAMPLE_CLIP_DIR_OVERRIDES` (e.g. `BLANTONS-002 → /app/data/sim_shaw_empty_4h`). **Realistic SoH:** each fake phone runs a stateful `DeviceHealth` model (`device.py`) evolving per heartbeat — battery discharges idle / recharges below ~18 %; temp drifts warmer while charging, back to ambient idle; seeded out of phase. SoH fields (`batteryPercent`/`batteryTemperatureDeciC`/`charging`/`networkType`/`wifiRssiDbm`/`cellularRssiDbm`/`sohReportedAtMs`) post via the signed `/v1/soh` endpoint → `sensors:soh` (the admin reads these). `networkType=wifi`; the sim simulates both wifi + cell RSSI so both render. **Historical (pre-cutover, GONE):** the old narrative — `set_charging` C2D / direct-method, `SIM_MGMT_MODE=iothub` + `SIM_MGMT_CONN_JSON`, registering sim phones in the prod hub for visibility, twin reported-properties SoH — is obsolete (no IoT). The 500-sensor `staggered-v1` image stays in ACR for stress tests (1k runbook `docs/STRESS_TEST_1K.md`) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ✅ **deployed** (`shaw-bridge:argos-v1`, live-pull; **RENAMED 2026-06-20: device ids `ARGOS-SHAW-SH###` → `ARGOS-SH###`** — "SHAW" dropped from the data-plane id (a captured device shouldn't name its site); the **site label keeps "Shaw"** and admin `normalize_site` keys Shaw on the label / `ARGOS-` family. Ingest allowlist owner `ARGOS-SHAW-*` → `ARGOS-SH*` (covers old+new for a no-drop cutover); 33 IoT identities renamed `ARGOS-SHAW-*`→`ARGOS-*`; stale `ARGOS-SHAW-*` Redis heartbeats cleaned. `device_id_for` in `locations.py`. **2026-06-15 clean-WAV fix:** `qst.py fetch_audio` now pulls the EXTERNAL **`/api/v1/audio`** (clean RIFF/WAVE; sample rate from the `fmt` chunk), NOT the internal **`/api/stream/audio`** whose FRAMED binary/JSON frame headers leaked into the PCM as full-scale spikes = the **clicks / vertical lines**. Verified live SH006: stream-as-int16 = 56 spikes (header length fields 257/284 as samples) vs `/api/v1/audio` 0 spikes; post-deploy Shaw bursts all clean. Canonical fix in `jwehlen-cell/qst-client` (`qst.py` gitignored here, staged at build). **Archived pre-fix `prod/ARGOS-SHAW-*` FLAC still carry the clicks — re-backfill pending (Status).** Prior: `SHAW_WINDOW_SECONDS=120` > `POLL=15` for catch-up headroom — window==poll drifted live stations hours behind. **2026-06-13 odd-byte fix:** `qst.py fetch_audio` now trims an odd trailing byte before `np.frombuffer(<i2)` and swallows QST 404 as "no audio" — previously every odd-length QST response crashed the pull, was caught as a generic failure, and the cursor skipped the whole window, silently dropping ~half of every active station's audio. **Closer-to-live (same day):** `SHAW_LAG_SECONDS` 45→**20** (freshest burst ~27 s old vs ~55 s); made lossless by a cursor rule that **waits** (doesn't advance) on a partial sub-burst sliver at QST's frontier — cursor only **skips** on a *confirmed-empty* (404/empty) window, holds on a transient error, advances on real bursts. **Paced emission (`shaw-bridge:paced-v1`):** when caught up to the frontier the bridge now spaces each burst's POST ~`burst_seconds` apart (`PACE_EMISSION`/`PACE_MAX_BURSTS`) instead of dumping a poll's worth at once — bursts ARRIVE one-per-5 s like a phone, so the review/QST **Live** spectrogram renders a smooth stream instead of clumps-with-black-gaps; a backlog > `PACE_MAX_BURSTS` still flushes fast so catch-up is never throttled (trailing poll-wait absorbs the pacing time). Costs ~10 s of edge freshness (~40 s vs 27 s) for smoothness) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
-| `phone/` | Android app: IoT Hub mgmt + twin/OTA, HTTPS audio | — → ingest + IoT Hub | Kotlin | ✅ **on real S8s** (PATRICK-003/004 connected) |
-| `ingest/` | HTTPS burst receiver, **per-device bearer auth** | HTTPS → `audio_bursts` | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof SHADOW** (`ingest:signing-v3`; per-device bearer tokens ENFORCED; **device-signature verification in SHADOW** — `INGEST_VERIFY_SIGNATURE=1`/`REQUIRE_SIGNATURE=0`, verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`, never drops. Writes `audio_bursts` directly. `INGEST_AUTH_TOKENS` (owner `ARGOS-SH*`/`GRANITE-*`) + the signing env set out-of-band — see "Device signing" + Status) |
+| `gov_receiver/` | **TEMPORARY dual-path A/B latency harness** for a government `zip{json,wav}` feed. **SAS/blob path:** polls `govinboundmchmr/inbound` → device `<src>-SAS` (archived). **DIRECT/Redis path:** `HTTP POST /gov/upload` → device `<src>-RDS` (not archived). Both unzip → 5 s FLAC bursts → `audio_bursts`. One container SAS serves both handshakes | blob `inbound` + `POST /gov/upload` → `audio_bursts` | Python | ✅ **deployed** (Container App **`drone-audio-gov-receiver`**). A/B harness only — **teardown reminder lives in `gov_receiver.tf`**. `GOV-*` ids are token-auth (signature-exempt); `RDS` origin is `gov-noarchive` (archiver `SKIP_ORIGINS=sim,gov-noarchive`) |
+| `phone/` (codeword **Bonded**) | Android app: **IoT-FREE** signed mgmt + HTTPS audio. Signs each burst (`X-Device-JWS`) + SoH; `EnrollmentProvisioner` (Knox managed-config OTP → `/v1/enrollment/*`), `KeyRotator`, `SohUploader` → `/v1/soh`, `ConfigPoller` → `/v1/device-config` (capture on/off, OTA, commands) | — → ingest (signed bursts + signed mgmt endpoints) | Kotlin | ✅ **on real S8s** (**GRANITE-003/004** — PATRICK phones renamed to the GRANITE codeword). `AppConfig.iotEnabled=false`, `IotHubManager` gated off (no IoT Hub/DPS/twin/C2D). **Capture start/stop is cloud-only via the signed `/v1/device-config`** (NOT C2D anymore) |
+| `ingest/` | HTTPS burst receiver + **the management plane** (signed `/v1/enrollment/*`, `/v1/soh`, `/v1/device-config`); **per-device bearer auth** for token feeders + **per-origin signature enforce** for phones | HTTPS → `audio_bursts` (+ `sensors:soh`, Cosmos registry) | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof ENFORCE (per-origin)** — `INGEST_VERIFY_SIGNATURE=1`/`INGEST_REQUIRE_SIGNATURE=0` + **`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-`** (phones MUST sign or 401; `ARGOS-SH*`/webcam/`GOV-*` feeders stay token-auth). Verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`; hosts the enroll/rotate/SoH/config endpoints (replaces IoT Hub). Writes `audio_bursts` directly. `INGEST_AUTH_TOKENS` + `INGEST_ENFORCE_SIGNED_PREFIXES` + signing env set out-of-band — see "Device signing" + Status |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **at flush joins the voice gate's `voice:<msg_id>` verdict by stream id, then strips a voice burst unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container; missing verdict ⇒ fail-closed) | `audio_bursts` (+ `voice:<msg_id>`) → Blob | Python | ✅ **deployed** (`archiver:skipsim-v1`, writing to Blob). **2026-06-20: `SKIP_ORIGINS` defaults to `sim`** — simulated audio is NEVER archived (acked + dropped, no blob/catalog; detection still runs). **Verdict-join LIVE 2026-06-18** with the voice sidecar (`ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED=true`): at flush MGETs `voice:<msg_id>` per burst; a present verdict sets is_voice, a missing one is fail-closed (treated as voice). Also carries the hourly-blob **dedup fix** (`HourBucket.add` dedups by stream id; reclaim idle-threshold raised above the bucket window) — stopped the ~2.5× duplication |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
@@ -172,13 +203,14 @@ signing through ingest for rolling/expired-key testing** remain.
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=tak → `tak_receiver`** (2026-06-13) — sends CoT over internal TCP to the test receiver (`TAKPUB_TAK_HOST=drone-audio-tak-receiver`); heartbeat/PEL-redelivery/dedup retained. Set `tak_sink=drop` to log-only |
 | `tak_receiver/` | **CoT test receiver**: asyncio TCP server, parses newline-delimited CoT from tak_publisher → Redis `cot_received` (shown in admin **TAK** tab). NOT a real TAK server (no relay/EUD mgmt) | TCP 8087 (internal) → Redis `cot_received` | Python | ✅ **deployed** (`tak-receiver:v1`, `tak_receiver.tf`, internal TCP ingress, min=max=1) — replaces the removed FreeTAKServer for transport testing |
 | ~~`infra/terraform/fts.tf`~~ | **REMOVED 2026-06-13** — FreeTAKServer core + web UI deleted (apps, `fts.tf`, `fts_proxy/` nginx sidecar, `fts_*` vars, TF state). It was external + open (default admin/password, ephemeral state, broken status widget) and unused (no real TAK client ever connected). tak_publisher reverted to `drop`. | — | — | ❌ **deleted** |
-| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness; stray senders pruned), Registered, **Replay** (on-demand GANON over a station's archived audio), **TAK** (received CoT from `tak_receiver` — table + map, transport diagnostic), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos + Redis + Blob (+ IoT Hub) | Python/FastAPI | ✅ **deployed** (`admin:sensors-source-v1`, HTTPS; Detections/Availability/TAK behind admin auth + site-RBAC; Detections + Availability ported from the retired `review/`; Replay bundles the GANON v6p pkg). **Sensors-tab SoH parity (`codeword-soh-v2`, 2026-06-19):** the Sensors tab now renders the same SoH cell as Registered — battery % · temp · charging ⚡ · `wifi <rssi>dBm` · `cell <rssi>dBm` — via the `/sensors` route joining the twin SoH (now incl. `wifi_rssi_dbm` + `network_type`) onto the audio-heartbeat rows, with the undefined-safe `is number` guards. **Registered-tab 500 fixed 2026-06-18:** `sidecar-v1` paired the new SoH template with an older `devices.py` that never emitted `battery_temp_c`/`battery_percent`/`cell_rssi_dbm`, so under Jinja StrictUndefined `Undefined is not none` passed and `'%.1f'|format(Undefined)` raised. Template SoH guards hardened `is not none`→`is number` (undefined-safe), rebuilt + rolled. **Registered tab → IoT Hub registry (LIVE 2026-06-19):** flipped from `ADMIN_DEVICES_SOURCE=local` (derived the list from *recent detections* — showed only devices with a recent confirm) to **`iothub`**, so it now lists the real registry (all 36 devices: 33 Shaw + 2 phones + webcam) with twin-reported SoH/version + C2D lifecycle commands. Needs the IoT Hub **`registryRead`** SAS as secret `iothubcs` → env **`ADMIN_IOTHUB_CONNECTION_STRING`** (set out-of-band, NOT in `admin.tf` — a full apply reverts both env to `local`/empty). **GOTCHA (cost ~an hour):** admin config reads every var with an `ADMIN_` prefix (`config._env` does `os.environ["ADMIN_"+name]`); the env was first set as bare `IOTHUB_CONNECTION_STRING` and silently ignored (repo `_env` namespace) — admin out-of-band env MUST carry the `ADMIN_` prefix. Also hardened (`iothub-fix-v1`): `IoTHubDeviceRepo.connect()` now logs the connection-string len+HostName (never the key) and raises a clear error on empty/malformed; `lifespan()` catches a device-repo connect failure and **falls back to local mode** instead of crashing the whole admin app. Most registry rows read `Disconnected` (Shaw is bridge-fed via `ingest`, phones still 401 on DPS) — the **Sensors** tab (audio heartbeat) is the real liveness signal |
+| `admin/` | operator dashboard: Status (two latencies, sub-2 s in ms), **Detections** (browse, `_ts`-windowed), **Availability** (audio coverage Hot/Cool/Archive from `audio_catalog`), **Sensors** (audio liveness + SoH + Barrel Proof key stoplight; stray senders pruned), **Registered** (signing registry), **Pending Phones** (`/pending` — approve/reject enrollments), **Replay** (on-demand GANON over a station's archived audio), **TAK** (received CoT from `tak_receiver` — table + map, transport diagnostic), Users (Entra-only writes); **sites grouping (Patrick · Shaw · R&D)**; auth + site-RBAC | Cosmos (incl. `device_slots`/`device_keys` registry) + Redis (`sensors:soh`/`sensors:keystate`) + Blob | Python/FastAPI | ✅ **deployed** (HTTPS; Detections/Availability/TAK/Pending behind admin auth + site-RBAC; Replay bundles the GANON v6p pkg). **Registered tab → SIGNING REGISTRY (post-cutover):** `ADMIN_DEVICES_SOURCE=registry` — reads `device_slots`/`device_keys` + `sensors:soh` (the IoT-Hub-registry path `ADMIN_DEVICES_SOURCE=iothub` is **DEAD**; IoT Hub deleted). SoH (battery % · temp · charging ⚡ · wifi/cell RSSI) comes from the signed `/v1/soh` writes to `sensors:soh`, not twins. **NEW Pending Phones page (`/pending`):** lists White Dog (un-approved) enrollments → **approve** (bind `kid`→`device_id`) / **reject**; `otp_incident` rows are reject-only. **Sensors tab:** SoH from `sensors:soh` + a **key-validation stoplight** (verified / failed / unsigned) from `sensors:keystate`. (Historical: Registered once read the IoT Hub `registryRead` SAS via `ADMIN_IOTHUB_CONNECTION_STRING` with twin SoH + C2D commands; gone with the cutover.) |
 | ~~`review/`~~ | **RETIRED 2026-06-13** — QST-analog operator UI was external + **unauthenticated** (open detection data + audio); deleted. Its **Detections + Availability** views moved into the authenticated `admin/`. Live spectrogram / Multi grid / signatures / time-window audio were NOT ported (removed with the app). Code in git history. | — | — | ❌ **deleted** (app, code, `review.tf`, CI matrix, TF state all removed) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
 
-**Test-only vs production:** `simulator`, `webcam_bridge`, and `tak_receiver`
-(+ the admin TAK tab, the F1 sim IoT hub, baked sim audio, the bootstrap
+**Test-only vs production:** `simulator`, `webcam_bridge`, `gov_receiver` (a
+temporary A/B harness), and `tak_receiver`
+(+ the admin TAK tab, baked sim audio, the bootstrap
 `jwehlen@gmail.com` admin, and mock model modes) are **TEST-ONLY — left behind
 in a production run.** Test Container Apps are tagged **`tier = "test"`** and
 count-gated on `*_enabled` flags. Authoritative list + production deploy
@@ -287,12 +319,15 @@ Steps for a producing feeder:
    exist). Non-`sim` origins get the prod 30-day Cosmos TTL; use `sim` if you
    want detections to self-expire in ~1 h.
 
-4. **Define the IoT sensor(s)** (management-plane visibility — identity, twin
-   tag, SoH, C2D). Copy `scripts/register_sensors.py`: it `az iot hub
-   device-identity create` + twins `{origin, environment, fleet}`. The data path
-   flows **without** this (no allowlist anywhere), but register so the device
-   shows in admin/registry and can take commands. Bridge runs `MGMT_MODE=local`
-   (logs SoH) until you mount the per-device `.conn` and flip to `iothub`.
+4. **Register the sensor in the signing registry** (management-plane visibility —
+   identity, keys, SoH). **There is no IoT Hub** (decommissioned 2026-06-20): a
+   phone-class device enrolls via `/v1/enrollment/*` (Knox OTP → auto-accept, or
+   field/no-OTP → admin **Pending Phones** approval) and lands in the Cosmos
+   `device_slots`/`device_keys` registry; a token feeder just needs its `INGEST_AUTH_TOKENS`
+   owner entry. The data path flows on the bearer token alone; registry membership
+   is what makes the device show in admin/Registered and report SoH (signed `/v1/soh`).
+   (`scripts/register_sensors.py`'s old `az iot hub device-identity create` path is
+   historical — no IoT Hub to register against.)
 
 5. **Deploy as a Container App.** Copy `infra/terraform/webcam_bridge.tf`: a
    no-ingress app, **count-gated on an `_enabled` bool** (staged off by default),
@@ -479,12 +514,13 @@ ever paid when you deliberately pull audio back for re-processing.
   **GANON v4** (independent-modality template matcher + TP/FP gate) is the
   **validator** (stage 2), running as its own standalone Redis service from
   **`jwehlen-cell/ganon-v4`**. The **QST** client lives in **`jwehlen-cell/qst-client`**.
-- **`origin` tag** on every burst + IoT Hub device twin: `device` (phones),
-  `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge — now
-  set to `sim` via `WEBCAM_ORIGIN=sim`, treated as R&D test gear). Simulator/sim
-  data is tagged `sim` end-to-end (twin tag, stream field, `sim/` blob prefix,
-  short Cosmos TTL) for the cheap self-deleting lifecycle; other origins get the
-  prod TTL.
+- **`origin` tag** on every burst (no IoT twin anymore — IoT Hub gone; for phones
+  ingest stamps site+origin server-side from the device id, see Gen 3.20): `device`
+  (phones), `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge
+  — now set to `sim` via `WEBCAM_ORIGIN=sim`, treated as R&D test gear),
+  `gov-noarchive` (gov_receiver RDS path). Simulator/sim data is tagged `sim`
+  end-to-end (stream field, `sim/` blob prefix, short Cosmos TTL) for the cheap
+  self-deleting lifecycle; other (non-skip) origins get the prod TTL.
 - **Sites (admin only).** The raw `site` field is a per-device label, so the GCP
   "sites" grouping is recreated at read time in the admin (`admin/site.py`):
   SH/Shaw→`Shaw`, Patrick phones→`Patrick`, webcam/sim→`R&D`. Covers historical +
@@ -576,17 +612,17 @@ ever paid when you deliberately pull audio back for re-processing.
   on a Device-Owner phone, else operator-confirmed.
 - **Remote self-recovery (Gen 3.18) — built + DEPLOYED 2026-06-19.** The fleet
   is unattended for **months** and must self-heal after an unexpected outage
-  (solar panel snows over → wind clears it → cold boot, no human). Recovery loop:
-  device wakes → re-auths to IoT Hub with its **durable identity key** → fetches
-  twin `desired` → applies `desired.config.ingest_token`/`ingest_url` → resumes.
-  **Fix that makes it work:** `AudioCaptureService.handleDesired` now reads the
-  **canonical snake_case** twin keys the cloud actually pushes (`ingest_token`/
-  `ingest_url`; camelCase kept as fallback). *Before 3.18 it read only camelCase,
-  so a token rotated while a device was dark was **silently dropped** — recovery
-  was broken.* It reports `ingestTokenRev` (last 6 chars, never the secret) to
-  reported twin so the cloud can confirm uptake. Cloud half = `scripts/twin_refresh.py`
-  (below). **The recovery anchor is the IoT identity key — tooling must never burn
-  it for a merely-offline device** (see server/ops hardening). Runbook:
+  (solar panel snows over → wind clears it → cold boot, no human).
+  **RECOVERY ANCHOR (post-cutover 2026-06-20):** the durable anchor is now the
+  device's **signing key + the Cosmos registry** — NOT the IoT Hub identity (deleted).
+  A dark device wakes → `ConfigPoller` pulls the signed `/v1/device-config` (current
+  `ingest_url`/capture state/etc.) and `KeyRotator` rotates its key via
+  `/v1/enrollment/*` if expiry is near — **no IoT re-auth**. Re-enrolling with a fresh
+  OTP regenerates the key, so the anchor is recoverable even if the key is lost.
+  (Historical Gen 3.18 mechanics, now superseded: the device re-authed to IoT Hub
+  with its durable identity key and read twin `desired.config.ingest_token`/`ingest_url`;
+  `handleDesired` snake-case fix; `ingestTokenRev` reported to twin. All twin/IoT
+  plumbing is gone — config now arrives via the signed endpoint.) Runbook:
   [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md) → *Remote recovery*.
   **Deploy status:** debug-signed APK (signer `f2611c1e…`, matches the installed
   build ⇒ OTAs cleanly) uploaded to the now-private `apks` blob; `desired.ota`
@@ -620,11 +656,12 @@ ever paid when you deliberately pull audio back for re-processing.
   **Codeword device id:** the DATA-plane id (x-device-id + kiosk display + Cosmos
   detections + ingest allowlist owner) is now an opaque **site codeword —
   `GRANITE` = Patrick** (PHONE-PATRICK-003→**GRANITE-003**, -004→**GRANITE-004**).
-  The **IoT Hub identity keeps its own name** (`PHONE-PATRICK-003/004`) — it's the
-  management/recovery anchor, and all twin/OTA/`sensor_cred`/`twin_refresh` tooling
-  still targets it; only the data-plane id changed. Set via twin
-  `desired.config.device_id` (handleDesired applies it live — `DeviceIdentity` is no
-  longer memoized). **Rollout (verified):** OTA 3.20 → both phones on vc20; ingest
+  (Historical: at the time of Gen 3.20 the IoT Hub identity kept its own name
+  `PHONE-PATRICK-003/004` as the management/recovery anchor; that anchor — and IoT
+  Hub itself — is **GONE post-cutover**. The device is now fully GRANITE end-to-end
+  and the anchor is the signing key + Cosmos registry.) Set via twin
+  `desired.config.device_id` (handleDesired applied it live — `DeviceIdentity` is no
+  longer memoized); the live equivalent is the signed `/v1/device-config` `device_id`. **Rollout (verified):** OTA 3.20 → both phones on vc20; ingest
   rolled `ingest:codeword-v1` + `INGEST_DEVICE_MAP` env (GRANITE-003/004 + the old
   PHONE-PATRICK ids → Patrick/device, for a lossless transition); allowlist owners
   re-labeled PHONE-PATRICK-003/004→GRANITE-003/004 (token VALUES unchanged); twin
@@ -644,7 +681,10 @@ ever paid when you deliberately pull audio back for re-processing.
   (`device_alias`/`device_alias_reverse`) + `repos/devices.py`. Out-of-band env (not
   in `admin.tf`) — same drift caveat.
   **IoT-identity rename — BOTH PHONES DONE on-cable (2026-06-19). No PATRICK
-  identities remain.** Final state: IoT identities = `GRANITE-003` + `GRANITE-004`
+  identities remain.** *(HISTORICAL: this whole IoT-identity-rename runbook predates
+  the 2026-06-20 IoT-Hub decommission — there are no IoT identities at all anymore.
+  Kept as the device-rename procedure of record; the `az iot hub`/twin steps are no
+  longer applicable.)* Final state: IoT identities = `GRANITE-003` + `GRANITE-004`
   (both Connected); `ADMIN_DEVICE_ALIAS` **removed** (identity==codeword, no alias
   needed); `INGEST_DEVICE_MAP` trimmed to `{GRANITE-003, GRANITE-004}`; allowlist
   owners + per-device OTA blobs + twins all GRANITE. The phones are fully GRANITE
@@ -688,8 +728,9 @@ ever paid when you deliberately pull audio back for re-processing.
   lost — select a Wi-Fi") so an operator joins a new SSID **without leaving kiosk**
   (no settings access, no security bypass). Auto-reverts to status when a network
   returns. **(2) Start/Stop:** on a **Device Owner** (production kiosk) the on-device
-  Start/Stop buttons are **hidden** — capture is cloud-only via IoT Hub C2D
-  set-state from the admin; buttons remain for dev/installer (non-DO) builds.
+  Start/Stop buttons are **hidden** — capture is cloud-only (was IoT Hub C2D
+  set-state; **post-cutover it is the signed `/v1/device-config` capture flag** via
+  `ConfigPoller`); buttons remain for dev/installer (non-DO) builds.
   Shipped debug-signed `app-3.22.apk` (vc22 — bumped past the vc21 burned on
   GRANITE-004 by the expired-SAS test), per-device OTA to GRANITE-003/004 (3.20's
   receiver self-heals kiosk on install).
@@ -774,7 +815,8 @@ ever paid when you deliberately pull audio back for re-processing.
     `KnoxDeviceManager` = port-target stub). Tools (all dry-run/alert-only by
     default, `az`-auth):
     - `scripts/sensor_cred.py` — `list`/`revoke`/`rotate` a device's ingest token
-      (+ IoT identity disable/wipe). One-command stolen-phone/gateway revoke.
+      (+ registry-slot disable/wipe; was IoT-identity disable, now the Cosmos
+      signing-registry slot). One-command stolen-phone/gateway revoke.
     - `scripts/ota_push.py` — OTA push with **SAS hygiene** (short TTL default 7 d
       not 90; hand-built URL not `--full-uri`) + `lock-apks` (private container).
       **PER-DEVICE SAS (2026-06-19):** each phone gets its own blob path
@@ -800,21 +842,21 @@ ever paid when you deliberately pull audio back for re-processing.
       count) so reconnect catch-up isn't mistaken for a flood. TF
       `quarantine_watch.tf` (count-gated `quarantine_watch_enabled`, off by
       default; image built from `scripts/Dockerfile.quarantine`, context `scripts/`).
-    - `scripts/twin_refresh.py` — **cloud half of remote recovery.** Reconciles
-      each twin's `desired.config.ingest_token` against the live allowlist (so a
-      device dark during a rotation wakes to the CURRENT token) + re-mints the
-      short OTA SAS for the already-uploaded blob before it lapses. Dry-run by
-      default; run on a schedule (`--apply --interval 21600`). Never touches the
-      IoT identity.
+    - `scripts/twin_refresh.py` — **cloud half of remote recovery** *(HISTORICAL —
+      IoT-twin tooling, dead post-cutover; config now reconciles via the signed
+      `/v1/device-config` the device polls)*. It reconciled each twin's
+      `desired.config.ingest_token` against the live allowlist + re-minted the short
+      OTA SAS. No twins exist anymore; the equivalent is the server-side
+      `/v1/device-config` payload.
     - **ANCHOR GUARDRAIL:** `sensor_cred.py revoke` is data-plane-only and
-      *recoverable* by default; it disables the IoT identity (the durable
-      recovery anchor) **only** with `--compromised`/`--wipe` (hand-only, for a
-      genuinely lost/hostile device). An offline-but-trusted device keeps its
-      anchor so it can self-recover from its twin on wake.
-    - Ingest tokens/IoT keys are per-device & revocable but **static** —
-      periodic `rotate` is now recovery-safe (the device re-pulls from its twin;
-      keep `twin_refresh.py` running); `ARGOS-SHAW-*` gateway token is the
-      priority to rotate.
+      *recoverable* by default. **Post-cutover the durable recovery anchor is the
+      device's signing key + the Cosmos registry** (was the IoT identity, now gone) —
+      a merely-offline-but-trusted device keeps its key/registry slot so it can
+      self-recover via `ConfigPoller`/`KeyRotator` on wake; only `--compromised`/`--wipe`
+      revokes the registry slot (hand-only, for a genuinely lost/hostile device).
+    - Ingest tokens / signing keys are per-device & revocable — key `rotate` is
+      recovery-safe (`KeyRotator` re-pulls config + rotates from the signed endpoint);
+      `ARGOS-SH*` gateway token is the priority to rotate.
 - **Simulator audio sources** (precedence in `BurstSynth.burst`): **positive
   injection** (scheduled drone + `real_clip_dir` available) > `sim_clips/`
   sample-clip replay > synthetic. **Sample-clip replay** is the realistic
@@ -863,8 +905,9 @@ Run the simulator (`dronesim.main`), then each consumer with
 ## Deploy
 
 `infra/terraform/` provisions (into BattleLabAFTAC): Redis, ACR, Log Analytics,
-managed identity, Cosmos (serverless + TTL), IoT Hub + DPS, a Container Apps
-environment, and all apps — `ingest` (HTTPS), `detector`/`validator`/
+managed identity, Cosmos (serverless + TTL; incl. the `device_keys`/`device_slots`
+signing registry), a Container Apps environment, and all apps — `ingest` (HTTPS,
+also hosts the signed management endpoints), `detector`/`validator`/
 `tak_publisher` (internal; live scalers are now **CPU 65%** on the hot-path
 consumers — redis-streams PEL never fired on lag; tak-publisher keeps it),
 `admin`/`review` (HTTPS),
@@ -939,11 +982,44 @@ also `sf.read`s) never sees the phone's container.
 **Live in Azure (usgovtexas compute, usgovvirginia data):** all 6 service apps
 + `simulator` + `shaw_bridge` are deployed on **real images** and Healthy. The
 full chain is verified end to end: simulator/phones → Redis → detector
-candidates → validator **CONFIRMED** → **Cosmos (201)** → admin/review. IoT Hub
-+ DPS are in Terraform with 33 Shaw sensors + 2 real phones (PATRICK-001/002)
-registered; the Shaw bridge live-pulls QST audio for the active SH stations.
+candidates → validator **CONFIRMED** → **Cosmos (201)** → admin. The management
+plane is the **device-signed HTTPS endpoints** on `ingest` (Barrel Proof) + the
+Cosmos `device_keys`/`device_slots` registry — **IoT Hub + DPS are DECOMMISSIONED**
+(both hubs deleted 2026-06-20; `azurerm_iothub.main` removed from TF state,
+`iothub.tf` tombstoned). 33 Shaw sensors (token feeders) + 2 real phones
+(GRANITE-003/004, signed) are live; the Shaw bridge live-pulls QST audio for the
+active SH stations.
 
 Still open:
+- **IoT-CUTOVER COMPLETE — Azure IoT Hub fully DECOMMISSIONED (2026-06-20).** Both
+  hubs (prod + the F1 sim hub) were **deleted**; `azurerm_iothub.main` was
+  `terraform state rm`'d and `iothub.tf` tombstoned to `iothub.tf.decommissioned`.
+  **There is no IoT Hub, DPS, device twin, C2D, or D2C telemetry anywhere.** The
+  management plane is now the **device-signed "Barrel Proof" HTTPS endpoints on
+  `ingest`** + the Cosmos `device_keys`/`device_slots` registry: identity/keys
+  (ES256 Android-Keystore; Proofmark `kid`), enrollment (`/v1/enrollment/*`,
+  Knox-OTP auto-accept or admin Pending-Phones approval), key rotation (phone
+  `KeyRotator`), SoH (`SohUploader` → `/v1/soh` → `sensors:soh`), and config/OTA/
+  commands (`ConfigPoller` → `/v1/device-config`, replacing twin desired + C2D +
+  IoT OTA). Enforce is **per-origin** (`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-` →
+  phones must sign; token feeders exempt). **Phone runs IoT-free**
+  (`AppConfig.iotEnabled=false`, `IotHubManager` gated off). **Recovery anchor is
+  now the signing key + Cosmos registry** (a dark device self-recovers via
+  ConfigPoller/KeyRotator, re-enroll regenerates the key) — no longer the IoT
+  identity. **Admin** Registered tab reads the registry (`ADMIN_DEVICES_SOURCE=registry`;
+  the `iothub` path is dead) + a new **Pending Phones** page; Sensors tab SoH from
+  `sensors:soh` + a key stoplight from `sensors:keystate`. **Simulator** runs
+  `SIM_MGMT_MODE=local` + `SIM_SIGNED=1` (signs bursts AND SoH like a real phone).
+  **New component:** `gov_receiver` (Container App `drone-audio-gov-receiver`) — a
+  TEMPORARY dual-path A/B latency harness for a gov `zip{json,wav}` feed (SAS/blob
+  → `<src>-SAS` archived vs DIRECT `/gov/upload` → `<src>-RDS` not archived);
+  `archiver` `SKIP_ORIGINS=sim,gov-noarchive`; teardown reminder in `gov_receiver.tf`.
+  **Cost:** IoT Hub S1 + DPS spend ELIMINATED (the plane rides the existing ingest
+  Container App + Cosmos). **TF to land out-of-band:** `INGEST_ENFORCE_SIGNED_PREFIXES`,
+  `ADMIN_DEVICES_SOURCE=registry`, `ARCHIVER_SKIP_ORIGINS=sim,gov-noarchive`,
+  `SIM_MGMT_MODE=local`, and `gov_receiver.tf`. Codewords: Bonded (phone) ·
+  Rickhouse (enrollment) · Barrel Proof (signed protocol) · White Dog (pending
+  phone) · Proofmark (kid).
 - **Ingest PER-DEVICE auth — ENFORCED LIVE 2026-06-13 (`ingest:perdev-auth-v2`).**
   Closes the top remaining red-team item (ingest was an open, unauthenticated
   injection point → fake detections → CoT/archive poisoning). Ingest now reads
@@ -956,8 +1032,9 @@ Still open:
   `ingest/config.py` (`__post_init__` builds the map) + `app.py`
   `_check_auth`/`_owner_allows` (constant-time token compare, then 401 unknown /
   403 wrong-device). **Live tokens:** PHONE-PATRICK-003/004 each have their OWN
-  device-bound token (pushed via IoT Hub **twin desired** `config.ingestToken` —
-  the phone applies it at runtime, no rebuild); shaw-bridge has a gateway token
+  device-bound token (historically pushed via IoT Hub twin `config.ingestToken`;
+  post-cutover the phone learns config via the signed `/v1/device-config` — no IoT,
+  no rebuild); shaw-bridge has a gateway token
   bound to `ARGOS-SHAW-*` (`SHAW_INGEST_TOKEN` secret). Rolled with ZERO feeder
   drops (all phones + 9 Shaw stations stayed fresh through the flip). Verified:
   unauth→401, cross-device token→403, correct device→accepted. **Rollback:**
@@ -1144,9 +1221,10 @@ Still open:
   orphans every `REDELIVER_INTERVAL_S` (60 s); dedup marks an id seen only
   AFTER a successful send, so a redelivered failure isn't dropped as a
   "duplicate" (mark-on-check would have acked it unsent).
-- **Phone DPS path 401s** — phones use a **direct IoT Hub connection string**
-  baked at build; the DPS symmetric-key enrollment still needs fixing. OTA needs
-  a release `signingConfig` + an APK Blob container.
+- ~~**Phone DPS path 401s**~~ — **OBSOLETE / RESOLVED by the IoT-cutover
+  (2026-06-20).** Phones no longer use IoT Hub or DPS at all — identity is the
+  Barrel Proof signing key + Cosmos registry; enrollment is `/v1/enrollment/*`
+  (Knox OTP). There is no DPS symmetric-key path to fix.
 - **`webcam_bridge`** (public-webcam live audio → ingest, `origin=webcam`,
   yt-dlp+ffmpeg → 16 kHz FLAC) is **staged OFF as of 2026-06-12** (app destroyed
   via `webcam_bridge_enabled=false` targeted apply; `webcam-bridge:v2` stays in
@@ -1430,8 +1508,10 @@ Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.
 - **Cosmos DB** serverless — billed per RU consumed + stored GB (low: TTL'd
   detections + tiny signatures).
-- **IoT Hub** **S1 × 1 unit** (~400k msgs/day/unit; SoH @ 60s; covers ~278
-  sensors/unit). DPS not deployed; a separate **F1 (free)** sim hub also exists.
+- ~~**IoT Hub** S1~~ — **ELIMINATED (decommissioned 2026-06-20).** The management
+  plane now rides the existing `ingest` Container App + Cosmos registry, so there is
+  **no IoT Hub S1 (~$50/mo Gov) and no DPS cost** — a net infra saving. (Was S1 × 1
+  unit, ~400k msgs/day, SoH @ 60 s, ~278 sensors/unit; plus an F1 sim hub. All gone.)
 - **Storage** Standard_LRS, Hot + tiered lifecycle (sim→Cold→delete 48h;
   prod→Hot→Cool→Archive) — small, hourly-batched FLAC.
 - **ACR** Basic.
@@ -1440,8 +1520,9 @@ Backing resources (usgovvirginia unless noted):
 - Container Apps **environment** (usgovtexas) — no charge itself; apps bill on usage.
 
 Full line-item model + totals: **`docs/COST_MODEL.md`**. In short, apply the **Azure Government** price sheet for each
-SKU (Container Apps active vCPU-s + GiB-s, Redis C1, IoT Hub S1, Cosmos
-serverless RU + storage, Storage GB + ops, Log Analytics GB). Gov rates differ
+SKU (Container Apps active vCPU-s + GiB-s, Redis C1, Cosmos
+serverless RU + storage, Storage GB + ops, Log Analytics GB — **no IoT Hub line
+anymore**). Gov rates differ
 from commercial; use the Gov pricing pages, not the public calculator defaults.
 
 ### Fleet × time (where the curve bends)
@@ -1458,8 +1539,9 @@ from `scripts/cost_projection.py`.
 
 Recalculated bottom-up **2026-06-13** (`scripts/cost_projection.py`, the source
 of truth for this table + the chart) and **validated against the live
-deployment** (baseline **8.0 vCPU**; IoT S1×1; Redis C1; Log Analytics ~0.3 GB/day
-≈ $30/mo at 10 devices; archive ~0 GB so far). Gov ~list, +25% uplift. The
+deployment** (baseline **8.0 vCPU**; ~~IoT S1×1~~ **IoT Hub removed 2026-06-20 — the
+~$50/mo Gov IoT line is gone; refresh the cost model**; Redis C1; Log Analytics
+~0.3 GB/day ≈ $30/mo at 10 devices; archive ~0 GB so far). Gov ~list, +25% uplift. The
 2026-06-13 baseline correction (4.75 → 8.0 vCPU: FTS pair + hot-path min=2)
 adds **~$105/mo Gov flat** to Compute/Total at every fleet size vs the prior
 2026-06-07 figures.
@@ -1473,7 +1555,7 @@ adds **~$105/mo Gov flat** to Compute/Total at every fleet size vs the prior
 | 1000 | $2,289 | $1,830 / $4,355 | **$5,644 → $8,169** | $67.7k / $98.0k |
 
 Compute = baseline idle (8.0 vCPU ≈ $259/mo Gov) + measured per-sensor (≈0.02 vCPU/sensor); flat in time. (Annual = 12 × that year's monthly run-rate.)
-Platform (Redis · IoT Hub · Cosmos · ACR · Log Analytics, ~$200–1,500/mo) is the
+Platform (Redis · Cosmos · ACR · Log Analytics — **IoT Hub removed 2026-06-20**, ~$200–1,500/mo) is the
 gap between Total and Compute+Archive. **Archive is the only term that grows with
 time** (prod kept forever); it overtakes compute at ≥300 sensors past ~2 yr,
 while below ~100 sensors Total is nearly flat. Year-1 annual is *below* 12× the

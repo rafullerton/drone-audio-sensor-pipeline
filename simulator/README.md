@@ -1,30 +1,38 @@
 # Drone sensor fleet simulator
 
-Simulates a fleet of sensor phones for the Azure build, with the two planes
-deliberately split:
+Simulates a fleet of sensor phones for the Azure build. The fleet is
+**BLANTONS-###** at the **Buffalo Trace** distillery (lat 38.2009, lon -84.8731),
+and it behaves exactly like real phones over the signed data plane:
 
-- **Management plane → Azure IoT Hub.** Each simulated device is an IoT Hub
-  device identity. It sends state-of-health telemetry and honors
-  cloud-to-device commands (`wipe`, `set_state`, `reboot`). No audio ever
-  crosses this plane.
-- **Data plane → Redis Streams.** Each device encodes a 5-second, 16 kHz mono
-  audio burst as FLAC and `XADD`s it to a length-trimmed stream. Memory-only:
-  no persistence, no audio at rest.
+- **Management plane → local stub (`SIM_MGMT_MODE=local`).** There is no IoT
+  Hub. Signing keys use a **status-learn** model: each device learns its key
+  expiry from `/v1/enrollment/status` instead of force-rotating on boot. No
+  audio ever crosses this plane.
+- **Data plane → ingest (signed HTTPS) → Redis Streams.** With `SIM_SIGNED=1`
+  each device signs **both** its 5-second FLAC bursts and its SoH exactly like a
+  real phone (ES256 compact JWS via the data plane), then the burst is `XADD`ed
+  to a length-trimmed stream. Memory-only: no persistence, no audio at rest. The
+  `origin` tag is `sim` (archive-skipped).
 
 The detector (built later) reads the Redis stream through a consumer group,
 decodes the FLAC in memory, runs inference, and discards. `scripts/
 consumer_smoketest.py` stands in for it today and proves the contract.
 
+> **History — IoT Hub decommissioned (2026-06-20).** Both Azure IoT hubs were
+> deleted. The simulator no longer registers IoT identities or honors C2D
+> commands; everything runs over the signed data plane. The
+> `scripts/provision_iothub.sh` / `teardown_iothub.sh` helpers are legacy.
+
 ```
-phones (sim) ──IoT Hub──▶ management (identity, SoH, commands)
+phones (sim) ──signed /v1/soh──▶ management stub (SoH, status-learn keys)
       │
-      └──Redis XADD──▶ audio_bursts stream ──consumer group──▶ detector
+      └──signed HTTPS burst──▶ ingest ──Redis XADD──▶ audio_bursts ──consumer group──▶ detector
 ```
 
 ## Quick start (local, no Azure)
 
 Runs the full data plane against a local Redis. Management runs in `local`
-stub mode, so **no IoT Hub is required** to see it work.
+stub mode (`SIM_MGMT_MODE=local`), so **no cloud is required** to see it work.
 
 ```bash
 cd simulator
@@ -44,37 +52,36 @@ python scripts/consumer_smoketest.py --redis-url redis://localhost:6379 --count 
 You should see the consumer decode FLAC bursts (correct sample rate, ~5 s,
 non-trivial RMS on the drone bursts).
 
-## Against Azure (real IoT Hub + Azure Cache for Redis)
+## Against Azure (signed ingest + Azure Cache for Redis)
 
-1. **Management plane** — create a hub and register the fleet:
+The fleet talks only to the **ingest service** over signed HTTPS — there is no
+IoT Hub anymore.
+
+1. **Signed data plane** — point the fleet at the ingest endpoint and sign like
+   real phones (status-learn keys, no force-rotate on boot):
 
    ```bash
-   az login                               # Azure Government
-   az extension add --name azure-iot
-   FLEET=10 ./scripts/provision_iothub.sh # writes .devices/<id>.conn per device
+   export SIM_SIGNED=1 SIM_MGMT_MODE=local
+   export SIM_INGEST_URL='https://ingest.example.us/v1/bursts'
    ```
 
-2. **Data plane** — point at Azure Cache for Redis (TLS 6380, primary key):
+2. **Redis** — if you also want to inspect the stream directly, point at Azure
+   Cache for Redis (TLS 6380, primary key):
 
    ```bash
    export SIM_REDIS_URL='rediss://:<PRIMARY_KEY>@<name>.redis.cache.usgovcloudapi.net:6380/0'
    ```
 
-3. **Run** in IoT Hub mode:
+3. **Run** the Buffalo Trace fleet:
 
    ```bash
-   export SIM_MGMT_MODE=iothub SIM_MGMT_CONN_DIR=.devices
    python -m dronesim.main --fleet-size 10
    ```
 
-4. **Observe management** independently of the data plane:
-
-   ```bash
-   az iot hub monitor-events --hub-name <HUB>                 # SoH telemetry
-   az iot hub invoke-device-method --hub-name <HUB> \
-     --device-id DRONE-SENSOR-001 --method-name set_state \
-     --method-payload '{"state":"lost"}'                      # command -> device
-   ```
+   Bursts arrive at ingest signed with `X-Device-JWS`; SoH is posted to
+   `/v1/soh`. Per-device sample-clip overrides are supported via
+   `SIM_AUDIO_SAMPLE_CLIP_DIR_OVERRIDES` (JSON `{device_id: dir}`) — e.g.
+   `BLANTONS-002` can stream `/app/data/sim_shaw_empty_4h`.
 
 ## Driving a real detector
 
@@ -104,14 +111,16 @@ All knobs are env vars (prefix `SIM_`) with CLI overrides — see
 ```
 src/dronesim/
   config.py       env/CLI configuration
-  fixtures.py     fleet geometry (Patrick SFB stations)
+  fixtures.py     fleet geometry (BLANTONS-### @ Buffalo Trace)
   audio.py        synthetic/real audio + in-memory FLAC encode/decode
-  dataplane.py    Redis Streams producer (the data plane)
-  management.py   IoT Hub device client + local stub (the management plane)
-  device.py       one phone = management + data + command handling
+  dataplane.py    Redis Streams producer (direct-write path)
+  ingest_plane.py signed HTTPS burst/SoH producer (the production data plane)
+  signing.py      ES256 compact JWS signing + status-learn key model
+  management.py   local stub (the management plane; IoT client is legacy)
+  device.py       one phone = management + signed data plane
   fleet.py        orchestrates N devices + burst scheduling + ground truth
   main.py         CLI entrypoint
 scripts/
-  provision_iothub.sh / teardown_iothub.sh   hand-managed IoT Hub for dev
+  provision_iothub.sh / teardown_iothub.sh   legacy (IoT Hub decommissioned)
   consumer_smoketest.py                       stand-in detector / contract check
 ```

@@ -13,13 +13,25 @@ INGEST_AUTH_TOKENS = { token : owner }    # Container App secret on drone-audio-
 ```
 
 A device whose token is removed here **cannot POST audio** — whether it's managed
-by today's custom IoT-Hub provisioning or by Knox Manage tomorrow. So revoke /
+by today's device-signing flow or by Knox Manage tomorrow. So revoke /
 rotate / quarantine **always** act here first; this layer never changes.
+
+> **IoT Hub decommissioned (2026-06-20).** There is no IoT Hub, DPS, device twin,
+> or C2D. The app-runtime management plane is now **device-signed HTTPS**
+> ("Barrel Proof"): phones enroll/rotate an ES256 key (`/v1/enrollment/*`), sign
+> every burst (`X-Device-JWS`), and pull config + commands from signed
+> `/v1/device-config`. For phones the **signature** is the auth; the per-device
+> bearer token (`sensor_cred`) remains the transport auth for token feeders
+> (Shaw `ARGOS-SH*`, webcam, `GOV-*`).
 
 The **management plane** (give a device an identity, push fresh config, wipe it)
 is platform-specific and sits behind `DeviceManager` in
 [`scripts/sensor_cred.py`](../scripts/sensor_cred.py):
-- `IotHubDeviceManager` — current fleet (Azure IoT Hub).
+- `IotHubDeviceManager` — **retired** with the IoT Hub (2026-06-20). The live
+  app-runtime management plane is now the **device-signing flow**: revoke a key in
+  the `device_keys` registry (status=revoked) and/or push a signed `wipe` via
+  `/v1/device-config`; re-enroll with a fresh OTP. (`sensor_cred.py`'s class still
+  carries the legacy name pending a rename.)
 - `KnoxDeviceManager` — **port target**, stubbed. Implement the Knox Manage REST
   calls there; nothing else changes (`--platform knox`).
 
@@ -34,31 +46,34 @@ subscription). Override targets via `SENSOR_*` env vars (see each script header)
 ```bash
 scripts/sensor_cred.py list                                  # show the allowlist (tokens redacted)
 scripts/sensor_cred.py revoke PHONE-PATRICK-004 --apply       # stolen/compromised phone
-scripts/sensor_cred.py revoke PHONE-PATRICK-004 --wipe --apply # + IoT C2D remote wipe
+scripts/sensor_cred.py revoke PHONE-PATRICK-004 --wipe --apply # + signed /v1/device-config remote wipe
 scripts/sensor_cred.py revoke 'ARGOS-SHAW-*' --apply          # the Shaw GATEWAY token (highest value)
 scripts/sensor_cred.py rotate PHONE-PATRICK-003 --apply        # new token, retire old, push to device
 ```
 
 - **revoke**: drops the device's token(s) from the allowlist (+ rolls `ingest`
   so it re-reads the secret). By default this is a **data-plane-only**,
-  *recoverable* block — the device's POSTs 401 immediately, but its **IoT
-  identity (the recovery anchor) is left enabled** so it can self-recover on
+  *recoverable* block — the device's POSTs 401 immediately, but its **signing key
+  (the recovery anchor) is left active** in `device_keys` so it can self-recover on
   reconnect. Pass **`--compromised`** (or `--wipe`, which implies it) to ALSO
-  disable the IoT identity — do that only for a genuinely lost/hostile device,
+  revoke the signing key — do that only for a genuinely lost/hostile device,
   never for one you intend to recover (see *Remote recovery* below).
-- **rotate**: mints a new token for the same owner, retires the old, and pushes
-  the new token to the device's config channel (IoT twin `desired.config.ingest_token`,
-  **snake_case** — matches what the phone reads). Prints the new token. Safe for
-  the unattended fleet: a device offline during the rotation picks up the new
-  token from its twin the moment it reconnects.
+- **rotate**: mints a new token for the same owner, retires the old, and stages
+  the new token on the device's signed config channel
+  (`/v1/device-config`, **snake_case** `ingest_token` — matches what the phone
+  reads). Prints the new token. Safe for the unattended fleet: a device offline
+  during the rotation picks up the new token from its next `/v1/device-config`
+  poll the moment it reconnects.
 - **Priority:** the `ARGOS-SHAW-*` gateway token is the highest-value credential
   (valid for any `SH0xx` station) — rotate it first/most often. It lives in the
   Shaw bridge container, not on a phone.
 
 > NOTE: per-device revocation is *immediate and contained*. Rotation is now
-> recovery-safe (the device re-pulls from its twin), so a periodic `rotate`
-> cadence is fine — keep `twin_refresh.py` running so a freshly-rotated token
-> reaches a sleeping device's twin.
+> recovery-safe (the device re-pulls from `/v1/device-config`), so a periodic
+> `rotate` cadence is fine — keep the config-reconciler running so a
+> freshly-rotated token is staged for a sleeping device's next config poll.
+> (`scripts/twin_refresh.py` still carries the legacy twin-based name pending its
+> port to the `/v1/device-config` path — see *Remote recovery* below.)
 
 ---
 
@@ -69,26 +84,27 @@ an unexpected outage (solar panel snowed over → wind clears it → cold boot, 
 human on site**). The recovery loop:
 
 ```
-device wakes → re-auths to IoT Hub with its DURABLE identity key
-             → fetches `desired` from its twin
-             → applies desired.config.ingest_token / ingest_url  (snake_case)
+device wakes → signs a request with its DURABLE ES256 key (kid still active)
+             → GETs /v1/device-config
+             → applies config.ingest_token / ingest_url  (snake_case)
              → resumes POSTing audio
 ```
 
 Two halves keep this working:
 
-- **Device half** — `AudioCaptureService.handleDesired` (Gen 3.18+) fetches
-  desired config on every IoT Hub connect (cold boot included) and reads the
-  **snake_case** `ingest_token`/`ingest_url` the cloud pushes (camelCase kept as
-  a fallback). *Before Gen 3.18 it read only camelCase, so a rotated token was
-  silently dropped — that defeated recovery.* It reports `ingestTokenRev` (last
-  6 chars, never the secret) to reported twin so the cloud can confirm uptake.
-- **Cloud half** — [`scripts/twin_refresh.py`](../scripts/twin_refresh.py) keeps
-  each twin's recovery payload valid *right now*: reconciles
-  `desired.config.ingest_token` against the live allowlist (so a device that was
-  dark during a rotation wakes to the CURRENT token, not a stale one) and
-  re-mints the short-lived OTA SAS for the already-uploaded blob before it
-  lapses. Run it on a schedule:
+- **Device half** — `AudioCaptureService` (Gen 3.18+) fetches signed config on
+  every cold boot / reconnect and reads the **snake_case**
+  `ingest_token`/`ingest_url` the cloud serves (camelCase kept as a fallback).
+  *Before Gen 3.18 it read only camelCase, so a rotated token was silently
+  dropped — that defeated recovery.* It reports `ingestTokenRev` (last 6 chars,
+  never the secret) on its signed SoH (`/v1/soh`) so the cloud can confirm uptake.
+- **Cloud half** — [`scripts/twin_refresh.py`](../scripts/twin_refresh.py)
+  (legacy name; reconciles the `/v1/device-config` payload now that the twin is
+  gone) keeps each device's recovery payload valid *right now*: reconciles the
+  served `ingest_token` against the live allowlist (so a device that was dark
+  during a rotation wakes to the CURRENT token, not a stale one) and re-mints the
+  short-lived OTA SAS for the already-uploaded blob before it lapses. Run it on a
+  schedule:
 
   ```bash
   scripts/twin_refresh.py                       # dry-run: show token/SAS drift
@@ -96,8 +112,9 @@ Two halves keep this working:
   scripts/twin_refresh.py --apply --interval 21600   # loop every 6 h (Container App tick)
   ```
 
-**The anchor rule.** The IoT identity key (or DPS enrollment) is the *only*
-remote-recovery anchor — disabling it strands the device until a truck roll. So:
+**The anchor rule.** The device's active **signing key (kid)** is the *only*
+remote-recovery anchor — revoking it strands the device until a truck roll
+(re-enroll). So:
 - `sensor_cred.py revoke` preserves the anchor by default; `--compromised`/`--wipe`
   are the only ways to disable it, and they're hand-only.
 - `quarantine_watch.py --enforce` **suspends** (recoverable token kill) and
@@ -115,7 +132,8 @@ remote-recovery anchor — disabling it strands the device until a truck roll. S
 
 ## 2. OTA push with SAS hygiene — `scripts/ota_push.py`
 
-The **current** OTA path (IoT-Hub twin descriptor + blob SAS). Bakes in the two
+The OTA path (a signed `/v1/device-config` `ota` descriptor + blob SAS; this
+replaced the retired IoT-Hub twin descriptor). Bakes in the two
 rollout lessons: a **short SAS TTL** (default 7 days, not 90) and a **hand-built
 URL** (`…/apks/app-X.apk?<token>`, never `az --full-uri` which `%2F`-encodes the
 path → HTTP 400).
@@ -128,9 +146,9 @@ scripts/ota_push.py --apply revoke-ota PHONE-PATRICK-004               # kill ON
 ```
 
 `lock-apks` removes anonymous access from the `apks` container (the SAS is the
-only way in). `push` uploads, mints a short SAS, computes sha256, and sets
-`desired.ota` on each device. Re-push to re-mint after expiry. (`--apply` is a
-GLOBAL flag — it goes BEFORE the subcommand.)
+only way in). `push` uploads, mints a short SAS, computes sha256, and sets the
+`ota` descriptor served to each device via signed `/v1/device-config`. Re-push to
+re-mint after expiry. (`--apply` is a GLOBAL flag — it goes BEFORE the subcommand.)
 
 **Per-device SAS.** `push` gives each phone its **own blob path**
 (`apks/<device>/app-X.apk`) and its **own SAS** — no shared OTA credential, so a
@@ -167,13 +185,13 @@ real sensor on a false positive is the risk — start alert-only.
 
 ## Knox portability — what changes when the fleet moves to Knox
 
-| Concern | Today (IoT Hub) | Under Knox | Code touch point |
+| Concern | Today (device-signing) | Under Knox | Code touch point |
 |---|---|---|---|
 | **Data-plane kill** | remove ingest token | **unchanged** (same allowlist) | none — portable |
-| Disable / wipe device | IoT identity status + C2D | Knox Manage lock / remote-wipe | `KnoxDeviceManager` |
-| Re-provision a rotated token | IoT twin `desired.config` | Knox managed-app config / profile | `KnoxDeviceManager.reprovision` |
-| **Keep recovery payload fresh** | `twin_refresh.py` (twin desired) | Knox managed-app config sync | port `twin_refresh.py` to Knox config push |
-| APK distribution (OTA) | blob SAS + twin `desired.ota` | **Knox E-FOTA / Knox Manage app deploy** | replaces `ota_push.py push` |
+| Disable / wipe device | revoke `device_keys` kid + signed `wipe` via `/v1/device-config` | Knox Manage lock / remote-wipe | `KnoxDeviceManager` |
+| Re-provision a rotated token | signed `/v1/device-config` | Knox managed-app config / profile | `KnoxDeviceManager.reprovision` |
+| **Keep recovery payload fresh** | `twin_refresh.py` (reconciles `/v1/device-config`) | Knox managed-app config sync | port the reconciler to Knox config push |
+| APK distribution (OTA) | blob SAS + signed `/v1/device-config` `ota` | **Knox E-FOTA / Knox Manage app deploy** | replaces `ota_push.py push` |
 | Anomaly detection | cloud telemetry | **unchanged** (platform-agnostic) | none — portable |
 
 **Port checklist:** implement `KnoxDeviceManager` (disable/reprovision/wipe via the

@@ -11,10 +11,18 @@ configure themselves over WiFi/cellular and stay current with **no cable and no 
 |---|---|---|
 | **Enroll** | Knox Mobile Enrollment (KME) | Auto-registers the device into the MDM at first power-on |
 | **Device + app** | MDM (Knox Manage *or* Intune) | Installs our app, locks kiosk, updates the app, freezes the OS |
-| **App runtime** | Azure IoT Hub | Per-device config (ingest token), health telemetry, live commands |
+| **App runtime** | Device-signed HTTPS ("Barrel Proof") | Per-device config (`/v1/device-config`), signed health (`/v1/soh`), key enroll/rotate |
 
-> One-line model: **MDM owns the device, IoT Hub owns the app.** Knox/KME only
-> manages Samsung phones; IoT Hub manages every sensor type.
+> One-line model: **MDM owns the device, the signing flow owns the app.** Knox/KME
+> only manages Samsung phones; the device-signing endpoints on ingest manage every
+> sensor's app runtime.
+
+> **IoT Hub decommissioned (2026-06-20).** There is no IoT Hub, DPS, device twin,
+> or C2D anywhere. The app-runtime management plane is now **device-signed HTTPS
+> endpoints on ingest** ("Barrel Proof"): the phone generates an ES256 Keystore
+> key, enrolls it (`/v1/enrollment/register`), and from then on signs every burst
+> (`X-Device-JWS`) and SoH report, and reads config from `/v1/device-config`.
+> `kid = base64url(SHA-256(SPKI))`.
 
 ---
 
@@ -24,8 +32,12 @@ configure themselves over WiFi/cellular and stay current with **no cable and no 
  Unbox  ──▶  Power on  ──▶  Join WiFi/cellular  ──▶  [automatic from here]
                                                       │
    KME enrolls into MDM ──▶ MDM installs our app + locks kiosk ──▶
-   app starts ──▶ IoT Hub pushes the per-device ingest token ──▶ sensor live
+   app starts ──▶ phone generates ES256 key + POSTs /v1/enrollment/register
+   (Knox-batch OTP → auto-accept) ──▶ reads /v1/device-config ──▶ sensor live
 ```
+
+If the OTP is missing/invalid the registration lands in the admin **Pending
+Phones** queue (`/pending`) for manual approval instead of going live.
 
 The only human action is **power on + pick a network**. Everything else is pushed.
 
@@ -36,8 +48,8 @@ The only human action is **power on + pick a network**. Everything else is pushe
 | What changes | How it's delivered | Human needed? |
 |---|---|---|
 | **Our sensor app** | MDM pushes the new APK to the fleet | No |
-| **Runtime config** (ingest token, settings) | IoT Hub device twin | No |
-| **Live command** (reboot, set-state, etc.) | IoT Hub direct method | No |
+| **Runtime config** (ingest token, settings) | signed `/v1/device-config` (phone polls) | No |
+| **Live command** (reboot, wipe, set-state, etc.) | signed `/v1/device-config` command field | No |
 | **Phone OS / firmware** | **Knox E-FOTA** — we pin/schedule the version | No (and it **prevents** surprise updates that break kiosk) |
 
 > **Always run Knox E-FOTA.** Without it, a Samsung auto-update can reboot or
@@ -57,7 +69,7 @@ The only human action is **power on + pick a network**. Everything else is pushe
 | **User exited kiosk / factory-reset the device** | Manual tampering | **Hard kiosk lockdown** (disable settings, recovery, factory reset). Note: even after a reset, KME **re-enrolls automatically** on next internet connect, so it self-heals. |
 | **Rooted / unofficial firmware flashed** | Trips the Knox e-fuse — **permanent**, disables Knox/attestation | Lock the bootloader via policy; never flash custom images. This one is **not recoverable** — the device must be replaced. |
 | **Hardware failure** (battery, screen, radio) | Physical | Swap the unit; the replacement self-provisions via KME. |
-| **Per-device secret rotation** | App-level | Push new token via **IoT Hub twin** — remote, no touch. |
+| **Per-device key rotation** | App-level | Phone rotates its ES256 key via **`/v1/enrollment/rotate`** before the server-set expiry — remote, no touch. (Transport token, where used, still rides signed `/v1/device-config`.) |
 
 ---
 
@@ -67,15 +79,18 @@ The only human action is **power on + pick a network**. Everything else is pushe
 - [ ] **KME profile** assigns the right MDM + WiFi profile
 - [ ] **MDM policy** ready: our app (latest APK) + kiosk lockdown + reset disabled
 - [ ] **Knox E-FOTA** campaign pinning the approved OS version
-- [ ] **IoT Hub** device identities created + per-device ingest tokens staged
-- [ ] Test one unit end-to-end: power on → joins WiFi → app installs → goes live
+- [ ] **Enrollment OTPs staged** (Knox batch) so phones auto-accept on first register;
+      decide who works the **Pending Phones** queue for any that arrive without one
+- [ ] Test one unit end-to-end: power on → joins WiFi → app installs → enrolls key → goes live
 
 ---
 
 ## The short version
 
-- **Initial config:** power on + pick WiFi. The rest is automatic (KME → MDM → IoT Hub).
-- **Updates:** app via MDM, config via IoT Hub, OS pinned by E-FOTA — all remote.
+- **Initial config:** power on + pick WiFi. The rest is automatic (KME → MDM →
+  key enroll → device-config).
+- **Updates:** app via MDM, config/commands via signed `/v1/device-config`, OS
+  pinned by E-FOTA — all remote.
 - **Human touch only for:** unregistered devices, no-network first boot, hardware
   failure, or a rooted device — and the first three are avoidable with the
   pre-ship checklist. A rooted device is the only unrecoverable case.

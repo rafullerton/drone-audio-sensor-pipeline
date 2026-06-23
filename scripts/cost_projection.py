@@ -34,7 +34,7 @@ def compute(s):
     return BASE_IDLE_GOV + PER_SENSOR_COMPUTE * s
 
 
-# --- platform: Redis + IoT Hub + Cosmos + ACR + Log Analytics (grows w/ fleet)
+# --- platform: Redis + Cosmos + ACR + Log Analytics (IoT Hub decommissioned 2026-06-20) (grows w/ fleet)
 PLAT_INT, PLAT_SLOPE = 181.6, 1.343                # $/mo Gov (fit to live SKUs)
 
 
