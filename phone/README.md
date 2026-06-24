@@ -113,6 +113,26 @@ factory-fresh hardware:
 adb shell dpm set-device-owner com.dronesensor.app/.admin.DeviceOwnerReceiver
 ```
 
+## Prebuilt kit (fastest — no toolchain)
+
+`phone/kit/` ships a ready-to-flash bundle so a field tech can provision a phone
+without the Android build tools:
+
+- `dronesensor-gen3.<N>-debug.apk` — prebuilt app with the Gov-cloud ingest URL
+  baked in.
+- `provision.sh` — one command that runs **steps 3–5 below** (install → set
+  Device Owner → keep awake + launch → watch logcat until it files `PENDING`).
+
+```bash
+cd phone/kit
+./provision.sh                 # uses the APK next to the script
+# then approve in admin → Pending Phones (pick a site → <CODEWORD>-NNN)
+```
+
+You still wipe + complete the setup wizard manually (steps 0–2) and approve in
+the admin (step 6). Rebuild and replace the APK in `phone/kit/` when bumping
+`versionCode`. The full manual procedure follows.
+
 ## Manual USB load (clean build test)
 
 Use this procedure to wipe a test phone and apply a clean build over USB.
@@ -260,6 +280,9 @@ admin **Sensors** page under its site (SoH posts every ~60 s).
 ## Layout
 
 ```
+kit/                          prebuilt phone kit (flash without the toolchain)
+  dronesensor-gen3.<N>-debug.apk   prebuilt app, ingest URL baked in
+  provision.sh                one-command USB provisioner (install→owner→watch)
 app/src/main/kotlin/com/dronesensor/app/
   DroneSensorApplication.kt   first-launch provisioning
   MainActivity.kt             status + installer Wi-Fi UI
