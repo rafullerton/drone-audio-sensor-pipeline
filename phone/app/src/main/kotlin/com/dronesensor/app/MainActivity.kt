@@ -149,6 +149,7 @@ class MainActivity : AppCompatActivity() {
             setupComplete -> {
                 binding.setupContainer.visibility = View.GONE
                 binding.statusContainer.visibility = View.VISIBLE
+                binding.valueDevice.text = DeviceIdentity.get(this).deviceId  // reflect adopted id
                 kiosk.enterLockTask(this)
             }
             else -> {
@@ -199,6 +200,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderStatus(state: StreamState, metrics: StreamMetrics) {
+        // Keep the displayed device id current: it changes when the phone adopts
+        // its server-assigned name after enrollment/approval, so re-read the live
+        // value each render instead of trusting the one set once in onCreate.
+        binding.valueDevice.text = DeviceIdentity.get(this).deviceId
+
         val (label, color) = when (state) {
             StreamState.IDLE -> getString(R.string.state_idle) to Color.GRAY
             StreamState.CONNECTING -> getString(R.string.state_connecting) to Color.YELLOW
