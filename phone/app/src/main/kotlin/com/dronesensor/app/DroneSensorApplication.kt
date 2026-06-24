@@ -31,7 +31,7 @@ class DroneSensorApplication : Application() {
         Log.i(
             "DroneSensorApp",
             "applying build-time provisioning: dpsScope=${payload.dpsIdScope.isNotBlank()} " +
-                "ingest=${payload.ingestUrl} site=${payload.site} device=${payload.deviceId}",
+                "ingest=${payload.ingestUrl}",
         )
         payload.apply(config, identity)
         config.buildProvisioned = true

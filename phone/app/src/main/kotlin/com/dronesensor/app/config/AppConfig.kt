@@ -76,11 +76,11 @@ class AppConfig private constructor(context: Context) {
 
     // ---- Site identity ----
     var siteLabel: String
-        get() = prefs.getString(KEY_SITE_LABEL, BuildConfig.DEFAULT_SITE_LABEL)!!
+        get() = prefs.getString(KEY_SITE_LABEL, "")!!
         set(value) = prefs.edit { putString(KEY_SITE_LABEL, value) }
 
     var site: String
-        get() = prefs.getString(KEY_SITE, BuildConfig.DEFAULT_SITE)!!
+        get() = prefs.getString(KEY_SITE, "")!!
         set(value) = prefs.edit { putString(KEY_SITE, value) }
 
     // ---- Lifecycle / setup ----

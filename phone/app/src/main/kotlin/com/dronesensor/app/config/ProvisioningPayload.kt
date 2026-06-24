@@ -40,7 +40,7 @@ data class ProvisioningPayload(
 ) {
 
     /** Write everything into persistent state. Idempotent. */
-    fun apply(appConfig: AppConfig, deviceIdentity: DeviceIdentity) {
+    fun apply(appConfig: AppConfig, @Suppress("UNUSED_PARAMETER") deviceIdentity: DeviceIdentity) {
         appConfig.dpsIdScope = dpsIdScope
         appConfig.dpsGlobalEndpoint = dpsGlobalEndpoint
         appConfig.dpsSymmetricKey = dpsSymmetricKey

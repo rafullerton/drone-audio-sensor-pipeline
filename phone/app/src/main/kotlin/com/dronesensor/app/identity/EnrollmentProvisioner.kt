@@ -80,9 +80,9 @@ class EnrollmentProvisioner(private val context: Context) {
             if (status == "active") {
                 identity.commitRotation(newAlias)          // switch to the enrolled key
                 config.lastConsumedOtp = otp
-                val assignedId = ackPayload?.optString("device_id").orEmpty()
+                val assignedId = ackPayload.optString("device_id").orEmpty()
                 if (assignedId.isNotBlank()) identity.overrideDeviceId(assignedId)
-                val assignedSite = ackPayload?.optString("site").orEmpty()
+                val assignedSite = ackPayload.optString("site").orEmpty()
                 if (assignedSite.isNotBlank()) config.site = assignedSite
                 Log.i(TAG, "ENROLLED: ${identity.deviceId} site=${config.site} active kid=${newKid.take(12)}…")
             } else {
