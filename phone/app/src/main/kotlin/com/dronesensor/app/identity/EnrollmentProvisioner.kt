@@ -125,11 +125,11 @@ class EnrollmentProvisioner(private val context: Context) {
         }
         val assignedId = p.optString("device_id").orEmpty()
         if (assignedId.isNotBlank()) identity.overrideDeviceId(assignedId)
-        val assignedSite = p.optString("site").orEmpty()
-        if (assignedSite.isNotBlank()) config.site = assignedSite
+        // Site is server-authoritative (derived from the device-id codeword); the
+        // phone neither needs nor stores it.
         // Clear the sentinel: a non-blank, non-sentinel value marks "active/done".
         config.lastConsumedOtp = assignedId.ifBlank { "approved" }
-        Log.i(TAG, "APPROVED: adopted ${identity.deviceId} site=${config.site}")
+        Log.i(TAG, "APPROVED: adopted ${identity.deviceId}")
     }
 
     fun stopRetryLoop() {
@@ -181,9 +181,7 @@ class EnrollmentProvisioner(private val context: Context) {
                 config.lastConsumedOtp = otp
                 val assignedId = ackPayload.optString("device_id").orEmpty()
                 if (assignedId.isNotBlank()) identity.overrideDeviceId(assignedId)
-                val assignedSite = ackPayload.optString("site").orEmpty()
-                if (assignedSite.isNotBlank()) config.site = assignedSite
-                Log.i(TAG, "ENROLLED: ${identity.deviceId} site=${config.site} active kid=${newKid.take(12)}…")
+                Log.i(TAG, "ENROLLED: ${identity.deviceId} active kid=${newKid.take(12)}…")
             } else if (status == "pending") {
                 identity.commitRotation(newAlias)          // keep the key so the server can find it
                 config.lastConsumedOtp = PENDING_SENTINEL  // suppress re-filing on next boot

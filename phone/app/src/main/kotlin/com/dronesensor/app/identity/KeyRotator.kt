@@ -104,15 +104,14 @@ class KeyRotator(
             }
         } ?: return
         val p = payloadOf(ack)
-        // Adopt a server-assigned device id/site if it differs (e.g. just after an
-        // admin approved this phone) so the displayed/reported name stays correct.
+        // Adopt a server-assigned device id if it differs (e.g. just after an admin
+        // approved this phone) so the displayed/reported name stays correct. Site is
+        // server-authoritative (derived from the device-id codeword) — not stored here.
         val assignedId = p.optString("device_id").orEmpty()
         if (assignedId.isNotBlank() && assignedId != identity.deviceId) {
             identity.overrideDeviceId(assignedId)
             Log.i(TAG, "adopted assigned device id=$assignedId")
         }
-        val assignedSite = p.optString("site").orEmpty()
-        if (assignedSite.isNotBlank() && assignedSite != config.site) config.site = assignedSite
         val exp = p.optLong("key_expires_at", 0L)
         if (exp > 0) {
             keyExpiresAtMs = exp * 1000

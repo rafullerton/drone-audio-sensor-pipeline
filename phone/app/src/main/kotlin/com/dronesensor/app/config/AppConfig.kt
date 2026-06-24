@@ -74,14 +74,9 @@ class AppConfig private constructor(context: Context) {
         get() = prefs.getString(KEY_ORIGIN, BuildConfig.DEFAULT_ORIGIN)!!
         set(value) = prefs.edit { putString(KEY_ORIGIN, value) }
 
-    // ---- Site identity ----
-    var siteLabel: String
-        get() = prefs.getString(KEY_SITE_LABEL, "")!!
-        set(value) = prefs.edit { putString(KEY_SITE_LABEL, value) }
-
-    var site: String
-        get() = prefs.getString(KEY_SITE, "")!!
-        set(value) = prefs.edit { putString(KEY_SITE, value) }
+    // Site identity is intentionally NOT stored on the phone — it is
+    // server-authoritative, derived from the device-id codeword. A captured phone
+    // must not reveal (or be able to assert) which site/mission it belongs to.
 
     // ---- Lifecycle / setup ----
     var setupComplete: Boolean
@@ -183,8 +178,6 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_INGEST_URL = "ingest_url"
         private const val KEY_INGEST_TOKEN = "ingest_token"
         private const val KEY_ORIGIN = "origin"
-        private const val KEY_SITE_LABEL = "site_label"
-        private const val KEY_SITE = "site"
         private const val KEY_SETUP_COMPLETE = "setup_complete"
         private const val KEY_LAST_REBOOT_MS = "last_reboot_ms"
         private const val KEY_LAST_REBOOT_REASON = "last_reboot_reason"
