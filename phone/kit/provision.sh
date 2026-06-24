@@ -23,10 +23,15 @@
 # Prereqs on the host: adb on PATH. On the phone: factory-fresh (NO Google
 # account — Device Owner refuses otherwise), USB debugging on + "Allow"ed.
 #
+# The enrollment watch exits on its own: 0 once the phone is ACTIVE (or filed
+# PENDING and awaiting admin approval), 1 if nothing happens within WATCH_SECS
+# (default 240). Override with WATCH_SECS=<seconds>.
+#
 # Usage:
 #   ./provision.sh                 # clean install on a fresh device
 #   ./provision.sh path/to.apk     # override APK path
 #   ./provision.sh --wipe          # factory-wipe an already-provisioned phone
+#   WATCH_SECS=120 ./provision.sh  # shorter enrollment-watch window
 #
 set -euo pipefail
 
@@ -125,24 +130,49 @@ adb shell svc power stayon true || true
 adb shell input keyevent KEYCODE_WAKEUP || true
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
 
-echo "==> watching for enrollment (Ctrl-C to stop)…"
+# Watch logcat until the phone reaches a terminal state, then EXIT:
+#   - ENROLLED / APPROVED: adopted  -> active, done (exit 0)
+#   - PENDING: enrollment filed     -> keep watching for go-live, but the device
+#                                      is filed; exit 0 at the deadline if not yet
+#                                      approved (approval is a separate admin step)
+#   - nothing within WATCH_SECS     -> exit 1 (check Wi-Fi/USB/logs)
+WATCH_SECS="${WATCH_SECS:-240}"
+echo "==> watching for enrollment (up to ${WATCH_SECS}s; Ctrl-C to stop)…"
 adb logcat -c || true
-adb logcat -v time -s EnrollProvisioner:V DeviceEnroll:V ConfigPoller:V AudioUploader:V | \
-while IFS= read -r line; do
-  echo "$line"
-  case "$line" in
-    *"PENDING: enrollment filed"*)
-      echo ""
-      echo "================================================================"
-      echo "  PENDING — now approve this phone in admin → Pending Phones."
-      echo "  Pick a site; it adopts <CODEWORD>-NNN and streams within ~90s."
-      echo "================================================================"
-      ;;
-    *"ENROLLED:"*|*"APPROVED: adopted"*)
-      echo ""
-      echo "================================================================"
-      echo "  ACTIVE — phone adopted its assigned name and is going live."
-      echo "================================================================"
-      ;;
-  esac
+LOG_TMP="$(mktemp)"
+adb logcat -v time -s EnrollProvisioner:V DeviceEnroll:V ConfigPoller:V AudioUploader:V >"$LOG_TMP" 2>&1 &
+LOG_PID=$!
+trap 'kill "$LOG_PID" 2>/dev/null || true; rm -f "$LOG_TMP"' EXIT
+
+seen_pending=0
+deadline=$(( SECONDS + WATCH_SECS ))
+while [ "$SECONDS" -lt "$deadline" ]; do
+  if grep -qE "ENROLLED:|APPROVED: adopted" "$LOG_TMP"; then
+    grep -E "ENROLLED:|APPROVED: adopted" "$LOG_TMP" | tail -1
+    echo ""
+    echo "================================================================"
+    echo "  ACTIVE — phone adopted its assigned name and is going live."
+    echo "================================================================"
+    exit 0
+  fi
+  if [ "$seen_pending" -eq 0 ] && grep -q "PENDING: enrollment filed" "$LOG_TMP"; then
+    seen_pending=1
+    grep "PENDING: enrollment filed" "$LOG_TMP" | tail -1
+    echo ""
+    echo "================================================================"
+    echo "  PENDING — now approve this phone in admin → Pending Phones."
+    echo "  Pick a site; it adopts <CODEWORD>-NNN and streams within ~90s."
+    echo "  (still watching for go-live…)"
+    echo "================================================================"
+  fi
+  sleep 3
 done
+
+if [ "$seen_pending" -eq 1 ]; then
+  echo ""
+  echo "Filed PENDING but not approved within ${WATCH_SECS}s — approve in"
+  echo "admin → Pending Phones; it goes live ~90s after you approve."
+  exit 0
+fi
+echo "No enrollment signal within ${WATCH_SECS}s — check Wi-Fi, USB, and logcat." >&2
+exit 1
