@@ -70,13 +70,23 @@ deployment, and reuses the Blob storage already in the stack.
 ## Provisioning / enrollment
 
 Enrollment is self-service over the signed path (service codeword "Rickhouse").
-On first boot `EnrollmentProvisioner` reads a Knox managed-config OTP
-(`RestrictionsManager` restriction `enrollment_otp`), generates its Keystore
-key, and enrolls (`POST /v1/enrollment/challenge` -> `register`):
+On first boot `EnrollmentProvisioner` generates its Keystore key and enrolls
+(`POST /v1/enrollment/challenge` -> `register`):
 
-- **Knox batch OTP** is auto-accepted.
-- **Field / no-OTP** devices land as **manual approval** (admin "Pending Phones"
-  page).
+- **Knox batch OTP** (`RestrictionsManager` restriction `enrollment_otp`) is
+  auto-accepted; the OTP carries the site.
+- **Field / no-OTP** devices send `otp=""`, land as **manual approval** in the
+  admin **Pending Phones** page, and adopt their assigned name once approved.
+
+**Device IDs are codeword-based: `<CODEWORD>-<NNN>` — the site name is never
+embedded.** Each site maps to one opaque codeword (e.g. `GRANITE`=Patrick,
+`MESO`=Camp Lejeune), defined in `admin/src/admin/site.py` +
+`ingest/src/ingest/codewords.py`. So a Camp Lejeune phone is `MESO-001`,
+`MESO-002`, … — assigned server-side at acceptance, **not** baked into the build.
+
+If the server later deprovisions a device (its key/slot deleted), the phone's
+`KeyRotator` detects the `404` on `/v1/enrollment/status`, resets its identity,
+and re-files as pending for re-vetting — no manual phone reset needed.
 
 Build-time config (gradle `-P`, baked into BuildConfig via `ProvisioningPayload`)
 supplies only the ingest URL — site and device name are assigned server-side:
@@ -85,6 +95,16 @@ supplies only the ingest URL — site and device name are assigned server-side:
 ./gradlew :app:installDebug \
     -PingestUrl=https://ingest.example.us/v1/bursts
 ```
+
+### Adding a new site
+
+Two edits, both one line (see comments at both map locations):
+
+1. Add the site → codeword row to **both** `SITE_CODEWORDS` dicts
+   (`admin/src/admin/site.py` and `ingest/src/ingest/codewords.py`).
+2. Add the codeword (trailing `-`) to the ingest container's
+   `INGEST_ENFORCE_SIGNED_PREFIXES` env so that site's phone bursts stay
+   signature-enforced. Then rebuild/redeploy both images.
 
 `versionName` follows the "Gen 3.X" scheme. Make the app Device Owner on
 factory-fresh hardware:
@@ -96,6 +116,29 @@ adb shell dpm set-device-owner com.dronesensor.app/.admin.DeviceOwnerReceiver
 ## Manual USB load (clean build test)
 
 Use this procedure to wipe a test phone and apply a clean build over USB.
+Tested on a Samsung Galaxy S8 (SM-G950U1, Android 9).
+
+### 0. Enable USB debugging (Samsung Galaxy)
+
+USB debugging is off and hidden by default on Samsung devices.
+
+**Unlock Developer options:**
+1. **Settings → About phone → Software information**
+2. Tap **Build number** 7 times rapidly
+3. Enter your PIN when prompted — "Developer mode has been enabled" appears
+4. Go back to **Settings** — **Developer options** is now visible near the bottom
+
+**Enable USB debugging:**
+1. **Settings → Developer options**
+2. Toggle **USB debugging** on
+3. Connect USB cable to Mac
+4. Dismiss the "Use USB for" sheet — select **Transferring files (MTP)**
+5. Dismiss any Samsung File Transfer popup with **OK**
+6. Tap **Allow** on the "Allow USB debugging?" dialog that appears on the phone
+7. Verify on Mac: `adb devices` — device should show as `device` (not `unauthorized`)
+
+> **Note:** If `adb devices` shows `unauthorized`, run `adb kill-server && adb start-server`
+> to force the auth prompt to reappear on the phone.
 
 ### 1. Wipe the phone
 
@@ -146,37 +189,64 @@ adb shell dpm set-device-owner com.dronesensor.app/.admin.DeviceOwnerReceiver
 
 Expected output: `Success: Device owner set to package com.dronesensor.app`
 
-### 5. Verify enrollment in logcat
+### 5. Watch the phone file for enrollment
 
 ```bash
-adb logcat -s DroneSensorApp EnrollmentProvisioner DeviceIdentity ConfigPoller SohUploader
+adb logcat -s DroneSensorApp EnrollProvisioner DeviceEnroll KeyRotator ConfigPoller SohUploader AudioUploader
 ```
 
-Successful enrollment produces these signals in order:
+A field (no-OTP) install files as **pending** within ~90 s of a usable network:
 
 | Log line | Source | Meaning |
 |---|---|---|
 | `applying build-time provisioning: ...` | DroneSensorApplication | First-launch config applied |
-| `kid=<base64url> pem=...` | DeviceIdentity (DEBUG) | Keystore key generated |
-| `ENROLLED: GRANITE-PATRICK-001 active kid=<12chars>…` | EnrollmentProvisioner | Server accepted OTP, assigned device ID |
+| `kid=<base64url> pem=...` | DeviceEnroll (DEBUG) | Keystore key generated |
+| `PENDING: enrollment filed, waiting for admin approval kid=<12>…` | EnrollProvisioner | Filed into the Pending Phones queue |
+
+> **Keep the screen awake during testing** (`adb shell svc power stayon true`).
+> The 90 s retry loop runs on a coroutine timer that pauses under Doze, so a
+> dark screen stalls enrollment/adoption.
+
+A Knox-OTP install instead auto-accepts and logs `ENROLLED: <CODEWORD>-NNN active`.
+
+### 6. Approve the phone (admin → Pending Phones)
+
+Open the admin **Pending Phones** page (`/pending`). The phone appears with a
+**readback** code and self-reported fields (untrusted). To approve:
+
+1. Pick the **site** from the dropdown — it shows `Site (CODEWORD)`, e.g.
+   `Camp Lejeune (MESO)`.
+2. Optionally type a **name suffix** (e.g. `ROOF`); leave blank to auto-assign
+   the next sequential number.
+3. Click **Approve**. The server assigns `<CODEWORD>-<NNN>` (or `<CODEWORD>-<SUFFIX>`),
+   binds the kid, and mints a key (90-day TTL).
+
+`otp_incident` rows (same OTP, different key — a clone/relay flag) are
+**reject-only** and cannot be approved.
+
+### 7. Verify it goes live
+
+Within ~90 s of approval the phone adopts its name and starts streaming:
+
+| Log line | Source | Meaning |
+|---|---|---|
+| `APPROVED: adopted MESO-001 site=Camp Lejeune` | EnrollProvisioner | Phone learned its assigned name |
 | `config: capture_enabled=true (v<N>)` | ConfigPoller | Management plane live |
-| *(SoH POST every ~60s, no failure log)* | SohUploader | Signed health reports landing |
+| `key expires in <~7.7M>s` | KeyRotator | 90-day key acknowledged |
+| *(no `AudioUploader … 401`)* | AudioUploader | Bursts accepted (signature auth) |
 
-The device ID (`GRANITE-PATRICK-001`, `GRANITE-PATRICK-002`, …) is assigned
-server-side by the enrollment service and returned in the Azure-signed register
-response — it is **not** baked into the build.
-
-If the OTP managed-config was not pushed (field install without Knox), enrollment
-lands as `STATUS_PENDING` and the admin must approve via the Pending Phones page
-before the management plane becomes active.
+On the phone's kiosk screen: status flips to green **Streaming**, **Device**
+shows `MESO-001`, and **Bursts Sent** climbs. The device then shows up on the
+admin **Sensors** page under its site (SoH posts every ~60 s).
 
 ### Quick sanity checklist
 
 - [ ] `adb devices` shows the phone before install
 - [ ] `dpm set-device-owner` returns `Success`
-- [ ] `ENROLLED: GRANITE-<SITE>-<N> active kid=…` appears in logcat
-- [ ] `config: capture_enabled=` appears within ~5s of enrollment
-- [ ] No `SoH upload failed:` warnings after the first 60s
+- [ ] `PENDING: enrollment filed …` (field) or `ENROLLED: <CODEWORD>-NNN active` (Knox OTP) in logcat
+- [ ] phone appears on the admin **Pending Phones** page; approve with a site
+- [ ] `APPROVED: adopted <CODEWORD>-NNN` + `config: capture_enabled=true` after approval
+- [ ] kiosk screen shows green **Streaming** with `Bursts Sent` climbing, no `AudioUploader … 401`
 
 ## ⚠️ Status / caveats
 

@@ -28,7 +28,9 @@ from ingest.signing import (
 )
 
 SITE = "TEST"
-ASSIGNED_DEVICE = "GRANITE-TEST-001"
+# Unmapped site -> codeword falls back to the uppercased site name; the device id
+# is <CODEWORD>-<NNN> with no embedded site beyond the codeword itself.
+ASSIGNED_DEVICE = "TEST-001"
 
 
 def _device_key() -> ec.EllipticCurvePrivateKey:

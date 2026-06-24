@@ -110,6 +110,51 @@ resource "azurerm_cosmosdb_sql_container" "audit" {
   default_ttl         = 31536000 # 1 year
 }
 
+# ---- Device-signing registry (post-IoT-cutover identity plane) ----
+#
+# device_slots  : one doc per enrolled phone — device_id -> active_kid/pending_kid
+#                 (the slot state machine ingest and admin both read/write).
+# device_keys   : one doc per key — kid -> public_key_jwk, status, expires_at, etc.
+# device_config : operational config the phone reads via signed /v1/device-config
+#                 (capture_enabled, command, OTA — the IoT-twin-desired replacement).
+# pending_enrollments : phones awaiting manual approval (Case 2 field-claim).
+#
+# Partition keys match the code: slots by /device_id, keys by /kid, config by
+# /device_id, pending by /kid. No default_ttl on any of these — device identity
+# and config records must not silently expire.
+
+resource "azurerm_cosmosdb_sql_container" "device_slots" {
+  name                = "device_slots"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/device_id"]
+}
+
+resource "azurerm_cosmosdb_sql_container" "device_keys" {
+  name                = "device_keys"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/kid"]
+}
+
+resource "azurerm_cosmosdb_sql_container" "device_config" {
+  name                = "device_config"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/device_id"]
+}
+
+resource "azurerm_cosmosdb_sql_container" "pending_enrollments" {
+  name                = "pending_enrollments"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/kid"]
+}
+
 # Data-plane RBAC (Cosmos-specific, account-scoped — no subscription-level role
 # rights needed): grant the validator's managed identity the built-in Cosmos DB
 # Data Contributor role so it can write detections without an account key.

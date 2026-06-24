@@ -20,10 +20,36 @@ Extend the rules here as real sites are added.
 
 from __future__ import annotations
 
+# ── Sites & their phone codewords ─────────────────────────────────────────────
+# A phone's device id is <CODEWORD>-<NNN> — the SITE NAME IS NEVER EMBEDDED in the
+# id; each site has one opaque codeword instead (GRANITE = Patrick, etc.).
+#
+# TO ADD A NEW SITE: add one row here, then add its codeword (with a trailing "-")
+# to the ingest container's INGEST_ENFORCE_SIGNED_PREFIXES env var so that site's
+# phone bursts stay signature-enforced. Keep this dict in sync with the copy in
+# ingest/src/ingest/codewords.py (separate service, no shared import).
+SITE_CODEWORDS = {
+    "Patrick": "GRANITE",
+    "Shaw": "IRONWOOD",
+    "Buffalo Trace": "COOPER",
+    "Camp Lejeune": "MESO",
+    "R&D": "BENCH",
+}
+
 # Canonical sites an operator can be granted in the admin RBAC. normalize_site
-# maps every record into one of these (or a raw label / "—"). Extend alongside
-# the rules below as real sites are added.
-KNOWN_SITES = ["Shaw", "Patrick", "Buffalo Trace", "R&D"]
+# maps every record into one of these (or a raw label / "—").
+KNOWN_SITES = list(SITE_CODEWORDS)
+
+
+def codeword_for(site: str) -> str:
+    """The phone-id codeword for a site (case-insensitive). Falls back to the
+    space-stripped uppercased site name so an unmapped site still yields a usable
+    prefix rather than crashing approval."""
+    key = (site or "").strip()
+    for name, cw in SITE_CODEWORDS.items():
+        if name.lower() == key.lower():
+            return cw
+    return key.upper().replace(" ", "")
 
 
 def filter_by_site(rows: list[dict], principal, *, key: str = "site") -> list[dict]:
@@ -41,12 +67,14 @@ def normalize_site(site: str | None = None, device_id: str | None = None,
     d = (device_id or "").upper()
     s = (site or "").upper()
     o = (origin or "").lower()
-    # Shaw: the device id no longer carries "SHAW" (now ARGOS-SH###) — the site
-    # label does ("ARGOS - Shaw AFB …"), so key on the label (or the ARGOS- family).
+    # Phone codeword -> site (opaque device id; <CODEWORD>-<NNN>, no site in id).
+    for name, cw in SITE_CODEWORDS.items():
+        if d.startswith(cw.upper() + "-") or d == cw.upper():
+            return name
+    # Shaw: legacy pull sensors carry ARGOS-SH### / "Shaw" in the label.
     if "SHAW" in d or "SHAW" in s or d.startswith("ARGOS-"):
         return "Shaw"
-    # GRANITE = Patrick site codeword (opaque device id; real site set server-side).
-    if "PATRICK" in d or "PATRICK" in s or d.startswith("GRANITE"):
+    if "PATRICK" in d or "PATRICK" in s:
         return "Patrick"
     # Simulated data keeps its REAL site (e.g. Buffalo Trace) — the "Sim" SOURCE
     # (origin=sim) is the archive-prevention flag, not a reason to hide the site.
@@ -85,7 +113,8 @@ def classify_routing(origin: str | None = None, device_id: str | None = None) ->
     # family (a routed phone still has a PHONE-/GRANITE- id), so check it first.
     if o in ("gateway", "relay", "routed"):
         return "Phone (routed)"
-    if d.startswith(("PHONE-", "GRANITE-", "PATRICK-")):
+    if d.startswith(("PHONE-", "PATRICK-")) or any(
+            d.startswith(cw.upper() + "-") for cw in SITE_CODEWORDS.values()):
         return "Phone (direct)"
     # Origin-tag fallback (device id didn't pin it).
     if o == "argos":

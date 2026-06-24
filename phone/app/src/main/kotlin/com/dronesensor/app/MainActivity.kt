@@ -174,7 +174,11 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 ServiceStatus.connectionPhase.collect { phase ->
                     renderSetupPhase(phase)
-                    if (phase == ConnectionPhase.CLOUD_AUTHENTICATED) renderViewMode()
+                    if (phase.isTerminalSuccess) {
+                        if (!AppConfig.get(this@MainActivity).setupComplete)
+                            AppConfig.get(this@MainActivity).setupComplete = true
+                        renderViewMode()
+                    }
                 }
             }
         }
@@ -239,7 +243,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.setupCellularLabel.text = cellularLabel
 
-        if (phase == ConnectionPhase.CLOUD_AUTHENTICATED) {
+        if (phase.isTerminalSuccess) {
             binding.setupResultLabel.text = getString(R.string.setup_signed_in)
         }
     }

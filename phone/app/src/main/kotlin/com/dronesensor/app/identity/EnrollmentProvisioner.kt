@@ -5,6 +5,13 @@ import android.content.RestrictionsManager
 import android.util.Log
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.net.TlsClients
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -31,13 +38,26 @@ class EnrollmentProvisioner(private val context: Context) {
     private val config = AppConfig.get(context)
     private val identity = DeviceIdentity.get(context)
 
-    /** Read the managed-config OTP and enroll if it's new. Safe to call repeatedly;
-     * the guard prevents a concurrent double-enroll (the managed-config change event
-     * and an explicit trigger can both fire) from racing on a single-use OTP. */
+    /** Enroll if there is a new OTP, or if this phone has never enrolled (field device).
+     *
+     * Knox batch (Case 1): OTP is in managed config → auto-accept.
+     * Field device (Case 2): no OTP → sends otp="" → server returns pending →
+     *   admin approves via the Pending Phones page and assigns a site.
+     *
+     * Guard: lastConsumedOtp == OTP means Knox OTP already consumed (skip).
+     * For field devices, PENDING_SENTINEL prevents re-filing the same pending
+     * record on every boot; it's cleared if a real OTP appears later.
+     */
     fun maybeEnroll() {
-        val otp = readOtp()
-        if (otp.isNullOrBlank()) return
-        if (otp == config.lastConsumedOtp) { Log.d(TAG, "OTP already consumed; skip"); return }
+        val otp = readOtp() ?: ""
+        if (otp.isNotBlank() && otp == config.lastConsumedOtp) {
+            Log.d(TAG, "OTP already consumed; skip"); return
+        }
+        if (otp.isBlank() && config.lastConsumedOtp.isNotBlank()) {
+            // Either pending (PENDING_SENTINEL) or already active (assigned id stored)
+            // — don't re-file a fresh pending record on every boot/tick.
+            Log.d(TAG, "no new OTP and enrollment already filed; skip re-register"); return
+        }
         if (!enrolling.compareAndSet(false, true)) { Log.d(TAG, "enroll in progress; skip"); return }
         try {
             runCatching { enroll(otp) }.onFailure { Log.w(TAG, "enroll failed: ${it.message}") }
@@ -47,6 +67,85 @@ class EnrollmentProvisioner(private val context: Context) {
     }
 
     private val enrolling = AtomicBoolean(false)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var retryJob: Job? = null
+
+    /** Start a background loop that retries enrollment every 90 s until the
+     *  phone is active or pending. Call once from the capture service start. */
+    fun startRetryLoop() {
+        if (retryJob?.isActive == true) return
+        retryJob = scope.launch {
+            while (isActive) {
+                val consumed = config.lastConsumedOtp
+                if (consumed.isNotBlank() && consumed != PENDING_SENTINEL) break // active/done
+                if (consumed == PENDING_SENTINEL) {
+                    // Filed and awaiting admin approval — poll status, adopt the
+                    // assigned device id/site once approved.
+                    runCatching { checkPendingApproval() }
+                        .onFailure { Log.w(TAG, "status poll failed: ${it.message}") }
+                } else {
+                    maybeEnroll()
+                }
+                delay(RETRY_INTERVAL_MS)
+            }
+        }
+    }
+
+    /** Poll /v1/enrollment/status with the active key. Once the admin approves the
+     *  pending record, the server returns status=active + the assigned device id and
+     *  site; adopt them and clear the pending sentinel so the phone goes active. */
+    private fun checkPendingApproval() {
+        val base = enrollmentBase() ?: return
+        val payload = JSONObject()
+            .put("device_id", identity.deviceId)
+            .put("public_key_jwk", DeviceJws.publicKeyJwk(identity.activePublicKey()))
+        val header = JSONObject().put("alg", "ES256").put("typ", "status").put("kid", identity.kid())
+        val jws = Es256Jws.signCompact(header.toString(), payload.toString().toByteArray(),
+            identity::signSha256Der)
+        val req = Request.Builder().url("$base/status")
+            .post(jws.toByteArray(Charsets.US_ASCII).toRequestBody(JOSE))
+            .apply { config.ingestToken.takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") } }
+            .build()
+        val body = TlsClients.forHost("$base/status").newCall(req).execute().use { r ->
+            when {
+                r.isSuccessful -> r.body?.string()
+                // The server no longer knows this kid — the pending record was
+                // rejected/removed. Clear the sentinel so the next tick re-files.
+                r.code == 400 || r.code == 404 -> {
+                    Log.i(TAG, "pending kid no longer known (HTTP ${r.code}); clearing sentinel to re-enroll")
+                    config.lastConsumedOtp = ""
+                    null
+                }
+                else -> { Log.w(TAG, "status -> HTTP ${r.code}"); null }
+            }
+        } ?: return
+        val p = payloadOf(body)
+        if (p.optString("status") != "active") {
+            Log.d(TAG, "still pending admin approval"); return
+        }
+        val assignedId = p.optString("device_id").orEmpty()
+        if (assignedId.isNotBlank()) identity.overrideDeviceId(assignedId)
+        val assignedSite = p.optString("site").orEmpty()
+        if (assignedSite.isNotBlank()) config.site = assignedSite
+        // Clear the sentinel: a non-blank, non-sentinel value marks "active/done".
+        config.lastConsumedOtp = assignedId.ifBlank { "approved" }
+        Log.i(TAG, "APPROVED: adopted ${identity.deviceId} site=${config.site}")
+    }
+
+    fun stopRetryLoop() {
+        retryJob?.cancel()
+        retryJob = null
+    }
+
+    /** The server no longer knows this device (admin deprovisioned/deleted it).
+     *  Forget the assigned identity and re-enroll from scratch → lands in pending
+     *  for re-vetting, then adopts whatever the admin assigns on approval. */
+    fun resetAndReenroll() {
+        Log.w(TAG, "deprovisioned by server — resetting identity and re-enrolling")
+        config.lastConsumedOtp = ""           // drop active/pending marker
+        identity.clearAssignedDeviceId()      // back to a fresh DRONE-SENSOR id
+        startRetryLoop()                      // loop re-files via maybeEnroll()
+    }
 
     private fun readOtp(): String? {
         val rm = context.getSystemService(Context.RESTRICTIONS_SERVICE) as? RestrictionsManager
@@ -78,13 +177,17 @@ class EnrollmentProvisioner(private val context: Context) {
             val ackPayload = ack?.let { payloadOf(it) }
             val status = ackPayload?.optString("status")
             if (status == "active") {
-                identity.commitRotation(newAlias)          // switch to the enrolled key
+                identity.commitRotation(newAlias)
                 config.lastConsumedOtp = otp
                 val assignedId = ackPayload.optString("device_id").orEmpty()
                 if (assignedId.isNotBlank()) identity.overrideDeviceId(assignedId)
                 val assignedSite = ackPayload.optString("site").orEmpty()
                 if (assignedSite.isNotBlank()) config.site = assignedSite
                 Log.i(TAG, "ENROLLED: ${identity.deviceId} site=${config.site} active kid=${newKid.take(12)}…")
+            } else if (status == "pending") {
+                identity.commitRotation(newAlias)          // keep the key so the server can find it
+                config.lastConsumedOtp = PENDING_SENTINEL  // suppress re-filing on next boot
+                Log.i(TAG, "PENDING: enrollment filed, waiting for admin approval kid=${newKid.take(12)}…")
             } else {
                 identity.abortRotation(newAlias)
                 Log.w(TAG, "enroll not active (status=$status); kept current key")
@@ -130,5 +233,7 @@ class EnrollmentProvisioner(private val context: Context) {
         private const val TAG = "EnrollProvisioner"
         private val JSON = "application/json".toMediaType()
         private val JOSE = "application/jose".toMediaType()
+        const val PENDING_SENTINEL = "<pending>"
+        private const val RETRY_INTERVAL_MS = 90_000L
     }
 }

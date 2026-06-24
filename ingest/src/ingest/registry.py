@@ -98,9 +98,10 @@ class InMemoryDeviceRegistry:
         self._otps[_otp_hash(otp)] = {"site": site, "consumed_by": None, "assigned_device_id": None}
 
     def _next_device_id(self, site: str) -> str:
+        from .codewords import codeword_for
         seq = self._site_seq.get(site, 0) + 1
         self._site_seq[site] = seq
-        return f"GRANITE-{site.upper()}-{seq:03d}"
+        return f"{codeword_for(site)}-{seq:03d}"
 
     def redeem_otp(
         self,

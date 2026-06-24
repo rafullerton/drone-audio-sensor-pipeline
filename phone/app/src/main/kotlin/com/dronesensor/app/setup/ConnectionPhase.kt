@@ -16,6 +16,9 @@ enum class ConnectionPhase(val installerLabel: String) {
     CLOUD_AUTHENTICATED("Cloud check-in succeeded"),
     ;
 
+    // IoT Hub decommissioned — cloud auth via streaming is no longer the right
+    // gate. Validated internet (WIFI_CONNECTED or better) is sufficient to
+    // complete setup; enrollment happens in the background from that point.
     val isTerminalSuccess: Boolean
-        get() = this == CLOUD_AUTHENTICATED
+        get() = ordinal >= WIFI_CONNECTED.ordinal
 }

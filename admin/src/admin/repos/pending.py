@@ -16,7 +16,7 @@ log = logging.getLogger("admin.pending")
 
 # Approved phones get a multi-day key so they're stable; KeyRotator rolls them
 # before expiry. (Short TTLs are for rotation TESTING, not steady-state phones.)
-APPROVE_KEY_TTL_S = 7 * 24 * 3600
+APPROVE_KEY_TTL_S = 90 * 24 * 3600
 
 
 class PendingRepo:
@@ -51,8 +51,8 @@ class PendingRepo:
     class IncidentNotApprovable(Exception):
         """An otp_incident row is a clone/replay flag — reject-only, never approvable."""
 
-    async def _claim_device_id(self, site: str) -> str:
-        """Atomically increment the per-site counter and return GRANITE-<SITE>-<N>.
+    async def _claim_device_id(self, site: str, codeword: str) -> str:
+        """Atomically increment the per-site counter and return <CODEWORD>-<NNN>.
 
         Mirrors cosmos_registry._claim_device_id using the same ETag-guarded
         conditional replace so admin approvals and OTP redemptions share the counter.
@@ -73,7 +73,7 @@ class PendingRepo:
                         "id": counter_id, "device_id": site_pk,
                         "type": "counter", "site": site, "seq": seq,
                     })
-                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                    return f"{codeword}-{seq:03d}"
                 except Exception:
                     continue  # lost creation race; retry
             else:
@@ -85,18 +85,28 @@ class PendingRepo:
                         counter_id, doc, etag=etag,
                         match_condition=MatchConditions.IfNotModified,
                     )
-                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                    return f"{codeword}-{seq:03d}"
                 except CosmosAccessConditionFailedError:
                     continue  # lost increment race; retry
         raise RuntimeError(f"failed to claim device ID for site {site!r}")
 
-    async def approve(self, kid: str, site: str, by: str = "") -> str:
-        """Assign the next device ID for site, bind kid, clear the pending row."""
+    async def approve(self, kid: str, site: str, device_name: str = "", by: str = "") -> str:
+        """Assign a device ID for site, bind kid, clear the pending row.
+
+        Device IDs are <CODEWORD>-<...> — the site name is never embedded. With a
+        device_name the ID is <CODEWORD>-<DEVICE_NAME> (no counter bump); otherwise
+        the next sequential <CODEWORD>-<NNN> is auto-assigned.
+        """
+        from ..site import codeword_for
         p = await self._pending.read_item(kid, partition_key=kid)
         if p.get("reason") == "otp_incident":
             # Same OTP, different key — a clone/relay race. These are reject-only.
             raise self.IncidentNotApprovable(kid)
-        device_id = await self._claim_device_id(site)
+        codeword = codeword_for(site)
+        if device_name:
+            device_id = f"{codeword}-{device_name.upper()}"
+        else:
+            device_id = await self._claim_device_id(site, codeword)
         now = int(time.time())
         await self._keys.upsert_item({
             "id": kid, "kid": kid, "device_id": device_id, "site": site,

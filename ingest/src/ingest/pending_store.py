@@ -30,7 +30,7 @@ class CosmosPendingStore:
     def __init__(self, container) -> None:
         self._c = container
 
-    def record(self, *, kid: str, device_id: str, attestation_level: str, reason: str,
+    def record(self, *, kid: str, site: str = "", attestation_level: str, reason: str,
                public_key_jwk: dict, model: str = "", app_version: str = "",
                route: str = "") -> None:
         now = int(time.time())
@@ -42,7 +42,7 @@ class CosmosPendingStore:
         except Exception:  # noqa: BLE001 — first sighting
             doc = {
                 "id": kid, "kid": kid,
-                "device_id": device_id,          # self-reported / requested — UNTRUSTED
+                "site": site,                    # empty until admin assigns at approval
                 "attestation_level": attestation_level,
                 "reason": reason,
                 "public_key_jwk": public_key_jwk,

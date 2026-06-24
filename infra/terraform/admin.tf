@@ -198,7 +198,13 @@ resource "azurerm_container_app" "admin" {
     }
   }
 
-  depends_on = [azurerm_role_assignment.ingest_acr_pull]
+  depends_on = [
+    azurerm_role_assignment.ingest_acr_pull,
+    azurerm_cosmosdb_sql_container.device_slots,
+    azurerm_cosmosdb_sql_container.device_keys,
+    azurerm_cosmosdb_sql_container.device_config,
+    azurerm_cosmosdb_sql_container.pending_enrollments,
+  ]
   lifecycle {
     ignore_changes = [template[0].container[0].image]
   }

@@ -46,7 +46,7 @@ class ConnectivityWatchdog(
                 delay(checkIntervalMs)
                 val nowMs = System.currentTimeMillis()
                 val phase = phaseFlow.value
-                if (phase == ConnectionPhase.CLOUD_AUTHENTICATED) {
+                if (phase.isTerminalSuccess) {
                     lastAuthenticatedAtMs = nowMs
                     if (ServiceStatus.recoveryActive.value) ServiceStatus.setRecovery(false)
                     continue

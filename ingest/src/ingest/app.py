@@ -96,7 +96,10 @@ def create_app(
         x_lon: str | None = Header(default=None),
         x_session_id: str | None = Header(default=None),
     ) -> dict:
-        _check_auth(cfg, authorization, x_device_id)
+        # Signed-fleet devices (enforced prefix + JWS) authenticate by signature,
+        # not a bearer token; everything else still needs a valid token.
+        _check_auth(cfg, authorization, x_device_id,
+                    signed=bool(x_device_jws) and cfg.must_sign(x_device_id or ""))
 
         body = await request.body()
         if not body:
@@ -258,12 +261,21 @@ def create_app(
     return app
 
 
-def _check_auth(cfg: Config, authorization: str | None, device_id: str | None) -> None:
+def _check_auth(cfg: Config, authorization: str | None, device_id: str | None,
+                signed: bool = False) -> None:
     """Per-device bearer auth. A valid token maps to an owner; unless the owner is
     the "*" gateway, the token only authorizes its own device (x-device-id must
-    match), so one device's token can't be used to spoof another."""
+    match), so one device's token can't be used to spoof another.
+
+    The signed phone fleet authenticates by SIGNATURE, not a token: when `signed`
+    (a JWS is present for a signature-enforced device id) the token gate is skipped
+    and the burst falls through to mandatory signature verification — which is the
+    real credential. A bad/absent signature for an enforced id still fails closed
+    (401) downstream, so this is not a bypass."""
     if not cfg.auth_tokens:
         return  # auth disabled (dev) — no tokens configured
+    if signed:
+        return  # signed-fleet device: signature is the credential, enforced below
     presented = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
     # Constant-time over every known token (no early break => match position
     # doesn't leak via timing); a hit records the bound owner.
