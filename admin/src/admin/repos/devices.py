@@ -255,54 +255,64 @@ class SigningRegistryDeviceRepo:
             pass
         out: list[dict] = []
         now = time.time()
-        async for slot in self._slots.read_all_items():
-            dev = slot.get("device_id") or slot.get("id")
-            if not dev:
-                continue
-            kid = slot.get("active_kid")
-            key = {}
-            if kid:
-                try:
-                    key = await self._keys.read_item(kid, partition_key=kid)
-                except Exception:  # noqa: BLE001
-                    key = {}
-            exp = key.get("expires_at")
-            key_state = ("expired" if exp and exp < now else key.get("status", "active"))
-            row = {
-                "device_id": dev,
-                "site": normalize_site("", dev, slot.get("origin", "device")),
-                "state": "active",
-                "app_version": "",
-                "device_type": "",
-                "key_state": key_state,
-                "key_expires_ms": int(exp) * 1000 if exp else None,
-                "key_enrolled_ms": int(key["enrolled_at"]) * 1000 if key.get("enrolled_at") else None,
-                "attestation_level": key.get("attestation_level", ""),
-            }
-            s = soh_raw.get(dev)
-            if s:
-                try:
-                    d = json.loads(s)
-                    bp = d.get("batteryPercent")
-                    tdc = d.get("batteryTemperatureDeciC")
-                    row.update({
-                        "battery_percent": bp if isinstance(bp, (int, float)) and bp >= 0 else None,
-                        "battery_temp_c": (tdc / 10.0) if isinstance(tdc, (int, float)) else None,
-                        "charging": d.get("charging"),
-                        "cell_rssi_dbm": d.get("cellularRssiDbm"),
-                        "wifi_rssi_dbm": d.get("wifiRssiDbm"),
-                        "network_type": (d.get("networkType") or "").lower(),
-                        "soh_reported_ms": d.get("sohReportedAtMs"),
-                        "device_type": d.get("deviceType", ""),
-                        "app_version": d.get("appVersion", ""),
-                        "lat": d.get("latitude"), "lon": d.get("longitude"),
-                    })
-                    fresh = (now - d.get("at", 0)) < 300
-                    row["connection_state"] = "Connected" if fresh else "Disconnected"
-                except (TypeError, ValueError):
-                    pass
-            row.setdefault("connection_state", "Disconnected")
-            out.append(row)
+        try:
+            async for slot in self._slots.read_all_items():
+                dev = slot.get("device_id") or slot.get("id")
+                slot_type = slot.get("type")
+                if not dev or (slot_type is not None and slot_type != "slot"):
+                    continue
+                kid = slot.get("active_kid")
+                key = {}
+                if kid:
+                    try:
+                        key = await self._keys.read_item(kid, partition_key=kid)
+                    except Exception:  # noqa: BLE001
+                        key = {}
+                exp = key.get("expires_at")
+                key_state = ("expired" if exp and exp < now else key.get("status", "active"))
+                row = {
+                    "device_id": dev,
+                    "site": normalize_site("", dev, slot.get("origin", "device")),
+                    "state": "active",
+                    "app_version": "",
+                    "device_type": "",
+                    "key_state": key_state,
+                    "key_expires_ms": int(exp) * 1000 if exp else None,
+                    "key_enrolled_ms": int(key["enrolled_at"]) * 1000 if key.get("enrolled_at") else None,
+                    "attestation_level": key.get("attestation_level", ""),
+                }
+                s = soh_raw.get(dev)
+                if s:
+                    try:
+                        d = json.loads(s)
+                        bp = d.get("batteryPercent")
+                        tdc = d.get("batteryTemperatureDeciC")
+                        row.update({
+                            "battery_percent": bp if isinstance(bp, (int, float)) and bp >= 0 else None,
+                            "battery_temp_c": (tdc / 10.0) if isinstance(tdc, (int, float)) else None,
+                            "charging": d.get("charging"),
+                            "cell_rssi_dbm": d.get("cellularRssiDbm"),
+                            "wifi_rssi_dbm": d.get("wifiRssiDbm"),
+                            "network_type": (d.get("networkType") or "").lower(),
+                            "soh_reported_ms": d.get("sohReportedAtMs"),
+                            "device_type": d.get("deviceType", ""),
+                            "app_version": d.get("appVersion", ""),
+                            "lat": d.get("latitude"), "lon": d.get("longitude"),
+                        })
+                        soh_at_ms = int(d.get("at", 0) * 1000)
+                        row["last_seen_ms"] = soh_at_ms
+                        row["online"] = _online(
+                            soh_at_ms,
+                            self._cfg.stale_warning_seconds,
+                            self._cfg.stale_offline_seconds,
+                        )
+                    except (TypeError, ValueError):
+                        pass
+                row.setdefault("last_seen_ms", 0)
+                row.setdefault("online", "offline")
+                out.append(row)
+        except Exception as exc:  # noqa: BLE001
+            log.error("device registry read failed: %s", exc)
         return sorted(out, key=lambda d: d["device_id"])
 
     async def set_state(self, device_id: str, state: str) -> bool:
