@@ -34,10 +34,21 @@ def flyby_hit(f: dict, fired_map: list[tuple[float, bool]], margin: float) -> bo
                for off_s, fired in fired_map)
 
 
+def matching_flyby(off_s: float, wins: list, margin: float) -> dict | None:
+    """Return the flyby dict this chunk overlaps (with margin), or None."""
+    fly_lo_s = off_s - margin
+    fly_hi_s = off_s + CHUNK_S + margin
+    for f in wins:
+        if fly_hi_s > f["off_start_s"] and fly_lo_s < f["off_end_s"]:
+            return f
+    return None
+
+
 def score_detector(jsonl_key: str, score_field: str, threshold: float, g: dict) -> dict:
     tot_chunks = tot_fired = fp = in_chunks = 0
     flybys_total = flybys_hit = 0
     per_sensor: dict = {}
+    detections: list = []  # per-fired-chunk GT-annotated records
 
     for slug in SENSORS:
         path = os.path.join(HERE, f"{slug}.{jsonl_key}.jsonl")
@@ -53,6 +64,18 @@ def score_detector(jsonl_key: str, score_field: str, threshold: float, g: dict) 
             score = r.get(score_field)
             fires = (score is not None) and (score >= threshold)
             fired_map.append((r["off_s"], fires))
+            if fires:
+                fb = matching_flyby(r["off_s"], wins, MARGIN)
+                detections.append({
+                    "sensor": slug,
+                    "chunk": r["chunk"],
+                    "off_s": r["off_s"],
+                    "corr": r.get("corr"),
+                    "ProbTPStage1": r.get("ProbTPStage1"),
+                    "has_gt": fb is not None,
+                    "gt_flyby_utc": fb["start"] if fb else None,
+                    "gt_max_alt_ft": fb["max_alt_ft"] if fb else None,
+                })
 
         s_fired = sum(1 for _, v in fired_map if v)
         s_in = sum(1 for r in rows if in_any_flyby(r["off_s"], wins, MARGIN))
@@ -88,6 +111,7 @@ def score_detector(jsonl_key: str, score_field: str, threshold: float, g: dict) 
         "fp_rate_pct": fp_rate_pct,
         "precision_pct": precision_pct,
         "per_sensor": per_sensor,
+        "detections": sorted(detections, key=lambda d: (d["sensor"], d["off_s"])),
     }
 
 
