@@ -24,8 +24,6 @@ import org.json.JSONObject
  *     "iot_hub_connection_string": "",
  *     "ingest_url": "https://ingest.example.us/v1/bursts",
  *     "ingest_token": "<token>",
- *     "site": "Patrick",
- *     "site_label": "Patrick (emulator)",
  *     "origin": "device"
  *   }
  */
@@ -48,7 +46,8 @@ data class ProvisioningPayload(
         appConfig.ingestUrl = ingestUrl
         appConfig.ingestToken = ingestToken
         if (origin.isNotBlank()) appConfig.origin = origin
-        // site, siteLabel, and device_id are assigned by the server at enrollment.
+        // device_id is assigned by the server at enrollment; site is never stored
+        // on the phone (server-authoritative, derived from the device-id codeword).
     }
 
     fun toJson(): JSONObject = JSONObject().apply {

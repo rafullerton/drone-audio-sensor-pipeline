@@ -179,7 +179,7 @@ class EnrollmentService:
 
         return EnrollmentResult(
             status=status,
-            response_jws=self._sign_status(kid, device_id, site, status, request_nonce, key_expires_at),
+            response_jws=self._sign_status(kid, device_id, status, request_nonce, key_expires_at),
             device_id=device_id,
             kid=kid,
             site=site,
@@ -228,7 +228,7 @@ class EnrollmentService:
         )
         return EnrollmentResult(
             status="rotated",
-            response_jws=self._sign_status(new_kid, device_id, old.site, "rotated",
+            response_jws=self._sign_status(new_kid, device_id, "rotated",
                                            str(payload.get("nonce", "")), expires_at),
             device_id=device_id, kid=new_kid, site=old.site,
         )
@@ -264,7 +264,7 @@ class EnrollmentService:
                 raise RequestError("unknown kid")
             status, device_id, site = STATUS_PENDING, pending.get("device_id", ""), pending.get("site", "")
         nonce = str(payload.get("challenge", ""))
-        return EnrollmentResult(status, self._sign_status(kid, device_id, site, status, nonce, key_expires_at),
+        return EnrollmentResult(status, self._sign_status(kid, device_id, status, nonce, key_expires_at),
                                 device_id, kid, site)
 
     def device_config(self, request_jws: str) -> EnrollmentResult:
@@ -337,8 +337,11 @@ class EnrollmentService:
             raise RequestError(f"request not self-signed by its key: {exc}") from exc
         return header, payload
 
-    def _sign_status(self, kid: str, device_id: str, site: str, status: str,
+    def _sign_status(self, kid: str, device_id: str, status: str,
                      request_nonce: str, key_expires_at: float | None = None) -> str:
+        # Site is deliberately NOT returned to the phone — it is server-authoritative
+        # (derived from the device-id codeword); a captured phone must not learn or
+        # assert its site/mission. The phone only needs its device_id + key state.
         now = int(self.clock())
         azure_kid = kid_for_public_key(self.azure_signing_key.public_key())
         header = {"alg": "ES256", "typ": "azure-config", "kid": azure_kid}
@@ -346,7 +349,6 @@ class EnrollmentService:
             "request_id": secrets.token_urlsafe(12),
             "kid": kid,
             "device_id": device_id,
-            "site": site,
             "status": status,
             "request_nonce": request_nonce,
             "issued_at": now,
