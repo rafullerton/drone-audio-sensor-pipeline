@@ -65,7 +65,6 @@ class EnrollmentProvisioner(private val context: Context) {
             val newKid = identity.kidForAlias(newAlias)
             val payload = JSONObject()
                 .put("v", 1)
-                .put("device_id", identity.deviceId)
                 .put("otp", otp)
                 .put("challenge", challenge)
                 .put("kid", newKid)
@@ -76,11 +75,16 @@ class EnrollmentProvisioner(private val context: Context) {
                 identity.signWith(newAlias, d)
             }
             val ack = postJose("$base/register", jws)
-            val status = ack?.let { payloadOf(it).optString("status") }
+            val ackPayload = ack?.let { payloadOf(it) }
+            val status = ackPayload?.optString("status")
             if (status == "active") {
                 identity.commitRotation(newAlias)          // switch to the enrolled key
                 config.lastConsumedOtp = otp
-                Log.i(TAG, "ENROLLED: ${identity.deviceId} active kid=${newKid.take(12)}…")
+                val assignedId = ackPayload?.optString("device_id").orEmpty()
+                if (assignedId.isNotBlank()) identity.overrideDeviceId(assignedId)
+                val assignedSite = ackPayload?.optString("site").orEmpty()
+                if (assignedSite.isNotBlank()) config.site = assignedSite
+                Log.i(TAG, "ENROLLED: ${identity.deviceId} site=${config.site} active kid=${newKid.take(12)}…")
             } else {
                 identity.abortRotation(newAlias)
                 Log.w(TAG, "enroll not active (status=$status); kept current key")

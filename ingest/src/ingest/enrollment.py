@@ -102,6 +102,7 @@ class EnrollmentResult:
     response_jws: str
     device_id: str
     kid: str
+    site: str = ""
 
 
 @dataclass
@@ -150,35 +151,38 @@ class EnrollmentService:
             public_key_jwk=payload["public_key_jwk"],
         )
 
-        device_id = str(payload["device_id"])
         otp = str(payload.get("otp", ""))
         request_nonce = str(payload["challenge"])
         now = self.clock()
         expires_at = self._key_expiry(now, payload.get("requested_ttl_s"))
 
+        device_id = ""
+        site = ""
         key_expires_at = None
         try:
-            self.registry.redeem_otp(
-                otp, kid=kid, device_id=device_id,
+            record = self.registry.redeem_otp(
+                otp, kid=kid,
                 public_key_jwk=payload["public_key_jwk"], attestation_level=level,
                 expires_at=expires_at, enrolled_at=now,
             )
+            device_id = record.device_id
+            site = record.site
             status = STATUS_ACTIVE
             key_expires_at = expires_at
         except OtpIncident:
-            # Same OTP, different kid — a relay/clone race. Reject + record.
             status = STATUS_REJECTED
-            self._record_pending(device_id, kid, level, reason="otp_incident", payload=payload)
+            self._record_pending("", kid, level, reason="otp_incident", payload=payload)
         except OtpError:
-            # No valid device-bound OTP -> manual-review queue (case 3).
+            # No valid OTP -> manual-review queue; site assigned by admin at approval.
             status = STATUS_PENDING
-            self._record_pending(device_id, kid, level, reason="no_valid_otp", payload=payload)
+            self._record_pending("", kid, level, reason="no_valid_otp", payload=payload)
 
         return EnrollmentResult(
             status=status,
-            response_jws=self._sign_status(kid, device_id, status, request_nonce, key_expires_at),
+            response_jws=self._sign_status(kid, device_id, site, status, request_nonce, key_expires_at),
             device_id=device_id,
             kid=kid,
+            site=site,
         )
 
     # --- rotate -------------------------------------------------------------
@@ -224,9 +228,9 @@ class EnrollmentService:
         )
         return EnrollmentResult(
             status="rotated",
-            response_jws=self._sign_status(new_kid, device_id, "rotated",
+            response_jws=self._sign_status(new_kid, device_id, old.site, "rotated",
                                            str(payload.get("nonce", "")), expires_at),
-            device_id=device_id, kid=new_kid,
+            device_id=device_id, kid=new_kid, site=old.site,
         )
 
     def _key_expiry(self, now: float, requested_ttl_s) -> float | None:
@@ -250,18 +254,18 @@ class EnrollmentService:
         record = self.registry.resolve(kid)
         key_expires_at = None
         if record is not None and self.registry.active_kid_for_device(record.device_id) == kid:
-            status, device_id = STATUS_ACTIVE, record.device_id
+            status, device_id, site = STATUS_ACTIVE, record.device_id, record.site
             key_expires_at = record.expires_at
         else:
             pending = next((p for p in self._pending if p["kid"] == kid), None)
             if pending is None and self.pending_store is not None:
-                pending = self.pending_store.get(kid)  # survives restart / other replica
+                pending = self.pending_store.get(kid)
             if pending is None:
                 raise RequestError("unknown kid")
-            status, device_id = STATUS_PENDING, pending["device_id"]
+            status, device_id, site = STATUS_PENDING, pending.get("device_id", ""), pending.get("site", "")
         nonce = str(payload.get("challenge", ""))
-        return EnrollmentResult(status, self._sign_status(kid, device_id, status, nonce, key_expires_at),
-                                device_id, kid)
+        return EnrollmentResult(status, self._sign_status(kid, device_id, site, status, nonce, key_expires_at),
+                                device_id, kid, site)
 
     def device_config(self, request_jws: str) -> EnrollmentResult:
         """Return the device's Azure-signed operational config — the IoT-twin
@@ -274,11 +278,12 @@ class EnrollmentService:
         if record is None or self.registry.active_kid_for_device(record.device_id) != kid:
             raise RequestError("unknown or inactive kid")
         device_id = record.device_id
+        site = record.site
         nonce = str(payload.get("nonce", payload.get("challenge", "")))
         cfg = (self.config_provider(device_id) if self.config_provider else {}) or {}
         return EnrollmentResult(
             "config", self._sign_config(kid, device_id, cfg, nonce, record.expires_at),
-            device_id, kid)
+            device_id, kid, site)
 
     def _sign_config(self, kid: str, device_id: str, cfg: dict, request_nonce: str,
                      key_expires_at: float | None) -> str:
@@ -323,8 +328,8 @@ class EnrollmentService:
             payload = json.loads(b64url_decode(payload_b64))
         except (SignatureError, ValueError, KeyError, IndexError, UnicodeDecodeError) as exc:
             raise RequestError(f"malformed enrollment request: {exc}") from exc
-        if "public_key_jwk" not in payload or "device_id" not in payload:
-            raise RequestError("request missing public_key_jwk / device_id")
+        if "public_key_jwk" not in payload:
+            raise RequestError("request missing public_key_jwk")
         try:
             public_key = jwk_to_public_key(payload["public_key_jwk"])
             self._sig.verify_compact(request_jws, public_key)
@@ -332,8 +337,8 @@ class EnrollmentService:
             raise RequestError(f"request not self-signed by its key: {exc}") from exc
         return header, payload
 
-    def _sign_status(self, kid: str, device_id: str, status: str, request_nonce: str,
-                     key_expires_at: float | None = None) -> str:
+    def _sign_status(self, kid: str, device_id: str, site: str, status: str,
+                     request_nonce: str, key_expires_at: float | None = None) -> str:
         now = int(self.clock())
         azure_kid = kid_for_public_key(self.azure_signing_key.public_key())
         header = {"alg": "ES256", "typ": "azure-config", "kid": azure_kid}
@@ -341,27 +346,28 @@ class EnrollmentService:
             "request_id": secrets.token_urlsafe(12),
             "kid": kid,
             "device_id": device_id,
+            "site": site,
             "status": status,
             "request_nonce": request_nonce,
             "issued_at": now,
-            "expires_at": now + self.status_ttl_s,   # freshness of THIS message
+            "expires_at": now + self.status_ttl_s,
             "config_version": self.config_version,
         }
         if key_expires_at is not None:
-            payload["key_expires_at"] = int(key_expires_at)  # validity of the DEVICE KEY
+            payload["key_expires_at"] = int(key_expires_at)
         body = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
         return sign_compact(self.azure_signing_key, header, body)
 
-    def _record_pending(self, device_id: str, kid: str, level: str, *, reason: str,
+    def _record_pending(self, site: str, kid: str, level: str, *, reason: str,
                         payload: dict | None = None) -> None:
         self._pending.append(
-            {"device_id": device_id, "kid": kid, "attestation_level": level,
+            {"site": site, "kid": kid, "attestation_level": level,
              "reason": reason, "first_seen": int(self.clock())}
         )
         if self.pending_store is not None:
             p = payload or {}
             self.pending_store.record(
-                kid=kid, device_id=device_id, attestation_level=level, reason=reason,
+                kid=kid, site=site, attestation_level=level, reason=reason,
                 public_key_jwk=p.get("public_key_jwk", {}),
                 model=str(p.get("model", "")), app_version=str(p.get("app_version", "")),
             )

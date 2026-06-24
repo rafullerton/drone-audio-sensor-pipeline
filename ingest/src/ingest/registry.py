@@ -57,6 +57,7 @@ class KeyRecord:
     attestation_level: str = "unknown"
     expires_at: float | None = None   # epoch seconds; None = no time-based expiry
     enrolled_at: float | None = None  # epoch seconds; when this key was registered/rotated-in
+    site: str = ""                    # assigned by server at enrollment from OTP record
 
     def is_expired(self, now: float) -> bool:
         return self.expires_at is not None and now >= self.expires_at
@@ -67,6 +68,7 @@ class _Slot:
     device_id: str
     active_kid: str | None = None
     pending_kid: str | None = None
+    site: str | None = None
 
 
 class DeviceRegistry(Protocol):
@@ -84,51 +86,59 @@ class InMemoryDeviceRegistry:
     def __init__(self) -> None:
         self._slots: dict[str, _Slot] = {}
         self._keys: dict[str, KeyRecord] = {}
-        # otp_hash -> {"device_id", "consumed_by"}
+        # otp_hash -> {"site", "consumed_by", "assigned_device_id"}
         self._otps: dict[str, dict] = {}
+        # site -> next sequence number (1-based)
+        self._site_seq: dict[str, int] = {}
 
     # --- enrollment ---------------------------------------------------------
 
-    def issue_otp(self, otp: str, device_id: str) -> None:
-        """Issue a device-bound OTP for a slot (admin op). Stores only the hash."""
-        self._otps[_otp_hash(otp)] = {"device_id": device_id, "consumed_by": None}
-        self._slots.setdefault(device_id, _Slot(device_id=device_id))
+    def issue_otp(self, otp: str, site: str) -> None:
+        """Issue a site-scoped OTP (admin op). Device ID is assigned at redemption."""
+        self._otps[_otp_hash(otp)] = {"site": site, "consumed_by": None, "assigned_device_id": None}
+
+    def _next_device_id(self, site: str) -> str:
+        seq = self._site_seq.get(site, 0) + 1
+        self._site_seq[site] = seq
+        return f"GRANITE-{site.upper()}-{seq:03d}"
 
     def redeem_otp(
         self,
         otp: str,
         *,
         kid: str,
-        device_id: str,
         public_key_jwk: dict,
         attestation_level: str = "unknown",
         expires_at: float | None = None,
         enrolled_at: float | None = None,
     ) -> KeyRecord:
         """Atomic conditional redemption (§2): first kid wins the slot; same OTP +
-        same kid is idempotent; same OTP + different kid raises [OtpIncident]."""
+        same kid is idempotent; same OTP + different kid raises [OtpIncident].
+        Site and device ID are both assigned server-side from the OTP record."""
         h = _otp_hash(otp)
         rec_otp = self._otps.get(h)
         if rec_otp is None:
             raise OtpError("unknown or expired OTP")
-        if rec_otp["device_id"] != device_id:
-            raise OtpError("OTP not bound to this device slot")
+        site = rec_otp["site"]
         consumed = rec_otp["consumed_by"]
         if consumed is not None:
             if consumed == kid:
                 return self._keys[kid]  # idempotent retry
             raise OtpIncident(f"OTP already consumed by a different kid ({consumed})")
 
+        device_id = self._next_device_id(site)
+        rec_otp["consumed_by"] = kid
+        rec_otp["assigned_device_id"] = device_id
         record = KeyRecord(
             kid=kid, device_id=device_id,
             public_key=jwk_to_public_key(public_key_jwk),
             status=STATUS_ACTIVE, attestation_level=attestation_level,
             expires_at=expires_at, enrolled_at=enrolled_at,
+            site=site,
         )
         self._keys[kid] = record
-        slot = self._slots.setdefault(device_id, _Slot(device_id=device_id))
+        slot = self._slots.setdefault(device_id, _Slot(device_id=device_id, site=site))
         slot.active_kid = kid
-        rec_otp["consumed_by"] = kid
         return record
 
     def rotate(
@@ -215,7 +225,7 @@ class InMemoryDeviceRegistry:
     @staticmethod
     def _replace_status(rec: KeyRecord, status: str) -> KeyRecord:
         return KeyRecord(rec.kid, rec.device_id, rec.public_key, status,
-                         rec.attestation_level)
+                         rec.attestation_level, rec.expires_at, rec.enrolled_at, rec.site)
 
 
 class CachedKeyResolver:

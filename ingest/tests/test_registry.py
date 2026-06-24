@@ -19,67 +19,80 @@ def jwk(vectors) -> dict:
     return vectors["public_key_jwk"]
 
 
+SITE = "SHAW"
+ASSIGNED = "GRANITE-SHAW-001"
+
+
 def test_otp_redeem_binds_slot(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
-    rec = reg.redeem_otp("OTP-1", kid="KID-A", device_id="GRANITE-004", public_key_jwk=jwk)
+    reg.issue_otp("OTP-1", SITE)
+    rec = reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
     assert rec.status == STATUS_ACTIVE
-    assert reg.active_kid_for_device("GRANITE-004") == "KID-A"
-    assert reg.resolve("KID-A").device_id == "GRANITE-004"
+    assert rec.device_id == ASSIGNED
+    assert reg.active_kid_for_device(ASSIGNED) == "KID-A"
+    assert reg.resolve("KID-A").device_id == ASSIGNED
 
 
 def test_otp_same_kid_idempotent(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
-    reg.redeem_otp("OTP-1", kid="KID-A", device_id="GRANITE-004", public_key_jwk=jwk)
-    again = reg.redeem_otp("OTP-1", kid="KID-A", device_id="GRANITE-004", public_key_jwk=jwk)
-    assert again.kid == "KID-A"
+    reg.issue_otp("OTP-1", SITE)
+    reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
+    again = reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
+    assert again.kid == "KID-A" and again.device_id == ASSIGNED
 
 
 def test_otp_second_kid_is_incident(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
-    reg.redeem_otp("OTP-1", kid="KID-A", device_id="GRANITE-004", public_key_jwk=jwk)
+    reg.issue_otp("OTP-1", SITE)
+    reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
     with pytest.raises(OtpIncident):
-        reg.redeem_otp("OTP-1", kid="KID-B", device_id="GRANITE-004", public_key_jwk=jwk)
+        reg.redeem_otp("OTP-1", kid="KID-B", public_key_jwk=jwk)
 
 
-def test_otp_unknown_and_wrong_slot_rejected(jwk):
+def test_otp_unknown_rejected(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
+    reg.issue_otp("OTP-1", SITE)
     with pytest.raises(OtpError):
-        reg.redeem_otp("NOPE", kid="K", device_id="GRANITE-004", public_key_jwk=jwk)
-    with pytest.raises(OtpError):
-        reg.redeem_otp("OTP-1", kid="K", device_id="OTHER", public_key_jwk=jwk)
+        reg.redeem_otp("NOPE", kid="K", public_key_jwk=jwk)
+
+
+def test_sequential_ids_per_site(jwk):
+    reg = InMemoryDeviceRegistry()
+    reg.issue_otp("OTP-1", SITE)
+    reg.issue_otp("OTP-2", SITE)
+    r1 = reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
+    r2 = reg.redeem_otp("OTP-2", kid="KID-B", public_key_jwk=jwk)
+    assert r1.device_id == "GRANITE-SHAW-001"
+    assert r2.device_id == "GRANITE-SHAW-002"
 
 
 def test_rotation_state_machine(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
-    reg.redeem_otp("OTP-1", kid="KID-OLD", device_id="GRANITE-004", public_key_jwk=jwk)
-    reg.stage_pending("GRANITE-004", new_kid="KID-NEW", public_key_jwk=jwk)
+    reg.issue_otp("OTP-1", SITE)
+    reg.redeem_otp("OTP-1", kid="KID-OLD", public_key_jwk=jwk)
+    reg.stage_pending(ASSIGNED, new_kid="KID-NEW", public_key_jwk=jwk)
     # Pending key is known but NOT the active key yet.
-    assert reg.active_kid_for_device("GRANITE-004") == "KID-OLD"
+    assert reg.active_kid_for_device(ASSIGNED) == "KID-OLD"
     assert reg.resolve("KID-NEW").status != STATUS_ACTIVE
-    reg.activate_pending("GRANITE-004")
-    assert reg.active_kid_for_device("GRANITE-004") == "KID-NEW"
+    reg.activate_pending(ASSIGNED)
+    assert reg.active_kid_for_device(ASSIGNED) == "KID-NEW"
     assert reg.resolve("KID-NEW").status == STATUS_ACTIVE
     assert reg.resolve("KID-OLD").status == STATUS_REVOKED  # old revoked after handoff
 
 
 def test_revoke_clears_active(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
-    reg.redeem_otp("OTP-1", kid="KID-A", device_id="GRANITE-004", public_key_jwk=jwk)
+    reg.issue_otp("OTP-1", SITE)
+    reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
     reg.revoke("KID-A")
     assert reg.resolve("KID-A").status == STATUS_REVOKED
-    assert reg.active_kid_for_device("GRANITE-004") is None
+    assert reg.active_kid_for_device(ASSIGNED) is None
 
 
 def test_cache_serves_then_expires(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
-    reg.redeem_otp("OTP-1", kid="KID-A", device_id="GRANITE-004", public_key_jwk=jwk)
+    reg.issue_otp("OTP-1", SITE)
+    reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
     clock = {"t": 1000.0}
     resolver = CachedKeyResolver(reg, ttl_s=60, clock=lambda: clock["t"])
 
@@ -93,8 +106,8 @@ def test_cache_serves_then_expires(jwk):
 
 def test_cache_invalidate_is_immediate(jwk):
     reg = InMemoryDeviceRegistry()
-    reg.issue_otp("OTP-1", "GRANITE-004")
-    reg.redeem_otp("OTP-1", kid="KID-A", device_id="GRANITE-004", public_key_jwk=jwk)
+    reg.issue_otp("OTP-1", SITE)
+    reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
     resolver = CachedKeyResolver(reg, ttl_s=60, clock=lambda: 1000.0)
     assert resolver.resolve("KID-A").status == STATUS_ACTIVE
     reg.revoke("KID-A")

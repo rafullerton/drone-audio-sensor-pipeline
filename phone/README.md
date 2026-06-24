@@ -78,13 +78,12 @@ key, and enrolls (`POST /v1/enrollment/challenge` -> `register`):
 - **Field / no-OTP** devices land as **manual approval** (admin "Pending Phones"
   page).
 
-Build-time config (gradle `-P`, baked into BuildConfig via
-`ProvisioningPayload`) supplies the ingest URL and identity:
+Build-time config (gradle `-P`, baked into BuildConfig via `ProvisioningPayload`)
+supplies only the ingest URL — site and device name are assigned server-side:
 
 ```bash
 ./gradlew :app:installDebug \
-    -PingestUrl=https://ingest.example.us/v1/bursts \
-    -Psite=Patrick -PsiteLabel="Patrick (emulator)" -PdeviceId=GRANITE-PATRICK-001
+    -PingestUrl=https://ingest.example.us/v1/bursts
 ```
 
 `versionName` follows the "Gen 3.X" scheme. Make the app Device Owner on
@@ -93,6 +92,91 @@ factory-fresh hardware:
 ```bash
 adb shell dpm set-device-owner com.dronesensor.app/.admin.DeviceOwnerReceiver
 ```
+
+## Manual USB load (clean build test)
+
+Use this procedure to wipe a test phone and apply a clean build over USB.
+
+### 1. Wipe the phone
+
+If the phone is in kiosk mode (Settings locked), use ADB recovery:
+
+```bash
+adb devices                  # confirm device appears
+adb reboot recovery
+```
+
+Navigate to **Wipe data / Factory reset** with volume buttons, confirm with power.
+The phone reboots to the Setup Wizard.
+
+If ADB is unavailable, boot to fastboot instead:
+
+```bash
+adb reboot bootloader
+fastboot -w
+fastboot reboot
+```
+
+Alternatively, trigger a remote wipe via the management plane (`WipeHandler` responds
+to the `wipe` command in `/v1/device-config`) if the device is enrolled and reachable.
+
+### 2. Complete setup wizard
+
+Connect to Wi-Fi. **Skip the Google account sign-in step.** Skip any restore prompt.
+Stop when the home screen appears.
+
+### 3. Build and install
+
+```bash
+cd phone
+./gradlew :app:installDebug \
+    -PingestUrl=https://ingest.example.us/v1/bursts
+```
+
+Only the ingest URL is needed — site and device ID are both assigned by the server
+at enrollment acceptance (see §Provisioning / enrollment below).
+
+### 4. Set Device Owner
+
+Must run before the app fully boots, and only works on a device with no Google accounts:
+
+```bash
+adb shell dpm set-device-owner com.dronesensor.app/.admin.DeviceOwnerReceiver
+```
+
+Expected output: `Success: Device owner set to package com.dronesensor.app`
+
+### 5. Verify enrollment in logcat
+
+```bash
+adb logcat -s DroneSensorApp EnrollmentProvisioner DeviceIdentity ConfigPoller SohUploader
+```
+
+Successful enrollment produces these signals in order:
+
+| Log line | Source | Meaning |
+|---|---|---|
+| `applying build-time provisioning: ...` | DroneSensorApplication | First-launch config applied |
+| `kid=<base64url> pem=...` | DeviceIdentity (DEBUG) | Keystore key generated |
+| `ENROLLED: GRANITE-PATRICK-001 active kid=<12chars>…` | EnrollmentProvisioner | Server accepted OTP, assigned device ID |
+| `config: capture_enabled=true (v<N>)` | ConfigPoller | Management plane live |
+| *(SoH POST every ~60s, no failure log)* | SohUploader | Signed health reports landing |
+
+The device ID (`GRANITE-PATRICK-001`, `GRANITE-PATRICK-002`, …) is assigned
+server-side by the enrollment service and returned in the Azure-signed register
+response — it is **not** baked into the build.
+
+If the OTP managed-config was not pushed (field install without Knox), enrollment
+lands as `STATUS_PENDING` and the admin must approve via the Pending Phones page
+before the management plane becomes active.
+
+### Quick sanity checklist
+
+- [ ] `adb devices` shows the phone before install
+- [ ] `dpm set-device-owner` returns `Success`
+- [ ] `ENROLLED: GRANITE-<SITE>-<N> active kid=…` appears in logcat
+- [ ] `config: capture_enabled=` appears within ~5s of enrollment
+- [ ] No `SoH upload failed:` warnings after the first 60s
 
 ## ⚠️ Status / caveats
 

@@ -1,11 +1,10 @@
 """Pending-enrollment queue for the admin "accept phones" page.
 
 Reads the Cosmos `pending_enrollments` queue ingest writes when a phone registers
-without a valid OTP (Case 2 field-claim / Case 3 anomaly). **Approve** binds the
-phone's generated `kid` to an operator-assigned `device_id` — writing the active
-`device_keys` record + `device_slots` pointer (the production identity) and clearing
-the pending row. **Reject** drops it. This is the manual-approval path; OTP-batch
-(Knox) phones auto-accept in ingest and never appear here.
+without a valid OTP (Case 2 field-claim / Case 3 anomaly). **Approve** takes a site
+name, auto-assigns the next sequential GRANITE-<SITE>-<N> device ID from the same
+ETag-guarded counter as the ingest service, binds the kid, and clears the pending row.
+**Reject** drops it. OTP-batch (Knox) phones auto-accept in ingest and never appear here.
 """
 
 from __future__ import annotations
@@ -52,16 +51,55 @@ class PendingRepo:
     class IncidentNotApprovable(Exception):
         """An otp_incident row is a clone/replay flag — reject-only, never approvable."""
 
-    async def approve(self, kid: str, device_id: str, by: str = "") -> str:
-        """Bind kid -> device_id: active key + slot pointer, then clear the pending row."""
+    async def _claim_device_id(self, site: str) -> str:
+        """Atomically increment the per-site counter and return GRANITE-<SITE>-<N>.
+
+        Mirrors cosmos_registry._claim_device_id using the same ETag-guarded
+        conditional replace so admin approvals and OTP redemptions share the counter.
+        """
+        from azure.core import MatchConditions
+        from azure.cosmos.exceptions import CosmosAccessConditionFailedError, CosmosResourceNotFoundError
+        site_pk = f"_site:{site}"
+        counter_id = f"_counter:{site}"
+        for _ in range(10):
+            try:
+                doc = await self._slots.read_item(counter_id, partition_key=site_pk)
+            except CosmosResourceNotFoundError:
+                doc = None
+            if doc is None:
+                seq = 1
+                try:
+                    await self._slots.create_item({
+                        "id": counter_id, "device_id": site_pk,
+                        "type": "counter", "site": site, "seq": seq,
+                    })
+                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                except Exception:
+                    continue  # lost creation race; retry
+            else:
+                seq = doc.get("seq", 0) + 1
+                doc["seq"] = seq
+                etag = doc.get("_etag", "")
+                try:
+                    await self._slots.replace_item(
+                        counter_id, doc, etag=etag,
+                        match_condition=MatchConditions.IfNotModified,
+                    )
+                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                except CosmosAccessConditionFailedError:
+                    continue  # lost increment race; retry
+        raise RuntimeError(f"failed to claim device ID for site {site!r}")
+
+    async def approve(self, kid: str, site: str, by: str = "") -> str:
+        """Assign the next device ID for site, bind kid, clear the pending row."""
         p = await self._pending.read_item(kid, partition_key=kid)
         if p.get("reason") == "otp_incident":
-            # Same OTP, different key — a clone/relay race. Approving binds a key the
-            # legit phone discarded (phantom). These are reject-only.
+            # Same OTP, different key — a clone/relay race. These are reject-only.
             raise self.IncidentNotApprovable(kid)
+        device_id = await self._claim_device_id(site)
         now = int(time.time())
         await self._keys.upsert_item({
-            "id": kid, "kid": kid, "device_id": device_id,
+            "id": kid, "kid": kid, "device_id": device_id, "site": site,
             "public_key_jwk": p.get("public_key_jwk", {}),
             "status": "active",
             "attestation_level": p.get("attestation_level", ""),
@@ -69,10 +107,11 @@ class PendingRepo:
             "approved_by": by,
         })
         await self._slots.upsert_item({
-            "id": device_id, "device_id": device_id, "active_kid": kid, "pending_kid": None,
+            "id": device_id, "device_id": device_id, "site": site,
+            "active_kid": kid, "pending_kid": None,
         })
         await self._pending.delete_item(kid, partition_key=kid)
-        log.info("approved kid=%s -> device_id=%s by=%s", kid[:12], device_id, by)
+        log.info("approved kid=%s -> device_id=%s site=%s by=%s", kid[:12], device_id, site, by)
         return device_id
 
     async def reject(self, kid: str, by: str = "") -> None:

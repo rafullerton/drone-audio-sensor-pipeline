@@ -26,7 +26,6 @@ import org.json.JSONObject
  *     "ingest_token": "<token>",
  *     "site": "Patrick",
  *     "site_label": "Patrick (emulator)",
- *     "device_id": "PHONE-PATRICK-001",
  *     "origin": "device"
  *   }
  */
@@ -37,9 +36,6 @@ data class ProvisioningPayload(
     val iotHubConnectionString: String,
     val ingestUrl: String,
     val ingestToken: String,
-    val site: String,
-    val siteLabel: String,
-    val deviceId: String,
     val origin: String,
 ) {
 
@@ -51,10 +47,8 @@ data class ProvisioningPayload(
         appConfig.iotHubConnectionString = iotHubConnectionString
         appConfig.ingestUrl = ingestUrl
         appConfig.ingestToken = ingestToken
-        appConfig.site = site
-        appConfig.siteLabel = siteLabel
         if (origin.isNotBlank()) appConfig.origin = origin
-        if (deviceId.isNotBlank()) deviceIdentity.overrideDeviceId(deviceId)
+        // site, siteLabel, and device_id are assigned by the server at enrollment.
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -65,9 +59,6 @@ data class ProvisioningPayload(
         put("iot_hub_connection_string", iotHubConnectionString)
         put("ingest_url", ingestUrl)
         put("ingest_token", ingestToken)
-        put("site", site)
-        put("site_label", siteLabel)
-        put("device_id", deviceId)
         put("origin", origin)
     }
 
@@ -83,9 +74,7 @@ data class ProvisioningPayload(
             val hasDps = BuildConfig.DEFAULT_DPS_ID_SCOPE.isNotBlank()
             val hasHubConn = BuildConfig.DEFAULT_IOT_HUB_CONNECTION_STRING.isNotBlank()
             val hasIngest = BuildConfig.DEFAULT_INGEST_URL.isNotBlank()
-            val hasSite = BuildConfig.DEFAULT_SITE.isNotBlank()
-            val hasDeviceId = BuildConfig.DEFAULT_DEVICE_ID.isNotBlank()
-            if (!hasDps && !hasHubConn && !hasIngest && !hasSite && !hasDeviceId) return null
+            if (!hasDps && !hasHubConn && !hasIngest) return null
             return ProvisioningPayload(
                 dpsIdScope = BuildConfig.DEFAULT_DPS_ID_SCOPE,
                 dpsGlobalEndpoint = BuildConfig.DEFAULT_DPS_GLOBAL_ENDPOINT,
@@ -93,9 +82,6 @@ data class ProvisioningPayload(
                 iotHubConnectionString = BuildConfig.DEFAULT_IOT_HUB_CONNECTION_STRING,
                 ingestUrl = BuildConfig.DEFAULT_INGEST_URL,
                 ingestToken = BuildConfig.DEFAULT_INGEST_TOKEN,
-                site = BuildConfig.DEFAULT_SITE,
-                siteLabel = BuildConfig.DEFAULT_SITE_LABEL,
-                deviceId = BuildConfig.DEFAULT_DEVICE_ID,
                 origin = BuildConfig.DEFAULT_ORIGIN,
             )
         }
@@ -116,9 +102,6 @@ data class ProvisioningPayload(
                 iotHubConnectionString = o.optString("iot_hub_connection_string", ""),
                 ingestUrl = o.optString("ingest_url", ""),
                 ingestToken = o.optString("ingest_token", ""),
-                site = o.optString("site", ""),
-                siteLabel = o.optString("site_label", ""),
-                deviceId = o.optString("device_id", ""),
                 origin = o.optString("origin", "device"),
             )
         }

@@ -100,59 +100,95 @@ class CosmosDeviceRegistry:
 
     # --- enrollment ---------------------------------------------------------
 
-    def issue_otp(self, otp: str, device_id: str) -> None:
+    def issue_otp(self, otp: str, site: str) -> None:
+        """Bind an OTP to a site. Device ID is assigned at redemption.
+
+        OTP docs are partitioned by their own hash (device_id = "_otp:<hash>") so
+        redeem_otp can locate them with just the OTP — no site needed at read time.
+        """
+        h = _otp_hash(otp)
         self._slots.upsert({
-            "id": f"otp:{_otp_hash(otp)}", "device_id": device_id,
-            "type": "otp", "consumed_by": None,
+            "id": f"otp:{h}", "device_id": f"_otp:{h}",
+            "type": "otp", "site": site, "consumed_by": None, "assigned_device_id": None,
         })
-        if self._slots.read(device_id, device_id) is None:
-            self._slots.upsert({
-                "id": device_id, "device_id": device_id, "type": "slot",
-                "active_kid": None, "pending_kid": None,
-            })
+
+    def _claim_device_id(self, site: str) -> str:
+        """Atomically increment per-site counter and return next GRANITE-<SITE>-<seq> ID."""
+        site_pk = f"_site:{site}"
+        counter_id = f"_counter:{site}"
+        for _ in range(10):
+            doc = self._slots.read(counter_id, site_pk)
+            if doc is None:
+                seq = 1
+                try:
+                    self._slots.create({
+                        "id": counter_id, "device_id": site_pk,
+                        "type": "counter", "site": site, "seq": seq,
+                    })
+                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                except Exception:
+                    continue  # lost creation race; retry read
+            else:
+                seq = doc.get("seq", 0) + 1
+                doc["seq"] = seq
+                try:
+                    self._slots.replace_if_match(counter_id, site_pk, doc, doc["_etag"])
+                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                except PreconditionFailed:
+                    continue  # lost increment race; retry read
+        raise RegistryError(f"failed to claim device ID for site {site!r}")
 
     def redeem_otp(
         self,
         otp: str,
         *,
         kid: str,
-        device_id: str,
         public_key_jwk: dict,
         attestation_level: str = "unknown",
         expires_at: float | None = None,
         enrolled_at: float | None = None,
     ) -> KeyRecord:
-        otp_id = f"otp:{_otp_hash(otp)}"
-        doc = self._slots.read(otp_id, device_id)
+        h = _otp_hash(otp)
+        otp_id = f"otp:{h}"
+        otp_pk = f"_otp:{h}"   # OTP docs self-partition by their hash (no site needed)
+        doc = self._slots.read(otp_id, otp_pk)
         if doc is None:
             raise OtpError("unknown or expired OTP")
-        if doc.get("device_id") != device_id:
-            raise OtpError("OTP not bound to this device slot")
+        site = doc.get("site", "")
 
         consumed = doc.get("consumed_by")
         extra = {"attestation_level": attestation_level,
                  "expires_at": expires_at, "enrolled_at": enrolled_at}
         if consumed == kid:
-            return self._ensure_bound(kid, device_id, public_key_jwk, extra)
+            device_id = doc.get("assigned_device_id") or self._claim_device_id(site)
+            return self._ensure_bound(kid, device_id, site, public_key_jwk, extra)
         if consumed is not None:
             raise OtpIncident(f"OTP already consumed by a different kid ({consumed})")
 
         # Atomic claim: flip consumed_by null -> kid, guarded by the doc ETag.
         doc["consumed_by"] = kid
         try:
-            self._slots.replace_if_match(otp_id, device_id, doc, doc["_etag"])
+            self._slots.replace_if_match(otp_id, otp_pk, doc, doc["_etag"])
         except PreconditionFailed:
-            # Someone wrote concurrently — re-read and let the new state decide.
-            fresh = self._slots.read(otp_id, device_id) or {}
+            fresh = self._slots.read(otp_id, otp_pk) or {}
             winner = fresh.get("consumed_by")
             if winner == kid:
-                pass  # we actually won a retry
+                pass
             elif winner is None:
                 raise OtpError("OTP claim lost a race; retry") from None
             else:
                 raise OtpIncident(f"OTP already consumed by a different kid ({winner})") from None
 
-        return self._ensure_bound(kid, device_id, public_key_jwk, extra)
+        device_id = self._claim_device_id(site)
+        doc2 = self._slots.read(otp_id, otp_pk)
+        if doc2 is not None and doc2.get("assigned_device_id") is None:
+            doc2["assigned_device_id"] = device_id
+            try:
+                self._slots.replace_if_match(otp_id, otp_pk, doc2, doc2["_etag"])
+            except PreconditionFailed:
+                pass
+
+        return self._ensure_bound(kid, device_id, site, public_key_jwk, extra)
 
     def rotate(
         self,
@@ -186,11 +222,11 @@ class CosmosDeviceRegistry:
         slot = self._slots.read(device_id, device_id)
         return slot is not None and kid in (slot.get("active_kid"), slot.get("pending_kid"))
 
-    def _ensure_bound(self, kid, device_id, jwk, extra: dict) -> KeyRecord:
+    def _ensure_bound(self, kid, device_id, site, jwk, extra: dict) -> KeyRecord:
         """Idempotent follow-on: write the key doc + point the slot at it."""
         self._keys.upsert({
-            "id": kid, "kid": kid, "device_id": device_id, "status": STATUS_ACTIVE,
-            "public_key_jwk": jwk, **extra,
+            "id": kid, "kid": kid, "device_id": device_id, "site": site,
+            "status": STATUS_ACTIVE, "public_key_jwk": jwk, **extra,
         })
         slot = self._slots.read(device_id, device_id) or {
             "id": device_id, "device_id": device_id, "type": "slot", "pending_kid": None,
@@ -264,4 +300,5 @@ class CosmosDeviceRegistry:
             attestation_level=doc.get("attestation_level", "unknown"),
             expires_at=doc.get("expires_at"),
             enrolled_at=doc.get("enrolled_at"),
+            site=doc.get("site", ""),
         )

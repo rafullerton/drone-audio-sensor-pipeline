@@ -26,9 +26,6 @@ android {
         val pHubConn       = (project.findProperty("iotHubConnectionString") as String?) ?: ""
         val pIngestUrl     = (project.findProperty("ingestUrl") as String?) ?: ""
         val pIngestToken   = (project.findProperty("ingestToken") as String?) ?: ""
-        val pSite          = (project.findProperty("site") as String?) ?: ""
-        val pSiteLabel     = (project.findProperty("siteLabel") as String?) ?: ""
-        val pDeviceId      = (project.findProperty("deviceId") as String?) ?: ""
         val pOrigin        = (project.findProperty("origin") as String?) ?: "device"
 
         buildConfigField("String", "DEFAULT_DPS_ID_SCOPE", "\"$pDpsIdScope\"")
@@ -37,9 +34,6 @@ android {
         buildConfigField("String", "DEFAULT_IOT_HUB_CONNECTION_STRING", "\"$pHubConn\"")
         buildConfigField("String", "DEFAULT_INGEST_URL", "\"$pIngestUrl\"")
         buildConfigField("String", "DEFAULT_INGEST_TOKEN", "\"$pIngestToken\"")
-        buildConfigField("String", "DEFAULT_SITE", "\"$pSite\"")
-        buildConfigField("String", "DEFAULT_SITE_LABEL", "\"$pSiteLabel\"")
-        buildConfigField("String", "DEFAULT_DEVICE_ID", "\"$pDeviceId\"")
         buildConfigField("String", "DEFAULT_ORIGIN", "\"$pOrigin\"")
     }
 

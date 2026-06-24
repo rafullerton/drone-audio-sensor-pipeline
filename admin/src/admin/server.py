@@ -568,24 +568,26 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             rows = []
         return templates.TemplateResponse(
             request, "pending.html",
-            {"pending": rows, "count": len(rows), "cfg": cfg, "principal": p},
+            {"pending": rows, "count": len(rows), "cfg": cfg, "principal": p,
+             "known_sites": KNOWN_SITES},
         )
 
     @app.post("/pending/{kid}/approve")
-    async def pending_approve(request: Request, kid: str, device_id: str = Form(...)):
+    async def pending_approve(request: Request, kid: str, site: str = Form(...)):
         p = await require(request)
         if not p.is_admin:
             raise HTTPException(status_code=403, detail="admin only")
-        device_id = device_id.strip()
-        if not device_id:
-            raise HTTPException(status_code=400, detail="device_id required")
-        await auth.audit.record(actor=p.email, action="enroll_approve", target=device_id,
-                                detail=f"kid={kid[:16]}", ip=client_ip(request))
+        site = site.strip()
+        if not site:
+            raise HTTPException(status_code=400, detail="site required")
+        await auth.audit.record(actor=p.email, action="enroll_approve", target=kid[:16],
+                                detail=f"site={site}", ip=client_ip(request))
         try:
-            await pending_repo.approve(kid, device_id, by=p.email)
+            device_id = await pending_repo.approve(kid, site, by=p.email)
         except pending_repo.IncidentNotApprovable as exc:
             raise HTTPException(status_code=400,
                 detail="otp_incident is a clone/replay flag — reject only, not approvable") from exc
+        log.info("user=%s approved kid=%s -> %s", p.email, kid[:12], device_id)
         return RedirectResponse("/pending", status_code=303)
 
     @app.post("/pending/{kid}/reject")
