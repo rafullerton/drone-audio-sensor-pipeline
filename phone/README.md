@@ -125,8 +125,21 @@ without the Android build tools:
 
 ```bash
 cd phone/kit
-./provision.sh                 # uses the APK next to the script
+./provision.sh                 # clean install on a fresh device
 # then approve in admin → Pending Phones (pick a site → <CODEWORD>-NNN)
+```
+
+**Reloading a phone that already has the app.** The app installs itself as
+Device Owner, and Android will **not** let adb remove a (non-`testOnly`) Device
+Owner, clear its data, or uninstall it — so a plain reinstall keeps the **old
+identity** and the phone never re-registers (you'll see
+`device owner is already set`). `provision.sh` detects this and stops; to reload
+as a genuinely fresh device, factory-wipe first:
+
+```bash
+./provision.sh --wipe          # guided recovery factory reset
+# re-enable USB debugging on the wizard, then:
+./provision.sh                 # clean install on the now-fresh device
 ```
 
 You still wipe + complete the setup wizard manually (steps 0–2) and approve in
