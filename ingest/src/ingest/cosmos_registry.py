@@ -113,7 +113,10 @@ class CosmosDeviceRegistry:
         })
 
     def _claim_device_id(self, site: str) -> str:
-        """Atomically increment per-site counter and return next GRANITE-<SITE>-<seq> ID."""
+        """Atomically increment per-site counter and return next <CODEWORD>-<seq> ID.
+        The site name is never embedded — each site maps to one codeword."""
+        from .codewords import codeword_for
+        cw = codeword_for(site)
         site_pk = f"_site:{site}"
         counter_id = f"_counter:{site}"
         for _ in range(10):
@@ -125,7 +128,7 @@ class CosmosDeviceRegistry:
                         "id": counter_id, "device_id": site_pk,
                         "type": "counter", "site": site, "seq": seq,
                     })
-                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                    return f"{cw}-{seq:03d}"
                 except Exception:
                     continue  # lost creation race; retry read
             else:
@@ -133,7 +136,7 @@ class CosmosDeviceRegistry:
                 doc["seq"] = seq
                 try:
                     self._slots.replace_if_match(counter_id, site_pk, doc, doc["_etag"])
-                    return f"GRANITE-{site.upper()}-{seq:03d}"
+                    return f"{cw}-{seq:03d}"
                 except PreconditionFailed:
                     continue  # lost increment race; retry read
         raise RegistryError(f"failed to claim device ID for site {site!r}")

@@ -10,7 +10,7 @@
     land here untrusted — they cannot publish audio or SoH until approved. OTP-batch
     (Knox) phones auto-accept and never appear. <strong>Compare the readback code</strong>
     shown on the phone's kiosk screen before approving, then select its site.
-    The server assigns the next sequential device name (<code>GRANITE-&lt;SITE&gt;-&lt;N&gt;</code>).
+    Select site and optionally type a device name suffix — blank = auto-assigned <code>&lt;CODEWORD&gt;-&lt;N&gt;</code> (the site's codeword, e.g. GRANITE = Patrick).
     All self-reported fields are <em>untrusted</em>.
 </p>
 
@@ -26,7 +26,7 @@
             <th>Attestation</th>
             <th>Reason</th>
             <th>Attempts</th>
-            <th>Approve — assign site</th>
+            <th>Approve — assign site / name</th>
             <th></th>
         </tr></thead>
         <tbody>
@@ -43,15 +43,17 @@
                 {% if r.reason == 'otp_incident' %}
                 <span style="color:#ef4444" title="same OTP, different key — clone/relay race; the legit phone discarded this key">incident — reject only</span>
                 {% else %}
-                <form method="post" action="/pending/{{ r.kid }}/approve" style="display:flex;gap:.4rem;align-items:center">
+                <form method="post" action="/pending/{{ r.kid }}/approve" style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap">
                     <select name="site" required style="min-width:8rem">
                         <option value="" disabled selected>— site —</option>
                         {% for s in known_sites %}
-                        <option value="{{ s }}">{{ s }}</option>
+                        <option value="{{ s }}" data-cw="{{ site_codewords[s] }}">{{ s }} ({{ site_codewords[s] }})</option>
                         {% endfor %}
                     </select>
+                    <input name="device_name" type="text" placeholder="name (auto)" style="width:8rem"
+                           title="Optional — leave blank to auto-assign <CODEWORD>-NNN. Enter a suffix like 002 or ROOF to use <CODEWORD>-SUFFIX.">
                     <button type="submit"
-                            onclick="return confirm('Approve readback ' + '{{ r.readback }}' + ' at site ' + this.form.site.value + '?\nConfirm the readback matches the phone screen.\nDevice name will be assigned automatically.')">
+                            onclick="var sel=this.form.site.options[this.form.site.selectedIndex];var cw=sel?sel.getAttribute('data-cw'):'';var n=this.form.device_name.value.trim();var id=cw?(cw+'-'+(n?n.toUpperCase():'NNN')):'(pick a site)';return confirm('Approve readback '+' {{ r.readback }}'+' as '+id+'?\nConfirm the readback matches the phone screen.')">
                         Approve
                     </button>
                 </form>

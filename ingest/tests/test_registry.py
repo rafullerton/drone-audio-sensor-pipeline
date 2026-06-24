@@ -19,8 +19,8 @@ def jwk(vectors) -> dict:
     return vectors["public_key_jwk"]
 
 
-SITE = "SHAW"
-ASSIGNED = "GRANITE-SHAW-001"
+SITE = "Shaw"
+ASSIGNED = "IRONWOOD-001"  # Shaw's phone codeword (no site name in the id)
 
 
 def test_otp_redeem_binds_slot(jwk):
@@ -62,8 +62,8 @@ def test_sequential_ids_per_site(jwk):
     reg.issue_otp("OTP-2", SITE)
     r1 = reg.redeem_otp("OTP-1", kid="KID-A", public_key_jwk=jwk)
     r2 = reg.redeem_otp("OTP-2", kid="KID-B", public_key_jwk=jwk)
-    assert r1.device_id == "GRANITE-SHAW-001"
-    assert r2.device_id == "GRANITE-SHAW-002"
+    assert r1.device_id == "IRONWOOD-001"
+    assert r2.device_id == "IRONWOOD-002"
 
 
 def test_rotation_state_machine(jwk):

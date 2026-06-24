@@ -65,6 +65,7 @@ class AudioCaptureService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var restrictionsReceiver: BroadcastReceiver? = null
     private var simKnoxReceiver: BroadcastReceiver? = null
+    private var enrollmentProvisioner: com.dronesensor.app.identity.EnrollmentProvisioner? = null
     private var observerJob: Job? = null
     private var phaseObserverJob: Job? = null
 
@@ -109,7 +110,11 @@ class AudioCaptureService : Service() {
 
             val wd = AudioWatchdog(p)
             val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
-            val kr = com.dronesensor.app.identity.KeyRotator(this)
+            // Enrollment owner — created here so KeyRotator can hand off to it when
+            // the server reports this device was deprovisioned (→ reset + re-enroll).
+            val ep = com.dronesensor.app.identity.EnrollmentProvisioner(this)
+            enrollmentProvisioner = ep
+            val kr = com.dronesensor.app.identity.KeyRotator(this, onDeprovisioned = ep::resetAndReenroll)
             // Operational config via the signed /v1/device-config path (IoT-twin
             // `desired` + C2D + OTA replacement): cloud-authoritative capture
             // on/off, OTA descriptor, and remote commands (wipe/reboot).
@@ -156,8 +161,8 @@ class AudioCaptureService : Service() {
             // Knox batch enrollment (Case 1): pick up a managed-config OTP now, and
             // react to Knox pushing/changing it. EnrollmentProvisioner reads
             // RestrictionsManager and (re)enrolls with a fresh key when the OTP is new.
-            val ep = com.dronesensor.app.identity.EnrollmentProvisioner(this)
             scope.launch { ep.maybeEnroll() }
+            ep.startRetryLoop()
             val rc = object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, i: Intent?) { scope.launch { ep.maybeEnroll() } }
             }
@@ -308,6 +313,8 @@ class AudioCaptureService : Service() {
     override fun onDestroy() {
         observerJob?.cancel()
         phaseObserverJob?.cancel()
+        enrollmentProvisioner?.stopRetryLoop()
+        enrollmentProvisioner = null
         restrictionsReceiver?.let { runCatching { unregisterReceiver(it) } }
         simKnoxReceiver?.let { runCatching { unregisterReceiver(it) } }
         restrictionsReceiver = null

@@ -55,6 +55,13 @@ class DeviceIdentity private constructor(context: Context) {
         cachedId = newId
     }
 
+    /** Drop the server-assigned device id, reverting to a fresh random DRONE-SENSOR
+     *  id. Used when the server has deprovisioned this device and it must re-enroll. */
+    fun clearAssignedDeviceId() {
+        prefs.edit { remove(KEY_DEVICE_ID) }
+        cachedId = null
+    }
+
     // --- active-key signing (Barrel Proof) ---------------------------------
 
     private fun activeAlias(): String = prefs.getString(KEY_ACTIVE_ALIAS, KEY_ALIAS_V1)!!

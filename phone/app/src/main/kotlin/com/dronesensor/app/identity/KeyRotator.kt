@@ -31,13 +31,20 @@ import java.util.UUID
  * Endpoints derive from the configured ingest URL (`…/v1/bursts` ->
  * `…/v1/enrollment/{status,rotate}`); the relay forwards them opaquely.
  */
-class KeyRotator(private val context: Context) {
+class KeyRotator(
+    private val context: Context,
+    /** Fired when the server persistently reports this device's key is unknown
+     *  (admin deprovisioned it) so the owner can reset + re-enroll. */
+    private val onDeprovisioned: (() -> Unit)? = null,
+) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val config = AppConfig.get(context)
     private val identity = DeviceIdentity.get(context)
     private var job: Job? = null
     @Volatile private var keyExpiresAtMs: Long = 0L  // 0 = unknown
+    private var unknownKidMisses = 0
+    private var deprovisionFired = false
 
     fun start() {
         if (job?.isActive == true) return
@@ -73,8 +80,40 @@ class KeyRotator(private val context: Context) {
         val header = JSONObject().put("alg", "ES256").put("typ", "status").put("kid", identity.kid())
         val jws = Es256Jws.signCompact(header.toString(), payload.toString().toByteArray(),
             identity::signSha256Der)
-        val ack = post("$base/status", jws) ?: return
-        val exp = payloadOf(ack).optLong("key_expires_at", 0L)
+        val req = Request.Builder().url("$base/status")
+            .post(jws.toByteArray(Charsets.US_ASCII).toRequestBody(JOSE))
+            .apply { config.ingestToken.takeIf { it.isNotBlank() }?.let { header("Authorization", "Bearer $it") } }
+            .build()
+        val ack = TlsClients.forHost("$base/status").newCall(req).execute().use { r ->
+            when {
+                // Healthy response (active or pending) — clear the deprovision
+                // tracker so a LATER deprovision can fire again.
+                r.isSuccessful -> { unknownKidMisses = 0; deprovisionFired = false; r.body?.string() }
+                // A 400/404 from /status means the server doesn't know this kid —
+                // i.e. the device was deprovisioned. Debounce, then hand off to the
+                // owner to reset + re-enroll (fires once until re-enrolled).
+                r.code == 400 || r.code == 404 -> {
+                    if (!deprovisionFired && ++unknownKidMisses >= DEPROVISION_MISSES) {
+                        deprovisionFired = true
+                        Log.w(TAG, "status HTTP ${r.code} x$unknownKidMisses — device deprovisioned; re-enrolling")
+                        onDeprovisioned?.invoke()
+                    }
+                    null
+                }
+                else -> { Log.w(TAG, "$base/status -> HTTP ${r.code}"); null }
+            }
+        } ?: return
+        val p = payloadOf(ack)
+        // Adopt a server-assigned device id/site if it differs (e.g. just after an
+        // admin approved this phone) so the displayed/reported name stays correct.
+        val assignedId = p.optString("device_id").orEmpty()
+        if (assignedId.isNotBlank() && assignedId != identity.deviceId) {
+            identity.overrideDeviceId(assignedId)
+            Log.i(TAG, "adopted assigned device id=$assignedId")
+        }
+        val assignedSite = p.optString("site").orEmpty()
+        if (assignedSite.isNotBlank() && assignedSite != config.site) config.site = assignedSite
+        val exp = p.optLong("key_expires_at", 0L)
         if (exp > 0) {
             keyExpiresAtMs = exp * 1000
             Log.i(TAG, "key expires in ${(keyExpiresAtMs - System.currentTimeMillis()) / 1000}s")
@@ -129,6 +168,7 @@ class KeyRotator(private val context: Context) {
         private const val CHECK_INTERVAL_MS = 120_000L   // check every 2 min
         private const val LEAD_MS = 3_600_000L           // roll 1 h before expiry
         private const val REQUEST_TTL_S = 7200           // request a 2 h key (server clamps)
+        private const val DEPROVISION_MISSES = 2         // consecutive unknown-kid /status before re-enroll
         private val JOSE = "application/jose".toMediaType()
     }
 }

@@ -26,7 +26,7 @@ from .repos.cot import CotReceivedRepo
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
-from .site import KNOWN_SITES, filter_by_site, normalize_site
+from .site import KNOWN_SITES, SITE_CODEWORDS, filter_by_site, normalize_site
 
 log = logging.getLogger("admin")
 
@@ -569,21 +569,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return templates.TemplateResponse(
             request, "pending.html",
             {"pending": rows, "count": len(rows), "cfg": cfg, "principal": p,
-             "known_sites": KNOWN_SITES},
+             "known_sites": KNOWN_SITES, "site_codewords": SITE_CODEWORDS},
         )
 
     @app.post("/pending/{kid}/approve")
-    async def pending_approve(request: Request, kid: str, site: str = Form(...)):
+    async def pending_approve(request: Request, kid: str, site: str = Form(...),
+                              device_name: str = Form("")):
         p = await require(request)
         if not p.is_admin:
             raise HTTPException(status_code=403, detail="admin only")
         site = site.strip()
         if not site:
             raise HTTPException(status_code=400, detail="site required")
+        device_name = device_name.strip()
         await auth.audit.record(actor=p.email, action="enroll_approve", target=kid[:16],
-                                detail=f"site={site}", ip=client_ip(request))
+                                detail=f"site={site} name={device_name or 'auto'}",
+                                ip=client_ip(request))
         try:
-            device_id = await pending_repo.approve(kid, site, by=p.email)
+            device_id = await pending_repo.approve(kid, site, device_name=device_name, by=p.email)
         except pending_repo.IncidentNotApprovable as exc:
             raise HTTPException(status_code=400,
                 detail="otp_incident is a clone/replay flag — reject only, not approvable") from exc
