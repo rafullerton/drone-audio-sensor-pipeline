@@ -11,7 +11,7 @@ Run with any Python 3:
   python3 sweep_thresholds_harm2_8s.py
 """
 from __future__ import annotations
-import json, os
+import json, os, datetime as dt
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SENSORS = ["argos-shaw-sh096", "argos-shaw-sh081", "argos-shaw-sh099"]
@@ -58,6 +58,9 @@ def score_detector(jsonl_key: str, score_field: str, threshold: float, g: dict) 
         rows = [json.loads(line) for line in open(path)]
         sv = g["sensors"][slug.upper()]
         wins = sv["flybys"]
+        clip_start = dt.datetime.strptime(
+            f"2026-06-17 {sv['clip_start_utc']}", "%Y-%m-%d %H:%M:%S"
+        ).replace(tzinfo=dt.timezone.utc)
 
         fired_map = []
         for r in rows:
@@ -66,10 +69,12 @@ def score_detector(jsonl_key: str, score_field: str, threshold: float, g: dict) 
             fired_map.append((r["off_s"], fires))
             if fires:
                 fb = matching_flyby(r["off_s"], wins, MARGIN)
+                chunk_utc = (clip_start + dt.timedelta(seconds=r["off_s"])).strftime("%H:%M:%S")
                 detections.append({
                     "sensor": slug,
                     "chunk": r["chunk"],
                     "off_s": r["off_s"],
+                    "chunk_utc": chunk_utc,
                     "corr": r.get("corr"),
                     "ProbTPStage1": r.get("ProbTPStage1"),
                     "has_gt": fb is not None,
