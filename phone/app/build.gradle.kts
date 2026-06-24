@@ -69,7 +69,13 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release")
+            // Signing: real release key when present. Pass -PdebugSign to instead
+            // sign the (still R8-obfuscated) build with the shared DEBUG key — an
+            // interim that any dev can build/load with no release keystore/HSM.
+            signingConfig = if (project.hasProperty("debugSign"))
+                signingConfigs.getByName("debug")
+            else
+                signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
