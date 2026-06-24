@@ -1,0 +1,187 @@
+{
+  "ganon_harm2_8s_0p5": {
+    "threshold": 0.5,
+    "chunk_seconds": 8.2,
+    "flybys_total": 34,
+    "flybys_hit": 4,
+    "recall_pct": 11.8,
+    "fired_chunks": 9,
+    "fp_chunks": 3,
+    "fp_rate_pct": 0.11,
+    "precision_pct": 66.7,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 1678,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 14,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh081": {
+        "chunks": 593,
+        "fired": 8,
+        "fp": 2,
+        "flybys": 10,
+        "flybys_hit": 4
+      },
+      "argos-shaw-sh099": {
+        "chunks": 593,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, 8.2s, s1>=0.5)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ganon_harm2_8s_0p4": {
+    "threshold": 0.4,
+    "chunk_seconds": 8.2,
+    "flybys_total": 34,
+    "flybys_hit": 5,
+    "recall_pct": 14.7,
+    "fired_chunks": 10,
+    "fp_chunks": 3,
+    "fp_rate_pct": 0.11,
+    "precision_pct": 70.0,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 1678,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 14,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh081": {
+        "chunks": 593,
+        "fired": 9,
+        "fp": 2,
+        "flybys": 10,
+        "flybys_hit": 5
+      },
+      "argos-shaw-sh099": {
+        "chunks": 593,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, 8.2s, s1>=0.4)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ganon_harm2_8s_0p3": {
+    "threshold": 0.3,
+    "chunk_seconds": 8.2,
+    "flybys_total": 34,
+    "flybys_hit": 5,
+    "recall_pct": 14.7,
+    "fired_chunks": 10,
+    "fp_chunks": 3,
+    "fp_rate_pct": 0.11,
+    "precision_pct": 70.0,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 1678,
+        "fired": 1,
+        "fp": 1,
+        "flybys": 14,
+        "flybys_hit": 0
+      },
+      "argos-shaw-sh081": {
+        "chunks": 593,
+        "fired": 9,
+        "fp": 2,
+        "flybys": 10,
+        "flybys_hit": 5
+      },
+      "argos-shaw-sh099": {
+        "chunks": 593,
+        "fired": 0,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 0
+      }
+    },
+    "label": "GANON cascade (harm=2, 8.2s, s1>=0.3)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ganon_harm2_8s_0p2": {
+    "threshold": 0.2,
+    "chunk_seconds": 8.2,
+    "flybys_total": 34,
+    "flybys_hit": 8,
+    "recall_pct": 23.5,
+    "fired_chunks": 15,
+    "fp_chunks": 5,
+    "fp_rate_pct": 0.19,
+    "precision_pct": 66.7,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 1678,
+        "fired": 4,
+        "fp": 2,
+        "flybys": 14,
+        "flybys_hit": 2
+      },
+      "argos-shaw-sh081": {
+        "chunks": 593,
+        "fired": 10,
+        "fp": 3,
+        "flybys": 10,
+        "flybys_hit": 5
+      },
+      "argos-shaw-sh099": {
+        "chunks": 593,
+        "fired": 1,
+        "fp": 0,
+        "flybys": 10,
+        "flybys_hit": 1
+      }
+    },
+    "label": "GANON cascade (harm=2, 8.2s, s1>=0.2)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  },
+  "ganon_harm2_8s_0p1": {
+    "threshold": 0.1,
+    "chunk_seconds": 8.2,
+    "flybys_total": 34,
+    "flybys_hit": 10,
+    "recall_pct": 29.4,
+    "fired_chunks": 22,
+    "fp_chunks": 9,
+    "fp_rate_pct": 0.34,
+    "precision_pct": 59.1,
+    "per_sensor": {
+      "argos-shaw-sh096": {
+        "chunks": 1678,
+        "fired": 7,
+        "fp": 3,
+        "flybys": 14,
+        "flybys_hit": 4
+      },
+      "argos-shaw-sh081": {
+        "chunks": 593,
+        "fired": 13,
+        "fp": 5,
+        "flybys": 10,
+        "flybys_hit": 5
+      },
+      "argos-shaw-sh099": {
+        "chunks": 593,
+        "fired": 2,
+        "fp": 1,
+        "flybys": 10,
+        "flybys_hit": 1
+      }
+    },
+    "label": "GANON cascade (harm=2, 8.2s, s1>=0.1)",
+    "harmonic_requirement": 2,
+    "score_source": "ProbTPStage1"
+  }
+}
