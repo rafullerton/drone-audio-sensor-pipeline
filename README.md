@@ -121,7 +121,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `tak_publisher/` | detections → CoT XML → sink (`drop` / `file` / `tak`) | `detections` → TAK |
 | `tak_receiver/` | **test-only** CoT receiver (TCP 8087 → Redis `cot_received`, shown in admin TAK tab) | TCP → Redis |
 | `admin/` | operator dashboard (Status, Detections, Availability, Sensors, Registered, **Pending Phones**, Replay, TAK, Users); Registered reads the signing registry (`ADMIN_DEVICES_SOURCE=registry`), Sensors shows signed SoH + key-validation stoplight; auth + site-RBAC | Cosmos + Redis + Blob |
-| `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off) (Kotlin) | → ingest |
+| `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off). Self-enrolls → admin approves in **Pending Phones** → adopts a codeword device id `<CODEWORD>-NNN` (no site embedded). Prebuilt USB kit in `phone/kit/` (`provision.sh`, `--wipe` to reload) (Kotlin) | → ingest |
 | `gov_receiver/` (app **`drone-audio-gov-receiver`**) | **temporary** dual-path A/B latency harness for a government `zip{json,wav}` feed (SAS/blob path vs direct/Redis path — one archived, one not). Teardown reminder in `gov_receiver.tf` | gov zip → Blob / Redis |
 | `gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
 | `shaw_bridge/` | QST live-pull → ingest (pull-API feeder; device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
@@ -183,7 +183,7 @@ JSON envelope).
 ```
 ingest/ ast_filter/ detector/ resampler/ validator/ archiver/   # the cascade (Python, src/<pkg>/)
 tak_publisher/ tak_receiver/ admin/                             # output + ops
-phone/                                                          # Android app (Kotlin)
+phone/                                                          # Android app (Kotlin); phone/kit/ = prebuilt APK + provision.sh
 shaw_bridge/ webcam_bridge/ simulator/                          # feeders + stress rig
 gateway/                                                        # phone→ingest middle-man relay (deploy anywhere; not in this repo's TF/CI)
 infra/terraform/                                                # all Azure IaC
