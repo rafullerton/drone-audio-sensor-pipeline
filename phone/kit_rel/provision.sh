@@ -39,6 +39,7 @@
 #   ./provision.sh                 # clean install on a fresh device
 #   ./provision.sh path/to.apk     # override APK path
 #   ./provision.sh --wipe          # factory-wipe an already-provisioned phone
+#   ./provision.sh --yes           # skip the obfuscated-build warning prompt
 #   WATCH_SECS=120 ./provision.sh  # shorter enrollment-watch window
 #
 set -euo pipefail
@@ -48,14 +49,47 @@ OWNER="$PKG/.admin.DeviceOwnerReceiver"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APK="$HERE/dronesensor-gen3.29-obf-debug.apk"
 WIPE=0
+ASSUME_YES="${ASSUME_YES:-0}"
 
 for arg in "$@"; do
   case "$arg" in
     --wipe|-w) WIPE=1 ;;
+    --yes|-y) ASSUME_YES=1 ;;
     -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) APK="$arg" ;;
   esac
 done
+
+# ─────────────────────────────────────────────────────────────────────────────
+# READ BEFORE USE — this is the OBFUSCATED (R8) build. (--wipe doesn't install it,
+# so it skips this gate and uses its own confirm.)
+if [ "$WIPE" != 1 ]; then
+  cat <<'WARN' >&2
+
+  ┌──────────────────────────────────────────────────────────────────────┐
+  │  ⚠  OBFUSCATED BUILD — VERIFY BEFORE FIELD USE                         │
+  │                                                                        │
+  │  This kit ships the R8 shrunk/renamed APK. R8 can break reflection or  │
+  │  serialization paths that the plain build doesn't, so a phone loaded   │
+  │  from here MUST be smoke-tested end to end before you rely on it:      │
+  │  load → files PENDING → admin approves → STREAMING, with no crashes    │
+  │  and no "AudioUploader … 401".                                         │
+  │                                                                        │
+  │  If anything misbehaves, fall back to the readable build in ../kit.    │
+  │  Signing is INTERIM (debug key) — not the production release key.      │
+  └──────────────────────────────────────────────────────────────────────┘
+
+WARN
+  if [ "$ASSUME_YES" != 1 ]; then
+    printf "Proceed with the obfuscated build? [y/N] " >&2
+    read -r _ack
+    case "$_ack" in
+      y|Y|yes|YES) : ;;
+      *) echo "aborted." >&2; exit 1 ;;
+    esac
+  fi
+fi
+# ─────────────────────────────────────────────────────────────────────────────
 
 command -v adb >/dev/null || { echo "adb not on PATH" >&2; exit 1; }
 
