@@ -114,7 +114,15 @@ class CosmosDeviceRegistry:
 
     def _claim_device_id(self, site: str) -> str:
         """Atomically increment per-site counter and return next <CODEWORD>-<seq> ID.
-        The site name is never embedded — each site maps to one codeword."""
+        The site name is never embedded — each site maps to one codeword.
+
+        NOTE (reuse): this OTP/Knox path does a naive +1 and does NOT yet verify
+        the name was never used (it shares the `_counter:<site>` doc with the admin
+        approval path, which now scans forward past retired ids via Redis + the
+        audio archive — see admin/repos/pending.py `_device_id_ever_used`). This
+        path is Knox-auto-accept only and not live; give it the same durable check
+        before deploying Knox enrollment. Until then, never reset the counter doc.
+        """
         from .codewords import codeword_for
         cw = codeword_for(site)
         site_pk = f"_site:{site}"

@@ -37,6 +37,15 @@ class PendingRepo:
         self._pending = db.get_container_client(self._cfg.cosmos_pending_container)
         self._keys = db.get_container_client(self._cfg.cosmos_keys_container)
         self._slots = db.get_container_client(self._cfg.cosmos_slots_container)
+        # Durable history sources for the never-reuse check: the audio archive
+        # catalog (Cosmos, partitioned by /device_id) + recent Redis sensor state.
+        self._catalog = db.get_container_client(self._cfg.replay_catalog_container)
+        self._r = None
+        try:
+            import redis.asyncio as aioredis
+            self._r = aioredis.from_url(self._cfg.redis_url, decode_responses=True)
+        except Exception as e:  # noqa: BLE001 — reuse check degrades, approvals still work
+            log.warning("redis unavailable for device-id reuse check: %s", e)
         log.info("pending-enrollment queue -> %s/%s", self._cfg.cosmos_database,
                  self._cfg.cosmos_pending_container)
 
@@ -51,11 +60,59 @@ class PendingRepo:
     class IncidentNotApprovable(Exception):
         """An otp_incident row is a clone/replay flag — reject-only, never approvable."""
 
-    async def _claim_device_id(self, site: str, codeword: str) -> str:
-        """Atomically increment the per-site counter and return <CODEWORD>-<NNN>.
+    async def _device_id_ever_used(self, device_id: str) -> bool:
+        """True if device_id exists now OR ever did — across the live registry
+        (slot), the durable audio archive (``audio_catalog``), and recent Redis
+        sensor state (``sensors:soh`` / ``sensors:keystate``). The counter alone is
+        not trusted: it can be reset/deleted and re-issue ``<CODEWORD>-001``, which
+        would conflate a brand-new phone with a retired one's archived audio,
+        detections, and SoH history. Stores that error are logged and skipped
+        (best-effort) so an outage doesn't block approvals — Cosmos (same account
+        as the counter) is the authoritative durable check.
+        """
+        from azure.cosmos.exceptions import CosmosResourceNotFoundError
+        # live registry slot
+        try:
+            await self._slots.read_item(device_id, partition_key=device_id)
+            return True
+        except CosmosResourceNotFoundError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            log.warning("reuse check: slot read failed for %s: %s", device_id, e)
+        # durable archive: any hourly-FLAC catalog doc for this device id
+        if getattr(self, "_catalog", None) is not None:
+            try:
+                q = "SELECT TOP 1 c.id FROM c WHERE c.device_id=@d"
+                params = [{"name": "@d", "value": device_id}]
+                async for _ in self._catalog.query_items(
+                        query=q, parameters=params, partition_key=device_id):
+                    return True
+            except Exception as e:  # noqa: BLE001
+                log.warning("reuse check: archive query failed for %s: %s", device_id, e)
+        # recent Redis sensor state (covers devices active but not yet archived)
+        if getattr(self, "_r", None) is not None:
+            try:
+                if (await self._r.hexists("sensors:soh", device_id)
+                        or await self._r.hexists("sensors:keystate", device_id)):
+                    return True
+            except Exception as e:  # noqa: BLE001
+                log.warning("reuse check: redis check failed for %s: %s", device_id, e)
+        return False
 
-        Mirrors cosmos_registry._claim_device_id using the same ETag-guarded
-        conditional replace so admin approvals and OTP redemptions share the counter.
+    async def _next_free_seq(self, codeword: str, after: int) -> int:
+        """First seq > `after` whose <CODEWORD>-<NNN> was never used (scans past
+        retired names so the counter self-heals even if reset)."""
+        seq = after + 1
+        for _ in range(10_000):
+            if not await self._device_id_ever_used(f"{codeword}-{seq:03d}"):
+                return seq
+            seq += 1
+        raise RuntimeError(f"no free device id for {codeword} after {after}")
+
+    async def _claim_device_id(self, site: str, codeword: str) -> str:
+        """Return the next NEVER-USED <CODEWORD>-<NNN> and advance the per-site
+        counter to it (ETag-guarded, shared with cosmos_registry). Scans forward
+        past any retired name (slot/archive/redis) so an id is never reused.
         """
         from azure.core import MatchConditions
         from azure.cosmos.exceptions import CosmosAccessConditionFailedError, CosmosResourceNotFoundError
@@ -66,8 +123,8 @@ class PendingRepo:
                 doc = await self._slots.read_item(counter_id, partition_key=site_pk)
             except CosmosResourceNotFoundError:
                 doc = None
+            seq = await self._next_free_seq(codeword, doc.get("seq", 0) if doc else 0)
             if doc is None:
-                seq = 1
                 try:
                     await self._slots.create_item({
                         "id": counter_id, "device_id": site_pk,
@@ -77,7 +134,6 @@ class PendingRepo:
                 except Exception:
                     continue  # lost creation race; retry
             else:
-                seq = doc.get("seq", 0) + 1
                 doc["seq"] = seq
                 etag = doc.get("_etag", "")
                 try:
@@ -132,6 +188,11 @@ class PendingRepo:
             log.warning("reject failed for %s: %s", kid, exc)
 
     async def close(self) -> None:
+        if getattr(self, "_r", None) is not None:
+            try:
+                await self._r.aclose()
+            except Exception:  # noqa: BLE001
+                pass
         if self._client is not None:
             await self._client.close()
         if getattr(self, "_cred", None) is not None:
