@@ -46,6 +46,9 @@ smoke-tested on a real phone — load it, confirm it **files PENDING → approve
 streams** (no crashes, no `AudioUploader … 401`) — before relying on it in the
 field. The plain `../kit` build is the fallback if something is over-stripped.
 
+`provision.sh` prints this warning and asks for confirmation before installing;
+pass `--yes` (or `ASSUME_YES=1`) to skip the prompt in scripted use.
+
 ## Rebuild
 ```bash
 cd phone
