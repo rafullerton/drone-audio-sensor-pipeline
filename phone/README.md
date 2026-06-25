@@ -43,6 +43,47 @@ phone ───────────┤      • SoH: SohUploader -> signed P
   valid signature (`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-`); token-auth feeders
   are exempt.
 
+## Destination concealment (encrypted ≠ hidden)
+
+**All phone traffic is HTTPS/TLS** — bursts, SoH, `/v1/device-config`, and every
+`/v1/enrollment/*` — plus **certificate pinning** for the direct-to-Azure path
+(`net/TlsClients`), and enrollment refuses any non-`https://` URL. There is **no
+plaintext `http://`** anywhere in the app, so the *payload* is opaque on the wire.
+
+But **TLS hides *what* you send, not *who* you talk to.** Even fully encrypted, a
+passive on-path observer still learns the destination through four side channels:
+
+| Leak | What it exposes | Mitigation |
+|---|---|---|
+| **DNS** | hostname is resolved in **cleartext** (UDP/53) before TLS | **Private DNS (DoT)**, strict mode |
+| **TLS SNI** | destination hostname sent in cleartext in the ClientHello (TLS 1.2 **and** 1.3) | **gateway relay**; ECH where available |
+| **Destination IP** | target IP maps to Azure US-Gov ranges | **gateway relay** (front IP), or reach gateway by IP |
+| **Traffic shape** | 5 s burst cadence + sizes ⇒ "audio sensor streaming" | padding/jitter (usually overkill) |
+
+### Gateway relay — the real destination-hider
+The app is built to front through a **middle-man gateway** (Cloud Run / AWS /
+on-prem) instead of the Gov ingest: it forwards `/v1/bursts`, `/v1/enrollment/*`,
+and config **opaquely**, and the gateway→ingest leg is separately TLS-validated
+out of the observer's view (`net/TlsClients`, and the "relay forwards opaquely"
+notes in `KeyRotator`/`ConfigPoller`/`SohUploader`). Point the kit's ingest URL
+at the gateway and the visible DNS/SNI/IP/cert all become the **gateway's**
+(innocuous), not the Gov backend's. Reaching the gateway **by IP** drops the DNS
+lookup for the backend entirely (handle SNI/pinning deliberately if you do).
+
+### Private DNS (DoT) — plugs the DNS leak
+Android's built-in **Private DNS** encrypts DNS lookups via **DNS-over-TLS** to a
+chosen resolver, so the hostname isn't leaked before TLS. Use **strict mode**
+("Private DNS provider hostname") — it **fails closed** (no plaintext fallback),
+unlike "Automatic" which can silently downgrade. Prefer a resolver you control.
+It closes the DNS channel **only** — SNI + IP still leak, so pair it with the
+gateway. Enforcement: the Device-Owner API (`setGlobalPrivateDnsModeSpecifiedHost`)
+is **API 29+**; the **S8 is Android 9 (API 28)**, so enforce via **Knox MDM** or
+set it manually (Settings → Connections → More connection settings → Private DNS).
+
+**Net:** in transit everything is encrypted + pinned; nothing is plaintext. To
+also **hide the destination**, front through the **gateway** and turn on
+**strict Private DNS** — TLS alone won't conceal where the traffic goes.
+
 ## Push updates (OTA)
 
 `update/OtaUpdater` is driven by the OTA descriptor carried in the Azure-signed
