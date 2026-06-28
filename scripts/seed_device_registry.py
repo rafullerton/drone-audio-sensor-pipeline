@@ -1,30 +1,29 @@
-"""Seed/sync the Cosmos ``devices`` registry from the static sensor rosters.
+"""Seed the Cosmos ``devices`` registry from the curated coord-bearing rosters.
 
-The canonical per-sensor metadata (site + lat/lon + origin) currently lives
-scattered across the bridge rosters (``shaw_bridge.locations.STATIONS``,
-``webcam_bridge.feeds.FEEDS``) and the ``INGEST_DEVICE_MAP`` env. This script
+The authoritative coordinates for the fixed sensors live in the bridge rosters
+(``shaw_bridge.locations.STATIONS``, ``webcam_bridge.feeds.FEEDS``). This script
 consolidates them into one durable Cosmos ``devices`` container (partition
-``/device_id``) — the registry QST reads for authoritative coordinates.
+``/device_id``) as the curated layer of the registry — precise, named locations
+for ARGOS/webcam that the device_registry_sync job will not overwrite.
+
+Everything else (phones, and any ``INGEST_DEVICE_MAP`` device) is discovered
+live by the device_registry_sync job from the heartbeat, so it is NOT seeded
+here — seeding coordless docs for those would clobber the coords the sync job
+fills in, on every re-run.
 
 It is **idempotent** (upsert by ``device_id``), so it's safe to re-run on every
-deploy or whenever a roster changes. Coord-bearing rosters take precedence over
-the ``INGEST_DEVICE_MAP`` gap-fill (which carries site/origin only).
+deploy or whenever a roster changes.
 
 Run (needs Cosmos Data Contributor via the managed identity, or COSMOS_KEY for a
 local emulator)::
 
     COSMOS_ENDPOINT=https://…:443/ python scripts/seed_device_registry.py
     COSMOS_ENDPOINT=… DEVICES_CONTAINER=devices python scripts/seed_device_registry.py
-    DRY_RUN=1 COSMOS_ENDPOINT=… python scripts/seed_device_registry.py   # print, no write
-
-Not yet covered (follow-ups, additive): simulator fleet self-registration on
-startup, and phone enrollment writing its registry doc — both dynamic/test
-sources whose live coords already reach QST via the heartbeat.
+    DRY_RUN=1 python scripts/seed_device_registry.py   # print, no write
 """
 
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import time
@@ -54,6 +53,7 @@ def build_registry_docs(entries: list[dict], *, now_ms: int) -> list[dict]:
             "status": e.get("status", "active"),
             "source": e.get("source"),
             "registered_at": now_ms,
+            "updated_at": now_ms,
         }
     return list(docs.values())
 
@@ -85,33 +85,14 @@ def _roster_entries() -> list[dict]:
     return entries
 
 
-def _device_map_entries() -> list[dict]:
-    """Concrete (non-wildcard) ``INGEST_DEVICE_MAP`` entries — site/origin only,
-    no coords. Wildcard keys (e.g. ``ARGOS-SHAW-*``) are ingest auth rules, not
-    devices, so they're skipped."""
-    raw = (os.environ.get("INGEST_DEVICE_MAP") or "").strip()
-    if not raw:
-        return []
-    try:
-        mapping = json.loads(raw)
-    except json.JSONDecodeError:
-        return []
-    out: list[dict] = []
-    for dev, meta in (mapping or {}).items():
-        if not dev or "*" in dev:
-            continue
-        meta = meta or {}
-        out.append({
-            "device_id": dev, "site": meta.get("site"), "origin": meta.get("origin"),
-            "source": "ingest_device_map",
-        })
-    return out
-
-
 def main() -> int:
     now_ms = int(time.time() * 1000)
-    # Coord-bearing rosters first; device-map gap-fill last (first-wins dedupe).
-    docs = build_registry_docs(_roster_entries() + _device_map_entries(), now_ms=now_ms)
+    # Only the concrete coord-bearing rosters are seeded here. Devices known only
+    # via INGEST_DEVICE_MAP carry site/origin on their bursts (ingest stamps them)
+    # so the device_registry_sync job discovers them from the heartbeat — seeding
+    # coordless docs for them would clobber those reconcile-filled coords on the
+    # next deploy.
+    docs = build_registry_docs(_roster_entries(), now_ms=now_ms)
     by_origin: dict[str, int] = {}
     for d in docs:
         by_origin[d.get("origin") or "—"] = by_origin.get(d.get("origin") or "—", 0) + 1

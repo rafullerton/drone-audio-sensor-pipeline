@@ -25,9 +25,11 @@ async def _read_heartbeat(redis, hash_key: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for dev, raw in (await redis.hgetall(hash_key)).items():
         try:
-            out[str(dev)] = json.loads(raw)
+            doc = json.loads(raw)
         except (ValueError, TypeError):
             continue  # one malformed entry must not abort the pass
+        if isinstance(doc, dict):  # valid-but-non-dict JSON (e.g. "[]") is skipped too
+            out[str(dev)] = doc
     return out
 
 
@@ -53,9 +55,14 @@ async def run(cfg: Config) -> int:
             client.get_database_client(cfg.cosmos_database)
             .get_container_client(cfg.devices_container)
         )
-        heartbeat = await _read_heartbeat(redis, cfg.heartbeat_hash)
-        existing = await _read_existing(container)
-        upserts = plan_upserts(heartbeat, existing, now_ms=int(time.time() * 1000))
+        # Independent reads (different services, no data dependency) — run concurrently.
+        heartbeat, existing = await asyncio.gather(
+            _read_heartbeat(redis, cfg.heartbeat_hash),
+            _read_existing(container),
+        )
+        upserts = plan_upserts(
+            heartbeat, existing, now_ms=int(time.time() * 1000), skip_origins=cfg.skip_origins
+        )
         for doc in upserts:
             await container.upsert_item(doc)
         log.info(
