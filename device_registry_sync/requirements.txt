@@ -1,0 +1,6 @@
+# device_registry_sync — scheduled reconcile job. Python 3.11+.
+redis>=5.0
+azure-cosmos>=4.5
+azure-identity>=1.15
+# Async transport for azure.cosmos.aio / azure.identity.aio.
+aiohttp>=3.9
