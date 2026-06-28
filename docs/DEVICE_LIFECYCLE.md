@@ -24,6 +24,14 @@ configure themselves over WiFi/cellular and stay current with **no cable and no 
 > (`X-Device-JWS`) and SoH report, and reads config from `/v1/device-config`.
 > `kid = base64url(SHA-256(SPKI))`.
 
+> **Device registry (identity + location).** Each sensor's durable record —
+> `device_id`, site, lat/lon, origin — lives in the Cosmos `devices` container.
+> It's seeded from the fixed rosters (`scripts/seed_device_registry.py`) and kept
+> current from the live heartbeat by the **`device_registry_sync`** Job (see
+> `device_registry_sync/README.md`). QST reads it as the authoritative source for
+> sensor coordinates. Distinct from `device_config` (operational, mutable) and
+> `device_slots`/`device_keys` (signing state) — identity/location lives here.
+
 ---
 
 ## 1. Initial configuration — zero-touch (no human after power-on)
