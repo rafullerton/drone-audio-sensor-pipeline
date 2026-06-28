@@ -83,6 +83,20 @@ resource "azurerm_cosmosdb_sql_container" "audio_catalog" {
   # an explicit per-doc ttl from the archiver.
 }
 
+# devices: the canonical per-sensor registry — identity + location (site / lat /
+# lon / origin / device_type), partition key /device_id. One durable doc per
+# sensor, consolidated from the bridge rosters + INGEST_DEVICE_MAP (the
+# seed_device_registry script) and, later, phone enrollment. Distinct from
+# device_config (operational/mutable) and device_slots/device_keys (signing
+# state). Read by QST for authoritative coordinates. Durable: no default_ttl.
+resource "azurerm_cosmosdb_sql_container" "devices" {
+  name                = "devices"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/device_id"]
+}
+
 # Admin auth — the users store (credential vault + email->sites authorization
 # map) and the audit trail. Both written by the admin via the SAME shared
 # managed identity (ingest), which already holds account-scoped Cosmos Data
