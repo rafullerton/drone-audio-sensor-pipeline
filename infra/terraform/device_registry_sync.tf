@@ -7,6 +7,11 @@
 # A Job (not an always-on app) because it's periodic batch work: exactly one run
 # per trigger, off the hot path, independent of any service's lifecycle. Same
 # shared managed identity as the rest (account-scoped Cosmos Data Contributor).
+#
+# ⚠️ DEPLOYED OUT-OF-BAND (2026-06-29): this Job was created live via `az` (real
+# state was unavailable from a fresh checkout). It is NOT in Terraform state yet
+# — a `terraform apply` here would try to RE-CREATE it. Import it first; commands
+# + context in docs/OUT_OF_BAND_RESOURCES.md.
 
 locals {
   device_registry_sync_image = var.device_registry_sync_image != "" ? var.device_registry_sync_image : var.worker_placeholder_image

@@ -89,6 +89,9 @@ resource "azurerm_cosmosdb_sql_container" "audio_catalog" {
 # seed_device_registry script) and, later, phone enrollment. Distinct from
 # device_config (operational/mutable) and device_slots/device_keys (signing
 # state). Read by QST for authoritative coordinates. Durable: no default_ttl.
+#
+# ⚠️ DEPLOYED OUT-OF-BAND (2026-06-29): created live via `az`, NOT yet in TF state
+# — import before applying. See docs/OUT_OF_BAND_RESOURCES.md.
 resource "azurerm_cosmosdb_sql_container" "devices" {
   name                = "devices"
   resource_group_name = data.azurerm_resource_group.rg.name
