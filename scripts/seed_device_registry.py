@@ -71,10 +71,22 @@ def _roster_entries() -> list[dict]:
 
     entries: list[dict] = []
     for short_id, (lat, lon, site) in STATIONS.items():
+        current_id = device_id_for(short_id)
         entries.append({
-            "device_id": device_id_for(short_id), "lat": lat, "lon": lon,
+            "device_id": current_id, "lat": lat, "lon": lon,
             "site": site, "origin": "argos", "device_type": "bridge",
             "source": "shaw_roster",
+        })
+        # Legacy alias: these sensors archived under ARGOS-SHAW-SH### before the
+        # device-id rename dropped the "SHAW" infix (see device_id_for). Seed a
+        # doc under the old id too — same site/coords — so historical blob/catalog
+        # data resolves a site instead of "Unknown site". Marked retired (the
+        # Shaw bridge no longer produces audio under this id).
+        entries.append({
+            "device_id": current_id.replace("ARGOS-", "ARGOS-SHAW-", 1),
+            "lat": lat, "lon": lon, "site": site, "origin": "argos",
+            "device_type": "bridge", "status": "retired",
+            "source": "shaw_roster_legacy",
         })
     for feed in FEEDS.values():
         entries.append({

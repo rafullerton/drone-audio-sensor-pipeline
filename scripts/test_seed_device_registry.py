@@ -1,6 +1,6 @@
 """Unit tests for the device-registry doc builder (pure; no Cosmos needed)."""
 
-from seed_device_registry import build_registry_docs
+from seed_device_registry import _roster_entries, build_registry_docs
 
 
 def test_shape_and_first_wins_dedupe():
@@ -39,3 +39,19 @@ def test_device_map_gap_fill_has_no_coords():
     assert d["device_id"] == "PHONE-X"
     assert d["lat"] is None and d["lon"] is None
     assert d["origin"] == "device" and d["status"] == "active"
+
+
+def test_roster_seeds_legacy_argos_shaw_alias():
+    """Every current ARGOS-SH### roster sensor also seeds a legacy
+    ARGOS-SHAW-SH### alias (same site/coords, retired) so pre-rename archive
+    data still resolves a site."""
+    by_id = {e["device_id"]: e for e in _roster_entries()}
+    current = [d for d in by_id if d.startswith("ARGOS-SH") and not d.startswith("ARGOS-SHAW")]
+    assert current, "expected ARGOS-SH### roster entries"
+    for cur in current:
+        legacy = cur.replace("ARGOS-", "ARGOS-SHAW-", 1)
+        assert legacy in by_id, f"missing legacy alias {legacy}"
+        assert by_id[legacy]["site"] == by_id[cur]["site"]
+        assert (by_id[legacy]["lat"], by_id[legacy]["lon"]) == (by_id[cur]["lat"], by_id[cur]["lon"])
+        assert by_id[legacy]["source"] == "shaw_roster_legacy"
+        assert by_id[legacy]["status"] == "retired"
