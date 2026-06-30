@@ -56,19 +56,11 @@ class MainActivity : AppCompatActivity() {
         // to IoT Hub so OTA can compare against the desired version.
         binding.valueVersion.text = "Gen 3.${BuildConfig.VERSION_CODE}"
 
-        binding.buttonStart.setOnClickListener { ensurePermissionsThenStart() }
-        binding.buttonStop.setOnClickListener { AudioCaptureService.stop(this) }
-
         kiosk = KioskController(this)
         kiosk.applyKioskPolicies()
 
-        // Production kiosk (Device Owner) is cloud-controlled only: no manual
-        // Start/Stop on-device — capture is driven by IoT Hub C2D set-state from
-        // the admin. The buttons stay for dev/installer (non-Device-Owner) builds.
-        if (kiosk.isDeviceOwner) {
-            binding.buttonStart.visibility = View.GONE
-            binding.buttonStop.visibility = View.GONE
-        }
+        // No on-device Start/Stop — capture is service-driven (auto-starts) and
+        // cloud-controlled via the signed /v1/device-config capture flag.
 
         wifiSetup = WifiSetupHelper(this) { ssid ->
             ServiceStatus.setRecovery(false)
