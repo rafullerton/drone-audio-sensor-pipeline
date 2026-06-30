@@ -47,7 +47,7 @@ set -euo pipefail
 PKG="com.dronesensor.app"
 OWNER="$PKG/.admin.DeviceOwnerReceiver"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APK="$HERE/dronesensor-gen3.29-obf-debug.apk"
+APK="$HERE/dronesensor-gen3.30-obf-debug.apk"
 WIPE=0
 ASSUME_YES="${ASSUME_YES:-0}"
 
