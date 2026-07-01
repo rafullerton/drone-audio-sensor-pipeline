@@ -206,7 +206,7 @@ resource "azurerm_container_app" "admin" {
     azurerm_cosmosdb_sql_container.pending_enrollments,
   ]
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [template[0].container[0].image, template[0].container[0].env]
   }
 }
 

@@ -108,7 +108,7 @@ resource "azurerm_container_app" "quarantine_watch" {
 
   depends_on = [azurerm_role_assignment.ingest_acr_pull]
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [template[0].container[0].image, template[0].container[0].env]
   }
 }
 
