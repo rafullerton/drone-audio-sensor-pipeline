@@ -84,6 +84,10 @@ class GateConfig:
     # -50. Set a finite value (e.g. -50) to re-enable the near-silence FP guard
     # (trades quiet-room FP suppression against losing faint long-range drones).
     rms_floor_dbfs: float = field(default_factory=lambda: _env_float("RMS_FLOOR_DBFS", -120.0))
+    # Minimum burst sample rate (Hz) this detector will score. 0 = accept all.
+    # Set to 16000 on the Specter (16 kHz) branch so 8 kHz Shaw/QST bursts sharing
+    # `audio_bursts` are skipped (the 8 kHz branch handles them via audio_bursts_8k).
+    min_sample_rate: int = field(default_factory=lambda: _env_int("MIN_SAMPLE_RATE", 0))
 
 
 @dataclass

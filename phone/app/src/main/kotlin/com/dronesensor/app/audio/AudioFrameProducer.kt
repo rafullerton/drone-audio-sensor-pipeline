@@ -70,49 +70,65 @@ class AudioFrameProducer(
             return
         }
 
-        val minBufferBytes = AudioRecord.getMinBufferSize(
-            sampleRateHz,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBufferBytes <= 0) {
-            Log.e(TAG, "Invalid AudioRecord min buffer size: $minBufferBytes")
-            return
+        // Capture at the device NATIVE rate (48 kHz) and decimate to sampleRateHz
+        // in-app behind a steep anti-alias low-pass, so mic energy above the output
+        // Nyquist can't fold back (the device resampler doesn't filter properly —
+        // aliasing showed at ~6.5–8 kHz). Fall back to direct capture at the output
+        // rate if the native rate won't open or isn't an integer multiple.
+        var captureRate = if (NATIVE_RATE_HZ % sampleRateHz == 0) NATIVE_RATE_HZ else sampleRateHz
+        var record = openAudioRecord(captureRate, recordBufferBytesFor(captureRate))
+        if (record == null && captureRate != sampleRateHz) {
+            Log.w(TAG, "native ${captureRate}Hz capture failed; falling back to direct ${sampleRateHz}Hz")
+            captureRate = sampleRateHz
+            record = openAudioRecord(captureRate, recordBufferBytesFor(captureRate))
         }
-
-        // Record buffer holds at least ~1 s and 2x a burst so we never overrun.
-        val oneSecBytes = sampleRateHz * BYTES_PER_SAMPLE
-        val recordBufferBytes = maxOf(minBufferBytes * 2, oneSecBytes * 2)
-
-        val record = openAudioRecord(recordBufferBytes)
         if (record == null) {
             Log.e(TAG, "AudioRecord failed to initialize on any audio source")
             return
         }
+        val decim = captureRate / sampleRateHz
+        val decimator = if (decim > 1)
+            AntiAliasDecimator(captureRate, decim, ANTIALIAS_CUTOFF_HZ) else null
+        Log.i(TAG, "capture=${captureRate}Hz decimate/$decim -> ${sampleRateHz}Hz antialias=${decimator != null}")
 
         audioRecord = record
         record.startRecording()
         _isActive.value = true
 
         captureJob = scope.launch {
-            val buffer = ByteArray(frameBytes)
+            // Read ~0.25 s of native audio per loop; decimate; accumulate output
+            // samples until a full burst (frameSamples) is ready, carrying the
+            // remainder so burst boundaries stay sample-accurate.
+            val nativeChunk = ShortArray(maxOf(captureRate / 4, 1024))
+            val readBytes = ByteArray(nativeChunk.size * BYTES_PER_SAMPLE)
+            val decBuf = ShortArray((decimator?.maxOutputs(nativeChunk.size) ?: nativeChunk.size))
+            val out = ShortArray(frameSamples + decBuf.size)
+            var outLen = 0
             var sequence = 0L
             try {
                 while (isActive) {
-                    val captured = readExact(record, buffer)
-                    if (!captured) {
-                        Log.w(TAG, "Audio read returned short or error; stopping")
+                    val bytes = record.read(readBytes, 0, readBytes.size)
+                    if (bytes <= 0) {
+                        Log.w(TAG, "Audio read returned $bytes; stopping")
                         break
                     }
-                    val frame = CapturedFrame(
-                        sequenceNumber = sequence++,
-                        captureTimestampMs = clock(),
-                        sampleRateHz = sampleRateHz,
-                        pcm16Mono = buffer.copyOf()
-                    )
-                    val accepted = _frames.tryEmit(frame)
-                    if (!accepted) {
-                        _droppedFrames.value = _droppedFrames.value + 1
+                    val n = bytes / BYTES_PER_SAMPLE
+                    bytesToShortsLe(readBytes, n, nativeChunk)
+                    val m = if (decimator != null) {
+                        decimator.process(nativeChunk, n, decBuf, 0)
+                    } else {
+                        System.arraycopy(nativeChunk, 0, decBuf, 0, n); n
+                    }
+                    System.arraycopy(decBuf, 0, out, outLen, m)
+                    outLen += m
+                    while (outLen >= frameSamples) {
+                        val pcm = ByteArray(frameBytes)
+                        shortsToBytesLe(out, frameSamples, pcm)
+                        if (!_frames.tryEmit(CapturedFrame(sequence++, clock(), sampleRateHz, pcm))) {
+                            _droppedFrames.value = _droppedFrames.value + 1
+                        }
+                        outLen -= frameSamples
+                        if (outLen > 0) System.arraycopy(out, frameSamples, out, 0, outLen)
                     }
                 }
             } catch (t: Throwable) {
@@ -120,6 +136,32 @@ class AudioFrameProducer(
             } finally {
                 _isActive.value = false
             }
+        }
+    }
+
+    private fun recordBufferBytesFor(rate: Int): Int {
+        val minBufferBytes = AudioRecord.getMinBufferSize(
+            rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val oneSecBytes = rate * BYTES_PER_SAMPLE
+        return maxOf(minBufferBytes * 2, oneSecBytes * 2)
+    }
+
+    private fun bytesToShortsLe(src: ByteArray, n: Int, dst: ShortArray) {
+        var b = 0
+        for (i in 0 until n) {
+            dst[i] = ((src[b].toInt() and 0xFF) or (src[b + 1].toInt() shl 8)).toShort()
+            b += 2
+        }
+    }
+
+    private fun shortsToBytesLe(src: ShortArray, n: Int, dst: ByteArray) {
+        var b = 0
+        for (i in 0 until n) {
+            val s = src[i].toInt()
+            dst[b] = (s and 0xFF).toByte()
+            dst[b + 1] = ((s shr 8) and 0xFF).toByte()
+            b += 2
         }
     }
 
@@ -140,7 +182,7 @@ class AudioFrameProducer(
      * falling back to MIC if the device/source can't initialize it. Logs the
      * source actually used so it's verifiable on-device.
      */
-    private fun openAudioRecord(bufferBytes: Int): AudioRecord? {
+    private fun openAudioRecord(rate: Int, bufferBytes: Int): AudioRecord? {
         val sources = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
             listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC)
         else
@@ -148,34 +190,28 @@ class AudioFrameProducer(
         for (src in sources) {
             try {
                 val r = AudioRecord(
-                    src, sampleRateHz, AudioFormat.CHANNEL_IN_MONO,
+                    src, rate, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, bufferBytes
                 )
                 if (r.state == AudioRecord.STATE_INITIALIZED) {
                     val name = if (src == MediaRecorder.AudioSource.UNPROCESSED) "UNPROCESSED" else "MIC"
-                    Log.i(TAG, "AudioRecord opened: source=$name (raw=${src == MediaRecorder.AudioSource.UNPROCESSED})")
+                    Log.i(TAG, "AudioRecord opened: source=$name rate=${rate}Hz (raw=${src == MediaRecorder.AudioSource.UNPROCESSED})")
                     return r
                 }
                 r.release()
             } catch (e: Exception) {
-                Log.w(TAG, "AudioRecord source=$src failed: ${e.message}")
+                Log.w(TAG, "AudioRecord source=$src rate=${rate}Hz failed: ${e.message}")
             }
         }
         return null
     }
 
-    private fun readExact(record: AudioRecord, buffer: ByteArray): Boolean {
-        var offset = 0
-        while (offset < buffer.size) {
-            val read = record.read(buffer, offset, buffer.size - offset)
-            if (read <= 0) return false
-            offset += read
-        }
-        return true
-    }
-
     companion object {
         private const val TAG = "AudioFrameProducer"
         private const val BYTES_PER_SAMPLE = 2
+        // Mic native rate to capture at before in-app anti-alias decimation.
+        private const val NATIVE_RATE_HZ = 48_000
+        // Anti-alias low-pass cutoff (< the 8 kHz output Nyquist, steep transition).
+        private const val ANTIALIAS_CUTOFF_HZ = 7_400.0
     }
 }

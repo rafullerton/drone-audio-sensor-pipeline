@@ -32,7 +32,7 @@
                 <td>{{ '%.5f'|format(x.lon) if x.lon is defined and x.lon is not none else '—' }}</td>
                 <td>{{ x.model_name }}/{{ x.model_version }}</td>
                 <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is defined and x.ae_peak is not none else '—' }}</td>
-                <td>{{ x.validator or '—' }}</td>
+                <td>{{ x.validator | validator_label }}</td>
                 <td>{{ '%.2f'|format(corr) if corr is defined and corr is not none else '—' }}</td>
             </tr>
         {% endfor %}

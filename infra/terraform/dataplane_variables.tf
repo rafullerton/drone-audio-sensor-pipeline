@@ -88,15 +88,15 @@ variable "ingest_managed_identity_client_id" {
 }
 
 variable "ingest_enforce_signed_prefixes" {
-  description = "Comma-separated device-id prefixes that MUST carry a valid signature (per-origin enforce). Phones (GRANITE-) enforced; token feeders (ARGOS-SH*) exempt."
+  description = "Comma-separated device-id prefixes that MUST carry a valid signature (per-origin enforce). One prefix per site codeword (GRANITE=Patrick, IRONWOOD=Shaw, COOPER=Buffalo Trace, MESO=Camp Lejeune, BENCH=R&D); token feeders (ARGOS-SH*) exempt. Keep in sync with SITE_CODEWORDS."
   type        = string
-  default     = "GRANITE-"
+  default     = "GRANITE-,IRONWOOD-,COOPER-,MESO-,BENCH-"
 }
 
 variable "ingest_key_ttl_s" {
-  description = "Server-authoritative validity (s) of a registered/rotated device key."
+  description = "Server-authoritative validity (s) of a registered/rotated device key. 90 days for steady-state phones (KeyRotator rolls before expiry); short TTLs are for rotation testing only."
   type        = number
-  default     = 7200
+  default     = 7776000
 }
 
 variable "ingest_device_map" {
@@ -268,4 +268,29 @@ variable "detector_memory" {
   description = "Memory for the detector. TF + YAMNet peak ~1.1 GiB measured; 2Gi (the valid pair for cpu=1.0) gives headroom."
   type        = string
   default     = "2Gi"
+}
+
+# --- Specter: parallel 16 kHz detection branch (eval) ---
+variable "enable_specter" {
+  description = "Stand up the parallel 16 kHz branch: a 2nd detector on audio_bursts (16k) -> detection_candidates_16k -> the 'Specter' validator -> detections_specter (kept OFF the shared 'detections' stream so TAK isn't double-fired). Deployed 2026-06-30; default true so applies don't tear it down."
+  type        = bool
+  default     = true
+}
+
+variable "specter_name" {
+  description = "Label stamped on Specter's detections' `validator` field (parallels ganon_v4_name for Phantom)."
+  type        = string
+  default     = "Specter"
+}
+
+variable "specter_min_replicas" {
+  description = "Min replicas for the Specter detector + validator (eval scale)."
+  type        = number
+  default     = 1
+}
+
+variable "specter_max_replicas" {
+  description = "Max replicas for the Specter detector + validator."
+  type        = number
+  default     = 3
 }

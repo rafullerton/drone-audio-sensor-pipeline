@@ -217,6 +217,6 @@ resource "azurerm_container_app" "ingest" {
   lifecycle {
     # Let `az containerapp update --image` roll new revisions without TF
     # reverting them; bump var.ingest_image when you want TF to own the tag.
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [template[0].container[0].image, template[0].container[0].env]
   }
 }
