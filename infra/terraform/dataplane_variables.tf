@@ -280,7 +280,7 @@ variable "enable_specter" {
 variable "specter_name" {
   description = "Label stamped on Specter's detections' `validator` field (parallels ganon_v4_name for Phantom)."
   type        = string
-  default     = "specter"
+  default     = "Specter"
 }
 
 variable "specter_min_replicas" {
