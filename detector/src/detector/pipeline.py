@@ -120,7 +120,17 @@ class Detector:
             # too. scores stays aligned to bursts (None == floored/failed, which
             # _handle_batch already skips).
             scores = [None] * len(bursts)
-            loud_idx = [i for i, b in enumerate(bursts) if dbfs(b.pcm16) > floor]
+            # Rate gate: this detector only scores bursts at >= min_sample_rate.
+            # The 16 kHz (Specter) branch sets 16000 so 8 kHz Shaw/QST bursts that
+            # share `audio_bursts` are skipped here (never become 16 kHz candidates);
+            # they're still acked and handled by the 8 kHz branch via audio_bursts_8k.
+            min_sr = self._cfg.gate.min_sample_rate
+            rate_ok = ([i for i, b in enumerate(bursts) if b.sample_rate >= min_sr]
+                       if min_sr > 0 else list(range(len(bursts))))
+            if len(rate_ok) < len(bursts):
+                log.debug("rate-gate skipped %d/%d bursts < %d Hz",
+                          len(bursts) - len(rate_ok), len(bursts), min_sr)
+            loud_idx = [i for i in rate_ok if dbfs(bursts[i].pcm16) > floor]
             if loud_idx:
                 try:
                     loud_scores = self._primary.score_batch(
