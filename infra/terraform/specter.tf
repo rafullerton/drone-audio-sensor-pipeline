@@ -114,6 +114,13 @@ resource "azurerm_container_app" "detector_16k" {
         name  = "DETECTOR_MODEL_NAME"
         value = "angels-envy"
       }
+      # Skip anything that isn't genuinely 16 kHz: 8 kHz Shaw/QST bursts share
+      # `audio_bursts` and must NOT enter the Specter (16 kHz) branch — the 8 kHz
+      # Phantom path handles them via audio_bursts_8k.
+      env {
+        name  = "DETECTOR_MIN_SAMPLE_RATE"
+        value = "16000"
+      }
     }
 
     custom_scale_rule {
@@ -215,8 +222,17 @@ resource "azurerm_container_app" "validator_specter" {
         value = "detections_specter"
       }
       # GANON runs at 16 kHz automatically (default_decimation=1 -> proc_fs =
-      # candidate rate). Baseline uses the current 8 kHz bank; drop a 16 kHz bank
-      # in and set VALIDATOR_GANON_V4_BANK / _CONFIG here to gain 4–8 kHz.
+      # candidate rate). Mirror Phantom's LIVE cascade detection config + bank so
+      # Specter is an apples-to-apples "Phantom at 16 kHz". Swap _BANK to a
+      # 16 kHz-authored bank to actually gain the 4–8 kHz band.
+      env {
+        name  = "VALIDATOR_GANON_V4_DET_CONFIG"
+        value = "cascade_shaw_drone_8.2WAV_s1_0.5.json"
+      }
+      env {
+        name  = "VALIDATOR_GANON_V4_BANK"
+        value = "templates_shaw_drones_2temps.npz"
+      }
       env {
         name  = "VALIDATOR_KILO_METHOD"
         value = "mean"
