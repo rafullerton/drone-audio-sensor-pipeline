@@ -118,7 +118,7 @@ resource "azurerm_container_app" "detector" {
 
   depends_on = [azurerm_role_assignment.ingest_acr_pull]
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [template[0].container[0].image, template[0].container[0].env]
   }
 }
 
@@ -260,7 +260,7 @@ resource "azurerm_container_app" "validator" {
 
   depends_on = [azurerm_role_assignment.ingest_acr_pull]
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [template[0].container[0].image, template[0].container[0].env]
   }
 }
 
@@ -367,6 +367,6 @@ resource "azurerm_container_app" "tak_publisher" {
 
   depends_on = [azurerm_role_assignment.ingest_acr_pull]
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [template[0].container[0].image, template[0].container[0].env]
   }
 }
