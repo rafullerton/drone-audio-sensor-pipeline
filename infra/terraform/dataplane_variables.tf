@@ -269,3 +269,28 @@ variable "detector_memory" {
   type        = string
   default     = "2Gi"
 }
+
+# --- Specter: parallel 16 kHz detection branch (eval) ---
+variable "enable_specter" {
+  description = "Stand up the parallel 16 kHz branch: a 2nd detector on audio_bursts (16k) -> detection_candidates_16k -> the 'Specter' validator -> detections_specter (kept OFF the shared 'detections' stream so TAK isn't double-fired). Off by default; flip to true + apply to deploy."
+  type        = bool
+  default     = false
+}
+
+variable "specter_name" {
+  description = "Label stamped on Specter's detections' `validator` field (parallels ganon_v4_name for Phantom)."
+  type        = string
+  default     = "specter"
+}
+
+variable "specter_min_replicas" {
+  description = "Min replicas for the Specter detector + validator (eval scale)."
+  type        = number
+  default     = 1
+}
+
+variable "specter_max_replicas" {
+  description = "Max replicas for the Specter detector + validator."
+  type        = number
+  default     = 3
+}
