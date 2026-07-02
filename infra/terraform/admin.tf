@@ -102,7 +102,10 @@ resource "azurerm_container_app" "admin" {
     # polls. cpu/mem bumped (0.5/1Gi -> 2/4Gi): the Replay subprocess runs GANON
     # over a whole hour of decoded audio (sklearn + models + ~115 MB/hr of float
     # samples) — at 2Gi the cascade was OOM-killed (exit -9).
-    min_replicas = 0
+    # Keep one replica always warm: the admin image is heavy (bakes the GANON
+    # package for Replay), so scale-to-zero meant a ~50-70 s cold start on the
+    # first dashboard hit after idle. min=1 keeps it responsive.
+    min_replicas = 1
     max_replicas = 1
 
     container {
