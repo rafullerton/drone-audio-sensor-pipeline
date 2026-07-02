@@ -7,7 +7,7 @@ in every 15 minutes — for injection into one BLANTONS simulated sensor.
                      ~60 s flyby centered in each 15-minute slot, overwriting the
                      bed (the window holds the exact audio detectors fired on).
 
-Output mirrors the existing data/sim_clips schema: an 8 kHz mono PCM16 .wav plus a
+Output mirrors the existing simulator/data/sim_clips schema: an 8 kHz mono PCM16 .wav plus a
 `<name>.ground_truth.json` (replay_fleet `flybys` + a full `events` list). The .wav
 is gitignored (large); the ground truth + README are committed.
 """

@@ -6,6 +6,12 @@
 # held as a Container App secret; pass it (and the other QST_* values) at apply
 # from the credentials .env. Single replica: one bridge process polls the whole
 # station roster, so it must not scale out.
+#
+# STATUS 2026-07-02: the upstream Argos/QST remote (qst.project-argos.com) is
+# permanently DOWN — the bridge's pulls fail on DNS resolution. The live app was
+# disabled (removed) on 2026-07-02; it stays count-gated off (empty
+# qst_client_secret) until/unless the remote returns. Archived Shaw audio in the
+# blob store is a separate, healthy path (written by the archiver, not this).
 
 locals {
   shaw_bridge_image = var.shaw_bridge_image != "" ? var.shaw_bridge_image : var.worker_placeholder_image

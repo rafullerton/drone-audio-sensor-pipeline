@@ -37,8 +37,8 @@ All 40 spliced events are distinct (no repeats across clips).
 ## Replay
 ```
 python scripts/replay_fleet.py --gateway-url <url> --project <proj> \
-  --clip data/sim_clips/sim_hour_01_8k.wav \
-  --ground-truth data/sim_clips/sim_hour_01_8k.ground_truth.json
+  --clip simulator/data/sim_clips/sim_hour_01_8k.wav \
+  --ground-truth simulator/data/sim_clips/sim_hour_01_8k.ground_truth.json
 ```
 The harness loops the clip and scores detections against the `flybys` windows.
 Note: clips are native **8 kHz** (faithful to real Shaw sensors, which is what

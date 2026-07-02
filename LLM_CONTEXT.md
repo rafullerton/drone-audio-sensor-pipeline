@@ -872,8 +872,8 @@ ever paid when you deliberately pull audio back for re-processing.
   the ambient window. At a 5 s cadence, `FLEET_DRONE_PROB≈0.0012` ≈ **1
   confirmable detection / sensor / hour** (kept low so a load test isn't
   flooded). Ground truth logs `<file>@<offset>s` for ambient and
-  `positive-inject` for injected drones. WAVs in `data/sim_clips/` are gitignored
-  (large); `data/sim_positives/` clips are baked in.
+  `positive-inject` for injected drones. WAVs in `simulator/data/sim_clips/` are
+  tracked via Git LFS (large); `simulator/data/sim_positives/` clips are baked in.
   - **Staggered emission:** `Fleet._run_cycle` spreads each cycle's N bursts
     evenly across the cadence window (device i waits `i·cadence/N`) instead of
     XADDing all N at once. Real sensors aren't phase-synchronized; a synchronized

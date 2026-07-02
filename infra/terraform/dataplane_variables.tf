@@ -202,9 +202,9 @@ variable "validator_min_replicas" {
   default = 2
 }
 variable "ganon_v4_name" {
-  description = "Label stamped on each detection's `validator` field (the GANON version, e.g. ganon-v6p). Bump per version — env-driven, no rebuild needed."
+  description = "Site codeword stamped on each detection's `validator` field. Matches the Specter pattern (specter_name)."
   type        = string
-  default     = "ganon-v6p"
+  default     = "Phantom"
 }
 variable "validator_max_replicas" {
   type    = number
