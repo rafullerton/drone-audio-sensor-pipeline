@@ -90,7 +90,7 @@ class AudioConfig:
     # sequential 5-second clips, cycling (looping) — real audio replay. Takes
     # precedence over real_clip_dir / synthetic. Read on demand (5s/burst), so
     # the hour-long files are never fully loaded into memory.
-    sample_clip_dir: str = field(default_factory=lambda: _env("AUDIO_SAMPLE_CLIP_DIR", "data/sim_clips"))
+    sample_clip_dir: str = field(default_factory=lambda: _env("AUDIO_SAMPLE_CLIP_DIR", "simulator/data/sim_clips"))
     # PER-DEVICE sample-clip overrides: JSON {device_id: dir}. A device listed here
     # streams from its own clip dir instead of sample_clip_dir (e.g. give BLANTONS-002
     # a dedicated clip set). env SIM_AUDIO_SAMPLE_CLIP_DIR_OVERRIDES.

@@ -15,6 +15,11 @@
 # leaves 1 running), so "off" means the app resource doesn't exist; the image
 # stays in ACR and `-var=simulator_enabled=true` recreates it. Producers write
 # to audio_bursts; the voice gate scores it as a parallel consumer of that stream.
+#
+# STATUS 2026-07-02: kept in the repo (code + baked Shaw clips under
+# simulator/data/, tracked via Git LFS) but DISABLED in the cloud — the live app
+# was removed on 2026-07-02. Stays off unless specifically needed; re-enable with
+# `-var=simulator_enabled=true` (or `az containerapp create` from the ACR image).
 
 locals {
   simulator_image = var.simulator_image != "" ? var.simulator_image : var.worker_placeholder_image

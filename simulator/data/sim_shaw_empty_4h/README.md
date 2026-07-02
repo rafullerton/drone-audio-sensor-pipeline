@@ -35,7 +35,7 @@ The simulator's `SampleClipPlayer` has each device pick ONE `.wav` from
 dedicated sensor at this folder (it holds only this clip):
 ```
 SIM_FLEET_SIZE=1 \
-SIM_AUDIO_SAMPLE_CLIP_DIR=<repo>/data/sim_shaw_empty_4h \
+SIM_AUDIO_SAMPLE_CLIP_DIR=<repo>/simulator/data/sim_shaw_empty_4h \
 python -m dronesim.main        # streams as BLANTONS-001
 ```
 Use an absolute path (resolves regardless of CWD). Or set

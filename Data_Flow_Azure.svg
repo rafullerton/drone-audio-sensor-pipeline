@@ -18,7 +18,7 @@
 
   <rect x="0" y="0" width="1740" height="800" fill="#ffffff"/>
   <text x="28" y="30" class="title">Drone Audio Sensor — Azure Government · end-to-end data flow</text>
-  <text x="28" y="50" class="cap">Target architecture — voice-gate SIDECAR rewire staged 2026-06-13 (in code, not yet rolled). Source of truth: LLM_CONTEXT.md.</text>
+  <text x="28" y="50" class="cap">Updated 2026-07-02: Shaw bridge + Simulator disabled in cloud (Argos remote down; sim kept in repo). Source of truth: LLM_CONTEXT.md.</text>
 
   <!-- grouping bands -->
   <rect x="614" y="532" width="640" height="158" rx="12" fill="#FFF7F6" stroke="#E0B4AE" stroke-dasharray="3 4"/>
@@ -37,14 +37,14 @@
   <rect x="24" y="180" width="170" height="56" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.4"/>
   <text x="38" y="204" class="t" fill="#37474F">Phones — GRANITE-003/4</text>
   <text x="38" y="221" class="s">Android · 16k 5s FLAC</text>
-  <rect x="24" y="248" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4"/>
-  <text x="38" y="272" class="t" fill="#1F4E79">Shaw bridge</text>
-  <text x="38" y="289" class="s">QST live-pull (Keycloak)</text>
+  <rect x="24" y="248" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="38" y="272" class="t" fill="#1F4E79">Shaw bridge · OFF</text>
+  <text x="38" y="289" class="s">Argos remote DOWN (perm)</text>
   <rect x="24" y="316" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
   <text x="38" y="340" class="t" fill="#1F4E79">Webcam bridge · OFF</text>
   <text x="38" y="357" class="s">YouTube · staged off</text>
   <rect x="24" y="384" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
-  <text x="38" y="408" class="t" fill="#1F4E79">Simulator · ON</text>
+  <text x="38" y="408" class="t" fill="#1F4E79">Simulator · OFF</text>
   <text x="38" y="425" class="s">BLANTONS @ Buffalo Trace</text>
 
   <!-- ingest -->
