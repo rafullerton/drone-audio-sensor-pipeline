@@ -47,8 +47,9 @@ def test_load_signing_key_rejects_non_ec():
 
 def test_default_config_is_inert():
     cfg = Config()
-    resolver, enrollment = build_all(cfg)
-    assert resolver is None and enrollment is None  # nothing configured => inert
+    resolver, enrollment, soh_history = build_all(cfg)
+    # nothing configured => inert
+    assert resolver is None and enrollment is None and soh_history is None
 
 
 def test_resolver_requires_verify_flag():

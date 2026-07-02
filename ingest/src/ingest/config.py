@@ -141,6 +141,9 @@ class Config:
     cosmos_config_container: str = field(default_factory=lambda: _env("COSMOS_CONFIG_CONTAINER", "device_config"))
     # Pending enrollments (manual-approval queue) for the admin "accept phones" page.
     cosmos_pending_container: str = field(default_factory=lambda: _env("COSMOS_PENDING_CONTAINER", "pending_enrollments"))
+    # SoH history time series (one doc per verified /v1/soh heartbeat; 90-day
+    # container TTL). Empty name => history off (Redis latest-value still writes).
+    cosmos_soh_history_container: str = field(default_factory=lambda: _env("COSMOS_SOH_HISTORY_CONTAINER", "soh_history"))
     key_cache_ttl_s: float = field(default_factory=lambda: float(_env("KEY_CACHE_TTL_S", "60")))
     # User-assigned managed identity client id for DefaultAzureCredential (the
     # shared drone-audio-ingest-id). Empty => system-assigned / az-CLI fallback.

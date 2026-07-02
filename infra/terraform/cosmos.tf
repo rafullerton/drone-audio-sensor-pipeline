@@ -110,6 +110,25 @@ resource "azurerm_cosmosdb_sql_container" "audit" {
   default_ttl         = 31536000 # 1 year
 }
 
+# SoH history — one doc per signed /v1/soh heartbeat (ingest writes, admin reads).
+# Turns the point-in-time Redis `sensors:soh` (latest only) into a queryable
+# per-device time series: battery %, temp, charging, RSSI trends. Docs store the
+# verified payload AS-IS (schema-less — sensor types report different fields),
+# partitioned by /device_id so a device's timeline is a single-partition range
+# query (same shape as detections/audio_catalog). 90-day default TTL: enough to
+# trend battery degradation + cover incident forensics; long-horizon trending is
+# a rollup problem, not raw retention (COST_MODEL.md lever #3 — at large fleets
+# lengthen soh_interval_s per device rather than shortening TTL). Per-doc `ttl`
+# may override (e.g. short-lived test devices).
+resource "azurerm_cosmosdb_sql_container" "soh_history" {
+  name                = "soh_history"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/device_id"]
+  default_ttl         = 7776000 # 90 days
+}
+
 # ---- Device-signing registry (post-IoT-cutover identity plane) ----
 #
 # device_slots  : one doc per enrolled phone — device_id -> active_kid/pending_kid

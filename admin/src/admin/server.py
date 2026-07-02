@@ -114,6 +114,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     device_config = DeviceConfigRepo(cfg)
     from .repos.pending import PendingRepo
     pending_repo = PendingRepo(cfg)
+    from .repos.soh_history import SohHistoryRepo
+    soh_history = SohHistoryRepo(cfg)
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
     pipeline = PipelineStatus(cfg)
@@ -189,7 +191,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await pending_repo.connect()
         except Exception as e:
             log.warning("pending-enrollment queue unavailable (%s); accept-phones degraded", e)
+        try:
+            await soh_history.connect()
+        except Exception as e:
+            log.warning("soh history unavailable (%s); Sensors charts degraded", e)
         yield
+        await soh_history.close()
         await cot.close()
         await catalog.close()
         await replay.close()
@@ -501,6 +508,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def sensors_api(request: Request):
         p = await require(request)
         return JSONResponse({"sensors": filter_by_site(await sensors.list_sensors(), p)})
+
+    @app.get("/api/sensors/{device_id}/soh", response_class=JSONResponse)
+    async def sensor_soh_history(request: Request, device_id: str, hours: float = 24):
+        """Per-device SoH time series (Cosmos soh_history) for the Sensors chart.
+        Site-RBAC: the device must be visible to the caller — same filter as the
+        sensors list, so a viewer can't chart a site they can't see."""
+        p = await require(request)
+        visible = {s["device_id"] for s in filter_by_site(await sensors.list_sensors(), p)}
+        if device_id not in visible:
+            raise HTTPException(status_code=404, detail="unknown device")
+        hours = max(1.0, min(hours, 24 * 90.0))  # clamp to the 90-day retention
+        return JSONResponse({
+            "device_id": device_id, "hours": hours,
+            "points": await soh_history.history(device_id, hours=hours),
+        })
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):

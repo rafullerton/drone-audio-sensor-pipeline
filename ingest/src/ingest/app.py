@@ -12,6 +12,7 @@ success the burst is XADD'd to the Redis stream and 202 is returned.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 
@@ -40,6 +41,7 @@ def create_app(
     resolver: CachedKeyResolver | None = None,
     sink: RedisSink | None = None,
     enrollment: EnrollmentService | None = None,
+    soh_history=None,
 ) -> FastAPI:
     cfg = cfg or Config()
     # Public endpoint — don't advertise the schema. openapi_url=None also disables
@@ -208,6 +210,10 @@ def create_app(
         soh["captured_ms"] = vb.payload.get("captured_ms")
         soh["signature_verified"] = True
         await sink.set_soh(vb.device_id, soh)
+        # History time series (Cosmos soh_history, 90-day TTL) — best-effort and
+        # off the event loop (sync SDK); a Cosmos hiccup never fails the 202.
+        if soh_history is not None:
+            await asyncio.to_thread(soh_history.write, vb.device_id, soh)
         return {"device_id": vb.device_id, "stored": True}
 
     if enrollment is not None:

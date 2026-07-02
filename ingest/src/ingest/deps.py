@@ -94,6 +94,25 @@ def build_config_provider(cfg: Config):
     return provider
 
 
+def build_soh_history(cfg: Config):
+    """Cosmos-backed SoH history writer (one doc per verified /v1/soh heartbeat),
+    or None when Cosmos / the container name isn't configured. DATA-plane only
+    (no create); the `soh_history` container is TF-provisioned (90-day TTL)."""
+    if not cfg.cosmos_endpoint or not cfg.cosmos_soh_history_container:
+        return None
+    from azure.cosmos import CosmosClient
+    from azure.identity import DefaultAzureCredential
+
+    from .soh_history import SohHistoryWriter
+    cred = (DefaultAzureCredential(managed_identity_client_id=cfg.managed_identity_client_id)
+            if cfg.managed_identity_client_id else DefaultAzureCredential())
+    client = CosmosClient(cfg.cosmos_endpoint, credential=cred)
+    container = (client.get_database_client(cfg.cosmos_database)
+                 .get_container_client(cfg.cosmos_soh_history_container))
+    log.info("soh history -> %s/%s", cfg.cosmos_database, cfg.cosmos_soh_history_container)
+    return SohHistoryWriter(container)
+
+
 def build_pending_store(cfg: Config):
     """Cosmos-backed pending-enrollment queue for the admin accept-phones page,
     or None if Cosmos isn't configured."""
@@ -130,8 +149,11 @@ def build_enrollment(cfg: Config, registry, config_provider=None, pending_store=
 
 
 def build_all(cfg: Config):
-    """Returns (resolver, enrollment) — either may be None when not configured."""
+    """Returns (resolver, enrollment, soh_history) — each may be None when not
+    configured."""
     registry = build_registry(cfg)
     provider = build_config_provider(cfg) if cfg.enrollment_enabled else None
     pending = build_pending_store(cfg) if cfg.enrollment_enabled else None
-    return build_resolver(cfg, registry), build_enrollment(cfg, registry, provider, pending)
+    return (build_resolver(cfg, registry),
+            build_enrollment(cfg, registry, provider, pending),
+            build_soh_history(cfg))
