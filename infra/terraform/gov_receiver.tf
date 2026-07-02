@@ -1,36 +1,31 @@
 # ============================================================================
-# TEMPORARY A/B LATENCY HARNESS — REMOVE WHEN THE GOV INGRESS PATH IS CHOSEN.
-# This receiver + its blob backend exist to compare SAS/blob vs direct/Redis
-# ingress. It is NOT permanent infra. Once a single path wins, fold it into the
-# normal feeder pattern and tear ALL of this down:
+# GOV BLOB->REDIS INGRESS — PERMANENT (blob/SAS path chosen 2026-07-02).
+# The government feed uploads zip{json,wav} to the gov inbound blob; this receiver
+# polls the blob, slices to 5 s FLAC bursts, and XADDs to audio_bursts. The A/B
+# experiment concluded: the SAS/blob path is the production ingress; the DIRECT
+# HTTP path (POST /gov/upload) is retained as an unused fallback.
 #
-#   1. This container app (TF-managed):
-#        terraform destroy -target=azurerm_container_app.gov_receiver
-#        (or: az containerapp delete -g BattleLabAFTAC -n drone-audio-gov-receiver)
-#      ...then delete this file + the gov_receiver_image/gov_account_key/gov_sas vars.
+# DO NOT TEAR DOWN. The Container App is TF-managed (imported into state
+# 2026-07-02). Its image + env (incl. the RECV_SAS / RECV_ACCOUNT_KEY secrets)
+# are set out-of-band and guarded by ignore_changes below, so a plain apply is a
+# no-op — it will not revert or destroy the live receiver.
 #
-#   2. Out-of-band backend (created via `az`, NOT in TF state):
-#        az storage account delete -n govinboundmchmr -g BattleLabAFTAC
-#          (removes the inbound container + the gov-write SAS stored-access policy)
-#        az storage container delete -n gov-inbound --account-name droneaudioarchmchmr
-#          (the throwaway 7-day test SAS container; expires ~2026-06-27 anyway)
-#
-#   3. Revert the archiver env: ARCHIVER_SKIP_ORIGINS back to "sim"
-#      (drop "gov-noarchive"), and remove any GOV-*-SAS / GOV-*-RDS rows from the
-#      sensors:* Redis hashes + the device_slots/device_keys registry.
-#
-# NOTE: the storage account, container, stored-access policy, and SAS were created
-# out-of-band, so `terraform destroy` will NOT remove them — do step 2 manually.
+# BACKEND (out-of-band, NOT in TF state — PRESERVE, do not delete):
+#   storage account  govinboundmchmr   ·   container  inbound
+#   Sender auth is a 6-month container write-SAS (create+write, https-only,
+#   expires 2027-01-02) delivered to the sender out-of-band (encrypted file +
+#   separate passphrase) — NOT committed here. The receiver's poller lists/reads/
+#   deletes with the account key (RECV_ACCOUNT_KEY), independent of the SAS.
+#   Archiver keeps ARCHIVER_SKIP_ORIGINS = "sim,gov-noarchive": the SAS-path
+#   origin "gov" IS archived; the direct-path origin "gov-noarchive" is not.
 # ============================================================================
 
-# Gov dual-path receiver — the SAS/blob vs direct/Redis A/B latency harness, as a
-# managed Container App. EXTERNAL HTTP ingress = the DIRECT path (POST /gov/upload,
-# Bearer = the container SAS); a background thread polls the gov blob for the SAS
-# path. Both XADD 5 s FLAC bursts to audio_bursts, tagged "<src>-RDS" / "<src>-SAS"
-# so per-device latency is comparable. Single replica (one poller — avoid blob races).
-#
-# The gov inbound storage account (govinboundmchmr) + container + stored access
-# policy were created out-of-band; gov_account_key/gov_sas are passed at apply.
+# Gov blob->Redis receiver, as a managed Container App. A background thread polls
+# the gov inbound blob (SAS path -> device "<src>-SAS", origin "gov", archived);
+# the retained DIRECT path (POST /gov/upload, Bearer = container SAS) tags
+# "<src>-RDS", origin "gov-noarchive" (not archived). Both XADD 5 s FLAC bursts to
+# audio_bursts. Single replica (one poller — avoid blob races). gov_account_key /
+# gov_sas are passed at apply as the RECV_ACCOUNT_KEY / RECV_SAS secrets.
 
 locals {
   gov_receiver_image = var.gov_receiver_image != "" ? var.gov_receiver_image : var.worker_placeholder_image
@@ -139,6 +134,18 @@ resource "azurerm_container_app" "gov_receiver" {
         value = "3"
       }
     }
+  }
+
+  # Image, env, and secrets (RECV_SAS / RECV_ACCOUNT_KEY / redis-url — set
+  # out-of-band at apply/rotation) are managed outside TF: ignore drift so a plain
+  # apply never reverts, blanks the secrets, or destroys the live receiver. Matches
+  # the other services. To change image/env/secrets, use `az containerapp update`.
+  lifecycle {
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].container[0].env,
+      secret,
+    ]
   }
 }
 
