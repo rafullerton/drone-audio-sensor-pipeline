@@ -73,6 +73,17 @@ def _flac(samples: np.ndarray, sr: int) -> bytes:
     return buf.getvalue()
 
 
+# Gov feed group code -> canonical admin site name (admin site.py KNOWN_SITES).
+# The sender's `group` is an opaque code ("HI"); map it to the operator-facing
+# site. Extend as new gov groups/locations come online.
+GROUP_SITE = {"HI": "Honolulu"}
+
+
+def _site_for(group) -> str:
+    g = str(group or "").strip()
+    return GROUP_SITE.get(g.upper(), g)
+
+
 def _num_bytes(v) -> bytes:
     """Encode a numeric location field, or empty bytes when absent/non-numeric."""
     return str(v).encode() if isinstance(v, (int, float)) else b""
@@ -126,8 +137,11 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         wname = next(n for n in z.namelist() if n.lower().endswith(".wav"))
         meta = jsonlib.loads(z.read(jname))
         wav_bytes = z.read(wname)
+    # Blob is the sole production path now (A/B done), so the device id is the
+    # sender's device_id verbatim — no "-SAS" path suffix. Site is the mapped
+    # group (e.g. HI -> Honolulu).
     src = str(meta.get("device_id") or "GOV").strip()
-    site = str(meta.get("group") or "").strip()
+    site = _site_for(meta.get("group"))
     # Real capture time: `captured_ms` if the sender ever adds it, else parse
     # `start_time`; only fall back to the blob/ingress time if BOTH are missing
     # (that fallback stamps ~upload time, not recording time — avoid it).
@@ -140,7 +154,7 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
     # Sensor location (RedVox/ENSCO nests it under `location`; drop empty station).
     loc = meta.get("location") or {}
     lat, lon, alt = loc.get("latitude"), loc.get("longitude"), loc.get("altitude")
-    device_id = f"{src}-{path_tag}"
+    device_id = src
 
     data, sr = sf.read(io.BytesIO(wav_bytes), dtype="int16", always_2d=True)
     data = data[:, 0]  # mono (channel 0)

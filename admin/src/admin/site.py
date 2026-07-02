@@ -36,9 +36,16 @@ SITE_CODEWORDS = {
     "R&D": "BENCH",
 }
 
+# Feed sites — token-auth feeders with NO phone codeword (a device delivers here
+# via a bridge/blob, not a signed phone). They're still first-class sites for
+# grouping + RBAC; normalize_site maps their records by device-id / origin below.
+#   Honolulu: the gov RedVox/ENSCO blob feed (group "HI", HNL station ids, origin
+#             "gov"; gov_receiver maps group->site).
+FEED_SITES = ["Honolulu"]
+
 # Canonical sites an operator can be granted in the admin RBAC. normalize_site
 # maps every record into one of these (or a raw label / "—").
-KNOWN_SITES = list(SITE_CODEWORDS)
+KNOWN_SITES = list(SITE_CODEWORDS) + FEED_SITES
 
 
 def codeword_for(site: str) -> str:
@@ -80,6 +87,11 @@ def normalize_site(site: str | None = None, device_id: str | None = None,
     # (origin=sim) is the archive-prevention flag, not a reason to hide the site.
     if "BUFFALO TRACE" in s or d.startswith("BLANTONS"):
         return "Buffalo Trace"
+    # Honolulu: the gov RedVox/ENSCO blob feed (origin=gov; group "HI" / HNL
+    # station ids). gov_receiver already stamps site="Honolulu", but map the raw
+    # group + device family too so a record groups right by id/origin alone.
+    if s in ("HONOLULU", "HI") or d.startswith("HNL") or o == "gov":
+        return "Honolulu"
     # Webcam + legacy SIM-prefixed test gear group as R&D.
     if o == "webcam" or d.startswith(("WEBCAM", "SIM")):
         return "R&D"
@@ -109,6 +121,8 @@ def classify_routing(origin: str | None = None, device_id: str | None = None) ->
         return "Pull — stream"
     if d.startswith("ARGOS-"):
         return "Pull — QST/Shaw"
+    if d.startswith("HNL"):
+        return "Pull — gov blob"
     # A gateway/relay tag means a phone was RELAYED — this beats the phone-id
     # family (a routed phone still has a PHONE-/GRANITE- id), so check it first.
     if o in ("gateway", "relay", "routed"):
@@ -119,6 +133,8 @@ def classify_routing(origin: str | None = None, device_id: str | None = None) ->
     # Origin-tag fallback (device id didn't pin it).
     if o == "argos":
         return "Pull — QST/Shaw"
+    if o in ("gov", "gov-noarchive"):
+        return "Pull — gov blob"
     if o == "webcam":
         return "Pull — stream"
     if o == "sim":
