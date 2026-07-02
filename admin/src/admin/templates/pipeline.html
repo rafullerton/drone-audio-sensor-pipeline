@@ -29,20 +29,21 @@
 
   <h2>Servers vs min/max <span class="hint">— live, recomputed each load</span></h2>
   <table>
-    <thead><tr><th>App</th><th>Running</th><th>Min</th><th>Max</th><th></th></tr></thead>
+    <thead><tr><th>App</th><th>Running</th><th>Idle</th><th>Min</th><th>Max</th><th></th></tr></thead>
     <tbody>
       {% for s in servers %}
       <tr>
         <td>{{ s.app }}</td>
         <td>{% if s.replicas is none %}<span class="hint">—</span>{% else %}{{ s.replicas }}{% endif %}</td>
+        <td>{% if s.idle_s is none %}<span class="hint">—</span>{% else %}<span class="{% if s.idle_fresh %}good{% else %}hint{% endif %}">{{ s.idle_s | dur }}</span>{% endif %}</td>
         <td>{{ s.min }}</td>
         <td>{{ s.max }}</td>
-        <td>{% if s.replicas is none %}<span class="hint">idle / no traffic</span>{% elif s.replicas >= s.max %}<span class="bad">AT MAX</span>{% elif s.replicas > s.min %}<span class="warn">scaled out</span>{% elif s.replicas < s.min %}<span class="warn">below min</span>{% else %}<span class="good">baseline</span>{% endif %}</td>
+        <td>{% if s.replicas is none %}<span class="hint">no group yet</span>{% elif s.replicas == 0 %}<span class="bad">DOWN</span>{% elif s.replicas >= s.max %}<span class="bad">AT MAX</span>{% elif s.replicas > s.min %}<span class="warn">scaled out</span>{% elif s.replicas < s.min %}<span class="warn">below min</span>{% else %}<span class="good">baseline</span>{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  <p class="hint">Running = active stream consumers (one per replica), idle &lt; 30s. min/max are configured scale bounds (static reference — update on a scale change). A deploy briefly shows both revisions' consumers.{% if latest and latest.latency %} · data→detect (last report): max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}{% endif %}</p>
+  <p class="hint">Running = replicas <em>registered</em> in the stage's consumer group (≈ live containers; a scaled-down replica's entry lingers until swept, so it can briefly over-count). Idle = time since the <em>freshest</em> replica last read the stream — green &lt; 30s (actively consuming); grey = quiet (no new work) or stuck. min/max are configured scale bounds (static reference — update on a scale change).{% if latest and latest.latency %} · data→detect (last report): max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}{% endif %}</p>
 
   {% if cost %}
   <h2>Cost estimate <span class="hint">— at the current {{ cost.vcpu }} provisioned vCPU</span></h2>

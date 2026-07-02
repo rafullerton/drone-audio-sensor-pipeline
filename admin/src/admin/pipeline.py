@@ -29,10 +29,12 @@ log = logging.getLogger("admin.pipeline")
 STREAMS = [
     # audio_bursts_raw retired: the voice gate is a parallel consumer group on
     # audio_bursts now, not a relay from a pre-filter stream.
-    ("audio_bursts", 2000),           # ingest INGEST_REDIS_MAXLEN / sim SIM_REDIS_MAXLEN
-    ("audio_bursts_8k", 2000),        # resampler DEST_MAXLEN (raised 100->2000 for the Live tap)
-    ("detection_candidates", 5000),   # detector CANDIDATES_MAXLEN
-    ("detections", 10000),            # validator DETECTIONS_MAXLEN (tiny entries, no audio)
+    ("audio_bursts", 10000),              # ingest INGEST_REDIS_MAXLEN=10000 (verified live 2026-07-02)
+    ("audio_bursts_8k", 2000),            # resampler DEST_MAXLEN=2000 (verified live)
+    ("detection_candidates", 5000),       # detector CANDIDATES_MAXLEN default 5000
+    ("detection_candidates_16k", 5000),   # Specter detector-16k -> validator-specter
+    ("detections", 10000),                # validator DETECTIONS_MAXLEN default 10000
+    ("detections_specter", 10000),        # Specter validator output (kept off `detections`)
 ]
 # Buffer streams have NO draining consumer group today, so they sit pinned at
 # their (small) cap by design — that's a full ring buffer, not backlog. Don't
@@ -56,21 +58,26 @@ REPORTS_KEEP = 10
 # STATIC REFERENCE: update on a scale change (the admin can't read live scale
 # config without the management plane).
 SERVER_GROUPS = [
-    {"app": "voice-filter",  "stream": "audio_bursts",         "group": "ast",           "min": 2, "max": 6},
-    {"app": "detector",      "stream": "audio_bursts",         "group": "detector",      "min": 2, "max": 6},
-    {"app": "resampler",     "stream": "audio_bursts",         "group": "resampler",     "min": 1, "max": 3},
-    {"app": "archiver",      "stream": "audio_bursts",         "group": "archiver",      "min": 1, "max": 2},
-    {"app": "validator",     "stream": "detection_candidates", "group": "validator",     "min": 2, "max": 4},
-    {"app": "tak-publisher", "stream": "detections",           "group": "tak-publisher", "min": 1, "max": 2},
+    {"app": "voice-filter",      "stream": "audio_bursts",             "group": "ast",               "min": 2, "max": 6},
+    {"app": "detector",          "stream": "audio_bursts",             "group": "detector",          "min": 2, "max": 6},
+    {"app": "detector-16k",      "stream": "audio_bursts",             "group": "detector-16k",      "min": 1, "max": 3},
+    {"app": "resampler",         "stream": "audio_bursts",             "group": "resampler",         "min": 1, "max": 3},
+    {"app": "archiver",          "stream": "audio_bursts",             "group": "archiver",          "min": 1, "max": 2},
+    {"app": "validator",         "stream": "detection_candidates",     "group": "validator",         "min": 2, "max": 4},
+    {"app": "validator-specter", "stream": "detection_candidates_16k", "group": "validator-specter", "min": 1, "max": 3},
+    {"app": "tak-publisher",     "stream": "detections",               "group": "tak-publisher",     "min": 1, "max": 2},
 ]
-# A live consumer blocks on XREADGROUP for ~BLOCK_MS (5s) then loops, so its idle
-# stays under ~10s; a dead replica's idle grows unbounded. 30s cleanly separates.
-SERVER_IDLE_MAX_MS = 30_000
+# "Freshly read" threshold for the Idle column colouring: a live consumer that
+# just processed reads well under this; a long-quiet (no new work) or stuck one
+# reads over it. NOT used to derive the running count anymore (that under-reported
+# live-but-quiet consumers to zero) — Running is now the REGISTERED consumer count.
+SERVER_IDLE_FRESH_MS = 30_000
 
 # vCPU per replica per app — for the cost estimate off the live provisioned count.
 CPU_PER_APP = {
-    "ast-filter": 0.5, "detector": 1.0, "validator": 1.0, "resampler": 0.5,
-    "archiver": 0.5, "tak-publisher": 0.25, "ingest": 0.5,
+    "ast-filter": 0.5, "detector": 1.0, "detector-16k": 1.0, "validator": 1.0,
+    "validator-specter": 1.0, "resampler": 0.5, "archiver": 0.5,
+    "tak-publisher": 0.25, "ingest": 0.5,
 }
 # Rate card (commercial; Gov ~1.3x). Container Apps active vCPU $62.2/mo, mem
 # $7.78/GiB-mo; reserved D8s_v5 ~$170/mo (1-yr) per 8 vCPU + ~$73/mo AKS; ~$120/mo
@@ -169,23 +176,34 @@ class PipelineStatus:
         return rows
 
     async def servers(self) -> list[dict]:
-        """Live running-replica count per stage, from active consumers in each
-        stage's Redis group, paired with the configured min/max. Recomputed every
-        page load (same as backlogs), so it updates on refresh rather than going
-        stale between operator reports. replicas=None means the group doesn't
-        exist yet (no traffic) — shown as unknown, not zero."""
+        """Per stage: `replicas` = REGISTERED consumers in the stage's Redis group
+        (each replica joins as one hostname consumer, so this ≈ live containers),
+        and `idle_s` = how long since the FRESHEST replica last read the stream.
+
+        Running is the registered count, NOT an idle-filtered count: filtering by
+        idle<30s zeroed out live-but-quiet consumers (a stage with no new work —
+        e.g. no candidates because no drones — read as 'nothing running' even
+        though its containers were up and caught up). The idle signal still matters
+        (a high freshest-idle = quiet or stuck), so it's surfaced as its own
+        column. replicas=None means the group doesn't exist yet (no traffic ever).
+        Recomputed every page load. Caveat: a just-scaled-down replica's consumer
+        lingers in the group until swept, so this can briefly over-count."""
         r = await self._redis()
         rows = []
         for spec in SERVER_GROUPS:
+            replicas = None
+            idle_ms = None
             try:
                 cons = await r.xinfo_consumers(spec["stream"], spec["group"])
-                replicas = sum(
-                    1 for c in cons if int(c.get("idle") or 0) <= SERVER_IDLE_MAX_MS
-                )
+                replicas = len(cons)
+                idles = [int(c.get("idle") or 0) for c in cons]
+                idle_ms = min(idles) if idles else None  # freshest read across replicas
             except Exception:
-                replicas = None  # group/stream not created yet
+                pass  # group/stream not created yet
             rows.append({
                 "app": spec["app"], "replicas": replicas,
+                "idle_s": round(idle_ms / 1000, 1) if idle_ms is not None else None,
+                "idle_fresh": (idle_ms is not None and idle_ms <= SERVER_IDLE_FRESH_MS),
                 "min": spec["min"], "max": spec["max"],
             })
         return rows
