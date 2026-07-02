@@ -133,17 +133,24 @@ resource "azurerm_container_app" "gov_receiver" {
         name  = "RECV_POLL_S"
         value = "3"
       }
+      # SAS/blob listener gate — TF-controlled (var.gov_poll_enabled). false = the
+      # poller does NOT run, so uploaded *.zip blobs accumulate for inspection
+      # (the DIRECT HTTP path still serves). Flip to true once packets are verified.
+      env {
+        name  = "RECV_POLL_ENABLED"
+        value = var.gov_poll_enabled ? "1" : "0"
+      }
     }
   }
 
-  # Image, env, and secrets (RECV_SAS / RECV_ACCOUNT_KEY / redis-url — set
-  # out-of-band at apply/rotation) are managed outside TF: ignore drift so a plain
-  # apply never reverts, blanks the secrets, or destroys the live receiver. Matches
-  # the other services. To change image/env/secrets, use `az containerapp update`.
+  # Image + secrets (RECV_SAS / RECV_ACCOUNT_KEY / redis-url — set out-of-band at
+  # apply/rotation) are managed outside TF: ignore drift so a plain apply never
+  # reverts the image, blanks the secrets, or destroys the live receiver. `env` is
+  # NOT ignored so the TF env block — including the RECV_POLL_ENABLED listener gate
+  # — is the source of truth (the env here mirrors live exactly).
   lifecycle {
     ignore_changes = [
       template[0].container[0].image,
-      template[0].container[0].env,
       secret,
     ]
   }
@@ -153,6 +160,12 @@ variable "gov_receiver_image" {
   description = "gov-receiver container image (ACR). Empty -> worker placeholder."
   type        = string
   default     = ""
+}
+
+variable "gov_poll_enabled" {
+  description = "SAS/blob listener gate (RECV_POLL_ENABLED). false = poller off so uploaded *.zip blobs accumulate for inspection (DIRECT path still serves). Paused 2026-07-02 until packets are inspected + the ingest is verified correct; flip to true to resume."
+  type        = bool
+  default     = false
 }
 
 variable "gov_account_key" {

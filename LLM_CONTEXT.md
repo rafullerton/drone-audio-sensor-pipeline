@@ -980,15 +980,15 @@ also `sf.read`s) never sees the phone's container.
 ## Status / what's live and what's NOT done (be honest)
 
 ### Open ToDos (opened 2026-07-02)
-1. **Pause the SAS/blob listener until packets can be inspected + verified.** The
-   `gov_receiver` `poll_blob` thread polls `govinboundmchmr/inbound` every 3 s and
-   **consumes+deletes** every `*.zip` it finds, so a real sender payload is gone
-   before it can be examined. Before the gov sender goes live: pause the blob-poll
-   loop (or stop the receiver), capture a few real `zip{json,wav}` packets, inspect
-   them end-to-end (json schema, wav format, slicing → 5 s FLAC bursts → device
-   `<id>-SAS` tagging + `captured_ms`), fix anything wrong, then re-enable. The
-   6-month write-SAS + the TF wiring (imported, `ignore_changes`) stay in place —
-   this is a runtime pause of the listener, not a teardown.
+1. **SAS/blob listener PAUSED 2026-07-02 — inspect packets, verify, then re-enable.**
+   *Done:* the `poll_blob` thread is gated off via **`RECV_POLL_ENABLED=0`** (image
+   `gov-receiver:pollgate-v1`), **wired into TF** as `var.gov_poll_enabled` (default
+   `false`; `env` dropped from `ignore_changes` so TF owns the flag). The DIRECT HTTP
+   path still serves; uploaded `*.zip` now **accumulate** in `govinboundmchmr/inbound`
+   instead of being consumed+deleted. *Remaining:* inspect a few real `zip{json,wav}`
+   packets end-to-end (json schema, wav format, slicing → 5 s FLAC bursts → device
+   `<id>-SAS` tagging + `captured_ms`), fix anything wrong, then resume by setting
+   `gov_poll_enabled=true` / `RECV_POLL_ENABLED=1`.
 2. **Implement a SoH history.** SoH is point-in-time only today: `sensors:soh`
    holds just the latest heartbeat per device and the admin Sensors tab shows
    current values. Add a per-device SoH **time series** (e.g. a Cosmos
