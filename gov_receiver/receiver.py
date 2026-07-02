@@ -54,6 +54,10 @@ ACCOUNT_KEY = os.environ.get("RECV_ACCOUNT_KEY", "")
 SAS = os.environ.get("RECV_SAS", "")           # sender's one secret + HTTP bearer
 HTTP_PORT = int(os.environ.get("RECV_HTTP_PORT", "8099"))
 POLL_S = float(os.environ.get("RECV_POLL_S", "3"))
+# SAS/blob listener gate. RECV_POLL_ENABLED=0 leaves the DIRECT HTTP path serving
+# but does NOT start the blob poller — so uploaded *.zip blobs ACCUMULATE in the
+# container (not consumed/deleted) and can be inspected before we trust ingest.
+POLL_ENABLED = os.environ.get("RECV_POLL_ENABLED", "1").strip().lower() in ("1", "true", "yes")
 STREAM = os.environ.get("RECV_STREAM", "audio_bursts")
 MAXLEN = int(os.environ.get("RECV_MAXLEN", "2000"))
 BURST_S = float(os.environ.get("RECV_BURST_S", "5"))
@@ -171,5 +175,10 @@ def serve_http() -> None:
 if __name__ == "__main__":
     _r.ping()
     log.info("gov dual-receiver up — stream=%s", STREAM)
-    threading.Thread(target=poll_blob, daemon=True).start()
+    if POLL_ENABLED:
+        threading.Thread(target=poll_blob, daemon=True).start()
+    else:
+        log.warning("SAS/blob poller DISABLED (RECV_POLL_ENABLED=0) — *.zip blobs "
+                    "will accumulate in %s/%s for inspection; DIRECT path still serves",
+                    ACCOUNT, CONTAINER)
     serve_http()
