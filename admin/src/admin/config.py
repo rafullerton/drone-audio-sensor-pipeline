@@ -42,6 +42,8 @@ class Config:
     cosmos_keys_container: str = field(default_factory=lambda: _env("COSMOS_KEYS_CONTAINER", "device_keys"))
     # Pending-enrollment queue backing the "accept phones" page.
     cosmos_pending_container: str = field(default_factory=lambda: _env("COSMOS_PENDING_CONTAINER", "pending_enrollments"))
+    # SoH history time series (ingest writes one doc per /v1/soh heartbeat).
+    cosmos_soh_history_container: str = field(default_factory=lambda: _env("COSMOS_SOH_HISTORY_CONTAINER", "soh_history"))
 
     # ---- devices source ----
     # "local" (derive from recent detections — dev) or "iothub" (prod).

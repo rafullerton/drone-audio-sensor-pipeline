@@ -17,12 +17,13 @@ _cfg = Config()
 # A misconfig MUST NOT take ingest down: on any failure, run INERT (unsigned),
 # exactly as before, so audio ingestion keeps working.
 try:
-    _resolver, _enrollment = build_all(_cfg)
+    _resolver, _enrollment, _soh_history = build_all(_cfg)
 except Exception as exc:  # noqa: BLE001 — fail safe, never crash startup
     logging.getLogger("ingest.main").error(
         "device-signing deps disabled (%s); running inert/unsigned", exc)
-    _resolver, _enrollment = None, None
-app = create_app(cfg=_cfg, resolver=_resolver, enrollment=_enrollment)
+    _resolver, _enrollment, _soh_history = None, None, None
+app = create_app(cfg=_cfg, resolver=_resolver, enrollment=_enrollment,
+                 soh_history=_soh_history)
 
 
 def main() -> None:

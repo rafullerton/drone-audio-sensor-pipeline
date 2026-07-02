@@ -47,14 +47,216 @@
                     {% if s.battery_temp_c is number %} · {{ '%.1f'|format(s.battery_temp_c) }}°C{% endif %}
                     {% if s.network_type is defined and s.network_type == 'wifi' %} · wifi{% if s.wifi_rssi_dbm is number and s.wifi_rssi_dbm != 0 %} {{ s.wifi_rssi_dbm }}dBm{% endif %}{% endif %}
                     {% if s.cell_rssi_dbm is number and s.cell_rssi_dbm != 0 %} · cell {{ s.cell_rssi_dbm }}dBm{% endif %}
+                    <br><button class="soh-toggle" data-dev="{{ s.device_id }}" title="battery / temp / signal history">history ▾</button>
                 {% else %}<span class="muted">N/A</span>{% endif %}
             </td>
             <td>{{ s.app_version or '—' }}</td>
             <td>{{ s.last_audio_ms | ms }}</td>
+        </tr>
+        <tr class="soh-row" id="soh-row-{{ s.device_id }}" hidden>
+            <td colspan="12"><div class="soh-panel" data-dev="{{ s.device_id }}"></div></td>
         </tr>
         {% endfor %}
         </tbody>
     </table>
     {% else %}<p class="empty">No audio delivered yet (no sensors heard at the AST gate).</p>{% endif %}
 </section>
+
+<style>
+/* SoH history — palette validated (dataviz six checks) against panel #1a2128:
+   battery #3987e5 · temp #199e70 · wifi #c98500 · cell #008300 */
+.soh-panel { --s-batt:#3987e5; --s-temp:#199e70; --s-wifi:#c98500; --s-cell:#008300;
+  padding: 10px 6px; }
+.soh-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; }
+.soh-toggle:hover { color: var(--text); }
+.soh-bar { display: flex; gap: 6px; align-items: center; margin: 0 0 8px 2px; }
+.soh-bar .rng { cursor: pointer; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); border-radius: 12px; font-size: 11px; padding: 2px 10px; }
+.soh-bar .rng.active { color: var(--text); border-color: var(--muted); font-weight: 600; }
+.soh-charts { display: flex; flex-wrap: wrap; gap: 14px; }
+.soh-fig { flex: 1 1 240px; max-width: 340px; }
+.soh-fig h4 { margin: 0 0 2px 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.soh-fig svg { display: block; width: 100%; height: 74px; }
+.soh-meta { font-size: 10.5px; color: var(--muted); margin: 1px 2px 0; display: flex; justify-content: space-between; }
+.soh-tip { position: fixed; pointer-events: none; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 9px; font-size: 11.5px; color: var(--text); z-index: 50;
+  box-shadow: 0 3px 10px rgba(0,0,0,.45); white-space: nowrap; }
+.soh-tip .chip { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.soh-table { max-height: 220px; overflow-y: auto; margin-top: 8px; }
+.soh-table table { font-size: 11px; }
+.soh-note { color: var(--muted); font-size: 12px; padding: 6px 2px; }
+</style>
+
+<script>
+(function () {
+  "use strict";
+  const SERIES = [   /* fixed slot order — identity never repainted */
+    { key: "battery_percent", panel: "batt", label: "battery", unit: "%",   var: "--s-batt" },
+    { key: "battery_temp_c",  panel: "temp", label: "temp",    unit: "°C",  var: "--s-temp" },
+    { key: "wifi_rssi_dbm",   panel: "rssi", label: "wifi",    unit: "dBm", var: "--s-wifi" },
+    { key: "cell_rssi_dbm",   panel: "rssi", label: "cell",    unit: "dBm", var: "--s-cell" },
+  ];
+  const PANELS = [
+    { id: "batt", title: "Battery %",  fixed: [0, 100] },
+    { id: "temp", title: "Temp °C" },
+    { id: "rssi", title: "Signal dBm" },
+  ];
+  const RANGES = [["6h", 6], ["24h", 24], ["7d", 168], ["30d", 720]];
+  const W = 320, H = 74, PAD = { l: 30, r: 40, t: 6, b: 4 };
+  const cache = {};   /* dev:hours -> points */
+  let tip = null;
+
+  function fmtT(ms, span) {
+    const d = new Date(ms);
+    return span > 48 * 3600e3
+      ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:00`
+      : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+  function stride(pts, max) {   /* downsample for the polyline; tooltip uses full data */
+    if (pts.length <= max) return pts;
+    const s = Math.ceil(pts.length / max);
+    return pts.filter((_, i) => i % s === 0 || i === pts.length - 1);
+  }
+
+  async function load(dev, hours) {
+    const k = dev + ":" + hours;
+    if (!cache[k]) {
+      const r = await fetch(`/api/sensors/${encodeURIComponent(dev)}/soh?hours=${hours}`);
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      cache[k] = (await r.json()).points || [];
+    }
+    return cache[k];
+  }
+
+  function render(panelEl, dev, hours, view) {
+    panelEl.innerHTML = "";
+    const bar = document.createElement("div");
+    bar.className = "soh-bar";
+    for (const [lbl, h] of RANGES) {
+      const b = document.createElement("button");
+      b.className = "rng" + (h === hours ? " active" : "");
+      b.textContent = lbl;
+      b.onclick = () => draw(panelEl, dev, h, view);
+      bar.appendChild(b);
+    }
+    const tbl = document.createElement("button");
+    tbl.className = "rng" + (view === "table" ? " active" : "");
+    tbl.textContent = "table";
+    tbl.title = "accessible table view of the same data";
+    tbl.onclick = () => draw(panelEl, dev, hours, view === "table" ? "chart" : "table");
+    bar.appendChild(tbl);
+    panelEl.appendChild(bar);
+    const body = document.createElement("div");
+    panelEl.appendChild(body);
+    return body;
+  }
+
+  function note(el, msg) { el.innerHTML = `<div class="soh-note">${msg}</div>`; }
+
+  function drawTable(body, pts) {
+    const rows = pts.slice().reverse().map(p =>
+      `<tr><td>${new Date(p.at_ms).toLocaleString()}</td><td>${p.battery_percent ?? "—"}</td>` +
+      `<td>${p.battery_temp_c != null ? p.battery_temp_c.toFixed(1) : "—"}</td>` +
+      `<td>${p.wifi_rssi_dbm ?? "—"}</td><td>${p.cell_rssi_dbm ?? "—"}</td>` +
+      `<td>${p.charging ? "⚡" : ""}</td></tr>`).join("");
+    body.innerHTML = `<div class="soh-table"><table>
+      <thead><tr><th>time</th><th>batt %</th><th>temp °C</th><th>wifi dBm</th><th>cell dBm</th><th>chg</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+  }
+
+  function drawCharts(body, panelEl, pts) {
+    const t0 = pts[0].at_ms, t1 = pts[pts.length - 1].at_ms, span = Math.max(1, t1 - t0);
+    const css = getComputedStyle(panelEl);
+    const wrap = document.createElement("div");
+    wrap.className = "soh-charts";
+    body.appendChild(wrap);
+
+    for (const p of PANELS) {
+      const series = SERIES.filter(s => s.panel === p.id)
+        .map(s => ({ ...s, color: css.getPropertyValue(s.var).trim(),
+                     pts: pts.filter(d => typeof d[s.key] === "number" && d[s.key] !== 0) }))
+        .filter(s => s.pts.length > 1);
+      if (!series.length) continue;
+
+      let lo = p.fixed ? p.fixed[0] : Math.min(...series.map(s => Math.min(...s.pts.map(d => d[s.key]))));
+      let hi = p.fixed ? p.fixed[1] : Math.max(...series.map(s => Math.max(...s.pts.map(d => d[s.key]))));
+      if (!p.fixed) { const pad = Math.max((hi - lo) * 0.12, 0.5); lo -= pad; hi += pad; }
+      const X = ms => PAD.l + ((ms - t0) / span) * (W - PAD.l - PAD.r);
+      const Y = v => PAD.t + (1 - (v - lo) / (hi - lo)) * (H - PAD.t - PAD.b);
+
+      let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${p.title} history">`;
+      /* recessive grid: top/bottom rules + min/max labels in muted ink */
+      svg += `<line x1="${PAD.l}" y1="${Y(hi)}" x2="${W - PAD.r}" y2="${Y(hi)}" stroke="var(--line)" stroke-width="1"/>`;
+      svg += `<line x1="${PAD.l}" y1="${Y(lo)}" x2="${W - PAD.r}" y2="${Y(lo)}" stroke="var(--line)" stroke-width="1"/>`;
+      svg += `<text x="${PAD.l - 4}" y="${Y(hi) + 4}" text-anchor="end" font-size="9" fill="var(--muted)">${p.fixed ? hi : hi.toFixed(0)}</text>`;
+      svg += `<text x="${PAD.l - 4}" y="${Y(lo) + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${p.fixed ? lo : lo.toFixed(0)}</text>`;
+      for (const s of series) {
+        const line = stride(s.pts, 400).map(d => `${X(d.at_ms).toFixed(1)},${Y(d[s.key]).toFixed(1)}`).join(" ");
+        svg += `<polyline points="${line}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+        const last = s.pts[s.pts.length - 1];
+        /* direct label at line end: identity chip in series color, value in text ink */
+        svg += `<circle cx="${X(last.at_ms)}" cy="${Y(last[s.key])}" r="2.5" fill="${s.color}"/>`;
+        svg += `<text x="${X(last.at_ms) + 5}" y="${Y(last[s.key]) + 3.5}" font-size="9" fill="var(--text)">` +
+               `${series.length > 1 ? s.label + " " : ""}${last[s.key]}</text>`;
+      }
+      svg += `<line class="xh" x1="-9" y1="${PAD.t}" x2="-9" y2="${H - PAD.b}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" opacity="0"/>`;
+      svg += `</svg>`;
+
+      const fig = document.createElement("div");
+      fig.className = "soh-fig";
+      fig.innerHTML = `<h4>${p.title}</h4>${svg}
+        <div class="soh-meta"><span>${fmtT(t0, span)}</span><span>${fmtT(t1, span)}</span></div>`;
+      wrap.appendChild(fig);
+
+      /* hover layer: crosshair + tooltip, full-panel hit target, nearest-x lookup */
+      const svgEl = fig.querySelector("svg"), xh = svgEl.querySelector(".xh");
+      svgEl.addEventListener("pointermove", ev => {
+        const r = svgEl.getBoundingClientRect();
+        const ms = t0 + ((ev.clientX - r.left) / r.width * W - PAD.l) / (W - PAD.l - PAD.r) * span;
+        let best = null;
+        for (const s of series)
+          for (const d of s.pts)
+            if (!best || Math.abs(d.at_ms - ms) < Math.abs(best.at_ms - ms)) best = d;
+        if (!best) return;
+        xh.setAttribute("x1", X(best.at_ms)); xh.setAttribute("x2", X(best.at_ms));
+        xh.setAttribute("opacity", "0.8");
+        if (!tip) { tip = document.createElement("div"); tip.className = "soh-tip"; document.body.appendChild(tip); }
+        tip.innerHTML = `<div>${new Date(best.at_ms).toLocaleString()}${best.charging ? " ⚡ charging" : ""}</div>` +
+          series.map(s => typeof best[s.key] === "number"
+            ? `<div><span class="chip" style="background:${s.color}"></span>${s.label} ${best[s.key]}${s.unit}</div>` : "").join("");
+        tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+        tip.style.top = (ev.clientY + 12) + "px";
+        tip.style.display = "block";
+      });
+      svgEl.addEventListener("pointerleave", () => {
+        xh.setAttribute("opacity", "0");
+        if (tip) tip.style.display = "none";
+      });
+    }
+  }
+
+  async function draw(panelEl, dev, hours, view) {
+    const body = render(panelEl, dev, hours, view);
+    note(body, "loading…");
+    let pts;
+    try { pts = await load(dev, hours); }
+    catch (e) { note(body, "history unavailable (" + e.message + ")"); return; }
+    if (!pts.length) { note(body, "no SoH history in this window yet"); return; }
+    body.innerHTML = "";
+    if (view === "table") drawTable(body, pts);
+    else drawCharts(body, panelEl, pts);
+  }
+
+  document.querySelectorAll(".soh-toggle").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const dev = btn.dataset.dev;
+      const row = document.getElementById("soh-row-" + dev);
+      row.hidden = !row.hidden;
+      btn.textContent = row.hidden ? "history ▾" : "history ▴";
+      if (!row.hidden) draw(row.querySelector(".soh-panel"), dev, 24, "chart");
+    });
+  });
+})();
+</script>
 {% endblock %}

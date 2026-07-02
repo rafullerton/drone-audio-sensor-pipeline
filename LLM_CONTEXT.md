@@ -989,12 +989,22 @@ also `sf.read`s) never sees the phone's container.
    packets end-to-end (json schema, wav format, slicing → 5 s FLAC bursts → device
    `<id>-SAS` tagging + `captured_ms`), fix anything wrong, then resume by setting
    `gov_poll_enabled=true` / `RECV_POLL_ENABLED=1`.
-2. **Implement a SoH history.** SoH is point-in-time only today: `sensors:soh`
-   holds just the latest heartbeat per device and the admin Sensors tab shows
-   current values. Add a per-device SoH **time series** (e.g. a Cosmos
-   `soh_history` container or a Redis time series written on each signed `/v1/soh`)
-   so battery % / temp / charging / wifi+cell RSSI can be trended, and surface it
-   as a history view/chart in admin.
+2. ~~Implement a SoH history~~ **DONE 2026-07-02.** Per-device SoH time series:
+   ingest writes one Cosmos `soh_history` doc per verified `/v1/soh` heartbeat
+   (payload as-is — schema varies per sensor type; PK `/device_id`, id
+   `{device_id}:{captured_ms}` = replay-idempotent, **90-day container TTL**,
+   best-effort off the hot path via `asyncio.to_thread`). The latest-value Redis
+   `sensors:soh` is unchanged (Sensors tab). Admin: `GET
+   /api/sensors/{device_id}/soh?hours=N` (site-RBAC'd, clamped to 90 d) + a
+   per-row **history ▾** expander on Sensors — three small-multiple panels
+   (battery % / temp °C / signal dBm, wifi+cell direct-labeled), 6h/24h/7d/30d
+   ranges, hover crosshair+tooltip, accessible table toggle. TF:
+   `azurerm_cosmosdb_sql_container.soh_history` (applied). Images:
+   `drone-audio-ingest:soh-history-v1` (rev 37) + `drone-audio-admin:soh-history-v1`
+   (rev 95). Cost: ~7 RU/write ⇒ <$1/mo today; ~$12/mo @100 sensors; at 300+
+   lengthen per-device `soh_interval_s` (COST_MODEL lever #3) or add hourly
+   rollups. Long-horizon (>90 d) trending = phase-2 rollup docs, deliberately
+   deferred.
 
 **Live in Azure (usgovtexas compute, usgovvirginia data):** the 6 service apps are
 deployed on **real images** and Healthy. (`simulator` + `shaw_bridge` were
