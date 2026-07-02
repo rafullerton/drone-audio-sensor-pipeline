@@ -37,6 +37,7 @@ import threading
 import time
 import uuid
 import zipfile
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -72,14 +73,43 @@ def _flac(samples: np.ndarray, sr: int) -> bytes:
     return buf.getvalue()
 
 
-def _xadd(*, device_id, seq, sr, captured_ms, audio, site, origin, transport, duration_ms):
+def _num_bytes(v) -> bytes:
+    """Encode a numeric location field, or empty bytes when absent/non-numeric."""
+    return str(v).encode() if isinstance(v, (int, float)) else b""
+
+
+def _parse_start_ms(s) -> int | None:
+    """Parse the gov feed's capture time to epoch ms, or None if unusable.
+
+    The sender does NOT send `captured_ms`; it sends `start_time` as a UTC string
+    'YYYY-MM-DD HH:MM:SS[.fraction]' (RedVox/ENSCO). strptime's %f caps at 6
+    fractional digits and the feed sends more, so split on '.' and add the
+    fractional seconds as a float (sub-ms here — the whole seconds carry it)."""
+    if not isinstance(s, str) or not s.strip():
+        return None
+    date_part, _, frac = s.strip().replace("T", " ").partition(".")
+    try:
+        dt = datetime.strptime(date_part, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    ms = int(dt.timestamp() * 1000)
+    if frac:
+        try:
+            ms += int(float("0." + frac) * 1000)
+        except ValueError:
+            pass
+    return ms
+
+
+def _xadd(*, device_id, seq, sr, captured_ms, audio, site, origin, transport,
+          duration_ms, lat=None, lon=None, alt=None):
     now_ms = int(time.time() * 1000)
     fields = {
         b"device_id": device_id.encode(), b"session_id": b"gov",
         b"seq": str(seq).encode(), b"sample_rate": str(sr).encode(), b"codec": b"flac",
         b"duration_ms": str(duration_ms).encode(), b"captured_ms": str(captured_ms).encode(),
         b"received_ms": str(now_ms).encode(),
-        b"lat": b"", b"lon": b"", b"alt": b"",
+        b"lat": _num_bytes(lat), b"lon": _num_bytes(lon), b"alt": _num_bytes(alt),
         b"site": site.encode(), b"origin": origin.encode(),
         b"message_id": str(uuid.uuid4()).encode(), b"boot_id": b"gov",
         b"kid": b"", b"signature_verified": b"0", b"transport": transport.encode(),
@@ -98,7 +128,18 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         wav_bytes = z.read(wname)
     src = str(meta.get("device_id") or "GOV").strip()
     site = str(meta.get("group") or "").strip()
-    captured_ms = int(meta.get("captured_ms") or ingress_ms)
+    # Real capture time: `captured_ms` if the sender ever adds it, else parse
+    # `start_time`; only fall back to the blob/ingress time if BOTH are missing
+    # (that fallback stamps ~upload time, not recording time — avoid it).
+    captured_ms = (meta.get("captured_ms") if isinstance(meta.get("captured_ms"), (int, float))
+                   else _parse_start_ms(meta.get("start_time")))
+    if captured_ms is None:
+        captured_ms = ingress_ms
+        log.warning("[%s] %s: no captured_ms/start_time — using ingress time", path_tag, src)
+    captured_ms = int(captured_ms)
+    # Sensor location (RedVox/ENSCO nests it under `location`; drop empty station).
+    loc = meta.get("location") or {}
+    lat, lon, alt = loc.get("latitude"), loc.get("longitude"), loc.get("altitude")
     device_id = f"{src}-{path_tag}"
 
     data, sr = sf.read(io.BytesIO(wav_bytes), dtype="int16", always_2d=True)
@@ -110,13 +151,16 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         chunk = data[i:i + step]
         if len(chunk) < step // 2:  # drop a tiny trailing remainder
             break
-        _xadd(device_id=device_id, seq=n, sr=sr, captured_ms=captured_ms + int(n * BURST_S * 1000),
+        _xadd(device_id=device_id, seq=n, sr=sr,
+              captured_ms=captured_ms + int(i / sr * 1000),  # offset by real samples
               audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
-              duration_ms=int(BURST_S * 1000))
+              duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
+              lat=lat, lon=lon, alt=alt)
         n += 1
     ingress_lat = int(time.time() * 1000) - ingress_ms
-    log.info("[%s] %s: %d bursts, ingress->xadd %dms, decode+enc %.0fms (site=%s)",
-             path_tag, device_id, n, ingress_lat, (time.time() - t0) * 1000, site)
+    log.info("[%s] %s: %d bursts, cap=%s ingress->xadd %dms, decode+enc %.0fms (site=%s, loc=%s)",
+             path_tag, device_id, n, captured_ms, ingress_lat,
+             (time.time() - t0) * 1000, site, "y" if lat is not None else "n")
 
 
 # ---- SAS path: poll the gov blob, download, process, delete -----------------
