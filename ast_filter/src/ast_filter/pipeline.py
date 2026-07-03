@@ -283,8 +283,17 @@ class AstFilter:
                 cms = int(fields.get(b"captured_ms") or now)
             except (TypeError, ValueError):
                 cms = now
+            # recv_ms = when the burst REACHED us (received_ms, else gate time). This
+            # is the DELIVERY-liveness signal the admin Sensors page uses — distinct
+            # from last_ms (capture time) so a batch/pull feed whose captured_ms lags
+            # hours (gov blob, Shaw pull) still reads "online" when actively sending.
+            try:
+                rms = int(fields.get(b"received_ms") or now)
+            except (TypeError, ValueError):
+                rms = now
             meta = json.dumps({
                 "last_ms": cms,
+                "recv_ms": rms,
                 "site": fields.get(b"site", b"").decode(errors="replace"),
                 "origin": fields.get(b"origin", b"device").decode(errors="replace"),
                 "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
