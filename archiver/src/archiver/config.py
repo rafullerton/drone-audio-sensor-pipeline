@@ -70,6 +70,14 @@ class CatalogConfig:
     # Detections container (same DB) — read at archive time to decide whether to
     # keep a voice burst (a confirmed detection within the suppression window).
     detections_container: str = field(default_factory=lambda: _env("DETECTIONS_COSMOS_CONTAINER", "detections"))
+    # Auto-enroll: the archiver already catalogs every archived device, so it
+    # registers token-auth feeders (gov blob) into the signing registry's slots
+    # container on first sight — keyless "known device" entries so they show in
+    # the admin Registered tab. Comma-list of origins to auto-enroll (empty = off).
+    slots_container: str = field(default_factory=lambda: _env("SLOTS_COSMOS_CONTAINER", "device_slots"))
+    enroll_origins: frozenset = field(
+        default_factory=lambda: frozenset(
+            o.strip() for o in _env("AUTO_ENROLL_ORIGINS", "gov").split(",") if o.strip()))
     # Sim catalog docs self-expire (their blobs delete at ~48h); prod docs
     # persist as long as the audio (no TTL). 0 => no per-doc TTL.
     sim_ttl_seconds: int = field(default_factory=lambda: _env_int("CATALOG_SIM_TTL_SECONDS", 172800))

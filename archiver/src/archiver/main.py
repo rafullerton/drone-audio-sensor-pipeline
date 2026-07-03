@@ -134,6 +134,11 @@ class Archiver:
                 flac_tier=self._blob.upload_tier_for(bucket.origin),
                 size_bytes=len(flac),
             )
+            # Auto-enroll token feeders (gov blob) as known devices on first sight.
+            await asyncio.to_thread(
+                self._catalog.enroll_token_device,
+                bucket.device_id, bucket.origin, bucket.site,
+            )
             await self._consumer.ack(bucket.msg_ids)
             log.info(
                 "flushed %s %s: %d bursts (%d voice stripped) -> %d B (acked %d)",
