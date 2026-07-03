@@ -518,10 +518,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         visible = {s["device_id"] for s in filter_by_site(await sensors.list_sensors(), p)}
         if device_id not in visible:
             raise HTTPException(status_code=404, detail="unknown device")
-        hours = max(1.0, min(hours, 24 * 90.0))  # clamp to the 90-day retention
+        # History is retained indefinitely; allow any span (clamp only to a sane
+        # 10-year ceiling). Long spans come back server-side downsampled.
+        hours = max(1.0, min(hours, 24 * 365 * 10.0))
+        points = await soh_history.history(device_id, hours=hours)
         return JSONResponse({
             "device_id": device_id, "hours": hours,
-            "points": await soh_history.history(device_id, hours=hours),
+            "downsampled": bool(points and points[0].get("bucketed")),
+            "points": points,
         })
 
     @app.get("/pipeline", response_class=HTMLResponse)

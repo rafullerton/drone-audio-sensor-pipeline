@@ -115,18 +115,32 @@ resource "azurerm_cosmosdb_sql_container" "audit" {
 # per-device time series: battery %, temp, charging, RSSI trends. Docs store the
 # verified payload AS-IS (schema-less — sensor types report different fields),
 # partitioned by /device_id so a device's timeline is a single-partition range
-# query (same shape as detections/audio_catalog). 90-day default TTL: enough to
-# trend battery degradation + cover incident forensics; long-horizon trending is
-# a rollup problem, not raw retention (COST_MODEL.md lever #3 — at large fleets
-# lengthen soh_interval_s per device rather than shortening TTL). Per-doc `ttl`
-# may override (e.g. short-lived test devices).
+# query (same shape as detections/audio_catalog).
+#
+# RETENTION: default_ttl = -1 = TTL enabled but NO default expiry, so **every
+# heartbeat is kept indefinitely** (full long-term history). Per-doc `ttl` still
+# overrides (e.g. a short-lived test device self-expires). Docs are tiny (~0.7 KB);
+# storage grows ~0.4 GB/sensor/yr at a 60 s cadence (~$0.10/mo/sensor-yr). At large
+# fleets the levers are per-device soh_interval_s (COST_MODEL lever #3) and, for
+# dense multi-year charts, downsampled rollups — NOT deleting raw history.
+#
+# INDEXING: lean policy for a keep-forever time series — the only query is a
+# single-partition range on captured_ms, so index just captured_ms (+ id) and
+# EXCLUDE the free-form SoH payload. Keeps write RU + index storage flat as the
+# history grows (the payload is still stored + returned, just not indexed).
 resource "azurerm_cosmosdb_sql_container" "soh_history" {
   name                = "soh_history"
   resource_group_name = data.azurerm_resource_group.rg.name
   account_name        = azurerm_cosmosdb_account.detections.name
   database_name       = azurerm_cosmosdb_sql_database.main.name
   partition_key_paths = ["/device_id"]
-  default_ttl         = 7776000 # 90 days
+  default_ttl         = -1 # keep forever (per-doc ttl may still override)
+
+  indexing_policy {
+    indexing_mode = "consistent"
+    included_path { path = "/captured_ms/?" } # range + ORDER BY predicate
+    excluded_path { path = "/*" }             # don't index the schema-less SoH payload (id auto-indexed)
+  }
 }
 
 # ---- Device-signing registry (post-IoT-cutover identity plane) ----

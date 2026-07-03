@@ -55,26 +55,78 @@ class SohHistoryRepo:
         log.info("soh history from cosmos %s/%s",
                  self._cfg.cosmos_database, self._cfg.cosmos_soh_history_container)
 
-    async def history(self, device_id: str, hours: float = 24.0,
-                      limit: int = 2000) -> list[dict]:
-        """One device's heartbeats over the window, oldest first (chart-ready)."""
+    # History is kept forever (container TTL -1). To render ANY span without
+    # dumping millions of raw points at a chart, the read is adaptive: raw points
+    # for short windows (full detail), server-side time-bucketed averages for long
+    # ones (bounded count). "Nice" bucket sizes so bucket edges land on clean
+    # boundaries: 1m,5m,15m,1h,6h,1d,1w.
+    _RAW_CAP = 3000       # return raw if the window holds <= this many docs
+    _TARGET_BUCKETS = 1500
+    _BUCKETS_MS = [60_000, 300_000, 900_000, 3_600_000,
+                   21_600_000, 86_400_000, 604_800_000]
+
+    async def _count(self, device_id: str, cutoff_ms: int) -> int:
+        q = "SELECT VALUE COUNT(1) FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c"
+        p = [{"name": "@dev", "value": device_id}, {"name": "@c", "value": cutoff_ms}]
+        async for n in self._container.query_items(query=q, parameters=p, partition_key=device_id):
+            return int(n)
+        return 0
+
+    async def history(self, device_id: str, hours: float = 24.0) -> list[dict]:
+        """One device's SoH over the window, oldest first (chart-ready). Raw for
+        short spans; downsampled to time-bucket averages for long spans."""
         if self._container is None or not device_id:
             return []
-        cutoff_ms = int((time.time() - hours * 3600) * 1000)
-        query = ("SELECT * FROM c WHERE c.device_id = @dev AND c.captured_ms >= @cutoff "
-                 "ORDER BY c.captured_ms ASC OFFSET 0 LIMIT @limit")
-        params = [{"name": "@dev", "value": device_id},
-                  {"name": "@cutoff", "value": cutoff_ms},
-                  {"name": "@limit", "value": limit}]
-        out: list[dict] = []
+        window_ms = int(hours * 3600 * 1000)
+        cutoff_ms = int(time.time() * 1000) - window_ms
         try:
-            async for item in self._container.query_items(
-                    query=query, parameters=params, partition_key=device_id):
-                out.append(_map(item))
+            n = await self._count(device_id, cutoff_ms)
+            if n == 0:
+                return []
+            if n <= self._RAW_CAP:
+                return await self._raw(device_id, cutoff_ms)
+            return await self._bucketed(device_id, cutoff_ms, window_ms)
         except Exception as e:  # noqa: BLE001 — history is best-effort
             log.warning("soh history query failed for %s: %s", device_id, e)
             return []
+
+    async def _raw(self, device_id: str, cutoff_ms: int) -> list[dict]:
+        q = ("SELECT * FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c "
+             "ORDER BY c.captured_ms ASC OFFSET 0 LIMIT @lim")
+        p = [{"name": "@dev", "value": device_id}, {"name": "@c", "value": cutoff_ms},
+             {"name": "@lim", "value": self._RAW_CAP}]
+        out = []
+        async for item in self._container.query_items(query=q, parameters=p, partition_key=device_id):
+            out.append(_map(item))
         return out
+
+    async def _bucketed(self, device_id: str, cutoff_ms: int, window_ms: int) -> list[dict]:
+        """Server-side downsample: one point per time bucket (bucket sized so the
+        window yields <= _TARGET_BUCKETS points). Cosmos GROUP BY runs in-partition."""
+        bucket = next((b for b in self._BUCKETS_MS if window_ms / b <= self._TARGET_BUCKETS),
+                      self._BUCKETS_MS[-1])
+        q = ("SELECT MAX(c.captured_ms) AS at_ms, "
+             "AVG(c.batteryPercent) AS batt, AVG(c.batteryTemperatureDeciC) AS temp_dc, "
+             "AVG(c.wifiRssiDbm) AS wifi, AVG(c.cellularRssiDbm) AS cell "
+             "FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c "
+             "GROUP BY FLOOR(c.captured_ms/@b)")
+        p = [{"name": "@dev", "value": device_id}, {"name": "@c", "value": cutoff_ms},
+             {"name": "@b", "value": bucket}]
+        rows = []
+        async for r in self._container.query_items(query=q, parameters=p, partition_key=device_id):
+            bp, temp_dc = r.get("batt"), r.get("temp_dc")
+            rows.append({
+                "at_ms": int(r.get("at_ms") or 0),
+                "battery_percent": round(bp) if isinstance(bp, (int, float)) else None,
+                "battery_temp_c": round(temp_dc / 10.0, 1) if isinstance(temp_dc, (int, float)) else None,
+                "charging": False,  # a bucket average has no single charge state
+                "wifi_rssi_dbm": round(r["wifi"]) if isinstance(r.get("wifi"), (int, float)) else None,
+                "cell_rssi_dbm": round(r["cell"]) if isinstance(r.get("cell"), (int, float)) else None,
+                "network_type": "",
+                "bucketed": True,
+            })
+        rows.sort(key=lambda x: x["at_ms"])  # GROUP BY is unordered
+        return rows
 
     async def close(self) -> None:
         if self._client is not None:

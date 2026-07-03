@@ -992,19 +992,25 @@ also `sf.read`s) never sees the phone's container.
 2. ~~Implement a SoH history~~ **DONE 2026-07-02.** Per-device SoH time series:
    ingest writes one Cosmos `soh_history` doc per verified `/v1/soh` heartbeat
    (payload as-is — schema varies per sensor type; PK `/device_id`, id
-   `{device_id}:{captured_ms}` = replay-idempotent, **90-day container TTL**,
-   best-effort off the hot path via `asyncio.to_thread`). The latest-value Redis
-   `sensors:soh` is unchanged (Sensors tab). Admin: `GET
-   /api/sensors/{device_id}/soh?hours=N` (site-RBAC'd, clamped to 90 d) + a
-   per-row **history ▾** expander on Sensors — three small-multiple panels
-   (battery % / temp °C / signal dBm, wifi+cell direct-labeled), 6h/24h/7d/30d
-   ranges, hover crosshair+tooltip, accessible table toggle. TF:
+   `{device_id}:{captured_ms}` = replay-idempotent, best-effort off the hot path
+   via `asyncio.to_thread`). **RETENTION: kept indefinitely** (`default_ttl = -1`,
+   per-doc `ttl` may still override) with a **lean index** (only `captured_ms`
+   indexed; the schema-less payload excluded) so write-RU + storage stay flat as
+   history grows (~0.4 GB/sensor/yr @ 60 s ≈ $0.10/mo/sensor-yr). The latest-value
+   Redis `sensors:soh` is unchanged (Sensors tab). Admin: `GET
+   /api/sensors/{device_id}/soh?hours=N` (site-RBAC'd) + a per-row **history ▾**
+   expander on Sensors — three small-multiple panels (battery % / temp °C / signal
+   dBm, wifi+cell direct-labeled), **6h/24h/7d/30d/90d/1y/all** ranges, hover
+   crosshair+tooltip, accessible table toggle. **Adaptive read**: raw points when a
+   window holds ≤3000 docs, else server-side time-bucket **averages** (Cosmos
+   `GROUP BY FLOOR(captured_ms/bucket)`, ≤1500 pts, "downsampled" hinted in the UI)
+   — so any span from 6 h to years renders bounded without a rollup table. TF:
    `azurerm_cosmosdb_sql_container.soh_history` (applied). Images:
-   `drone-audio-ingest:soh-history-v1` (rev 37) + `drone-audio-admin:soh-history-v1`
-   (rev 95). Cost: ~7 RU/write ⇒ <$1/mo today; ~$12/mo @100 sensors; at 300+
-   lengthen per-device `soh_interval_s` (COST_MODEL lever #3) or add hourly
-   rollups. Long-horizon (>90 d) trending = phase-2 rollup docs, deliberately
-   deferred.
+   `drone-audio-ingest:soh-history-v1` (rev 37) + `drone-audio-admin:soh-longterm-v1`
+   (rev 97). Cost: ~7 RU/write ⇒ <$1/mo today; ~$12/mo @100 sensors; at 300+
+   lengthen per-device `soh_interval_s` (COST_MODEL lever #3). No data is ever
+   expired; a precomputed rollup table is only a future *read-perf* optimization,
+   not a retention one.
 
 **Live in Azure (usgovtexas compute, usgovvirginia data):** the 6 service apps are
 deployed on **real images** and Healthy. (`simulator` + `shaw_bridge` were

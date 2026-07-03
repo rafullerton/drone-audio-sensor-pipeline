@@ -102,7 +102,8 @@
     { id: "temp", title: "Temp °C" },
     { id: "rssi", title: "Signal dBm" },
   ];
-  const RANGES = [["6h", 6], ["24h", 24], ["7d", 168], ["30d", 720]];
+  const RANGES = [["6h", 6], ["24h", 24], ["7d", 168], ["30d", 720],
+                  ["90d", 2160], ["1y", 8760], ["all", 87600]];
   const W = 320, H = 74, PAD = { l: 30, r: 40, t: 6, b: 4 };
   const cache = {};   /* dev:hours -> points */
   let tip = null;
@@ -124,7 +125,8 @@
     if (!cache[k]) {
       const r = await fetch(`/api/sensors/${encodeURIComponent(dev)}/soh?hours=${hours}`);
       if (!r.ok) throw new Error("HTTP " + r.status);
-      cache[k] = (await r.json()).points || [];
+      const j = await r.json();
+      cache[k] = { points: j.points || [], downsampled: !!j.downsampled };
     }
     return cache[k];
   }
@@ -239,11 +241,18 @@
   async function draw(panelEl, dev, hours, view) {
     const body = render(panelEl, dev, hours, view);
     note(body, "loading…");
-    let pts;
-    try { pts = await load(dev, hours); }
+    let res;
+    try { res = await load(dev, hours); }
     catch (e) { note(body, "history unavailable (" + e.message + ")"); return; }
+    const pts = res.points;
     if (!pts.length) { note(body, "no SoH history in this window yet"); return; }
     body.innerHTML = "";
+    if (res.downsampled) {
+      const d = document.createElement("div");
+      d.className = "soh-note";
+      d.textContent = "downsampled — bucket averages (open a shorter range for per-heartbeat detail)";
+      body.appendChild(d);
+    }
     if (view === "table") drawTable(body, pts);
     else drawCharts(body, panelEl, pts);
   }
