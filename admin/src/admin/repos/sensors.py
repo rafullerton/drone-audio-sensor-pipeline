@@ -62,25 +62,34 @@ class SensorsRepo:
                 m = json.loads(blob)
             except (TypeError, ValueError):
                 m = {}
+            # Liveness = when audio last REACHED us (recv_ms), so a batch/pull feed
+            # whose captured time lags hours (gov blob, Shaw pull) still reads online
+            # while actively delivering. Fall back to last_ms (captured) for
+            # heartbeats written before recv_ms existed.
             last_ms = int(m.get("last_ms") or 0)
+            recv_ms = int(m.get("recv_ms") or 0) or last_ms
             bursts = int(counts.get(dev, 0) or 0)
-            online = _online(last_ms, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds)
+            origin = m.get("origin", "")
+            online = _online(recv_ms, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds)
             # Prune stray one-off test senders: offline AND a tiny lifetime burst
             # count. Real sensors deliver thousands; a manual ingest probe (e.g.
             # WEBCAM-PROBE-0x) leaves a handful and a heartbeat that never expires.
+            # EXEMPT provisioned token feeders (gov blob, Shaw/QST) — they're
+            # deliberate deployments, not strays, so keep them listed even when idle.
             thr = self._cfg.stray_prune_min_bursts
-            if thr > 0 and online == "offline" and bursts < thr:
+            if (thr > 0 and online == "offline" and bursts < thr
+                    and origin not in ("gov", "argos")):
                 continue
             out.append({
                 "device_id": dev,
-                "site": normalize_site(m.get("site", ""), dev, m.get("origin", "")),
-                "origin": m.get("origin", ""),
-                "routing": classify_routing(m.get("origin", ""), dev),
+                "site": normalize_site(m.get("site", ""), dev, origin),
+                "origin": origin,
+                "routing": classify_routing(origin, dev),
                 "sample_rate": m.get("sample_rate", ""),
                 "lat": _float_or_none(m.get("lat")),
                 "lon": _float_or_none(m.get("lon")),
                 "bursts": bursts,
-                "last_audio_ms": last_ms,
+                "last_audio_ms": recv_ms,
                 "online": online,
                 **_key_fields(keystates.get(dev, "")),
             })
@@ -118,6 +127,9 @@ class SensorsRepo:
                 "lon": d.get("longitude"),
                 "altitude": d.get("altitude"),
                 "soh_at": d.get("at"),
+                "cpu_usage_pct": d.get("cpuUsagePercent"),
+                "cpu_temp_c": d.get("cpuTempC"),
+                "gpu_temp_c": d.get("gpuTempC"),
             }
         return out
 
