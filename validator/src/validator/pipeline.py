@@ -90,17 +90,24 @@ class Validator:
                           did, dev, result.correlation, result.detail, aud)
         except Exception as e:
             log.error("validation failed for %s: %s", cand.msg_id, e)
-        # ack is batched by run() after the whole read is handled.
+        finally:
+            # Ack per-candidate the moment its verdict is durably handled (published
+            # + Cosmos-written, or errored). A scale-down/kill mid-read then orphans
+            # only the <= max_concurrency in-flight candidates instead of the whole
+            # BATCH_COUNT read — that whole-read orphan (reclaimed after
+            # reclaim_idle_ms) was the ~300 s latency-tail spike. Still at-least-once:
+            # a crash before this ack redelivers just the unacked in-flight ones.
+            await self._consumer.ack(cand.msg_id)
 
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             cands = await self._consumer.read()
             if not cands:
                 continue
+            # Each candidate acks itself in _validate as its verdict is handled
+            # (per-candidate, not one XACK for the whole read) — so a mid-read
+            # scale-down/kill leaves only the in-flight candidates unacked.
             await asyncio.gather(*(self._validate(c) for c in cands), return_exceptions=True)
-            # One XACK for the whole read (was one per candidate). Acked after all
-            # verdicts are handled, so a crash still redelivers the unhandled read.
-            await self._consumer.ack_batch([c.msg_id for c in cands])
 
     async def close(self) -> None:
         await self._consumer.close()

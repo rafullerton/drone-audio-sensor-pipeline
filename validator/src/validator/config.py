@@ -35,9 +35,14 @@ class RedisConfig:
     # multiple of max_concurrency.
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 32))
     # Reclaim candidates that were delivered but never acked (a replica crashed/
-    # restarted mid-batch) once they've been idle this long, so they don't sit in
-    # the PEL forever (which also inflates the KEDA pending metric -> over-scaling).
-    reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 300000))
+    # restarted/scaled-down mid-batch) once they've been idle this long, so they
+    # don't sit in the PEL forever (which also inflates the KEDA pending metric ->
+    # over-scaling). 90 s (was 300 s): a live consumer processes a BATCH_COUNT read
+    # in ~1-2 s (sem-bounded), so 90 s is far above any legitimate in-flight hold
+    # yet cuts the reclaim-recovery latency tail ~3x. Paired with per-candidate ack
+    # (pipeline), which shrinks the orphan blast radius on a kill from a whole read
+    # to just the <= max_concurrency in-flight candidates.
+    reclaim_idle_ms: int = field(default_factory=lambda: _env_int("RECLAIM_IDLE_MS", 90000))
     # Dead group consumers (stranded hostnames from restarts/scale-downs) are
     # deleted once idle this long AND empty; reclaim+sweep run on startup then
     # every maintenance_interval_s.
