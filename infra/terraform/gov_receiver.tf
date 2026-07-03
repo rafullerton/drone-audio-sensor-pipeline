@@ -163,9 +163,9 @@ variable "gov_receiver_image" {
 }
 
 variable "gov_poll_enabled" {
-  description = "SAS/blob listener gate (RECV_POLL_ENABLED). false = poller off so uploaded *.zip blobs accumulate for inspection (DIRECT path still serves). Paused 2026-07-02 until packets are inspected + the ingest is verified correct; flip to true to resume."
+  description = "SAS/blob listener gate (RECV_POLL_ENABLED). true = poller LIVE (consumes *.zip from govinboundmchmr/inbound -> audio_bursts). Was paused 2026-07-02 for packet inspection; went LIVE 2026-07-03 after the payload fix (start_time->captured_ms, location, HNL01/Honolulu) was verified. Set false to pause again (blobs then accumulate)."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "gov_account_key" {
