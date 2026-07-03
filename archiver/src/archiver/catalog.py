@@ -33,6 +33,8 @@ class AudioCatalog:
         self._client = None
         self._container = None
         self._detections = None
+        self._slots = None
+        self._enrolled: set[str] = set()  # device_ids auto-enrolled this process
         self._credential = None
         self._active = False
 
@@ -48,12 +50,42 @@ class AudioCatalog:
         db = self._client.get_database_client(self._cfg.database)
         self._container = db.get_container_client(self._cfg.container)
         self._detections = db.get_container_client(self._cfg.detections_container)
+        self._slots = db.get_container_client(self._cfg.slots_container)
         self._active = True
         log.info(
-            "audio catalog connected: %s/%s/%s (detections=%s)",
+            "audio catalog connected: %s/%s/%s (detections=%s, slots=%s, enroll=%s)",
             self._cfg.endpoint, self._cfg.database, self._cfg.container,
-            self._cfg.detections_container,
+            self._cfg.detections_container, self._cfg.slots_container,
+            ",".join(sorted(self._cfg.enroll_origins)) or "off",
         )
+
+    def enroll_token_device(self, device_id: str, origin: str, site: str = "") -> None:
+        """Auto-register a token-auth feeder (gov blob) as a keyless known device
+        so it shows in the admin Registered tab. Idempotent: create-if-absent,
+        cached per process. Best-effort — a registry hiccup never blocks archiving.
+        Token feeders have NO Barrel Proof key (`active_kid` null, `auth`=token) so
+        the admin renders them distinctly from signed phones."""
+        if (not self._active or self._slots is None or not device_id
+                or origin not in self._cfg.enroll_origins or device_id in self._enrolled):
+            return
+        doc = {
+            "id": device_id,
+            "device_id": device_id,  # partition key
+            "type": "slot",
+            "auth": "token",
+            "active_kid": None,
+            "origin": origin,
+            "site": site or "",
+            "auto_enrolled": True,
+            "enrolled_at": int(time.time()),
+        }
+        try:
+            self._slots.create_item(doc)
+            log.info("auto-enrolled token device %s (origin=%s, site=%s)", device_id, origin, site)
+        except Exception as e:  # pragma: no cover - already-exists (409) is normal
+            if "Conflict" not in type(e).__name__ and "exists" not in str(e).lower():
+                log.warning("auto-enroll failed for %s: %s", device_id, e)
+        self._enrolled.add(device_id)  # don't retry every hour
 
     def confirmed_detection_ms(self, device_id: str, lo_ms: int, hi_ms: int) -> list[int]:
         """captured_ms of CONFIRMED drone detections for a device in [lo, hi]

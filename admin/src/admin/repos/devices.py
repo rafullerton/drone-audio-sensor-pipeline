@@ -269,7 +269,14 @@ class SigningRegistryDeviceRepo:
                     except Exception:  # noqa: BLE001
                         key = {}
                 exp = key.get("expires_at")
-                key_state = ("expired" if exp and exp < now else key.get("status", "active"))
+                # Token-auth feeders (gov blob, auto-enrolled) have NO Barrel Proof
+                # key — show "token", not a green "active", so they're not mistaken
+                # for a validated signed phone.
+                if not kid and (slot.get("auth") == "token"
+                                or slot.get("origin") in ("gov", "argos")):
+                    key_state = "token"
+                else:
+                    key_state = ("expired" if exp and exp < now else key.get("status", "active"))
                 row = {
                     "device_id": dev,
                     "site": normalize_site("", dev, slot.get("origin", "device")),
