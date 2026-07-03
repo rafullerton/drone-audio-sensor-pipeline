@@ -980,15 +980,19 @@ also `sf.read`s) never sees the phone's container.
 ## Status / what's live and what's NOT done (be honest)
 
 ### Open ToDos (opened 2026-07-02)
-1. **SAS/blob listener PAUSED 2026-07-02 — inspect packets, verify, then re-enable.**
-   *Done:* the `poll_blob` thread is gated off via **`RECV_POLL_ENABLED=0`** (image
-   `gov-receiver:pollgate-v1`), **wired into TF** as `var.gov_poll_enabled` (default
-   `false`; `env` dropped from `ignore_changes` so TF owns the flag). The DIRECT HTTP
-   path still serves; uploaded `*.zip` now **accumulate** in `govinboundmchmr/inbound`
-   instead of being consumed+deleted. *Remaining:* inspect a few real `zip{json,wav}`
-   packets end-to-end (json schema, wav format, slicing → 5 s FLAC bursts → device
-   `<id>-SAS` tagging + `captured_ms`), fix anything wrong, then resume by setting
-   `gov_poll_enabled=true` / `RECV_POLL_ENABLED=1`.
+1. ~~Pause/inspect the SAS/blob listener~~ **LIVE 2026-07-03.** Was paused
+   2026-07-02 (`RECV_POLL_ENABLED=0`) so the first real sender packets accumulated
+   for inspection. Inspected 6 RedVox/ENSCO packets (Honolulu, `group=HI`,
+   `device_id=HNL01`, 8 kHz mono 4.096 s) and found + fixed two payload mismatches:
+   the feed sends `start_time` (not `captured_ms`) so bursts were stamped at upload
+   time, and `location.{lat,lon,alt}` was dropped. Also verified the whole pipeline
+   handles gov 8 kHz on `audio_bursts` (main detector upsamples to 16 k; Specter
+   skips via `MIN_SAMPLE_RATE=16000`; resampler no-op to `audio_bursts_8k`; Silero
+   resamples; archiver writes 8 kHz; validator native 8 k). Now **LIVE**: image
+   `gov-receiver:live-v1`, `RECV_POLL_ENABLED=1` / TF `var.gov_poll_enabled=true`
+   (default flipped). Device id is `HNL01` (no `-SAS` suffix), site **Honolulu**
+   (new first-class site; `group HI`→Honolulu). `origin=gov` ⇒ archived to
+   `prod/HNL01/…`.
 2. ~~Implement a SoH history~~ **DONE 2026-07-02.** Per-device SoH time series:
    ingest writes one Cosmos `soh_history` doc per verified `/v1/soh` heartbeat
    (payload as-is — schema varies per sensor type; PK `/device_id`, id
