@@ -130,6 +130,11 @@ class SensorsRepo:
                 "cpu_usage_pct": d.get("cpuUsagePercent"),
                 "cpu_temp_c": d.get("cpuTempC"),
                 "gpu_temp_c": d.get("gpuTempC"),
+                "last_crash": d.get("lastCrash"),
+                "thermal_state": d.get("thermalState"),
+                "battery_voltage_mv": d.get("batteryVoltageMv"),
+                "battery_health": _BATTERY_HEALTH.get(d.get("batteryHealth")),
+                "free_disk_bytes": d.get("freeDiskBytes"),
             }
         return out
 
@@ -137,6 +142,12 @@ class SensorsRepo:
         if self._r is not None:
             await self._r.aclose()
             self._r = None
+
+
+# android.os.BatteryManager BATTERY_HEALTH_* constants → display text.
+_BATTERY_HEALTH = {
+    2: "good", 3: "overheat", 4: "dead", 5: "overvoltage", 6: "failure", 7: "cold",
+}
 
 
 def _float_or_none(value):

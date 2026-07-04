@@ -27,6 +27,9 @@ def _map(d: dict) -> dict:
         "cell_rssi_dbm": d.get("cellularRssiDbm"),
         "wifi_rssi_dbm": d.get("wifiRssiDbm"),
         "network_type": (d.get("networkType") or "").lower(),
+        "cpu_usage_pct": d.get("cpuUsagePercent"),
+        "cpu_temp_c": d.get("cpuTempC"),
+        "gpu_temp_c": d.get("gpuTempC"),
     }
 
 
@@ -107,7 +110,9 @@ class SohHistoryRepo:
                       self._BUCKETS_MS[-1])
         q = ("SELECT MAX(c.captured_ms) AS at_ms, "
              "AVG(c.batteryPercent) AS batt, AVG(c.batteryTemperatureDeciC) AS temp_dc, "
-             "AVG(c.wifiRssiDbm) AS wifi, AVG(c.cellularRssiDbm) AS cell "
+             "AVG(c.wifiRssiDbm) AS wifi, AVG(c.cellularRssiDbm) AS cell, "
+             "AVG(c.cpuUsagePercent) AS cpu_usage, AVG(c.cpuTempC) AS cpu_temp, "
+             "AVG(c.gpuTempC) AS gpu_temp "
              "FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c "
              "GROUP BY FLOOR(c.captured_ms/@b)")
         p = [{"name": "@dev", "value": device_id}, {"name": "@c", "value": cutoff_ms},
@@ -123,6 +128,9 @@ class SohHistoryRepo:
                 "wifi_rssi_dbm": round(r["wifi"]) if isinstance(r.get("wifi"), (int, float)) else None,
                 "cell_rssi_dbm": round(r["cell"]) if isinstance(r.get("cell"), (int, float)) else None,
                 "network_type": "",
+                "cpu_usage_pct": round(r["cpu_usage"], 1) if isinstance(r.get("cpu_usage"), (int, float)) else None,
+                "cpu_temp_c": round(r["cpu_temp"], 1) if isinstance(r.get("cpu_temp"), (int, float)) else None,
+                "gpu_temp_c": round(r["gpu_temp"], 1) if isinstance(r.get("gpu_temp"), (int, float)) else None,
                 "bucketed": True,
             })
         rows.sort(key=lambda x: x["at_ms"])  # GROUP BY is unordered
