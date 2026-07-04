@@ -8,7 +8,7 @@
 # with the shared DEBUG key, so any dev can build/load it with no release
 # keystore/HSM. (Production signing — release key in Key Vault — is a later step;
 # see kit_rel/README.md.) Rebuild from phone/ with:
-#   ./gradlew :app:assembleRelease -PdebugSign -PingestUrl=…
+#   ./gradlew :app:assembleStandardRelease -PdebugSign -PingestUrl=…
 #
 # Installs the prebuilt APK over USB, makes it Device Owner, keeps the screen
 # awake, launches it, and watches until it files for enrollment. The ingest URL
@@ -38,6 +38,9 @@
 # Usage:
 #   ./provision.sh                 # clean install on a fresh device
 #   ./provision.sh path/to.apk     # override APK path
+#   ./provision.sh --update        # update the app on an ALREADY-provisioned
+#                                  # phone (keeps Device Owner + identity — no
+#                                  # wipe, no re-enrollment)
 #   ./provision.sh --wipe          # factory-wipe an already-provisioned phone
 #   ./provision.sh --yes           # skip the obfuscated-build warning prompt
 #   WATCH_SECS=120 ./provision.sh  # shorter enrollment-watch window
@@ -47,13 +50,15 @@ set -euo pipefail
 PKG="com.dronesensor.app"
 OWNER="$PKG/.admin.DeviceOwnerReceiver"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APK="$HERE/dronesensor-gen3.30-obf-debug.apk"
+APK="$HERE/dronesensor-gen3.31-obf-debug.apk"
 WIPE=0
+UPDATE=0
 ASSUME_YES="${ASSUME_YES:-0}"
 
 for arg in "$@"; do
   case "$arg" in
     --wipe|-w) WIPE=1 ;;
+    --update|-u) UPDATE=1 ;;
     --yes|-y) ASSUME_YES=1 ;;
     -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) APK="$arg" ;;
@@ -102,6 +107,17 @@ if [ "$state" != "device" ]; then
 fi
 adb devices -l | sed -n '2p'
 
+# --- keep this host authorized across reboots & idle weeks ------------------
+# 1) The "Allow" tap must have been "Always allow from this computer" — a
+#    one-time Allow is lost on reboot (the phone then shows "unauthorized"
+#    and, once the app's kiosk lock-task is up, the re-auth dialog is
+#    suppressed, so it can't be re-accepted without leaving kiosk).
+# 2) Android 11+ auto-revokes adb authorizations unused for 7 days
+#    (adb_allowed_connection_time). 0 = never expire. No-op on Android 9/10.
+adb shell settings put global adb_allowed_connection_time 0 2>/dev/null \
+  && echo "==> adb auth auto-expiry disabled (adb_allowed_connection_time=0)" \
+  || echo "==> note: could not set adb_allowed_connection_time (pre-Android-11 device — not needed)"
+
 is_device_owner() { adb shell dumpsys device_policy 2>/dev/null | grep -q "package=$PKG"; }
 app_installed()   { adb shell pm list packages 2>/dev/null | tr -d '\r' | grep -qx "package:$PKG"; }
 
@@ -131,14 +147,41 @@ EOF
   exit 0
 fi
 
+# --- update path: new APK onto an already-provisioned phone -----------------
+# Keeps Device Owner, the Keystore signing key, and the enrolled identity —
+# the phone does NOT re-register. Signature must match the installed build
+# (debug-signed kit over debug-signed install; a release-signed APK won't -r
+# over a debug-signed install).
+if [ "$UPDATE" = 1 ]; then
+  is_device_owner || echo "note: $PKG is not Device Owner on this phone — plain app update anyway." >&2
+  app_installed || { echo "!! $PKG is not installed — run ./provision.sh (fresh provision) instead." >&2; exit 2; }
+  [ -f "$APK" ] || { echo "APK not found: $APK" >&2; exit 1; }
+  old_vc="$(adb shell dumpsys package "$PKG" 2>/dev/null | grep -m1 versionName | tr -d '\r' | sed 's/^ *//')"
+  echo "==> updating $PKG (installed: ${old_vc:-unknown}) with $(basename "$APK")…"
+  adb install -r -g "$APK"
+  new_vc="$(adb shell dumpsys package "$PKG" 2>/dev/null | grep -m1 versionName | tr -d '\r' | sed 's/^ *//')"
+  echo "==> now: ${new_vc:-unknown}"
+  echo "==> relaunching app…"
+  adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
+  echo "==> update done — identity/enrollment untouched."
+  exit 0
+fi
+
 # --- reload guard: already a Device Owner ----------------------------------
 if is_device_owner; then
   cat <<EOF >&2
 
 !! Device already provisioned — $PKG is Device Owner.
-   Android won't let adb remove a non-testOnly Device Owner, so the old identity
-   persists and the phone will NOT re-register (this is the cause of the
-   "device owner is already set" error). To reload it as a fresh device:
+
+   Updating the app?  You don't need to re-provision — this keeps the
+   phone's identity/enrollment and just installs the new build:
+
+       ./provision.sh --update
+
+   Reloading as a FRESH device (new identity, must be re-approved)?
+   Android won't let adb remove a non-testOnly Device Owner, so the old
+   identity persists and the phone will NOT re-register (this is the cause
+   of the "device owner is already set" error). Instead:
 
        ./provision.sh --wipe     # guided factory reset
 

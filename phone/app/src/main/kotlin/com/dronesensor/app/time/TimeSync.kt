@@ -33,6 +33,11 @@ import java.net.InetAddress
 class TimeSync(
     private val context: Context,
     private val ntpHost: String = "time.google.com",
+    /** Called after a sync when the SYSTEM clock is off by more than
+     *  [CLOCK_CORRECT_THRESHOLD_MS], with the corrected epoch ms. Hook for a
+     *  device-owner build to hard-set the system clock (DPM.setTime); the
+     *  internal corrected clock works either way. */
+    private val onLargeSkew: ((correctedNowMs: Long) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -76,7 +81,12 @@ class TimeSync(
         syncTrueMs = trueMs
         syncBaseElapsed = SystemClock.elapsedRealtime()
         haveSync = true
-        Log.i(TAG, "SNTP synced via $ntpHost; device-clock skew = ${trueMs - System.currentTimeMillis()} ms")
+        val skewMs = trueMs - System.currentTimeMillis()
+        Log.i(TAG, "SNTP synced via $ntpHost; device-clock skew = $skewMs ms")
+        if (kotlin.math.abs(skewMs) > CLOCK_CORRECT_THRESHOLD_MS) {
+            val correctedNow = syncTrueMs + (SystemClock.elapsedRealtime() - syncBaseElapsed)
+            onLargeSkew?.invoke(correctedNow)
+        }
     }
 
     /** Minimal SNTP (RFC 4330): one UDP round-trip, returns true epoch ms (with a
@@ -106,6 +116,7 @@ class TimeSync(
     companion object {
         private const val TAG = "TimeSync"
         private const val SYNC_INTERVAL_MS = 3_600_000L      // hourly
+        private const val CLOCK_CORRECT_THRESHOLD_MS = 2_000L
         private const val SOCKET_TIMEOUT_MS = 5_000
         private const val NTP_PORT = 123
         private const val NTP_UNIX_OFFSET_SEC = 2_208_988_800L  // 1900 -> 1970

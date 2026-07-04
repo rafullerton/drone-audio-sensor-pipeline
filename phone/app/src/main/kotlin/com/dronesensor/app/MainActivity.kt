@@ -7,10 +7,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
+import android.view.WindowManager
 import android.widget.ArrayAdapter
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.dronesensor.app.admin.KioskController
@@ -20,6 +25,7 @@ import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.databinding.ActivityMainBinding
 import com.dronesensor.app.health.DeviceHealthSnapshot
 import com.dronesensor.app.identity.DeviceIdentity
+import com.dronesensor.app.identity.EnrollmentProvisioner
 import com.dronesensor.app.setup.ConnectionPhase
 import com.dronesensor.app.setup.SuggestionResult
 import com.dronesensor.app.setup.WifiCandidate
@@ -39,12 +45,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var kiosk: KioskController
     private lateinit var wifiSetup: WifiSetupHelper
 
+    // One-shot guard: under MDM kiosk (lock task) the permission dialog is
+    // suppressed and auto-denied, so re-requesting on every onResume produces an
+    // infinite pause/resume flash loop. Ask once per process; after a denial we
+    // show a "grant via MDM" status instead of asking again.
+    private var permissionsRequested = false
+
     private val requestPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ -> startServiceIfPermitted() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applyKioskWindowFlags()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -70,10 +83,56 @@ class MainActivity : AppCompatActivity() {
         binding.setupScanButton.setOnClickListener { wifiSetup.scan() }
         binding.setupJoinButton.setOnClickListener { onJoinClicked() }
 
+        // Block the back gesture/button while we are the Device Owner kiosk.
+        // Non-DO builds (USB direct load, dev) still get normal back behaviour.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (kiosk.isDeviceOwner) return   // swallow — no escape from kiosk
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        })
+
         observeServiceStatus()
         observeSetupSignals()
         observeUptime()
         observeRecovery()
+    }
+
+    private fun applyKioskWindowFlags() {
+        // Keep the screen lit while the activity is visible (service PARTIAL_WAKE_LOCK
+        // keeps the CPU alive; this keeps the display on for a attended kiosk surface).
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Show over the lock screen and turn the screen on if it was off — needed
+        // after a DPM.reboot() or watchdog reboot with no human present.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+        applyImmersiveMode()
+    }
+
+    private fun applyImmersiveMode() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Re-apply immersive mode when focus returns — the system can restore bars
+        // on certain interactions (dialogs, toasts, incoming calls).
+        if (hasFocus) applyImmersiveMode()
     }
 
     /** Field WiFi recovery: when the watchdog flags no-network (AP presumed
@@ -99,9 +158,30 @@ class MainActivity : AppCompatActivity() {
                     val (pct, tempC) = DeviceHealthSnapshot.batteryForUi(this@MainActivity)
                     binding.valueBattery.text =
                         if (pct >= 0) String.format(Locale.US, "%d%%  ·  %.1f°C", pct, tempC) else "—"
+                    binding.valueEnrollment.text = enrollmentStatusText()
                     delay(1_000)
                 }
             }
+        }
+    }
+
+    /** Enrollment state + the kid-derived readback code. The readback matches the
+     *  server's `readback_for(kid)` (SHA-256 of the kid, first 8 hex, XXXX-XXXX) —
+     *  the admin compares it against the Pending Phones page before approving. */
+    private fun enrollmentStatusText(): String {
+        val readback = runCatching {
+            val kid = DeviceIdentity.get(this).kid()
+            val hex = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(kid.toByteArray(Charsets.UTF_8))
+                .joinToString("") { String.format(Locale.US, "%02x", it) }
+                .take(8).uppercase(Locale.US)
+            "${hex.take(4)}-${hex.drop(4)}"
+        }.getOrElse { "—" }
+        return when (AppConfig.get(this).lastConsumedOtp) {
+            "" -> "Not enrolled  ·  readback $readback"
+            EnrollmentProvisioner.PENDING_SENTINEL ->
+                "Pending approval  ·  readback $readback"
+            else -> "Active  ·  readback $readback"
         }
     }
 
@@ -298,13 +378,31 @@ class MainActivity : AppCompatActivity() {
                 !hasPermission(Manifest.permission.POST_NOTIFICATIONS)
             ) add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (needed.isEmpty()) startServiceIfPermitted()
-        else requestPermissions.launch(needed.toTypedArray())
+        when {
+            needed.isEmpty() -> startServiceIfPermitted()
+            !permissionsRequested -> {
+                permissionsRequested = true
+                requestPermissions.launch(needed.toTypedArray())
+            }
+            else -> renderPermissionBlocked()
+        }
     }
 
     private fun startServiceIfPermitted() {
-        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) return
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            renderPermissionBlocked()
+            return
+        }
         AudioCaptureService.start(this)
+    }
+
+    /** Mic permission denied (typically: MDM kiosk suppressed the dialog). Surface
+     *  the reason on-screen — the fix is a runtime-permission grant policy in the
+     *  MDM console, not another dialog. */
+    private fun renderPermissionBlocked() {
+        binding.headerStatus.text = getString(R.string.state_permission_blocked)
+        binding.headerStatus.setTextColor(Color.RED)
+        binding.statusDot.setBackgroundColor(Color.RED)
     }
 
     private fun hasPermission(name: String): Boolean =

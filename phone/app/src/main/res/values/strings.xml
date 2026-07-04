@@ -26,6 +26,8 @@
     <string name="state_streaming">Streaming</string>
     <string name="state_reconnecting">Reconnecting</string>
     <string name="state_error">Error</string>
+    <string name="state_permission_blocked">Mic permission blocked — set runtime-permission grant in MDM</string>
+    <string name="enrollment_label">Enrollment</string>
 
     <string name="grant_permissions">Grant Permissions</string>
     <string name="start_streaming">Start</string>

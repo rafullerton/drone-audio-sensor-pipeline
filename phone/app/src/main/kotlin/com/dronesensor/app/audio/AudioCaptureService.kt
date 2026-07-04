@@ -84,8 +84,15 @@ class AudioCaptureService : Service() {
             val loc = LocationProvider(this)
             // WiFi-only SNTP time correction (hourly) — WiFi-only phones get no
             // cellular NITZ, so their RTC drifts. nowMs() stamps each burst with
-            // corrected time on WiFi, raw device clock on cellular.
-            val ts = TimeSync(this).also { it.start() }
+            // corrected time on WiFi, raw device clock on cellular. When the
+            // system clock has drifted >2 s, a Device Owner build also hard-sets
+            // it (Knox builds aren't DO — Knox Manage owns date/time policy there).
+            val kioskCtl = com.dronesensor.app.admin.KioskController(this)
+            val ts = TimeSync(this, onLargeSkew = { correctedNow ->
+                if (kioskCtl.trySetSystemTime(correctedNow)) {
+                    android.util.Log.i("AudioCaptureService", "system clock corrected via SNTP")
+                }
+            }).also { it.start() }
             val p = AudioFrameProducer(
                 context = this,
                 sampleRateHz = config.sampleRateHz,

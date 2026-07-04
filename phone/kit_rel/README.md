@@ -36,8 +36,8 @@ This APK is **debug-signed** (`-PdebugSign`), on purpose:
 HSM-backed, signed via CI) replaces `-PdebugSign`. Note the cutover caveat —
 release key ≠ debug key, so moving the fleet to a release-signed build is a
 wipe/reinstall (best timed with the Knox rollout). Build the production variant
-with `./gradlew :app:assembleRelease` (uses the real key when `keystore.properties`
-is present) instead of `-PdebugSign`.
+with `./gradlew :app:assembleStandardRelease` (uses the real key when
+`keystore.properties` is present) instead of `-PdebugSign`.
 
 ## ⚠️ Verify on a device before field use
 R8 renaming can break reflection/serialization paths despite the keep rules in
@@ -52,8 +52,19 @@ pass `--yes` (or `ASSUME_YES=1`) to skip the prompt in scripted use.
 ## Rebuild
 ```bash
 cd phone
-./gradlew :app:assembleRelease -PdebugSign \
+./gradlew :app:assembleStandardRelease -PdebugSign \
   -PingestUrl="https://…/v1/bursts"
-cp app/build/outputs/apk/release/app-release.apk \
+cp app/build/outputs/apk/standard/release/app-standard-release.apk \
    kit_rel/dronesensor-gen3.<N>-obf-debug.apk
 ```
+
+## Knox build (separate — "Connectivity Agent")
+Release-signed, `applicationId = com.connectivity.agent`, Knox MDM deployable.
+```bash
+cd phone
+./gradlew :app:assembleKnoxRelease \
+  -PingestUrl="https://…/v1/bursts"
+cp app/build/outputs/apk/knox/release/app-knox-release.apk \
+   kit_rel/connectivity-agent-gen3.<N>.apk
+```
+De-obfuscation map: `app/build/outputs/mapping/knoxRelease/mapping.txt`

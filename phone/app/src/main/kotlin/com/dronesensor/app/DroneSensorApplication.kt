@@ -4,11 +4,13 @@ import android.app.Application
 import android.util.Log
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.config.ProvisioningPayload
+import com.dronesensor.app.health.CrashReporter
 import com.dronesensor.app.identity.DeviceIdentity
 
 class DroneSensorApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         val config = AppConfig.get(this)
         val identity = DeviceIdentity.get(this)
         applyBuildTimeProvisioning(config, identity)
