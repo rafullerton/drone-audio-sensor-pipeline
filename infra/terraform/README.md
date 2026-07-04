@@ -20,12 +20,24 @@ Deploys into an **existing** resource group (RG-scoped access to
 - `azurerm_storage_management_policy` — two rules:
   - **`sim/`** → tier to **Cold** immediately, **delete at ~48h** (cost proof).
   - **`prod/`** → **Hot → Cool (1d) → Archive (30d)**, optional delete.
-- `gov_receiver.tf` — `drone-audio-gov-receiver`, a **TEMPORARY** dual-path
-  (SAS/blob vs. direct/Redis) A/B latency harness Container App for a government
-  zip feed. Carries a **teardown reminder block** — remove it after the A/B.
+- `gov_receiver.tf` — `drone-audio-gov-receiver`, the **permanent** gov
+  blob→Redis ingress (SAS-written inbound container → 5 s FLAC bursts; poller
+  gated `gov_poll_enabled`, default true). Blob backend is out-of-band —
+  preserve it.
+- `specter.tf` — the parallel 16 kHz branch (`detector-16k` +
+  `validator-specter`), gated `enable_specter` (default **true** so applies
+  don't tear it down).
 - `iothub.tf` — **decommissioned 2026-06-20**: tombstoned to
   `iothub.tf.decommissioned`, both hubs deleted, `azurerm_iothub.main` removed
   from state. There is no IoT Hub / DPS / twin / C2D.
+
+> **Drift policy (Option A, 2026-07-02):** every container app sets
+> `lifecycle.ignore_changes` on **image and env** — both are managed out-of-band
+> with `az containerapp update`; Terraform owns structure (ingress, scale,
+> secret wiring, identity). Keep variable defaults equal to production truth —
+> they seed any recreate. A full plan without apply-time vars shows false
+> destroys on count-gated apps (notably `quarantine_watch_enabled`, default
+> false while the app runs) — prefer targeted applies.
 
 ## Deploy
 
@@ -77,16 +89,18 @@ export ARCHIVER_BLOB_ACCOUNT_URL="$(terraform output -raw archiver_account_url)"
 export ARCHIVER_BLOB_CONTAINER="$(terraform output -raw container_name)"
 ```
 
-## Out-of-band env (set on apps, not yet in TF)
+## Out-of-band env
 
-These are live on the deployed apps but should eventually land in Terraform:
+Env is deliberately out-of-band on every app (Option A above). The
+security-relevant values and their TF-default mirrors (`dataplane_variables.tf`):
 
 ```bash
-INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-   # phones (GRANITE-*) must sign; token feeders
-                                          # (ARGOS-SH* Shaw, webcam, GOV-*) are exempt
+INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-,IRONWOOD-,COOPER-,MESO-,BENCH-
+                                          # all phone site codewords must sign; token
+                                          # feeders (GOV-*/HNL*, webcam) are exempt
+INGEST_KEY_TTL_S=7776000                  # 90-day device keys
 ADMIN_DEVICES_SOURCE=registry             # admin Registered tab = signing registry
 ARCHIVER_SKIP_ORIGINS=sim,gov-noarchive   # don't archive sim / no-archive gov bursts
-SIM_MGMT_MODE=local                       # simulator self-manages (no central mgmt plane)
 ```
 
 ## Observe the cost proof

@@ -56,6 +56,8 @@ running apps, dispatch the workflow with **deploy = true**, or run
 `terraform apply -var="<svc>_image=<acr>.azurecr.us/<svc>:<sha>"`.
 
 For the **detector/validator deploy step to do anything to a real fleet**, the
-images must be the real-model variants (TF + Angels Envy head; Kilo Lani CNN) and
-the apps set `PRIMARY_MODE=real` / `VALIDATOR_BACKEND=kilo`. The default images
-run in mock mode.
+images must be the real-model variants (TF + Angels Envy head; the staged GANON
+`ganon_v4_pkg`) and the apps set `DETECTOR_PRIMARY_MODE=real` /
+`VALIDATOR_BACKEND=ganon-v4`. The default images run in mock mode. Feeders,
+admin, and the other services are **not** in the CI matrix — build them manually
+with `az acr build`.

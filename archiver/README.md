@@ -30,6 +30,13 @@ landed within ±`VOICE_SUPPRESSION_SECONDS` (60s) on that device — that's wher
 PII (human speech) is removed. A burst with no verdict at flush is fail-closed
 (treated as voice) per `ARCHIVER_VOICE_FAIL_CLOSED`.
 
+Also at flush: origins in `ARCHIVER_SKIP_ORIGINS` (default incl. `sim`) are
+acked and **never archived**; origins in `AUTO_ENROLL_ORIGINS` (default `gov`)
+are registered into `device_slots` as keyless token slots so they show on the
+admin Registered tab. Manifests are written under a separate `manifests/`
+prefix with their own lifecycle rule (Cool, never archived) so per-hour
+metadata stays online; the Cosmos `audio_catalog` gets one doc per hourly blob.
+
 ## Local end-to-end (no Azure account)
 
 Uses Azurite (Storage emulator) + Redis in docker. Short window so buckets flush

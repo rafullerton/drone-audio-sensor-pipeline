@@ -1,5 +1,10 @@
 # Drone sensor fleet simulator
 
+> **⏹ Cloud app disabled 2026-07-02** (`simulator_enabled=false`, app deleted;
+> images stay in ACR). Re-enable with a targeted apply for load tests — see
+> `docs/STRESS_TEST_1K.md`. Everything below still applies locally and on
+> re-enable.
+
 Simulates a fleet of sensor phones for the Azure build. The fleet is
 **BLANTONS-###** at the **Buffalo Trace** distillery (lat 38.2009, lon -84.8731),
 and it behaves exactly like real phones over the signed data plane:

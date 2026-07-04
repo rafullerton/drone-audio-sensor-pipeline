@@ -22,20 +22,23 @@ deploy simply leaves the flag off (most already default off).
 | **`simulator/`** (`drone-audio-simulator`) | Fake-phone fleet replaying baked clips — stress/load test rig. | `simulator_enabled = false` (default) | `tier=test` |
 | **`webcam_bridge/`** (`drone-audio-webcam-bridge`) | Public-webcam → ingest feeder, **R&D test gear** (`origin=sim`). | `webcam_bridge_enabled = false` (default) | `tier=test` |
 | **Admin "TAK" tab** (`/tak`) | View of `tak_receiver`'s received CoT. Diagnostic; benign with the receiver off (shows "no CoT"). | tied to `tak_receiver`; hide/remove the nav link + route for prod | — |
-| **`gov_receiver/`** (`drone-audio-gov-receiver`) | **TEMPORARY** dual-path SAS/blob-vs-direct/Redis A/B latency harness for a gov zip feed; has a TF teardown reminder. | don't keep past the A/B; tear down per the reminder block | `tier=test` |
 | **Baked sim audio** (`simulator/data/sim_clips/`, `sim_positives/`) | Replay + positive-injection test clips. | ship with the simulator only | — |
 | **Bootstrap local admin** (`jwehlen@gmail.com`) | Test/bootstrap admin credential in the `users` Cosmos container (force-reset). | provision real operators; remove/disable the test account for prod | — |
 | **Mock model modes** (`PRIMARY_MODE=mock`, `VALIDATOR_BACKEND=mock`) | No-TensorFlow stand-ins for local/dev. | prod uses real (`angels-envy` / `ganon-v4`) | — |
 
 ## NOT test (production components)
 
-`ingest`, `ast_filter` (Silero voice gate — parallel sidecar; container renamed
-`voice-filter` on next apply), `detector` (Angels Envy Triple Oak), `validator`
-(GANON v6p), `resampler`, `archiver`, `tak_publisher` (sink → real TAK endpoint),
-`admin` (the dashboard itself, minus the TAK tab), **`shaw_bridge`** (the live
-Shaw/QST feeder — a real audio source), the `phone/` app, and the backing stores
+`ingest`, `ast_filter` (Silero voice gate — parallel sidecar; app
+`drone-audio-voice-filter`), `detector` (Angels Envy Triple Oak), `validator`
+(GANON v6p "Phantom"), the **Specter** pair (`detector-16k` +
+`validator-specter`), `resampler`, `archiver`, `tak_publisher` (sink → real TAK
+endpoint), `admin` (the dashboard itself, minus the TAK tab),
+**`gov_receiver`** (the permanent gov blob→Redis ingress — a real audio
+source), the `phone/` app, and the backing stores
 (Redis C1, Cosmos serverless, Storage LRS, ACR, Log Analytics). **No IoT Hub** —
 decommissioned 2026-06-20; the device-signing management plane rides ingest + Cosmos.
+(`shaw_bridge` was removed 2026-07-02 — its upstream QST source is permanently
+down; the code stays in-repo as the pull-feeder recipe.)
 
 ## Production deploy checklist (turn the test stuff off)
 
@@ -48,9 +51,7 @@ decommissioned 2026-06-20; the device-signing management plane rides ingest + Co
    receiver off); seed real operator accounts and remove the `jwehlen@gmail.com`
    bootstrap credential; keep `admin_require_auth=true`; set
    `ADMIN_DEVICES_SOURCE=registry`.
-4. **Gov receiver:** tear down `drone-audio-gov-receiver` after the A/B per its
-   TF reminder block. (No IoT Hub to provision — decommissioned 2026-06-20.)
-5. **Verify:** `az resource list --tag tier=test` returns nothing in the prod RG.
+4. **Verify:** `az resource list --tag tier=test` returns nothing in the prod RG.
 
 > Keep this file current: any new test rig must be tagged `tier=test`, gated on an
 > `*_enabled` flag, and listed here.

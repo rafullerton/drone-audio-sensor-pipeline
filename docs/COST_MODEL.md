@@ -4,6 +4,12 @@ Derived from the live deployed footprint (see LLM_CONTEXT.md → "Deployed footp
 Figures are **USD, commercial Consumption rates** with a flagged **Gov uplift**;
 confirm against the Azure **Government** price sheet before quoting.
 
+> **2026-07-03 — baseline is now 10.0 vCPU / 20 GiB** (FTS pair + shaw-bridge
+> gone; Specter pair + gov-receiver + admin min=1 added — see the compute table).
+> All projection tables and both charts were **re-run at this baseline**
+> (`scripts/cost_projection.py`); the shift vs the June 8.0-vCPU model is a flat
+> **~+$65/mo Gov** at every fleet size — no slope change.
+>
 > **2026-06 — all hot-path models now MEASURED + cascade reworked.** The voice
 > gate moved AST → **Silero VAD** (~0.017 vCPU-s/burst). The detector moved to
 > **Angels Envy** first pass (YAMNet head, **0.054 vCPU-s/burst measured**;
@@ -59,7 +65,7 @@ Gov** at the active rate (~⅓ that idle).
 ⇒ every-burst hot path ≈ **0.025 vCPU per sensor** (1 sensor = 0.2 burst/s).
 Both ML models are ~30–40× cheaper than the previous model's guess.
 
-## Compute — always-on `min` replicas (24/7, live 2026-06-13)
+## Compute — always-on `min` replicas (24/7, live 2026-07-03)
 
 vCPU/GiB columns are the always-on contribution (per-replica × `min`); idle/active
 $ are commercial (×1.25 for Gov).
@@ -68,33 +74,32 @@ $ are commercial (×1.25 for Gov).
 |---|---|---|---|---|
 | voice-filter (Silero VAD, min=2) | 1.0 | 2 | 26 | 78 |
 | detector (Angels Envy Triple Oak, min=2) | 2.0 | 4 | 52 | 156 |
-| validator (GANON v6p, min=2) | 1.0 | 2 | 26 | 78 |
+| detector-16k (Specter stage 1, min=1) | 1.0 | 2 | 26 | 78 |
+| validator (GANON v6p Phantom, min=2) | 1.0 | 2 | 26 | 78 |
+| validator-specter (Specter stage 2, min=1) | 0.5 | 1 | 13 | 39 |
 | ingest | 0.5 | 1 | 13 | 39 |
 | resampler | 0.5 | 1 | 13 | 39 |
 | archiver | 0.5 | 1 | 13 | 39 |
-| shaw-bridge | 0.5 | 1 | 13 | 39 |
-| fts (FreeTAKServer core) | 1.0 | 2 | 26 | 78 |
-| fts-ui (proxy sidecar + Flask) | 0.75 | 1.5 | 19 | 58 |
+| gov-receiver | 0.5 | 1 | 13 | 39 |
 | tak-publisher | 0.25 | 0.5 | 6 | 20 |
-| review / admin (scale-to-zero, min=0) | — | — | 0 | 0 |
-| webcam-bridge / simulator (off) | — | — | 0 | 0 |
-| **always-on total** | **8.0 vCPU** | **16 GiB** | **~$207** | **~$624** |
+| quarantine-watch | 0.25 | 0.5 | 6 | 20 |
+| admin (min=1 since 2026-07-02 — cold starts killed) | 2.0 | 4 | 52 | 156 |
+| tak-receiver (min=0) / webcam / simulator / shaw-bridge (off) | — | — | 0 | 0 |
+| **always-on total** | **10.0 vCPU** | **20 GiB** | **~$259** | **~$781** |
 
-> Gov (×1.25): **~$259 idle / ~$780 active** per month. Commercial **~$207 / ~$624**.
+> Gov (×1.25): **~$324 idle / ~$976 active** per month. Commercial **~$259 / ~$781**.
 
-> **Live-validated 2026-06-13** (`az`, MCHMR/Gov): deployed footprint —
-> always-on baseline **8.0 vCPU / 16 GiB** (`review`+`admin` min=0, `webcam`+
-> `simulator` off); the hot-path consumers (ast/detector/validator) run **min=2**
-> for the data→detect <1s tail. **No IoT Hub** (S1 + F1 sim hub deleted
-> 2026-06-20; mgmt plane rides ingest + Cosmos); Redis
-> **C1**; Cosmos serverless (usgovtexas); Storage LRS Hot; ACR Basic; **Log
-> Analytics PerGB2018, 30-day retention** (~0.2–0.35 GB/day ≈ ~$30/mo Gov at low
-> load — but now feeds more apps incl. FTS/qst, so watch it). NOTE: billing-API
+> **Live-validated 2026-07-03** (`az containerapp list`, MCHMR/Gov): always-on
+> baseline **10.0 vCPU / 20 GiB**. Changes vs the 2026-06-13 8.0-vCPU model: the
+> FreeTAKServer pair (−1.75) and shaw-bridge (−0.5) are gone; the Specter pair
+> (+1.5), gov-receiver (+0.5), and admin min 0→1 (+2.0) were added. **No IoT
+> Hub**; Redis **C1**; Cosmos serverless (usgovtexas, + `soh_history` ~7 RU/SoH
+> write); Storage LRS Hot; ACR Basic; **Log Analytics PerGB2018, 30-day
+> retention**. NOTE: billing-API
 > read is RBAC-denied on the RG-scoped account, so dollar figures are bottom-up
 > from this rate card, not Cost-Management actuals.
 
-The 4.75 → 8.0 vCPU growth since 2026-06-07 is the FreeTAKServer pair (+1.75),
-the hot-path min=2 bump (+2.0), minus webcam off (−0.5). The earlier right-sizing
+The earlier right-sizing
 (detector 2/4→1/2, validator 1/2→0.5/1) still holds per-replica. KEDA adds active
 replicas above the baseline only under burst load.
 
@@ -103,27 +108,24 @@ replicas above the baseline only under burst load.
 Redis C1 $75 · Cosmos serverless ~$15 · Storage ~$5 ·
 ACR Basic $5 · Log Analytics ~$50 = **~$150/mo** (was ~$175; −$25 IoT Hub eliminated)
 
-## Totals (current load, ~10 sensors)
+## Totals (current load, ~few sensors)
 
-Compute (idle floor → active ceiling) + backing ~$150 commercial (~$188 Gov;
-down from ~$175/~$219 — the −$25 IoT Hub is gone, shaving ~$25/mo commercial /
-~$31/mo Gov off every figure below; the table is not yet re-run):
+Compute (idle floor → active ceiling) + backing ~$150 commercial (~$188 Gov):
 
 | | Monthly | Annual |
 |---|---|---|
-| Commercial (idle floor → active ceiling) | **$382 – $799** | **$4.6k – $9.6k** |
-| **Gov (+~25% uplift, est)** | **$478 – $999** | **$5.7k – $12.0k** |
+| Commercial (idle floor → active ceiling) | **$409 – $931** | **$4.9k – $11.2k** |
+| **Gov (+~25% uplift, est)** | **$511 – $1,164** | **$6.1k – $14.0k** |
 
-Working number (lightly loaded, min replicas mostly idle): **~$382/mo commercial,
-~$478/mo Gov (~$5.7k/yr)**. The active *ceiling* (~$999/mo Gov) only applies under
-sustained load that keeps every min replica hot 24/7. (Prior 2026-06-07 model said
-~$560/mo Gov working / ~$735 ceiling — understated because it used the 4.75 vCPU
-baseline; the realistic floor is now ~$478 and the ceiling ~$999.)
+Working number (lightly loaded, min replicas mostly idle): **~$409/mo commercial,
+~$511/mo Gov (~$6.1k/yr)**. The active *ceiling* (~$1,164/mo Gov) only applies
+under sustained load that keeps every min replica hot 24/7.
 
 ## Scaling — current / 100 / 300 / 500 / 1000 sensors
 
-Model: **fixed baseline** (~$15/day Gov: always-on min replicas mostly idle +
-backing) **+ per-sensor variable**. Per sensor: compute ~0.025 vCPU ≈ $0.08/day
+Model: **fixed baseline** (~$17/day Gov: always-on min replicas mostly idle
+[$324/mo] + backing [~$188/mo]) **+ per-sensor variable**. Per sensor: compute
+~0.025 vCPU ≈ $0.08/day
 Gov + non-compute (SoH-to-Cosmos, Cosmos, Storage, Log Analytics) ~$1.6/sensor/mo ≈
 $0.05/day ⇒ **~$0.13/sensor/day Gov**. (No IoT-msg term — SoH now lands via signed
 `/v1/soh` on ingest, not IoT Hub.)
@@ -131,27 +133,28 @@ $0.05/day ⇒ **~$0.13/sensor/day Gov**. (No IoT-msg term — SoH now lands via 
 Single source of truth: **`scripts/cost_projection.py`** (also generates
 `Cost_Projection_Azure.{svg,png}`). Total/mo = Compute(flat) + Platform(grows
 with fleet) + Archive(grows with time); figures below are the **year-1 run-rate**
-(archive at ~12 mo), Gov.
+(archive at ~12 mo), Gov, re-run **2026-07-03** at the 10.0 vCPU baseline.
 
 | Sensors | bursts/s | **Daily (Gov)** | **Monthly (Gov)** | **Annual (Gov)** |
 |---:|---:|---:|---:|---:|
-| current (~10) | ~2 | ~$16 | ~$495 | ~$5.9k |
-| 100 | 20 | ~$32 | ~$0.96k | ~$11.6k |
-| 300 | 60 | ~$67 | ~$2.0k | ~$24k |
-| 500 | 100 | ~$101 | ~$3.0k | ~$36.5k |
-| 1000 | 200 | ~$188 | ~$5.6k | ~$67.7k |
+| 10 (≳ today's fleet) | ~2 | ~$19 | ~$559 | ~$6.7k |
+| 100 | 20 | ~$34 | ~$1.03k | ~$12.3k |
+| 300 | 60 | ~$69 | ~$2.07k | ~$24.8k |
+| 500 | 100 | ~$104 | ~$3.1k | ~$37.3k |
+| 1000 | 200 | ~$190 | ~$5.7k | ~$68.5k |
 
 Commercial ≈ Gov ÷ 1.25. Annual = 12 × monthly run-rate; **actual year-1 is
 ~5–10% lower** at large fleets (archive ramps from $0), and the **3-year run-rate
 is higher** as prod archive accumulates — see the Fleet×time chart. Band ≈
 **±40%**, now driven by **Log Analytics verbosity + Storage retention + SoH/Cosmos
-volume**, NOT compute (which is measured) and no longer IoT Hub units (decommissioned). The 2026-06-13 baseline correction
-(+8.0 vs 4.75 vCPU) adds ~$105/mo Gov flat — visible at the small end (current
-~$450 → ~$495), negligible at 1000 (~$5.0k → ~$5.6k incl. fuller platform/archive).
+volume**, NOT compute (which is measured) and no longer IoT Hub units
+(decommissioned). The 2026-07-03 baseline correction (10.0 vs 8.0 vCPU) adds
+~$65/mo Gov flat — visible at the small end (~$495 → ~$559), negligible at 1000
+(~$5.6k → ~$5.7k).
 
 > **vs prior models:** original (AST gate + assumed-heavy detector) put 1000
 > sensors at ~$1.66M/yr Gov; post-Silero estimate ~$849k; **measured AE/GANON +
-> right-sizing ⇒ ~$68k/yr** run-rate (~$61k actual year-1) — ~14× below the
+> right-sizing ⇒ ~$68.5k/yr** run-rate (~$62k actual year-1) — ~14× below the
 > original. The earlier "detector is the dominant uncertainty" is resolved: it's
 > cheap, and the residual uncertainty is Log Analytics + archive retention.
 
@@ -163,24 +166,24 @@ Container Apps horizontal autoscale and run the compute footprint on a
 a lower per-vCPU rate — worth it once the hot-path replicas run sustained-hot
 (the consumption *active* rate ~$94/vCPU/mo Gov is ~2× a 1-yr reserved VM). Rate
 anchored to the 2026-06 500-run crossover (~$8.3k/yr reserved at ~14.75 vCPU ⇒
-**~$47/vCPU/mo Gov**, 1-yr reserved incl. mem/overhead); provision vCPU = 8
+**~$47/vCPU/mo Gov**, 1-yr reserved incl. mem/overhead); provision vCPU = 10
 baseline + 0.02/sensor. **Platform + archive unchanged.** Chart:
 `Cost_Projection_Azure_PreAllocated.{svg,png}`; model in `scripts/cost_projection.py`.
 
 | Sensors | prov. vCPU | Compute/mo (reserved) | **Total/mo (yr-1)** | vs consumption |
 |--:|--:|--:|--:|--:|
-| 300  | 14 | $658   | **$1,792** | −$211/mo (−11%) |
-| 500  | 18 | $846   | **$2,614** | −$428/mo (−14%) |
-| 1000 | 28 | $1,316 | **$4,671** | −$973/mo (−17%) |
+| 300  | 16 | $752   | **$1,886** | −$181/mo (−9%) |
+| 500  | 20 | $940   | **$2,708** | −$399/mo (−13%) |
+| 1000 | 30 | $1,410 | **$4,765** | −$944/mo (−17%) |
 
 Day/month/year (Gov, blended — consumption <300, reserved ≥300):
 
 | Sensors | Day | Month | Year | mode |
 |--:|--:|--:|--:|--|
-| 10   | ~$16  | ~$495   | ~$5.9k  | consumption |
-| 100  | ~$32  | ~$963   | ~$11.6k | consumption |
-| 500  | ~$87  | ~$2,614 | ~$31.4k | **pre-allocated** |
-| 1000 | ~$156 | ~$4,671 | ~$56.0k | **pre-allocated** |
+| 10   | ~$19  | ~$559   | ~$6.7k  | consumption |
+| 100  | ~$34  | ~$1,028 | ~$12.3k | consumption |
+| 500  | ~$90  | ~$2,708 | ~$32.5k | **pre-allocated** |
+| 1000 | ~$159 | ~$4,765 | ~$57.2k | **pre-allocated** |
 
 Caveats (why UNTESTED): the headline excludes **HA/peak headroom (~+20% vCPU)**,
 the **orchestration layer** (AKS/VMSS control plane + ops), and reserved-capacity
@@ -199,8 +202,10 @@ Compute is no longer the driver, so the levers shifted:
 3. **SoH volume → Cosmos + Log Analytics** — SoH @ 60 s ≈ 1,440 reports/day/sensor
    now lands via signed `/v1/soh` on ingest (no IoT Hub units to bump). Lengthen the
    SoH interval to trim Cosmos writes + log lines at large fleets.
-4. **Fixed baseline** — 9 always-on min replicas. Drop more to scale-to-zero
-   (admin already) or share processes if idle cost matters at small fleets.
+4. **Fixed baseline** — ~15 always-on min replicas (10.0 vCPU). The deliberate
+   adds: admin min=1 (operator latency) and the Specter pair (model comparison) —
+   drop Specter (`enable_specter=false`) or share processes if idle cost matters
+   at small fleets.
 5. ~~Cheap voice gate~~ ✅ Silero. ~~Measure/optimize the detector~~ ✅ AE/Kilo
    measured + right-sized. **Edge/GPU inference is no longer needed for cost** —
    only pursue it for offline/disconnected operation or extreme (10k+) fleets.

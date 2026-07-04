@@ -39,7 +39,10 @@ PYTHONPATH=src python -m tak_publisher.main --redis-url redis://localhost:6379/0
 
 CoT type/stale/group are configurable (`TAKPUB_COT_*`); defaults match the GCP
 publisher (`a-u-A`, 180 s stale, group `Cyan`). Remarks carry the AE peak/score
-and the Kilo correlation.
+and the validator correlation. It reads only `detections` — the Specter branch's
+`detections_specter` never reaches TAK. Deployed sink today: `tak` → the
+internal test `tak_receiver` (admin TAK tab); point `TAKPUB_TAK_HOST` at a real
+TAK server for production.
 
 ## Layout
 ```

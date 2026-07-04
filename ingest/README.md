@@ -71,9 +71,12 @@ Then confirm they're consumable downstream (e.g. the resampler's smoke test, or
 
 Auth is **per-origin**, not a single global gate:
 
-- **Device-signed origins.** `INGEST_ENFORCE_SIGNED_PREFIXES` (e.g. `GRANITE-`)
+- **Device-signed origins.** `INGEST_ENFORCE_SIGNED_PREFIXES` (live:
+  `GRANITE-,IRONWOOD-,COOPER-,MESO-,BENCH-` — all phone site codewords)
   lists device-id prefixes that **must** carry a valid `X-Device-JWS` signature —
-  `401` otherwise. Signatures are verified against the Cosmos registry
+  `401` otherwise. A validly signed device **skips the bearer-token gate**
+  entirely (the signature is the auth). Signatures are verified against the
+  Cosmos registry
   (`device_keys` / `device_slots`). `INGEST_VERIFY_SIGNATURE=1` enables
   verification; `INGEST_REQUIRE_SIGNATURE=0` keeps the **global** require off so
   per-origin enforce is what's used.

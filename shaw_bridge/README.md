@@ -1,5 +1,10 @@
 # Shaw live-data bridge
 
+> **⏹ Removed from the cloud 2026-07-02.** The upstream Argos/QST remote
+> (`qst.project-argos.com`) is permanently down (DNS-dead), so the Container App
+> was deleted. This code stays as the **pull-API feeder recipe**; archived Shaw
+> audio in blob storage is a separate, healthy path (written by the archiver).
+
 Pulls **live audio for the real Argos SH-series sensors** from the QST API and
 feeds it into the Azure pipeline exactly like a phone would — so real Shaw audio
 runs through the same detector → validator → TAK cascade as the simulated fleet.

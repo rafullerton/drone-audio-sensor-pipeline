@@ -5,6 +5,15 @@ hour**, watching for the point where any stage stops keeping up, and prove the
 pipeline holds (or find and fix what breaks). Cost is explicitly not a
 constraint — this is a test tool.
 
+> **Snapshot warning (2026-07-03):** the "already done" values below were the
+> June test-prep state and have since been reverted/changed — steady state today
+> is detector 2/6, voice-filter 2/6, validator 2/4, resampler 1/3, and
+> `audio_bursts` MAXLEN **10000** (plus the Specter pair as a 5th/6th consumer
+> load on Redis, and the simulator app is **deleted** — re-enable via
+> `simulator_enabled=true` before any ramp). Re-derive the prep table against
+> live config before the next run; the procedure/walls/decision rules below
+> still stand.
+
 ## Already done (2026-06-11, live + in TF)
 
 | Change | Value | Why |
@@ -110,12 +119,9 @@ DROPPING hits, zero evictions, sim cycle on cadence, latency p50 within the
 known infra floor (~1.2 s; don't chase sub-second).
 
 **Revert after the test:** `simulator_enabled=false` + targeted apply; restore
-steady-state shape (ast 2/6, detector 2/6, validator 2/4, resampler 1/3,
-maxlens 2000 — the values in the tfvars comment) via `az containerapp update`
-+ tfvars edit in the same change.
+the steady-state shape (see the snapshot warning above for current values) via
+`az containerapp update` + tfvars edit in the same change.
 
 ## Out of scope for this test
-- IoT-side SoH for sim sensors (S1×1 only covers ~278 devices; sim runs
-  `SIM_MGMT_MODE=local`).
 - Archive cost: `ARCHIVER_SKIP_ORIGINS=sim` stays — sim audio is never blobbed.
 - The tak_publisher reclaim gap (drop sink; tracked separately, pre-TAK).
