@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Single source of truth for the Azure-Gov cost model + the Cost_Projection
-chart. Recalculated 2026-06-13 against the live deployed footprint.
+chart. Recalculated 2026-07-03 against the live deployed footprint.
 
-Correction vs the 2026-06-07 model: the always-on baseline was 4.75 vCPU; the
-live drone-audio footprint (simulator off) is 8.0 vCPU / 16 GiB — +3.25 vCPU
-from the FreeTAKServer pair (+1.75, incl. the nginx proxy sidecar), the hot-path
-consumers moving to min=2 (+2.0: ast/detector/validator), minus webcam-bridge
-off (-0.5). That is ~+$105/mo Gov FLAT at every fleet size. Backing services,
-per-sensor compute slope, and the archive term are unchanged (SKUs reconfirmed).
+Correction vs the 2026-06-13 model (8.0 vCPU / 16 GiB): the live drone-audio
+footprint is now 10.0 vCPU / 20 GiB — the FreeTAKServer pair (-1.75) and
+shaw-bridge (-0.5) are gone; the Specter 16k branch (+1.5: detector-16k +
+validator-specter), gov-receiver (+0.5), and admin min 0->1 (+2.0) were added
+(read via `az containerapp list` 2026-07-03). That is ~+$65/mo Gov FLAT at
+every fleet size vs the 8.0 model. Backing services, the per-sensor compute
+slope, and the archive term are unchanged (SKUs reconfirmed).
 
 Run with a matplotlib venv, e.g.:
   ../yamnet-drone-detector/.venv/bin/python scripts/cost_projection.py
@@ -24,7 +25,7 @@ GOV = 1.25  # Government uplift over commercial Consumption rates
 # Container Apps idle (warm min-replica) rates: $0.000008/vCPU-s, $0.000001/GiB-s
 _IDLE_V = 0.000008 * 86400 * 30
 _IDLE_M = 0.000001 * 86400 * 30
-BASELINE_VCPU, BASELINE_GIB = 8.0, 16.0           # live drone-audio, simulator off
+BASELINE_VCPU, BASELINE_GIB = 10.0, 20.0          # live drone-audio 2026-07-03 (incl. Specter pair, gov-receiver, admin min=1; simulator off)
 BASE_IDLE_GOV = (BASELINE_VCPU * _IDLE_V + BASELINE_GIB * _IDLE_M) * GOV   # ~$259
 PER_SENSOR_COMPUTE = 2.03                          # $/sensor/mo Gov (measured; unchanged)
 
@@ -64,7 +65,7 @@ def total(s, month):
 # Container Apps autoscale and run the whole compute footprint on a pre-allocated
 # (reserved) VM pool billed FLAT 24/7. Rate anchored to LLM_CONTEXT.md's 500-sensor
 # crossover (~$8.3k/yr reserved at ~14.75 vCPU => ~$47/vCPU/mo Gov, ~1-yr
-# reserved incl. mem/overhead). Provision vCPU = 8 baseline + 0.02/sensor (peak
+# reserved incl. mem/overhead). Provision vCPU = baseline + 0.02/sensor (peak
 # hot-path); HA/peak headroom (~+20%) and the orchestration layer (AKS/VMSS) are
 # NOT in the headline. Platform + archive are unchanged. 3-yr reservations
 # (~$29/vCPU/mo Gov) would cut the compute term ~40%.
@@ -91,9 +92,9 @@ def total_blended(s, month):
 
 # --- day / month / year table (year-1 run-rate, archive at ~12 mo) ---------
 def print_table():
-    print(f"baseline idle (8.0 vCPU / 16 GiB) = ${BASE_IDLE_GOV:.0f}/mo Gov\n")
+    print(f"baseline idle ({BASELINE_VCPU} vCPU / {BASELINE_GIB:.0f} GiB) = ${BASE_IDLE_GOV:.0f}/mo Gov\n")
     print(f"{'Sensors':>8} {'Day':>8} {'Month':>9} {'Year':>9}   (Gov, year-1 run-rate)")
-    for s in (10, 100, 500, 1000):
+    for s in (10, 100, 300, 500, 1000):
         m = total(s, 12)            # ~steady within year 1
         print(f"{s:>8} {m/30:>7.0f}  {m:>8.0f}  {m*12/1000:>7.1f}k")
     print("\nGov = commercial x1.25. Year = 12x month (run-rate); actual year-1 is "
@@ -103,7 +104,7 @@ def print_table():
     print(f"\n--- BLENDED: consumption <{PREALLOC_THRESHOLD}, PRE-ALLOCATED VMs "
           f">={PREALLOC_THRESHOLD} (UNTESTED, ${RESERVED_RATE:.0f}/vCPU/mo Gov) ---")
     print(f"{'Sensors':>8} {'Day':>8} {'Month':>9} {'Year':>9} {'mode':>13} {'vs consum.':>11}")
-    for s in (10, 100, 500, 1000):
+    for s in (10, 100, 300, 500, 1000):
         m = total_blended(s, 12)
         mode = "pre-alloc" if s >= PREALLOC_THRESHOLD else "consumption"
         delta = total_blended(s, 12) - total(s, 12)
@@ -137,7 +138,7 @@ def make_chart():
             ax.set_ylabel("USD / month (Azure Gov)", fontsize=9)
             ax.legend(fontsize=8, loc="upper left")
     fig.suptitle("Drone-Audio Sensor — Azure Government monthly cost vs fleet size & time "
-                 "(8.0 vCPU baseline, recalc 2026-06-13)", fontsize=13, fontweight="bold")
+                 f"({BASELINE_VCPU} vCPU baseline, recalc 2026-07-03)", fontsize=13, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.95])
     fig.savefig("Cost_Projection_Azure.svg")
     fig.savefig("Cost_Projection_Azure.png", dpi=130)

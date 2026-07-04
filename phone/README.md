@@ -34,14 +34,18 @@ phone ───────────┤      • SoH: SohUploader -> signed P
   (wipe/reboot); `KeyRotator` learns expiry via `/v1/enrollment/status` and
   rotates before expiry (new pubkey signed by the current key ->
   `/v1/enrollment/rotate` -> Azure-signed ACK). No audio ever crosses this plane.
-- **Data — HTTPS ingest.** `stream/AudioUploader` encodes each 5-second burst
+- **Data — HTTPS ingest.** `audio/AudioFrameProducer` captures at **48 kHz
+  native** and anti-alias decimates to 16 kHz (`AntiAliasDecimator`,
+  Blackman-windowed sinc, /3 — fixes 6.5–8 kHz aliasing; falls back to direct
+  16 k if the native rate won't open). `stream/AudioUploader` encodes each
+  5-second burst
   to FLAC and POSTs it (metadata in headers, FLAC in the body) to the ingest
   endpoint, signing the burst with an ES256 compact JWS in the `X-Device-JWS`
   header (`audio_sha256` binds the body). Ingest `XADD`s it to the Redis stream.
   This is the production analog of the simulator's direct Redis write — real
-  phones never reach Redis. Phones (device-id prefix `GRANITE-`) **must** carry a
-  valid signature (`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-`); token-auth feeders
-  are exempt.
+  phones never reach Redis. Phones (any site-codeword device-id prefix) **must**
+  carry a valid signature (`INGEST_ENFORCE_SIGNED_PREFIXES`) — the signature is
+  the auth, no bearer token; token-auth feeders are exempt.
 
 ## Destination concealment (encrypted ≠ hidden)
 
@@ -154,13 +158,20 @@ factory-fresh hardware:
 adb shell dpm set-device-owner com.dronesensor.app/.admin.DeviceOwnerReceiver
 ```
 
-## Prebuilt kit (fastest — no toolchain)
+## Prebuilt kits (fastest — no toolchain)
 
-`phone/kit/` ships a ready-to-flash bundle so a field tech can provision a phone
-without the Android build tools:
+Two ready-to-flash bundles so a field tech can provision a phone without the
+Android build tools — same `provision.sh` flow, different APK:
 
-- `dronesensor-gen3.<N>-debug.apk` — prebuilt app with the Gov-cloud ingest URL
-  baked in.
+- **`phone/kit/`** — plain debug build (readable stacks; dev/bench use).
+- **`phone/kit_rel/`** — **R8-obfuscated** build for field devices (still
+  debug-signed as an interim; see `kit_rel/README.md` for the signing story and
+  the mandatory on-device smoke test).
+
+Each contains:
+
+- `dronesensor-gen3.<N>[-obf]-debug.apk` — prebuilt app with the Gov-cloud
+  ingest URL baked in.
 - `provision.sh` — one command that runs **steps 3–5 below** (install → set
   Device Owner → keep awake + launch → watch logcat until it files `PENDING`).
 
@@ -324,8 +335,9 @@ admin **Sensors** page under its site (SoH posts every ~60 s).
 
 ## ⚠️ Status / caveats
 
-- **Not compiled in this environment** (no Android SDK/device here). It is a
-  faithful, reviewable port.
+- **Deployed on real Galaxy S8 hardware** (GRANITE + MESO fleets). Current build
+  **Gen 3.30** — bump `versionCode` **and** `versionName` on *every* phone code
+  change (OTA comparison + dashboard depend on it).
 - **IoT-free.** `AppConfig.iotEnabled` defaults `false` and `IotHubManager` is
   never started; all management runs over the signed HTTPS paths above.
 - Audio is **5-second bursts** now (was 1-second frames on GCP), matching the
@@ -334,9 +346,10 @@ admin **Sensors** page under its site (SoH posts every ~60 s).
 ## Layout
 
 ```
-kit/                          prebuilt phone kit (flash without the toolchain)
+kit/                          prebuilt phone kit, plain debug build
   dronesensor-gen3.<N>-debug.apk   prebuilt app, ingest URL baked in
   provision.sh                one-command USB provisioner (install→owner→watch)
+kit_rel/                      hardened kit — R8-obfuscated build (see its README)
 app/src/main/kotlin/com/dronesensor/app/
   DroneSensorApplication.kt   first-launch provisioning
   MainActivity.kt             status + installer Wi-Fi UI

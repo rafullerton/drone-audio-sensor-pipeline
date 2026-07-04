@@ -21,6 +21,7 @@ import com.dronesensor.app.BuildConfig
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.location.GeoPoint
 import org.json.JSONObject
+import java.io.File
 
 /**
  * Builds a state-of-health telemetry payload as JSON, sent to IoT Hub as a
@@ -29,6 +30,9 @@ import org.json.JSONObject
  * sim and real devices.
  */
 object DeviceHealthSnapshot {
+
+    private data class CpuStats(val total: Long, val idle: Long)
+    private var prevCpuStats: CpuStats? = null
 
     fun captureJson(
         context: Context,
@@ -39,6 +43,7 @@ object DeviceHealthSnapshot {
         lastSequence: Long,
         microphoneActive: Boolean,
         location: GeoPoint?,
+        pendingCrash: JSONObject? = null,
     ): String {
         val battery = batteryStatus(context)
         val config = AppConfig.get(context)
@@ -66,6 +71,10 @@ object DeviceHealthSnapshot {
         o.put("txBytesCumulative", txBytesCumulative(context))
         o.put("lastRebootTimestampMs", config.lastRebootMs)
         o.put("lastRebootReason", config.lastRebootReason)
+        cpuUsagePercent()?.let { o.put("cpuUsagePercent", it) }
+        cpuTempC()?.let { o.put("cpuTempC", it) }
+        gpuTempC()?.let { o.put("gpuTempC", it) }
+        pendingCrash?.let { o.put("lastCrash", it) }
         if (location != null) {
             o.put("lat", location.latitude)
             o.put("lon", location.longitude)
@@ -80,7 +89,7 @@ object DeviceHealthSnapshot {
      * existing startup twin) — persistent + queryable by the admin without any
      * telemetry routing. Distinct from captureJson (the full D2C telemetry).
      */
-    fun reportedSoh(context: Context, location: GeoPoint?): Map<String, Any?> {
+    fun reportedSoh(context: Context, location: GeoPoint?, pendingCrash: JSONObject? = null): Map<String, Any?> {
         val b = batteryStatus(context)
         return linkedMapOf<String, Any?>(
             "sohReportedAtMs" to System.currentTimeMillis(),
@@ -99,6 +108,10 @@ object DeviceHealthSnapshot {
             "cellularRssiDbm" to cellularRssiDbm(context),
             "wifiRssiDbm" to wifiRssiDbm(context),
             "freeDiskBytes" to freeDiskBytes(),
+            "cpuUsagePercent" to cpuUsagePercent(),
+            "cpuTempC" to cpuTempC(),
+            "gpuTempC" to gpuTempC(),
+            "lastCrash" to pendingCrash,
         ).apply {
             if (location != null) {
                 put("location", linkedMapOf<String, Any?>(
@@ -138,6 +151,40 @@ object DeviceHealthSnapshot {
         val health = intent.getIntExtra(BatteryManager.EXTRA_HEALTH, 0)
         return Battery(percent, charging, tempDeciC, voltageMv, health)
     }
+
+    // Returns CPU usage % since the last call (null on the first call — no delta yet).
+    private fun cpuUsagePercent(): Double? = runCatching {
+        val line = File("/proc/stat").useLines { it.firstOrNull { l -> l.startsWith("cpu ") } }
+            ?: return null
+        val fields = line.trim().split("\\s+".toRegex())
+        // cpu user nice system idle iowait irq softirq steal guest guest_nice
+        val idle = fields[4].toLong()
+        val total = fields.drop(1).sumOf { it.toLong() }
+        val prev = prevCpuStats
+        prevCpuStats = CpuStats(total, idle)
+        if (prev == null) return null
+        val dTotal = total - prev.total
+        val dIdle = idle - prev.idle
+        if (dTotal <= 0) return null
+        ((dTotal - dIdle) * 100.0) / dTotal
+    }.getOrElse { null }
+
+    // Returns the maximum temperature in °C across thermal zones whose type contains typeFilter.
+    private fun thermalZoneTemp(typeFilter: String): Double? = runCatching {
+        val base = File("/sys/class/thermal")
+        if (!base.exists()) return null
+        base.listFiles { f -> f.isDirectory && f.name.startsWith("thermal_zone") }
+            ?.mapNotNull { zone ->
+                val type = File(zone, "type").takeIf { it.exists() }?.readText()?.trim() ?: return@mapNotNull null
+                if (!type.contains(typeFilter, ignoreCase = true)) return@mapNotNull null
+                File(zone, "temp").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+            }
+            ?.maxOrNull()
+            ?.let { it / 1000.0 }
+    }.getOrElse { null }
+
+    private fun cpuTempC(): Double? = thermalZoneTemp("cpu")
+    private fun gpuTempC(): Double? = thermalZoneTemp("gpu")
 
     private fun cellularRssiDbm(context: Context): Int {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE)

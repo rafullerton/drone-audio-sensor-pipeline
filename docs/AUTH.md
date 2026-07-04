@@ -2,8 +2,8 @@
 
 The admin dashboard (`drone-audio-admin`) gates every page behind an
 authenticated, provisioned user and filters all site-bearing data to the
-caller's allowed sites. The QST/review app is **not** affected — it keeps its
-"all" view.
+caller's allowed sites. The co-tenant QST app is **not** affected — it keeps its
+"all" view (the old `review/` app was deleted 2026-06-13).
 
 ## Model
 
@@ -23,8 +23,9 @@ request, so disabling a user takes effect immediately.
 
 Site filtering is one choke point: detections/sensors/devices are already
 normalized to a site (`site.py: normalize_site`), and `filter_by_site` drops
-anything not in the caller's set (admins bypass). Sites today: **Shaw, Patrick,
-R&D**.
+anything not in the caller's set (admins bypass). Sites today: **Patrick, Shaw,
+Buffalo Trace, Camp Lejeune, Honolulu, R&D** (the codeword map in `site.py` is
+the source of truth).
 
 ### Compensating controls (single-factor local logins)
 

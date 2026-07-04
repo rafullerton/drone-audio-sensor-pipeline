@@ -45,11 +45,16 @@ subscription). Override targets via `SENSOR_*` env vars (see each script header)
 
 ```bash
 scripts/sensor_cred.py list                                  # show the allowlist (tokens redacted)
-scripts/sensor_cred.py revoke PHONE-PATRICK-004 --apply       # stolen/compromised phone
-scripts/sensor_cred.py revoke PHONE-PATRICK-004 --wipe --apply # + signed /v1/device-config remote wipe
-scripts/sensor_cred.py revoke 'ARGOS-SHAW-*' --apply          # the Shaw GATEWAY token (highest value)
-scripts/sensor_cred.py rotate PHONE-PATRICK-003 --apply        # new token, retire old, push to device
+scripts/sensor_cred.py revoke GRANITE-004 --apply             # stolen/compromised phone
+scripts/sensor_cred.py revoke GRANITE-004 --wipe --apply      # + signed /v1/device-config remote wipe
+scripts/sensor_cred.py revoke 'GOV-*' --apply                 # a gateway/feeder token
+scripts/sensor_cred.py rotate GRANITE-003 --apply             # new token, retire old, push to device
 ```
+
+> Phones no longer bear ingest tokens at all — their **signature is the auth**
+> (per-origin enforce), so for a phone the meaningful kill is the **signing-key
+> revoke** (`--compromised`/`--wipe`, or flip `device_keys` status). The token
+> allowlist still gates every token feeder (gov, webcam, any gateway).
 
 - **revoke**: drops the device's token(s) from the allowlist (+ rolls `ingest`
   so it re-reads the secret). By default this is a **data-plane-only**,
@@ -64,9 +69,9 @@ scripts/sensor_cred.py rotate PHONE-PATRICK-003 --apply        # new token, reti
   reads). Prints the new token. Safe for the unattended fleet: a device offline
   during the rotation picks up the new token from its next `/v1/device-config`
   poll the moment it reconnects.
-- **Priority:** the `ARGOS-SHAW-*` gateway token is the highest-value credential
-  (valid for any `SH0xx` station) — rotate it first/most often. It lives in the
-  Shaw bridge container, not on a phone.
+- **Priority:** gateway-scope (`PREFIX-*`) tokens are the highest-value
+  credentials — one token covers a whole fleet — so rotate those first/most
+  often. They live in the gateway/feeder container, never on a phone.
 
 > NOTE: per-device revocation is *immediate and contained*. Rotation is now
 > recovery-safe (the device re-pulls from `/v1/device-config`), so a periodic
@@ -140,9 +145,9 @@ path → HTTP 400).
 
 ```bash
 scripts/ota_push.py --apply lock-apks                                  # make the apks container private
-scripts/ota_push.py --apply push app-release.apk 18 "Gen 3.18" PHONE-PATRICK-003 PHONE-PATRICK-004
-scripts/ota_push.py --apply push app.apk 18 "Gen 3.18" PHONE-PATRICK-003 --sas-hours 24
-scripts/ota_push.py --apply revoke-ota PHONE-PATRICK-004               # kill ONE phone's OTA access
+scripts/ota_push.py --apply push app-release.apk 30 "Gen 3.30" GRANITE-003 GRANITE-004
+scripts/ota_push.py --apply push app.apk 30 "Gen 3.30" GRANITE-003 --sas-hours 24
+scripts/ota_push.py --apply revoke-ota GRANITE-004                     # kill ONE phone's OTA access
 ```
 
 `lock-apks` removes anonymous access from the `apks` container (the SAS is the
@@ -175,11 +180,13 @@ scripts/quarantine_watch.py --enforce              # auto-revoke flagged devices
 scripts/quarantine_watch.py --enforce --interval 300   # loop every 5 min
 ```
 
-**Built, not deployed** (like `tier_sync`). It defaults to **alert-only** — tune
-the thresholds against real fleet baselines before enabling `--enforce`, then
-deploy as a small Container App / cron tick (managed identity for Cosmos+Redis;
-the revoke secret-write needs a Container Apps secret-set role). Auto-revoking a
-real sensor on a false positive is the risk — start alert-only.
+**Deployed ALERT-ONLY since 2026-06-19** as Container App
+`drone-audio-quarantine-watch` (scans every 300 s; logs anomalies, takes no
+action). Tune the thresholds against real fleet baselines before flipping
+`QUARANTINE_ENFORCE=1` — auto-revoking a shared gateway token on a false
+positive would drop every station behind it, so enforce stays off. Its TF var
+`quarantine_watch_enabled` defaults **false** — pass it true on any full apply
+or the running app gets destroyed.
 
 ---
 

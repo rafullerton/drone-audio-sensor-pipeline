@@ -97,7 +97,9 @@ PARALLEL=16 ./run.sh 2026/04/01 2026/06/06
 - **Data rights:** this copies ENSCO/Argos's bucket into the Azure tenant —
   confirm that's authorized before a bulk run.
 - Re-running is safe; `--force` re-encodes + overwrites a unit.
-- `device_id = ARGOS-SHAW-<station>` matches the live Shaw-bridge naming, so
-  backfilled history and live audio share a device timeline in the catalog.
+- `device_id = ARGOS-SHAW-<station>` matches the Shaw-bridge naming **at the
+  time of the backfill** — live ids were later renamed `ARGOS-SH###` ("SHAW"
+  dropped from the data-plane id, 2026-06-20), so a full device timeline spans
+  both prefixes in the catalog.
 - Scope tightly first (`STATIONS=` + a short date range) to validate before the
   full sweep.

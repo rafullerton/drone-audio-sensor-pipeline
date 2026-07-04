@@ -37,6 +37,7 @@ class HealthReporter(
             while (isActive) {
                 val m = uploader.metrics.value
                 val location = locationProvider?.state?.value
+                val pendingCrash = CrashReporter.take(context)
                 val json = DeviceHealthSnapshot.captureJson(
                     context = context,
                     deviceId = DeviceIdentity.get(context).deviceId,
@@ -46,8 +47,9 @@ class HealthReporter(
                     lastSequence = m.lastAckedSequence,
                     microphoneActive = producer.isActive.value,
                     location = location,
+                    pendingCrash = pendingCrash,
                 )
-                val reportedSoh = DeviceHealthSnapshot.reportedSoh(context, location)
+                val reportedSoh = DeviceHealthSnapshot.reportedSoh(context, location, pendingCrash)
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
                 // the loop before the signed SoH path runs. This decoupling is the
                 // point of the cutover: the new path must not depend on IoT working.

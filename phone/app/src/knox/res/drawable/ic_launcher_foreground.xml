@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Signal bars icon — 4 bars of increasing height, centered in the 108dp
+  adaptive icon canvas. Safe zone is the inner 72dp (x/y 18–90).
+  Bars: 10dp wide, 4dp gap, increasing height 14/24/34/44dp, base at y=78.
+  Total bar group width = 4×10 + 3×4 = 52dp, centered → x start = 28dp.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Bar 1 (shortest) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,78 L28,64 Q28,62 30,62 L36,62 Q38,62 38,64 L38,78 Q38,80 36,80 L30,80 Q28,80 28,78 Z" />
+
+    <!-- Bar 2 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M42,78 L42,54 Q42,52 44,52 L50,52 Q52,52 52,54 L52,78 Q52,80 50,80 L44,80 Q42,80 42,78 Z" />
+
+    <!-- Bar 3 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M56,78 L56,44 Q56,42 58,42 L64,42 Q66,42 66,44 L66,78 Q66,80 64,80 L58,80 Q56,80 56,78 Z" />
+
+    <!-- Bar 4 (tallest) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M70,78 L70,34 Q70,32 72,32 L78,32 Q80,32 80,34 L80,78 Q80,80 78,80 L72,80 Q70,80 70,78 Z" />
+
+</vector>

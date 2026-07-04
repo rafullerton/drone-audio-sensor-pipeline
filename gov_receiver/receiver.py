@@ -59,7 +59,14 @@ POLL_S = float(os.environ.get("RECV_POLL_S", "3"))
 # but does NOT start the blob poller — so uploaded *.zip blobs ACCUMULATE in the
 # container (not consumed/deleted) and can be inspected before we trust ingest.
 POLL_ENABLED = os.environ.get("RECV_POLL_ENABLED", "1").strip().lower() in ("1", "true", "yes")
-STREAM = os.environ.get("RECV_STREAM", "audio_bursts")
+# Ring choice is GEOGRAPHIC (2026-07-04): US stations (50 states + DC) → the
+# QUAD ring (Angels Envy/GANON cascade); OCONUS (foreign, territories, open
+# water) → the OWA ring (Stagg → detections direct). Unknown location → OWA
+# (the gov feed's growth is OCONUS) with a log warning. RECV_STREAM is honored
+# as a legacy override for the OWA ring name.
+QUAD_STREAM = os.environ.get("RECV_QUAD_STREAM", "audio_bursts")
+OWA_STREAM = os.environ.get("RECV_OWA_STREAM",
+                            os.environ.get("RECV_STREAM", "audio_bursts_owa"))
 MAXLEN = int(os.environ.get("RECV_MAXLEN", "2000"))
 BURST_S = float(os.environ.get("RECV_BURST_S", "5"))
 BLOB_HOST = f"https://{ACCOUNT}.blob.core.usgovcloudapi.net"
@@ -77,11 +84,52 @@ def _flac(samples: np.ndarray, sr: int) -> bytes:
 # The sender's `group` is an opaque code ("HI"); map it to the operator-facing
 # site. Extend as new gov groups/locations come online.
 GROUP_SITE = {"HI": "Honolulu"}
+# Known groups' US-ness (rings for mapped groups without trusting per-upload
+# GPS): Hawaii is a US state → quad.
+GROUP_US = {"HI": True}
 
 
-def _site_for(group) -> str:
+def _site_ring_for(group, lat=None, lon=None) -> tuple[str, str]:
+    """(site, stream) for a station.
+
+    Site: mapped group; unmapped group verbatim; no group → geolocated
+    (US state / country / water body).
+    Ring: US (50 states + DC) → QUAD_STREAM; OCONUS/water → OWA_STREAM;
+    undeterminable (no group knowledge AND no usable location) → OWA + warn.
+    """
+    from geo_site import locate
     g = str(group or "").strip()
-    return GROUP_SITE.get(g.upper(), g)
+    if g and g.upper() in GROUP_SITE:
+        site = GROUP_SITE[g.upper()]
+        us = GROUP_US.get(g.upper())
+    elif g:
+        site = g
+        us = locate(lat, lon)["us"]
+    else:
+        info = locate(lat, lon)
+        site, us = info["site"], info["us"]
+    if us is None:
+        log.warning("ring undeterminable (group=%r, loc=%s) — defaulting to OWA",
+                    g or None, "y" if isinstance(lat, (int, float)) else "n")
+        us = False
+    return site, (QUAD_STREAM if us else OWA_STREAM)
+
+
+def _device_fallback(group, lat, lon) -> str:
+    """Stable synthetic id for an upload with NO device_id. The old literal
+    "GOV" collapsed every id-less sender into one device; instead derive a
+    deterministic id from what does distinguish stations — group + coarse
+    location (2 decimals ≈ 1.1 km, GPS-jitter safe): GOV-<GROUP>-<hash> /
+    GOV-<hash>. Senders with identical metadata are genuinely
+    indistinguishable and share an id (transport-level trust only)."""
+    import hashlib
+    g = str(group or "").strip().upper()
+    la = f"{lat:.2f}" if isinstance(lat, (int, float)) else ""
+    lo = f"{lon:.2f}" if isinstance(lon, (int, float)) else ""
+    if not (g or la):
+        return "GOV-UNKNOWN"
+    h = hashlib.sha1(f"{g}|{la}|{lo}".encode()).hexdigest()[:6].upper()
+    return f"GOV-{g}-{h}" if g else f"GOV-{h}"
 
 
 def _num_bytes(v) -> bytes:
@@ -112,7 +160,7 @@ def _parse_start_ms(s) -> int | None:
     return ms
 
 
-def _xadd(*, device_id, seq, sr, captured_ms, audio, site, origin, transport,
+def _xadd(*, stream, device_id, seq, sr, captured_ms, audio, site, origin, transport,
           duration_ms, lat=None, lon=None, alt=None):
     now_ms = int(time.time() * 1000)
     fields = {
@@ -126,7 +174,7 @@ def _xadd(*, device_id, seq, sr, captured_ms, audio, site, origin, transport,
         b"kid": b"", b"signature_verified": b"0", b"transport": transport.encode(),
         b"audio": audio,
     }
-    _r.xadd(STREAM, fields, maxlen=MAXLEN, approximate=True)
+    _r.xadd(stream, fields, maxlen=MAXLEN, approximate=True)
 
 
 def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int) -> None:
@@ -137,11 +185,23 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         wname = next(n for n in z.namelist() if n.lower().endswith(".wav"))
         meta = jsonlib.loads(z.read(jname))
         wav_bytes = z.read(wname)
+    # Sensor location first — it feeds both the site fallback (geolocated) and
+    # the synthetic device id (RedVox/ENSCO nests it under `location`).
+    loc = meta.get("location") or {}
+    lat, lon, alt = loc.get("latitude"), loc.get("longitude"), loc.get("altitude")
     # Blob is the sole production path now (A/B done), so the device id is the
-    # sender's device_id verbatim — no "-SAS" path suffix. Site is the mapped
-    # group (e.g. HI -> Honolulu).
-    src = str(meta.get("device_id") or "GOV").strip()
-    site = _site_for(meta.get("group"))
+    # sender's device_id verbatim — no "-SAS" path suffix; an id-less upload
+    # gets a stable synthetic GOV-<group>-<hash> id (never the shared "GOV").
+    # Site: mapped group (HI -> Honolulu); unmapped group verbatim; no group ->
+    # geolocated from lat/lon (US state / country / water body).
+    src = str(meta.get("device_id") or "").strip() or _device_fallback(meta.get("group"), lat, lon)
+    site, stream = _site_ring_for(meta.get("group"), lat, lon)
+    try:  # ops breadcrumb: first sighting of a station = auto-created device
+        if not _r.hexists(b"sensors:audio", src.encode()):
+            log.info("[%s] NEW station auto-created: device=%s site=%s loc=%s",
+                     path_tag, src, site, "y" if isinstance(lat, (int, float)) else "n")
+    except Exception:  # noqa: BLE001 — breadcrumb only, never blocks ingest
+        pass
     # Real capture time: `captured_ms` if the sender ever adds it, else parse
     # `start_time`; only fall back to the blob/ingress time if BOTH are missing
     # (that fallback stamps ~upload time, not recording time — avoid it).
@@ -151,9 +211,6 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         captured_ms = ingress_ms
         log.warning("[%s] %s: no captured_ms/start_time — using ingress time", path_tag, src)
     captured_ms = int(captured_ms)
-    # Sensor location (RedVox/ENSCO nests it under `location`; drop empty station).
-    loc = meta.get("location") or {}
-    lat, lon, alt = loc.get("latitude"), loc.get("longitude"), loc.get("altitude")
     device_id = src
 
     data, sr = sf.read(io.BytesIO(wav_bytes), dtype="int16", always_2d=True)
@@ -165,16 +222,17 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         chunk = data[i:i + step]
         if len(chunk) < step // 2:  # drop a tiny trailing remainder
             break
-        _xadd(device_id=device_id, seq=n, sr=sr,
+        _xadd(stream=stream, device_id=device_id, seq=n, sr=sr,
               captured_ms=captured_ms + int(i / sr * 1000),  # offset by real samples
               audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
               duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
               lat=lat, lon=lon, alt=alt)
         n += 1
     ingress_lat = int(time.time() * 1000) - ingress_ms
-    log.info("[%s] %s: %d bursts, cap=%s ingress->xadd %dms, decode+enc %.0fms (site=%s, loc=%s)",
+    log.info("[%s] %s: %d bursts, cap=%s ingress->xadd %dms, decode+enc %.0fms (site=%s, ring=%s, loc=%s)",
              path_tag, device_id, n, captured_ms, ingress_lat,
-             (time.time() - t0) * 1000, site, "y" if lat is not None else "n")
+             (time.time() - t0) * 1000, site, "quad" if stream == QUAD_STREAM else "owa",
+             "y" if lat is not None else "n")
 
 
 # ---- SAS path: poll the gov blob, download, process, delete -----------------
@@ -232,7 +290,7 @@ def serve_http() -> None:
 
 if __name__ == "__main__":
     _r.ping()
-    log.info("gov dual-receiver up — stream=%s", STREAM)
+    log.info("gov dual-receiver up — quad=%s owa=%s", QUAD_STREAM, OWA_STREAM)
     if POLL_ENABLED:
         threading.Thread(target=poll_blob, daemon=True).start()
     else:

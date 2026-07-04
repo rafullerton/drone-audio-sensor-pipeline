@@ -328,6 +328,24 @@
             app:layout_constraintTop_toBottomOf="@id/labelBattery"
             tools:text="87%  ·  29.4°C" />
 
+        <TextView
+            android:id="@+id/labelEnrollment"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/enrollment_label"
+            android:textColor="@color/text_secondary"
+            app:layout_constraintTop_toBottomOf="@id/valueBattery" />
+
+        <TextView
+            android:id="@+id/valueEnrollment"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="16sp"
+            android:textColor="@color/text_primary"
+            app:layout_constraintTop_toBottomOf="@id/labelEnrollment"
+            tools:text="Pending approval  ·  readback 7A91-C0D4" />
+
     </androidx.constraintlayout.widget.ConstraintLayout>
 
 </FrameLayout>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        tools:replace="android:icon,android:roundIcon">
+
+        <!--
+          Under Knox Manage kiosk, Knox owns HOME — remove our HOME declaration
+          so we don't conflict with Knox's kiosk framework launcher.
+          The standard (USB/Device Owner) build keeps HOME via the main manifest.
+        -->
+        <activity android:name=".MainActivity">
+            <intent-filter tools:node="replace">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+</manifest>

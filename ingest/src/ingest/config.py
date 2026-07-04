@@ -29,6 +29,15 @@ class Config:
     stream_key: str = field(default_factory=lambda: _env("REDIS_STREAM", "audio_bursts"))
     maxlen: int = field(default_factory=lambda: _env_int("REDIS_MAXLEN", 2000))
 
+    # OWA site→ring routing. A site is EITHER Quad OR OWA: bursts whose
+    # (server-stamped) site is in INGEST_OWA_SITES (csv) are XADDed to the OWA
+    # ring (`audio_bursts_owa`, consumed by the Stagg pipeline → detections
+    # direct) instead of `audio_bursts` (the Angels Envy/GANON quad cascade).
+    # Empty (default) = no OWA sites; everything flows to the quad ring.
+    owa_stream_key: str = field(default_factory=lambda: _env("OWA_STREAM", "audio_bursts_owa"))
+    owa_sites_raw: str = field(default_factory=lambda: _env("OWA_SITES", ""))
+    owa_sites: frozenset = field(default_factory=frozenset)
+
     # Auth — PER-DEVICE bearer tokens.
     #   INGEST_AUTH_TOKENS = JSON map {token: owner}. A phone's token authorizes
     #     ONLY POSTs whose x-device-id == owner (a leaked phone token can't
@@ -78,6 +87,13 @@ class Config:
         self.device_map = dmap
         self.enforce_signed_prefixes = [p.strip() for p in self.enforce_prefixes_raw.split(",")
                                         if p.strip()]
+        self.owa_sites = frozenset(
+            s.strip() for s in self.owa_sites_raw.split(",") if s.strip())
+
+    def stream_for_site(self, site: str) -> str | None:
+        """Ring override for a burst: the OWA stream when the site is an OWA
+        site, else None (publish to the default quad stream)."""
+        return self.owa_stream_key if site and site in self.owa_sites else None
 
     def must_sign(self, device_id: str) -> bool:
         """A burst from this device MUST carry a valid signature (else 401)."""

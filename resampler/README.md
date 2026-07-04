@@ -7,7 +7,9 @@ stream is left untouched, so both rates are offered as first-class streams:
 
 ```
 phone/sim ─▶ audio_bursts (16k) ─┬─ group "archiver"   ─▶ blob (16k, kept for future use)
-                                 └─ group "resampler"  ─▶ audio_bursts_8k ─▶ detector (8k)
+                                 └─ group "resampler"  ─▶ audio_bursts_8k (buffer ring,
+                                        DEST_MAXLEN=2000 — feeds the selectable Kilo 8k
+                                        detector path; no always-on consumer today)
 ```
 
 **Why a real resampler, not decimation:** 16k→8k drops the Nyquist to 4 kHz, so

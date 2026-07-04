@@ -87,10 +87,12 @@ def normalize_site(site: str | None = None, device_id: str | None = None,
     # (origin=sim) is the archive-prevention flag, not a reason to hide the site.
     if "BUFFALO TRACE" in s or d.startswith("BLANTONS"):
         return "Buffalo Trace"
-    # Honolulu: the gov RedVox/ENSCO blob feed (origin=gov; group "HI" / HNL
-    # station ids). gov_receiver already stamps site="Honolulu", but map the raw
-    # group + device family too so a record groups right by id/origin alone.
-    if s in ("HONOLULU", "HI") or d.startswith("HNL") or o == "gov":
+    # Honolulu: the gov RedVox/ENSCO blob feed (group "HI" / HNL station ids).
+    # Match by group/station ONLY — NOT by origin=="gov": gov stations now get
+    # per-station sites (mapped group, or geolocated US-state/country/water when
+    # the upload has no group), so a blanket origin match would mislabel every
+    # new gov site as Honolulu.
+    if s in ("HONOLULU", "HI") or d.startswith("HNL"):
         return "Honolulu"
     # Webcam + legacy SIM-prefixed test gear group as R&D.
     if o == "webcam" or d.startswith(("WEBCAM", "SIM")):

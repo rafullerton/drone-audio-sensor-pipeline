@@ -57,9 +57,33 @@ class KioskController(private val context: Context) {
             }.onFailure { Log.w(TAG, "setKeyguardDisabled failed: ${it.message}") }
         }
 
+        // Keep screen on whenever the device is on any charger (AC=1, USB=2, wireless=4 → 7=all).
         runCatching {
-            mgr.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "0")
+            mgr.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "7")
         }.onFailure { Log.w(TAG, "setGlobalSetting STAY_ON_WHILE_PLUGGED_IN failed: ${it.message}") }
+
+        // Seal the lock-task surface: strip status bar, nav bar, and global-action menu
+        // so there is no UI path out of the kiosk. API 28+ only; silently skipped below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                mgr.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+            }.onFailure { Log.w(TAG, "setLockTaskFeatures failed: ${it.message}") }
+        }
+    }
+
+    /** Set the system clock to [trueMs] (SNTP-derived). Android refuses setTime()
+     *  while AUTO_TIME is on, so disable it first — on the WiFi-only fleet NITZ
+     *  never arrives to keep the clock right anyway. Returns false when not
+     *  device owner (e.g. Knox builds: Knox Manage owns date/time policy). */
+    fun trySetSystemTime(trueMs: Long): Boolean {
+        val mgr = dpm ?: return false
+        if (!isDeviceOwner) return false
+        runCatching {
+            mgr.setGlobalSetting(admin, Settings.Global.AUTO_TIME, "0")
+        }.onFailure { Log.w(TAG, "disable AUTO_TIME failed: ${it.message}") }
+        return runCatching { mgr.setTime(admin, trueMs) }
+            .onFailure { Log.w(TAG, "setTime failed: ${it.message}") }
+            .getOrDefault(false)
     }
 
     fun enterLockTask(activity: Activity) {
