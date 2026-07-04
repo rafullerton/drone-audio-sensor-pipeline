@@ -156,10 +156,12 @@ class RedisSink:
         boot_id: str = "",
         kid: str = "",
         signature_verified: bool = False,
+        stream_key: str | None = None,
     ) -> bytes:
         """Plain XADD (no replay check). Used for unsigned bursts and for SHADOW
         mode (verified-but-not-enforced): pass signature_verified + the signed
-        fields for observability without dropping anything."""
+        fields for observability without dropping anything. ``stream_key``
+        overrides the destination ring (OWA site → audio_bursts_owa)."""
         assert self._client is not None, "connect() first"
         fields = self._fields(
             device_id=device_id, session_id=session_id, seq=seq,
@@ -170,7 +172,8 @@ class RedisSink:
             signature_verified=signature_verified, transport=transport,
         )
         return await self._client.xadd(
-            self._cfg.stream_key, fields, maxlen=self._cfg.maxlen, approximate=True
+            stream_key or self._cfg.stream_key, fields,
+            maxlen=self._cfg.maxlen, approximate=True,
         )
 
     async def publish_burst_verified(
@@ -193,9 +196,12 @@ class RedisSink:
         boot_id: str,
         kid: str,
         transport: str = "direct",
+        stream_key: str | None = None,
     ) -> bytes:
         """Signed path: atomic revoked/replay/sequence check + XADD. Raises
-        [ReplayRejected] if duplicate, stale, or from a revoked kid."""
+        [ReplayRejected] if duplicate, stale, or from a revoked kid.
+        ``stream_key`` overrides the destination ring (OWA site →
+        audio_bursts_owa); dedup/seq/revocation keys are ring-independent."""
         assert self._client is not None, "connect() first"
         fields = self._fields(
             device_id=device_id, session_id=session_id, seq=seq,
@@ -212,7 +218,7 @@ class RedisSink:
 
         seq_base = f"{self._cfg.seq_prefix}{device_id}:{boot_id}"
         keys = [
-            self._cfg.stream_key.encode(),
+            (stream_key or self._cfg.stream_key).encode(),
             f"{self._cfg.dedup_prefix}{message_id}".encode(),
             seq_base.encode(),
             self._cfg.revoked_set.encode(),

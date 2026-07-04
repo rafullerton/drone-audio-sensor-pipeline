@@ -32,7 +32,16 @@ class Detector:
         self._cfg = cfg
         self._consumer = StreamConsumer(cfg)
         self._gate = Gate(cfg)
-        self._candidates = CandidatePublisher(cfg)
+        # Output stage by publish_mode: quad publishes candidates for GANON;
+        # the OWA/Stagg deployment (DETECTOR_PUBLISH=detections) publishes
+        # confirmed detections DIRECTLY (no validator stage).
+        if cfg.redis.publish_mode == "detections":
+            from .detection_publisher import DirectDetectionPublisher
+            self._candidates = DirectDetectionPublisher(cfg)
+        else:
+            self._candidates = CandidatePublisher(cfg)
+        # Quad = Angels Envy (or Kilo); OWA deployment sets PRIMARY_MODEL=stagg +
+        # SOURCE_STREAM=audio_bursts_owa. Site→ring routing is at ingest, not here.
         self._primary = build_primary(cfg)
         self._fired = 0
         self._floored = 0

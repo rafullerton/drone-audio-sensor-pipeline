@@ -42,7 +42,7 @@ Government**.
    │                    enroll/rotate /v1/enrollment/* · SoH /v1/soh · config+OTA+commands /v1/device-config
    │
    └── data: HTTPS POST ──▶ ingest ──XADD──▶ Redis: audio_bursts (16k, memory-only)
-                                                │  FOUR PARALLEL consumer groups read audio_bursts:
+                                                │  FIVE PARALLEL consumer groups read audio_bursts:
         ┌───────────────────┬───────────────────┼──────────────────────┬─────────────────────────────────────────┐
         │ grp "detector"    │ grp "resampler"   │ grp "archiver"       │ grp "ast" = voice_filter  (SIDECAR — parallel,
         ▼                   ▼                   ▼                      ▼   not in series ahead of the detector)
@@ -52,10 +52,12 @@ Government**.
     −50 dBFS RMS floor)                     voice:<msg_id> by burst   nothing reads the verdict until archive time.
         │ gate fires                        id → strips a voice burst
         ▼                                   unless a confirmed detn ±60 s
-   Redis: detection_candidates
-        │ grp "validator"
-        ▼
-   validator = GANON v6p "Phantom" (template match + RF TP/FP gate; Kilo selectable)
+   Redis: detection_candidates                  │ 5th grp "detector-16k" = SPECTER (parallel 16 kHz branch):
+        │ grp "validator"                       ▼ skips <16 kHz bursts (DETECTOR_MIN_SAMPLE_RATE=16000)
+        ▼                                   detection_candidates_16k → grp "validator-specter"
+   validator = GANON v6p "Phantom"              → detections_specter (label "Specter"; NOT on `detections`,
+   (template match + RF TP/FP gate;               so TAK never double-fires; admin Detections shows both)
+    Kilo selectable)
    confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ tak_receiver (admin TAK tab)
              └──▶ Cosmos DB (per-origin TTL: sim 1h / prod 1y)  ──▶ admin
                         ▲                                            └──▶ QST web app (front end SPA + back end API)
@@ -65,11 +67,30 @@ Government**.
                         │  audio source the Shaw bridge pulls from.
 ```
 
+**Two detection pipelines, routed per site at INGEST (NEW, no OWA site yet):** a site
+is **either Quad or OWA**. Ingest already stamps each burst's server-side `site`
+(`INGEST_DEVICE_MAP`) and routes by it to one of two rings: Quad → `audio_bursts` (the
+existing 8/16-parallel Angels Envy → GANON cascade + the Specter 16k branch); OWA →
+`audio_bursts_owa`, a **separate ring** consumed by the **Stagg** service (same detector
+image, `PRIMARY_MODEL=stagg`, `SOURCE_STREAM=audio_bursts_owa`) which writes **direct to
+`detections`** — no candidates, no GANON (GANON is a quad validator). Both converge on
+`detections` → TAK + Cosmos. Stagg = `yamnet_1.4.3.40` ONNX (256-mel log-mel, out
+`[UAS, OWA]`). DEPLOYED 2026-07-04 (owa-geo-v2): gov_receiver routes BY GEOGRAPHY — US → quad ring, OCONUS/water/unknown → `audio_bursts_owa`; Stagg = `drone-audio-detector-owa` (scale-to-zero + KEDA redis-streams wake). Phone sites all Quad (`INGEST_OWA_SITES` empty). Gov feed idle ⇒ no OWA traffic yet. Not production-calibrated (preprocessing reverse-engineered;
+OWA threshold untuned).
+
+```
+ingest (stamps site) ─┬─ Quad site ─▶ audio_bursts ─▶ AE/GANON cascade (+ Specter 16k) ─▶ detections
+                      └─ OWA site  ─▶ audio_bursts_owa ─▶ Stagg ─▶ detections (DIRECT, no GANON)
+gov_receiver ──GEO ROUTER──▶ US stations (incl. HI) → audio_bursts (QUAD) · OCONUS/water/unknown →
+                             audio_bursts_owa (auto-creates GOV-* stations; site = group map, else
+                             geolocated US state/country/water from lat/lon)
+```
+
 **Voice/PII gate (Silero VAD) — SIDECAR, not in series; strip at archive:**
 producers (ingest, simulator, bridges) write straight to `audio_bursts`. The
 **`ast_filter`** service (a Redis consumer group `ast`, may run N replicas) is
-just **one of four parallel consumers** of `audio_bursts` (alongside detector /
-resampler / archiver) — it scores voice and writes a per-burst verdict
+just **one of five parallel consumers** of `audio_bursts` (alongside detector /
+detector-16k / resampler / archiver) — it scores voice and writes a per-burst verdict
 (`<0|1>:<score>`) to a TTL'd Redis key **`voice:<msg_id>`** keyed by the
 audio_bursts stream entry id. It **forwards no audio and deletes no stream
 entries** (the stream is length-trimmed by the producers' `MAXLEN`). **Why
@@ -102,10 +123,10 @@ Silero. Real phones go through HTTPS `ingest`, same schema.)
 2026-06-20 (both hubs deleted).** Barrel Proof signing + the signed management
 endpoints (enroll/rotate/SoH/config) are the production identity, recovery, and
 control plane — there is no IoT Hub, DPS, device twin, C2D, or D2C telemetry
-anywhere. Both GRANITE phones run IoT-free and verify end-to-end on real Galaxy S8
-hardware (GRANITE-004 direct, GRANITE-003 via the GCP gateway). Enforce is
-**per-origin** (phones `GRANITE-*` MUST sign; token feeders exempt — see modes).
-Merged to `main` (PRs #3, #4). Plan:
+anywhere. Verified end-to-end on real Galaxy S8 hardware (GRANITE-004 direct, GRANITE-003
+via the GCP gateway; MESO fleet enrolled via the field pending-approval flow).
+Enforce is **per-origin** (all phone codeword prefixes MUST sign; token feeders
+exempt — see modes). Plan doc:
 `docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md` (gitignored, local-only).
 
 **Codewords (whiskey theme; see memory `device-signing-codewords`):**
@@ -114,6 +135,17 @@ Merged to `main` (PRs #3, #4). Plan:
 - **Barrel Proof** — the signed protocol (ES256 compact JWS in `X-Device-JWS`; the signed burst manifest binds the audio via `audio_sha256`)
 - **White Dog** — a pending (un-approved) phone in the enrollment review queue (admin **Pending Phones** page)
 - **Proofmark** — the device fingerprint (`kid` = base64url(SHA-256(SPKI)))
+
+**Site codewords (device ids NEVER embed the site):** every phone's data-plane id
+is `<CODEWORD>-<NNN>`, assigned server-side at enrollment approval. Map (mirrored
+in `admin/src/admin/site.py` + `ingest/src/ingest/codewords.py`; both must agree):
+**GRANITE**=Patrick · **IRONWOOD**=Shaw · **COOPER**=Buffalo Trace ·
+**MESO**=Camp Lejeune · **BENCH**=R&D. Adding a site = one row in both maps + the
+codeword prefix in `INGEST_ENFORCE_SIGNED_PREFIXES`. The approval flow claims the
+next free `<CODEWORD>-<seq>` scan-forward, checking slots + `audio_catalog` +
+Redis heartbeats so a retired number is never reused (`admin/repos/pending.py`).
+Non-phone sites: **Honolulu** (gov feed `HNL01`, token-auth) · Shaw's legacy
+token-feeder ids are `ARGOS-SH###`.
 
 **Why:** replace IoT-Hub-bound identity with a transport-neutral cryptographic one,
 so a phone's audio/SoH is provably from that device regardless of how it reaches
@@ -145,13 +177,15 @@ recompute `audio_sha256`). On success the burst is stamped `signature_verified=1
 
 **Enforcement (PER-ORIGIN — LIVE):** `INGEST_VERIFY_SIGNATURE=1`,
 `INGEST_REQUIRE_SIGNATURE=0` (global require off), and the per-origin gate
-**`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-`** — **phones (`GRANITE-*`) MUST sign**
-(401 on bad/absent, 409 replay, atomic Lua replay path); **token feeders are exempt**
-(`ARGOS-SH*` Shaw, webcam, `GOV-*`) and stay bearer-token-auth. This per-origin
-split is what let enforce go live without 403'ing the Shaw/gov/webcam feeders. (The
-earlier global-SHADOW mode — verify+stamp, never drop — is superseded by per-origin
-enforce; `INGEST_VERIFY_SIGNATURE`/`signature_verified`/`sensors:keystate` stamping
-still apply to every origin.)
+**`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-,IRONWOOD-,COOPER-,MESO-,BENCH-`** (all
+phone site codewords; TF default matches) — **phones MUST sign** (401 on
+bad/absent, 409 replay, atomic Lua replay path); **token feeders are exempt**
+(`ARGOS-SH*` Shaw, webcam, `GOV-*`/`HNL*`) and stay bearer-token-auth. This
+per-origin split is what let enforce go live without 403'ing the feeders.
+**Signed-fleet devices skip the bearer-token gate entirely** (`_check_auth`
+`signed=` exemption, fixed 2026-07-01 — before that every signature-only phone
+401'd on bursts; the signature IS the auth for enforced prefixes). Key TTL is
+**90 days** (`INGEST_KEY_TTL_S=7776000`, TF default).
 
 **Registry (two-model, Cosmos `drone` DB):** `device_slots` (PK `/device_id` →
 active_kid/pending_kid) + `device_keys` (PK `/kid` → public_key_jwk, status,
@@ -192,14 +226,16 @@ attestation verification, and the Easy-Auth-gated admin OTP-issuance API remain.
 | `simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips; **realistic SoH**; signs like a real phone | — → `audio_bursts` (Redis, signed) + signed `/v1/soh` | Python | ⏹ **DISABLED in cloud 2026-07-02** (app deleted; kept in repo, baked clips now tracked via **Git LFS** under `simulator/data/`; re-enable with `-var=simulator_enabled=true`). Was running 10 sensors (`BLANTONS-001..010 @ Buffalo Trace distillery`, Frankfort KY 38.2009/-84.8731 ~140 m, site `Buffalo Trace`, `origin=sim`). **IoT-FREE post-cutover (2026-06-20):** `SIM_MGMT_MODE=local` (no IoT Hub, no twins) and **`SIM_SIGNED=1`** — the sim signs BOTH bursts AND SoH exactly like a real phone (Barrel Proof), with a **status-learn key model** (learns expiry via `/v1/enrollment/status`; no force-rotate on boot). The fleet is ringed around Buffalo Trace **with altitude** (burst field `alt`). **`origin=sim` is the archive-prevention flag** (archiver `SKIP_ORIGINS` defaults include `sim` ⇒ simulated audio is **never archived**); the sim site is shown (admin no longer collapses sim to R&D). **Per-device clip override:** `SIM_AUDIO_SAMPLE_CLIP_DIR_OVERRIDES` (e.g. `BLANTONS-002 → /app/data/sim_shaw_empty_4h`). **Realistic SoH:** each fake phone runs a stateful `DeviceHealth` model (`device.py`) evolving per heartbeat — battery discharges idle / recharges below ~18 %; temp drifts warmer while charging, back to ambient idle; seeded out of phase. SoH fields (`batteryPercent`/`batteryTemperatureDeciC`/`charging`/`networkType`/`wifiRssiDbm`/`cellularRssiDbm`/`sohReportedAtMs`) post via the signed `/v1/soh` endpoint → `sensors:soh` (the admin reads these). `networkType=wifi`; the sim simulates both wifi + cell RSSI so both render. **Historical (pre-cutover, GONE):** the old narrative — `set_charging` C2D / direct-method, `SIM_MGMT_MODE=iothub` + `SIM_MGMT_CONN_JSON`, registering sim phones in the prod hub for visibility, twin reported-properties SoH — is obsolete (no IoT). The 500-sensor `staggered-v1` image stays in ACR for stress tests (1k runbook `docs/STRESS_TEST_1K.md`) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ⏹ **DISABLED/removed 2026-07-02** — the upstream **Argos/QST remote (`qst.project-argos.com`) is permanently DOWN** (pulls fail on DNS resolution); app deleted, count-gated off (empty `qst_client_secret`). Archived Shaw audio in blob storage is a separate, healthy path (written by the archiver, not this). History: was ✅ deployed (`shaw-bridge:argos-v1`, live-pull; **RENAMED 2026-06-20: device ids `ARGOS-SHAW-SH###` → `ARGOS-SH###`** — "SHAW" dropped from the data-plane id (a captured device shouldn't name its site); the **site label keeps "Shaw"** and admin `normalize_site` keys Shaw on the label / `ARGOS-` family. Ingest allowlist owner `ARGOS-SHAW-*` → `ARGOS-SH*` (covers old+new for a no-drop cutover); 33 IoT identities renamed `ARGOS-SHAW-*`→`ARGOS-*`; stale `ARGOS-SHAW-*` Redis heartbeats cleaned. `device_id_for` in `locations.py`. **2026-06-15 clean-WAV fix:** `qst.py fetch_audio` now pulls the EXTERNAL **`/api/v1/audio`** (clean RIFF/WAVE; sample rate from the `fmt` chunk), NOT the internal **`/api/stream/audio`** whose FRAMED binary/JSON frame headers leaked into the PCM as full-scale spikes = the **clicks / vertical lines**. Verified live SH006: stream-as-int16 = 56 spikes (header length fields 257/284 as samples) vs `/api/v1/audio` 0 spikes; post-deploy Shaw bursts all clean. Canonical fix in `jwehlen-cell/qst-client` (`qst.py` gitignored here, staged at build). **Archived pre-fix `prod/ARGOS-SHAW-*` FLAC still carry the clicks — re-backfill pending (Status).** Prior: `SHAW_WINDOW_SECONDS=120` > `POLL=15` for catch-up headroom — window==poll drifted live stations hours behind. **2026-06-13 odd-byte fix:** `qst.py fetch_audio` now trims an odd trailing byte before `np.frombuffer(<i2)` and swallows QST 404 as "no audio" — previously every odd-length QST response crashed the pull, was caught as a generic failure, and the cursor skipped the whole window, silently dropping ~half of every active station's audio. **Closer-to-live (same day):** `SHAW_LAG_SECONDS` 45→**20** (freshest burst ~27 s old vs ~55 s); made lossless by a cursor rule that **waits** (doesn't advance) on a partial sub-burst sliver at QST's frontier — cursor only **skips** on a *confirmed-empty* (404/empty) window, holds on a transient error, advances on real bursts. **Paced emission (`shaw-bridge:paced-v1`):** when caught up to the frontier the bridge now spaces each burst's POST ~`burst_seconds` apart (`PACE_EMISSION`/`PACE_MAX_BURSTS`) instead of dumping a poll's worth at once — bursts ARRIVE one-per-5 s like a phone, so the review/QST **Live** spectrogram renders a smooth stream instead of clumps-with-black-gaps; a backlog > `PACE_MAX_BURSTS` still flushes fast so catch-up is never throttled (trailing poll-wait absorbs the pacing time). Costs ~10 s of edge freshness (~40 s vs 27 s) for smoothness) |
 | `webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
-| `gov_receiver/` | **PERMANENT gov blob→Redis ingress** (blob/SAS path chosen 2026-07-02; A/B done) for a government `zip{json,wav}` feed. **SAS/blob path (production):** polls `govinboundmchmr/inbound` for **any `*.zip`** → download → unzip → 5 s FLAC bursts → device `<src>-SAS`, origin `gov` (archived), then **deletes the blob**. **DIRECT path (retained fallback, unused):** `HTTP POST /gov/upload` → `<src>-RDS`, origin `gov-noarchive` (not archived). Sender writes with a **6-month container write-SAS** (create+write, https, expires 2027-01-02, delivered out-of-band encrypted + separate passphrase); the poller lists/reads/deletes with the **account key**, independent of the SAS | blob `inbound` (+ `POST /gov/upload`) → `audio_bursts` | Python | ✅ **deployed + TF-managed** (`drone-audio-gov-receiver`, **imported into state 2026-07-02**, `ignore_changes=[image,env,secret]` so apply can't revert/destroy it — PR #43). Blob backend (account+container) is **out-of-band, preserve**. `GOV-*` ids token-auth (signature-exempt). **⚠️ ToDo #1: pause `poll_blob` until real packets can be inspected** — it consumes+deletes on a 3 s loop |
-| `phone/` (codeword **Bonded**) | Android app: **IoT-FREE** signed mgmt + HTTPS audio. Signs each burst (`X-Device-JWS`) + SoH; `EnrollmentProvisioner` (Knox managed-config OTP → `/v1/enrollment/*`), `KeyRotator`, `SohUploader` → `/v1/soh`, `ConfigPoller` → `/v1/device-config` (capture on/off, OTA, commands) | — → ingest (signed bursts + signed mgmt endpoints) | Kotlin | ✅ **on real S8s** (**GRANITE-003/004** — PATRICK phones renamed to the GRANITE codeword). `AppConfig.iotEnabled=false`, `IotHubManager` gated off (no IoT Hub/DPS/twin/C2D). **Capture start/stop is cloud-only via the signed `/v1/device-config`** (NOT C2D anymore) |
-| `ingest/` | HTTPS burst receiver + **the management plane** (signed `/v1/enrollment/*`, `/v1/soh`, `/v1/device-config`); **per-device bearer auth** for token feeders + **per-origin signature enforce** for phones | HTTPS → `audio_bursts` (+ `sensors:soh`, Cosmos registry) | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof ENFORCE (per-origin)** — `INGEST_VERIFY_SIGNATURE=1`/`INGEST_REQUIRE_SIGNATURE=0` + **`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-`** (phones MUST sign or 401; `ARGOS-SH*`/webcam/`GOV-*` feeders stay token-auth). Verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`; hosts the enroll/rotate/SoH/config endpoints (replaces IoT Hub). Writes `audio_bursts` directly. `INGEST_AUTH_TOKENS` + `INGEST_ENFORCE_SIGNED_PREFIXES` + signing env set out-of-band — see "Device signing" + Status |
+| `gov_receiver/` | **PERMANENT gov blob→Redis ingress** (blob/SAS path chosen 2026-07-02; A/B done) for a government `zip{json,wav}` feed. **SAS/blob path (production):** polls `govinboundmchmr/inbound` for **any `*.zip`** → download → unzip → 5 s FLAC bursts → device `<src>-SAS`, origin `gov` (archived), then **deletes the blob**. **DIRECT path (retained fallback, unused):** `HTTP POST /gov/upload` → `<src>-RDS`, origin `gov-noarchive` (not archived). Sender writes with a **6-month container write-SAS** (create+write, https, expires 2027-01-02, delivered out-of-band encrypted + separate passphrase); the poller lists/reads/deletes with the **account key**, independent of the SAS | blob `inbound` (+ `POST /gov/upload`) → `audio_bursts` | Python | ✅ **deployed + TF-managed** (`drone-audio-gov-receiver`, **imported into state 2026-07-02**, `ignore_changes=[image,env,secret]` so apply can't revert/destroy it — PR #43). Blob backend (account+container) is **out-of-band, preserve**. `GOV-*`/`HNL*` ids token-auth (signature-exempt). **Poller LIVE 2026-07-03** (`gov-receiver:live-v1`, `RECV_POLL_ENABLED=1`) after the paused-inspection window — payload fixes: use the feed's `start_time` as `captured_ms`, keep `location.{lat,lon,alt}`. Site **Honolulu**, device `HNL01`, `origin=gov` ⇒ archived |
+| `phone/` (codeword **Bonded**) | Android app: **IoT-FREE** signed mgmt + HTTPS audio. Signs each burst (`X-Device-JWS`) + SoH; `EnrollmentProvisioner` (Knox OTP auto-accept OR field no-OTP → Pending Phones approval → adopts `<CODEWORD>-NNN`), `KeyRotator` (rotate + deprovision-detect → re-enroll), `SohUploader` → `/v1/soh`, `ConfigPoller` → `/v1/device-config` (capture on/off, OTA, commands) | — → ingest (signed bursts + signed mgmt endpoints) | Kotlin | ✅ **on real S8s** (GRANITE + MESO fleets). **Current build Gen 3.30** (vc30): 48 kHz native capture + Blackman-sinc anti-alias FIR → /3 decimate to 16 k (`AntiAliasDecimator`); no on-screen start/stop; no site stored on-device. **Prebuilt kits:** `phone/kit/` (debug) + `phone/kit_rel/` (R8-obfuscated, debug-signed interim) — `provision.sh` (install→DO→watch; `--wipe` to reload). **ALWAYS bump versionCode/versionName on any phone code change** (OTA + dashboard depend on it). `AppConfig.iotEnabled=false`, `IotHubManager` gated off. **Capture start/stop is cloud-only via signed `/v1/device-config`** |
+| `ingest/` | HTTPS burst receiver + **the management plane** (signed `/v1/enrollment/*`, `/v1/soh`, `/v1/device-config`); **per-device bearer auth** for token feeders + **per-origin signature enforce** for phones; writes one Cosmos `soh_history` doc per verified SoH | HTTPS → `audio_bursts` (+ `sensors:soh`, Cosmos registry, `soh_history`) | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof ENFORCE (per-origin)** — `INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-,IRONWOOD-,COOPER-,MESO-,BENCH-` (phones MUST sign or 401; signed devices skip the token gate; `ARGOS-SH*`/webcam/`GOV-*` feeders stay token-auth). Verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`; hosts the enroll/rotate/SoH/config endpoints. `INGEST_REDIS_MAXLEN=10000`. `INGEST_AUTH_TOKENS` + signing env are secrets/out-of-band; prefix + TTL defaults are in TF (`dataplane_variables.tf`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **at flush joins the voice gate's `voice:<msg_id>` verdict by stream id, then strips a voice burst unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container; missing verdict ⇒ fail-closed) | `audio_bursts` (+ `voice:<msg_id>`) → Blob | Python | ✅ **deployed** (`archiver:skipsim-v1`, writing to Blob). **2026-06-20: `SKIP_ORIGINS` defaults to `sim`** — simulated audio is NEVER archived (acked + dropped, no blob/catalog; detection still runs). **Verdict-join LIVE 2026-06-18** with the voice sidecar (`ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED=true`): at flush MGETs `voice:<msg_id>` per burst; a present verdict sets is_voice, a missing one is fail-closed (treated as voice). Also carries the hourly-blob **dedup fix** (`HourBucket.add` dedups by stream id; reclaim idle-threshold raised above the bucket window) — stopped the ~2.5× duplication. **Auto-enroll (2026-07-03, `archiver:autoenroll-v1`):** at flush, token feeders in `AUTO_ENROLL_ORIGINS` (default `gov`) are registered into `device_slots` as **keyless "slot" docs** (`auth=token`, `active_kid=null`, `auto_enrolled`) — create-if-absent, cached per process — so a gov station (e.g. `HNL01`) shows in admin **Registered**. The admin renders keyless token slots as `key_state=token` (not a green "active"). The internet-facing gov_receiver stays unprivileged (no Cosmos) |
 | `tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:sidecar-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). ✅ **Triple Oak (−50 dBFS RMS floor) LIVE** since 2026-06-13 (shipped at code defaults `rms_floor=-50`/`model_version=triple-oak`; verified killing quiet-room FPs) — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS`; see Status |
+| `detector/` as **Stagg** (OWA) | 🆕 **separate OWA pipeline (NOT deployed) 2026-07-03**: same detector image run with `PRIMARY_MODEL=stagg` + `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Site routing is at INGEST (Quad vs OWA ring), not in the detector. `yamnet_1.4.3.40` ONNX (256-mel, out `[UAS, OWA]`) | `audio_bursts_owa` → `detections` | Python | ⏸ **not deployed — no OWA site.** Preprocessing reverse-engineered (no vendor spec) / threshold untuned — review before enrolling an OWA site (`models/stagg.py`) |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label **`Phantom`** (site codeword; `VALIDATOR_GANON_V4_NAME=Phantom` set 2026-07-02, was `ganon-v6p`/`ganon-v6p-cascade`); `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
+| **Specter** (`detector-16k` + `validator-specter`) | **parallel 16 kHz detection branch** (deployed 2026-07-02, `infra/terraform/specter.tf`, gated `var.enable_specter` default true): `drone-audio-detector-16k` is a 5th consumer group on `audio_bursts` with **`DETECTOR_MIN_SAMPLE_RATE=16000`** (8 kHz bursts — gov/Shaw — skip it) → `detection_candidates_16k` → `drone-audio-validator-specter` (same GANON cascade config/bank as prod, `VALIDATOR_GANON_V4_NAME=Specter`) → **`detections_specter`** (kept OFF `detections` so tak_publisher never double-fires; admin Detections labels rows Phantom/Specter via `_validator_label`) | `audio_bursts` → `detection_candidates_16k` → `detections_specter` + Cosmos | Python | ✅ **deployed** (`detector:rategate16k-v1` + `validator:reclaim-fast-v1`) |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=tak → `tak_receiver`** (2026-06-13) — sends CoT over internal TCP to the test receiver (`TAKPUB_TAK_HOST=drone-audio-tak-receiver`); heartbeat/PEL-redelivery/dedup retained. Set `tak_sink=drop` to log-only |
 | `tak_receiver/` | **CoT test receiver**: asyncio TCP server, parses newline-delimited CoT from tak_publisher → Redis `cot_received` (shown in admin **TAK** tab). NOT a real TAK server (no relay/EUD mgmt) | TCP 8087 (internal) → Redis `cot_received` | Python | ✅ **deployed** (`tak-receiver:v1`, `tak_receiver.tf`, internal TCP ingress, min=max=1) — replaces the removed FreeTAKServer for transport testing |
 | ~~`infra/terraform/fts.tf`~~ | **REMOVED 2026-06-13** — FreeTAKServer core + web UI deleted (apps, `fts.tf`, `fts_proxy/` nginx sidecar, `fts_*` vars, TF state). It was external + open (default admin/password, ephemeral state, broken status widget) and unused (no real TAK client ever connected). tak_publisher reverted to `drop`. | — | — | ❌ **deleted** |
@@ -229,20 +265,20 @@ checklist: **`docs/TEST_COMPONENTS.md`** (`az resource list --tag tier=test`).
   **OTA descriptor + remote commands (wipe/reboot)** → the same `/v1/device-config`.
   The phone runs **IoT-free** (`AppConfig.iotEnabled` default false; `IotHubManager`
   gated off). `ingest` enforces signatures **per-origin**
-  (`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-` → phones must be signed; `ARGOS-SH*`
-  Shaw feeders stay token-auth). Admin Registered tab reads the signing registry
+  (`INGEST_ENFORCE_SIGNED_PREFIXES=<all phone codeword prefixes>` → phones must
+  be signed; token feeders stay bearer-auth). Admin Registered tab reads the signing registry
   (`ADMIN_DEVICES_SOURCE=registry`). See the IoT-cutover Status entry. (Historical:
   IoT Hub carried device identity/DPS, SoH 60 s, C2D, twin desired/reported; it
   never carried audio — 256 KB cap + 4 KB metering made it wrong for ~100 KB bursts.)
 - **Data plane → Redis Streams (memory-only).** `audio_bursts` is the hot path.
   TLS-only Azure Cache for Redis, **no persistence (no AOF/RDB)** — audio never
-  lands on disk by design. Streams are length-trimmed (`MAXLEN`):
-  `audio_bursts` is **2000** (reverted 2026-06-12 with the stress-test teardown;
-  it was 6000 during the 500/1k tests). With the voice gate now a parallel
-  consumer (not a relay), `audio_bursts` is trimmed by its **producers** —
-  `INGEST_REDIS_MAXLEN` / `SIM_REDIS_MAXLEN` must agree because the lowest maxlen
-  wins the trim (the old `AST_SINK_MAXLEN` / `audio_bursts_raw` stream is retired).
-  The cache
+  lands on disk by design. Streams are length-trimmed count-capped rings
+  (`XADD MAXLEN ~`), **no time-based TTL** — entry lifetime = cap ÷ arrival rate.
+  Live caps (mirrored in `admin/src/admin/pipeline.py` STREAMS): `audio_bursts`
+  **10000** (`INGEST_REDIS_MAXLEN`, verified live 2026-07-02), `audio_bursts_8k`
+  2000, `detection_candidates[_16k]` 5000, `detections[_specter]` 10000.
+  `audio_bursts` is trimmed by its **producers** — all producer maxlens must
+  agree because the lowest wins the trim. The cache
   policy is `allkeys-lru`, so a full cache silently evicts whole keys — keep
   used_memory < 70% and `evicted_keys` at 0 (`scripts/redis_stream_check.py`
   checks both, plus per-group lag and trim-outran-delivery drops).
@@ -259,13 +295,18 @@ skew-free in-cloud latency; `captured_ms` is the DEVICE clock. (`is_voice`/
 consumer that writes them to the `voice:<msg_id>` side-channel keyed by the
 audio_bursts entry id; only the archiver reads them, at flush.)
 
-`audio_bursts_8k`: same + `source_rate`. `detection_candidates`: burst fields +
+`audio_bursts_8k`: same + `source_rate`. `detection_candidates` (+ the Specter
+twin `detection_candidates_16k`): burst fields +
 `ae_drone_score/ae_peak/ae_seconds_over/ae_over_count` + `audio`.
-`detections` (lightweight, no audio): `detection_id, device_id, captured_ms,
+`detections` (+ the Specter twin `detections_specter`; lightweight, no audio):
+`detection_id, device_id, captured_ms,
 received_ms, site, lat, lon, model_name, model_version, ae_*, validator,
-ganon_correlation, confirmed, confirmed_ms`. (`ganon_correlation`/`ganon_detail`
+ganon_correlation, confirmed, confirmed_ms`. `validator` is `Phantom` (prod 8k
+path) or `Specter` (16k branch) — set via `VALIDATOR_GANON_V4_NAME`; the admin
+`_validator_label` filter maps legacy `ganon*` values to Phantom.
+(`ganon_correlation`/`ganon_detail`
 are **legacy field names** kept for schema compat — they carry the active
-validator's score; admin/review read `kilo_correlation` OR `ganon_correlation`.)
+validator's score; admin reads `kilo_correlation` OR `ganon_correlation`.)
 Admin shows two latencies to `confirmed_ms`: **Sensor→Detect** (`captured_ms`,
 device clock, skew-clamped) and **Data→Detect** (`received_ms`, skew-free in-cloud).
 
@@ -288,12 +329,13 @@ revocable inbound tokens), and runs on a 0.25–0.5 vCPU / 256–512 MB containe
 See `gateway/README.md` (config + sizing + latency). **Live UAT instance
 (2026-06-19):** deployed to **ArgosUAT GCP** (Cloud Run `burst-gateway`,
 us-central1, `https://burst-gateway-895207822840.us-central1.run.app`) **funneling
-GRANITE-003** — its twin `ingest_url` points at the Cloud Run URL with a per-device
-**inbound** token; the gateway holds the **`GRANITE-*` upstream** token (added to
-ingest's allowlist alongside the kept per-device tokens) and forwards to Azure
-ingest. Verified: gateway `/metrics` forwarded==received, `rejected_upstream==0`.
-Tokens live in Cloud Run env (UAT; Secret Manager for prod). GRANITE-003's
-per-device direct token is kept as a revert path (twin `ingest_url` → Azure ingest).
+GRANITE-003** — its ingest URL (served via the signed `/v1/device-config`)
+points at the Cloud Run URL;
+the gateway holds the **`GRANITE-*` upstream** token and forwards to Azure
+ingest opaquely (incl. `X-Device-JWS`). Verified: gateway `/metrics`
+forwarded==received, `rejected_upstream==0`.
+Tokens live in Cloud Run env (UAT; Secret Manager for prod). Revert path:
+repoint the served ingest URL back to Azure ingest.
 Steps for a producing feeder:
 
 1. **Produce bursts.** Decode your source to **mono PCM**, chop into **5 s**
@@ -315,9 +357,9 @@ Steps for a producing feeder:
    `INGEST_TOKEN` is set). A 2xx = XADDed; 401 = bad/no token; 403 = token valid
    but not for that `x-device-id`.
 
-3. **Pick an `origin` tag** for the fleet (`device`/`sim`/`argos`/`webcam`
-   exist). Non-`sim` origins get the prod 30-day Cosmos TTL; use `sim` if you
-   want detections to self-expire in ~1 h.
+3. **Pick an `origin` tag** for the fleet (`device`/`sim`/`argos`/`webcam`/`gov`
+   exist). Non-`sim` origins get the prod 1-year Cosmos TTL; use `sim` if you
+   want detections to self-expire in ~1 h (and never be archived).
 
 4. **Register the sensor in the signing registry** (management-plane visibility —
    identity, keys, SoH). **There is no IoT Hub** (decommissioned 2026-06-20): a
@@ -359,16 +401,16 @@ lags by however far behind `ast_filter` is — see the backlog caveat in Status)
   + a RandomForest TP/FP gate) vs the YAMNet detector — real agreement, not a
   correlated CNN-on-CNN re-vote. On phone-mic clips it separates cleanly (drone
   `corr≈0.70` vs ambient/webcam `0.000`).
-- **The validator IS the standalone GANON v4 service.** Stage 2 lives in its own
-  repo (`jwehlen-cell/ganon-v4`) and deploys as its own Redis-consuming Container
-  App: consumes `detection_candidates`, runs GANON v4 (8 kHz/float32 matcher,
-  `GANON_MATCH_DTYPE=float64` to reproduce original numerics; RandomForest TP/FP
-  gate), emits confirmed `detections` + Cosmos. **Kilo Lani** (the Argos
-  spectrogram CNN) is the **selectable alternate *detector*** (own repo
+- **The validator runs the GANON science from its own repo.** Stage 2's model
+  code lives in `jwehlen-cell/ganon-v4` and is **staged into the `validator/`
+  service at build** (`ganon_v4_pkg`, gitignored — `scripts/stage_components.sh`):
+  the deployed `validator/` Container App consumes `detection_candidates`, runs
+  GANON v6p (8 kHz matcher, `VALIDATOR_BACKEND=ganon-v4` env name kept for
+  compat), emits confirmed `detections` + Cosmos. **Kilo Lani** (the Argos
+  spectrogram CNN) is the **selectable alternate** (own repo
   `kilo-lani`), NOT the production validator — as a validator it's a *more
   correlated* CNN-on-CNN second opinion and false-fired on phone ambient (scored
-  0.49-0.94) where Ganon cleanly rejects. The leftover `validator/` Python service
-  (Kilo + mock) is a fallback, superseded by the ganon-v4 service.
+  0.49-0.94) where Ganon cleanly rejects.
 - **Separable components live in their own private repos (de-vendor + pull).**
   Each proprietary/reusable piece is its own `jwehlen-cell` repo, not vendored in
   this monorepo: **`ganon-v4`** (template matcher → standalone Redis service),
@@ -508,12 +550,13 @@ ever paid when you deliberately pull audio back for re-processing.
 - **Model names:** every model gets a cool name. Voice gate = **Silero VAD**.
   First-pass detector = **Angels Envy (AE)** (YAMNet head; deployed) — the build
   with the −50 dBFS pre-scoring RMS loudness floor is **Angels Envy Triple Oak**
-  (`model_version=triple-oak`; floor-less predecessor was `clean`). **Kilo Lani**
-  (spectrogram CNN) is now the **validator** (and the selectable alternate
-  detector) — its model + inference are the **`jwehlen-cell/kilo-lani`** repo.
-  **GANON v4** (independent-modality template matcher + TP/FP gate) is the
-  **validator** (stage 2), running as its own standalone Redis service from
-  **`jwehlen-cell/ganon-v4`**. The **QST** client lives in **`jwehlen-cell/qst-client`**.
+  (`model_version=triple-oak`; floor-less predecessor was `clean`). The
+  **validator** (stage 2) is **GANON v6p** (independent-modality template matcher
+  + TP/FP gate, from **`jwehlen-cell/ganon-v4`**, staged into `validator/` as
+  `ganon_v4_pkg`) — labeled **Phantom** on the prod 8k-capable path and
+  **Specter** on the parallel 16k branch. **Kilo Lani** (spectrogram CNN,
+  **`jwehlen-cell/kilo-lani`**) is the *selectable alternate* detector/validator,
+  not production. The **QST** client lives in **`jwehlen-cell/qst-client`**.
 - **`origin` tag** on every burst (no IoT twin anymore — IoT Hub gone; for phones
   ingest stamps site+origin server-side from the device id, see Gen 3.20): `device`
   (phones), `sim` (simulator), `argos` (Shaw bridge), `webcam` (public-webcam bridge
@@ -521,10 +564,13 @@ ever paid when you deliberately pull audio back for re-processing.
   `gov-noarchive` (gov_receiver RDS path). Simulator/sim data is tagged `sim`
   end-to-end (stream field, `sim/` blob prefix, short Cosmos TTL) for the cheap
   self-deleting lifecycle; other (non-skip) origins get the prod TTL.
-- **Sites (admin only).** The raw `site` field is a per-device label, so the GCP
-  "sites" grouping is recreated at read time in the admin (`admin/site.py`):
-  SH/Shaw→`Shaw`, Patrick phones→`Patrick`, webcam/sim→`R&D`. Covers historical +
-  live with no producer/twin change; review/QST left on "all". The Sensors page
+- **Sites (admin only).** The raw `site` field is a per-device label, so the
+  "sites" grouping is recreated at read time in the admin (`admin/site.py`),
+  keyed on the device-id **codeword** + site label: GRANITE→`Patrick`,
+  IRONWOOD/`ARGOS-SH*`→`Shaw`, COOPER/`BLANTONS`→`Buffalo Trace`,
+  MESO→`Camp Lejeune`, BENCH/webcam→`R&D`, `HNL*`/group HI→`Honolulu`. Site is
+  stamped **server-side** at ingest (from the registry slot / `INGEST_DEVICE_MAP`);
+  phones never send or store it. The Sensors page
   also prunes stray one-off test senders (offline + < `STRAY_PRUNE_MIN_BURSTS`).
 - **Admin auth + site RBAC** (`admin/auth/`, full runbook `docs/AUTH.md`). Two
   login paths → one identity: **Entra** Easy Auth (`X-MS-CLIENT-PRINCIPAL-NAME`)
@@ -589,134 +635,61 @@ ever paid when you deliberately pull audio back for re-processing.
   **v6p**: fused chunk worker + pad-trim make whole-blob replay ~5× faster and
   ~40 % lighter on RAM; the 2/4Gi sizing keeps headroom for the cascade backend).
 - **Phone capture.** Mic opened **UNPROCESSED** (raw — no Samsung AGC/NS that
-  ducked level + made a drone read as voice), fallback to MIC. **`TimeSync`**
+  ducked level + made a drone read as voice), fallback to MIC. **Anti-aliased
+  16 kHz (Gen 3.30):** `AudioFrameProducer` captures at **48 kHz native**, runs a
+  Blackman-windowed-sinc FIR (`AntiAliasDecimator`, cutoff 7400 Hz) and decimates
+  /3 to 16 k — fixes aliasing in the 6.5–8 kHz band that direct 16 k open showed;
+  falls back to direct 16 k if the native rate won't open. (Colleague pushback
+  that AudioFlinger already resamples cleanly is unresolved — needs the on-device
+  A/B; see Status.) **`TimeSync`**
   corrects `captured_ms` on a WiFi-only fleet: WiFi-only phones get no cellular
   NITZ so the RTC drifts seconds; an hourly SNTP query (WiFi only; on cellular
   trust the system clock) provides a monotonic-based corrected `nowMs()`.
-  **TLS-only audio (Gen 3.17):** the data plane is HTTPS — ingest ingress is
-  `allowInsecure=false` (TLS terminated at the Container Apps edge) and the phone
-  uses OkHttp with standard cert validation. Hardened so the *device* enforces it
-  too: manifest `usesCleartextTraffic="false"` + `AudioUploader` refuses a
-  non-`https` `ingestUrl` (so a mis-provisioned `http://` URL can't leak the first
-  request — audio + bearer token — before any server redirect). **Current OTA:
-  Gen 3.17 (`versionCode 17`) — built + DEPLOYED 2026-06-19.** Debug-signed and
-  verified the signer cert matches the installed Gen 3.15 (same key ⇒ the update
-  installs); `app-3.17.apk` uploaded to the `apks` blob, `desired.ota` twin set on
-  PHONE-PATRICK-003/004 (versionCode 17 + 90-day read SAS + sha256). PATRICK-004
-  (online) is pulling it; PATRICK-003 has been offline since 06-15 and applies on
-  reconnect. (Bumped 16→17 because the first push used a malformed `az
-  --full-uri` SAS — `%2F`-encoded path, 400 — and PATRICK-004 attempted 16, failed
-  the download, after which the OtaUpdater anti-loop guard skips a re-pushed 16; a
-  version bump is the designed recovery. **Build SAS by appending the token to a
-  hand-built `…/apks/app-X.apk?` URL — never `--full-uri`.**) Install is silent
+  **TLS-only audio:** ingest ingress is
+  `allowInsecure=false`, manifest `usesCleartextTraffic="false"`, and
+  `AudioUploader` refuses a non-`https` `ingestUrl` (a mis-provisioned `http://`
+  URL can't leak the first request). **OTA:** per-device blob + 7-day SAS via
+  `scripts/ota_push.py`; **build the SAS URL by hand (`…/apks/app-X.apk?<token>`),
+  never `az --full-uri`** (`%2F`-encodes the path → 400); a failed versionCode is
+  burned (anti-loop guard) — bump past it. Install is silent
   on a Device-Owner phone, else operator-confirmed.
-- **Remote self-recovery (Gen 3.18) — built + DEPLOYED 2026-06-19.** The fleet
-  is unattended for **months** and must self-heal after an unexpected outage
+- **Remote self-recovery.** The fleet is unattended for **months** and must
+  self-heal after an unexpected outage
   (solar panel snows over → wind clears it → cold boot, no human).
-  **RECOVERY ANCHOR (post-cutover 2026-06-20):** the durable anchor is now the
-  device's **signing key + the Cosmos registry** — NOT the IoT Hub identity (deleted).
+  The durable anchor is the
+  device's **signing key + the Cosmos registry**.
   A dark device wakes → `ConfigPoller` pulls the signed `/v1/device-config` (current
   `ingest_url`/capture state/etc.) and `KeyRotator` rotates its key via
-  `/v1/enrollment/*` if expiry is near — **no IoT re-auth**. Re-enrolling with a fresh
-  OTP regenerates the key, so the anchor is recoverable even if the key is lost.
-  (Historical Gen 3.18 mechanics, now superseded: the device re-authed to IoT Hub
-  with its durable identity key and read twin `desired.config.ingest_token`/`ingest_url`;
-  `handleDesired` snake-case fix; `ingestTokenRev` reported to twin. All twin/IoT
-  plumbing is gone — config now arrives via the signed endpoint.) Runbook:
+  `/v1/enrollment/*` if expiry is near. Re-enrolling with a fresh
+  OTP regenerates the key, so the anchor is recoverable even if the key is lost;
+  if the server deprovisions the device (404×2 on `/v1/enrollment/status`), the
+  phone resets identity and re-files as pending automatically. Runbook:
   [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md) → *Remote recovery*.
-  **Deploy status:** debug-signed APK (signer `f2611c1e…`, matches the installed
-  build ⇒ OTAs cleanly) uploaded to the now-private `apks` blob; `desired.ota`
-  set on PHONE-PATRICK-003/004 via `ota_push.py` (7-day SAS). `twin_refresh.py`
-  dry-run confirmed both twins' `ingest_token` already in sync with the live
-  allowlist (per-device tokens) and the OTA SAS fresh — recovery payload valid.
-- **OTA kiosk self-heal (Gen 3.19) — fixes a live regression, DEPLOYED 2026-06-19.**
-  The Gen 3.18 OTA **dropped both phones out of kiosk** and needed manual
-  recovery. Root cause: a `PackageInstaller` self-update kills the process and
-  tears down the lock-task (kiosk), the OS sends `ACTION_MY_PACKAGE_REPLACED` to
-  the new app — but **nothing handled it**, so `MainActivity` never relaunched
-  and `enterLockTask()` never re-ran (`BootReceiver` only restarts the *service*,
-  not the kiosk Activity). Pre-existing OTA-path gap, exposed by the 3.18 push.
-  **Fix:** new `PackageReplacedReceiver` (manifest `MY_PACKAGE_REPLACED`,
+- **OTA kiosk self-heal (Gen 3.19+).** A `PackageInstaller` self-update kills the
+  process and tears down the lock-task (kiosk); `BootReceiver` only restarts the
+  *service*, not the kiosk Activity — so pre-3.19 an OTA dropped the phone out of
+  kiosk until a human recovered it. Fix: `PackageReplacedReceiver` (manifest
+  `MY_PACKAGE_REPLACED`,
   `exported=false`) re-asserts `KioskController.applyKioskPolicies()`, restarts
   `AudioCaptureService`, and relaunches `MainActivity` (NEW_TASK → onResume
-  re-enters lock task). Device-Owner/persistent-HOME app is exempt from
-  background-activity-launch limits, so it foregrounds with no human.
-  **One-time caveat:** the receiver must already be installed to catch the NEXT
-  replacement, so the Gen 3.18→3.19 OTA itself **still drops kiosk once** (3.18
-  has no receiver) — that rollout needs one final manual kiosk recovery. **Every
-  OTA from Gen 3.19 onward self-heals kiosk with no touch.** Deployed: debug-signed
-  `app-3.19.apk` (sha256 `22e69d9f…`), `desired.ota` versionCode 19 set on both
-  phones (7-day SAS). Confirmed: both reconnected, applied 19, **kiosk self-healed**.
-- **Identity obfuscation (Gen 3.20) — built + DEPLOYED 2026-06-19.** Reduce what a
-  captured/inspected phone (and its kiosk screen) reveals. **(a)** Kiosk screen no
-  longer shows the ingest endpoint URI (the hostname is telling — mission/Azure-Gov);
-  only the device name remains. **(b)** Phone no longer sends `x-site`/`x-origin`
-  headers nor reports site/origin to the IoT twin — **site + origin are SERVER
-  info now**, stamped by ingest from the device id (`INGEST_DEVICE_MAP`). **(c)**
-  **Codeword device id:** the DATA-plane id (x-device-id + kiosk display + Cosmos
-  detections + ingest allowlist owner) is now an opaque **site codeword —
-  `GRANITE` = Patrick** (PHONE-PATRICK-003→**GRANITE-003**, -004→**GRANITE-004**).
-  (Historical: at the time of Gen 3.20 the IoT Hub identity kept its own name
-  `PHONE-PATRICK-003/004` as the management/recovery anchor; that anchor — and IoT
-  Hub itself — is **GONE post-cutover**. The device is now fully GRANITE end-to-end
-  and the anchor is the signing key + Cosmos registry.) Set via twin
-  `desired.config.device_id` (handleDesired applied it live — `DeviceIdentity` is no
-  longer memoized); the live equivalent is the signed `/v1/device-config` `device_id`. **Rollout (verified):** OTA 3.20 → both phones on vc20; ingest
-  rolled `ingest:codeword-v1` + `INGEST_DEVICE_MAP` env (GRANITE-003/004 + the old
-  PHONE-PATRICK ids → Patrick/device, for a lossless transition); allowlist owners
-  re-labeled PHONE-PATRICK-003/004→GRANITE-003/004 (token VALUES unchanged); twin
-  `device_id` pushed; admin rolled `admin:codeword-v1` (`GRANITE`→Patrick grouping,
-  belt-and-suspenders — ingest already stamps `site=Patrick`). Both phones report
-  `configAppliedMs` + matching `ingestTokenRev` ⇒ codeword applied, tokens intact.
-  **Out-of-band drift:** `INGEST_DEVICE_MAP` is set as env (like `INGEST_AUTH_TOKENS`)
-  — a full ingest TF apply would strip it; land both in `ingest.tf` before any such
-  apply, or keep targeted. (Data-plane audio-flow as GRANITE-* not directly verified
-  here — prod Redis read is gated; confirm via the admin Sensors page.)
-  **SoH-join fix (`admin:codeword-soh-v1`, same day):** the identity split broke the
-  Sensors-page SoH join — sensors list by the codeword (heartbeat) but SoH comes from
-  IoT twins keyed by the IoT identity, so the keys missed and SoH vanished. Fix:
-  **`ADMIN_DEVICE_ALIAS`** env (JSON `{iot_identity: codeword}`) — the admin displays
-  IoT-twin rows under the codeword (Registered shows GRANITE-003 WITH its SoH) and
-  reverse-maps codeword→IoT identity for lifecycle actions. `admin/config.py`
-  (`device_alias`/`device_alias_reverse`) + `repos/devices.py`. Out-of-band env (not
-  in `admin.tf`) — same drift caveat.
-  **IoT-identity rename — BOTH PHONES DONE on-cable (2026-06-19). No PATRICK
-  identities remain.** *(HISTORICAL: this whole IoT-identity-rename runbook predates
-  the 2026-06-20 IoT-Hub decommission — there are no IoT identities at all anymore.
-  Kept as the device-rename procedure of record; the `az iot hub`/twin steps are no
-  longer applicable.)* Final state: IoT identities = `GRANITE-003` + `GRANITE-004`
-  (both Connected); `ADMIN_DEVICE_ALIAS` **removed** (identity==codeword, no alias
-  needed); `INGEST_DEVICE_MAP` trimmed to `{GRANITE-003, GRANITE-004}`; allowlist
-  owners + per-device OTA blobs + twins all GRANITE. The phones are fully GRANITE
-  end-to-end; only the **site grouping stays "Patrick"** (server-side, by design).
-  The IoT Hub device identity was the last PATRICK reference (the management/recovery
-  anchor). Azure can't rename in place — it's create-new + delete-old + re-key the
-  device — and a *remote* re-key is a chicken-and-egg brick risk (the phone reads the
-  new connection string over the very connection being replaced), so it was a
-  physical-visit op done on each phone while cabled. **Method (kept as the runbook
-  for any future site rename):**
-    1. `az iot hub device-identity create -d GRANITE-004` (+ mirror twin tags
-       `origin`/`fleet`); grab its connection string.
-    2. Build the **debug** APK with GRANITE-004 provisioning baked
-       (`gradlew assembleDebug -PdeviceId=GRANITE-004 -PiotHubConnectionString=… -PingestToken=… -PingestUrl=…`).
-    3. `adb install -r -d` (Device Owner is non-test, so uninstall/`pm clear` are
-       blocked — reinstall keeps DO + data, same debug key).
-    4. `adb shell run-as com.dronesensor.app rm …/shared_prefs/drone_sensor_config_secure.xml`
-       (debuggable build ⇒ run-as works) → resets `buildProvisioned`.
-    5. **`adb reboot`** (NOT `am force-stop` — the kiosk resists it; only a reboot
-       gives a clean process so `DroneSensorApplication` re-provisions from the
-       baked GRANITE BuildConfig). On boot the empty prefs fall back to the baked
-       GRANITE conn string and it connects under the new identity.
-    6. Verify GRANITE `connectionState=Connected` + provisioning log; then
-       `az iot hub device-identity delete -d PHONE-PATRICK-00X`, `revoke-ota
-       PHONE-PATRICK-00X` (orphan blob), set the GRANITE twin recovery payload
-       (`ota_push push … GRANITE-00X` + desired.config ingest_token/url), and
-       remove the device's `ADMIN_DEVICE_ALIAS` entry.
-  **Live state (both phones converted):** identities = `GRANITE-003` + `GRANITE-004`
-  (both Connected, vc20, uploading; kiosk + Device Owner intact). `ADMIN_DEVICE_ALIAS`
-  **removed** entirely (identity==codeword now); `INGEST_DEVICE_MAP` =
-  `{GRANITE-003, GRANITE-004}`; allowlist owners + per-device OTA blobs + twins all
-  GRANITE. No PATRICK identity remains.
+  re-enters lock task; Device-Owner/persistent-HOME apps are exempt from
+  background-activity-launch limits). **Every OTA from Gen 3.19 onward self-heals
+  kiosk with no touch** (verified live on both GRANITE phones).
+- **Identity obfuscation (Gen 3.20+).** Reduce what a
+  captured/inspected phone (and its kiosk screen) reveals. **(a)** Kiosk screen
+  never shows the ingest endpoint URI (the hostname is telling — mission/Azure-Gov);
+  only the device name shows. **(b)** Phone sends no `x-site`/`x-origin` headers
+  and **stores no site at all** — site + origin are SERVER info, stamped by
+  ingest from the device id (registry slot / `INGEST_DEVICE_MAP`). **(c)**
+  **Codeword device id:** the data-plane id everywhere (x-device-id, kiosk
+  display, Cosmos, registry) is the opaque `<CODEWORD>-NNN` (see the site-codeword
+  map above) — a captured phone reveals no site/mission. The device id is
+  assigned server-side at enrollment approval and adopted by the phone via
+  `/v1/enrollment/status`; nothing site-related is baked into the build. (The
+  2026-06-19 PATRICK→GRANITE rename + `ADMIN_DEVICE_ALIAS` transition shim and
+  the IoT-identity rename runbook are historical — IoT Hub is gone and new
+  devices are born with codeword ids; recover the runbook from git history if a
+  site rename ever needs it.)
 - **Field WiFi recovery + production Start/Stop (Gen 3.22) — OTA'd 2026-06-19.**
   Two field-hardening fixes. **(1) WiFi recovery:** a WiFi-only phone whose known AP
   vanished used to reboot-loop (`ConnectivityWatchdog` rebooted at 5 min, but a
@@ -727,29 +700,17 @@ ever paid when you deliberately pull audio back for re-processing.
   hangs); `MainActivity` surfaces the **WiFi picker inside lock-task** ("Connection
   lost — select a Wi-Fi") so an operator joins a new SSID **without leaving kiosk**
   (no settings access, no security bypass). Auto-reverts to status when a network
-  returns. **(2) Start/Stop:** on a **Device Owner** (production kiosk) the on-device
-  Start/Stop buttons are **hidden** — capture is cloud-only (was IoT Hub C2D
-  set-state; **post-cutover it is the signed `/v1/device-config` capture flag** via
-  `ConfigPoller`); buttons remain for dev/installer (non-DO) builds.
-  Shipped debug-signed `app-3.22.apk` (vc22 — bumped past the vc21 burned on
-  GRANITE-004 by the expired-SAS test), per-device OTA to GRANITE-003/004 (3.20's
-  receiver self-heals kiosk on install).
-- **Cert-pin vs gateway-CA fix (Gen 3.23) — OTA'd 2026-06-19.** Funneling
-  GRANITE-003 through the **GCP gateway** stuck it in "reconnecting": `AudioUploader`
-  **certificate-pins the DigiCert CA** that signs Azure ingest, but Cloud Run
-  presents **Google Trust Services** — so once a fresh process posted first to the
-  `*.run.app` gateway host, the DigiCert pin rejected every upload. (It silently
-  "worked" pre-3.22 only because the client was cached pinned to the *Azure* host,
-  leaving the gateway host unpinned.) **Fix:** pin DigiCert **only for
-  `*.azurecontainerapps.us`** hosts; use standard system-trust TLS for any other
-  host (a gateway) — still encrypted + cert-validated, and the gateway→ingest leg
-  is separately TLS-validated. The client is now **cached per-host** (a twin
-  ingest-URL repoint rebuilds it with the right policy). Recovery: GRANITE-003 was
-  reverted to direct Azure to unstick it, then OTA'd to 3.23 and **re-funneled
-  through the gateway — verified** (gateway `/metrics` forwarded climbing,
-  `rejected_upstream=0`). Tradeoff: the phone→gateway leg is system-trust (not
-  pinned); pinning a specific gateway's CA (e.g. GTS for Cloud Run) is an optional
-  future hardening. GRANITE-004 stays direct Azure (gets 3.23 on next check-in).
+  returns. **(2) Start/Stop:** capture is **cloud-only** via the signed
+  `/v1/device-config` capture flag (`ConfigPoller`) — the on-screen Start/Stop
+  buttons were removed entirely in Gen 3.30 (were DO-hidden since 3.22).
+- **Cert-pinning is per-host (Gen 3.23+).** `AudioUploader` pins the DigiCert CA
+  **only for `*.azurecontainerapps.us`** hosts; any other host (a gateway relay,
+  e.g. Cloud Run's Google Trust Services cert) gets standard system-trust TLS —
+  still encrypted + validated, and the gateway→ingest leg is separately
+  TLS-validated. The HTTP client is cached **per-host** so an ingest-URL repoint
+  rebuilds it with the right policy. (A global DigiCert pin had bricked
+  gateway-funneled uploads.) Tradeoff: the phone→gateway leg is system-trust, not
+  pinned; pinning a specific gateway's CA is optional future hardening.
 - **WiFi recovery JOIN was broken on Android 9 — fixed (Gen 3.24) 2026-06-19.**
   Critical finding while prepping a field WiFi-recovery test: `WifiSetupHelper.suggest()`
   used **`WifiNetworkSuggestion` (API 29 / Android 10+)** and hard-errored below
@@ -761,8 +722,7 @@ ever paid when you deliberately pull audio back for re-processing.
   **legacy `WifiConfiguration` add/enable path for API < 29** (`joinLegacy` — these
   are Device Owner phones, so add/enable/radio-toggle work): ensures the radio is
   on, replaces any prior config for the SSID, `addNetwork` + `enableNetwork(…,
-  disableOthers=true)` + `reconnect`. API 29+ keeps the suggestion path. Shipped
-  Gen 3.24 (`adb install` to the cabled GRANITE-004 + per-device OTA to both).
+  disableOthers=true)` + `reconnect`. API 29+ keeps the suggestion path.
   **NOTE for the fleet: every S8 (Android 9) needs Gen 3.24+ or its WiFi recovery
   can't reconnect.**
 - **Phone security hardening (from the red-team review).** Implemented in code +
@@ -784,29 +744,20 @@ ever paid when you deliberately pull audio back for re-processing.
     keystore = can't sign future updates**). Keep rules in `proguard-rules.pro`
     (Azure IoT SDK + Tink are reflection-heavy). Release APK verified
     non-debuggable, obfuscated (`La/a;`), 5.2 MB.
-  - **DEPLOY CAVEAT:** the release key ≠ the debug key the phones run, so a release
-    build **cannot OTA over the debug-signed** install (Android rejects the
-    signature change) — it ships by **fresh reinstall**. And R8 needs **on-device
-    validation** before production (the Azure IoT MQTT/Tink reflective paths only
-    fail at runtime). Until reinstalled, PATRICK-003/004 stay on the debug-signed,
-    debuggable Gen 3.19.
-  - **On-disk + obfuscation audit (2026-06-19) — verified, DECISION: HOLD.**
-    Audited the live (OTA-shipped) build vs release: **(a) secrets encrypted at
-    rest** — ingest token / IoT conn string / DPS key in `EncryptedSharedPreferences`
-    (AES256), signing key in hardware Keystore/StrongBox; the only plaintext item
-    is the **non-secret `device_id`** (in every burst header anyway — intentionally
-    left plaintext; encrypting it risks orphaning device identity for no gain).
-    **(b) minimal disk** — the entire write surface is the encrypted config store,
-    the plaintext device_id, and a transient OTA APK in `filesDir/ota`; **no audio,
-    no DB, no external storage** (audio is memory-only → HTTPS). **(c) obfuscation**
-    — the **debug** build (current OTA) is `debuggable=true` + fully un-obfuscated
-    (all 45 app classes in clear text); the **release** build is non-debuggable +
-    R8-obfuscated (7 manifest-entry-point classes kept, 238 renamed). Obfuscation
-    therefore exists **only in the release build, which can't OTA** (key change).
-    **Decision: HOLD** — not worth a physical reinstall yet; phones stay on the
-    debug-signed Gen 3.19 (encrypted + minimal-disk, but un-obfuscated/debuggable).
-    Revisit obfuscation at the next planned site visit (reinstall the release APK
-    by hand, then OTA with the release key thereafter).
+  - **Obfuscation without the release key (`-PdebugSign`, kit_rel):** the release
+    buildType signed with the **shared debug key** gives an R8-obfuscated,
+    non-debuggable APK that still OTAs over debug-signed installs — this is what
+    `phone/kit_rel/` ships (interim until real release signing / Knox). The true
+    release key ≠ debug key, so a release-signed build ships by **fresh
+    reinstall** only (best timed with the Knox rollout). R8 builds need
+    **on-device smoke-test** before field use (reflective paths fail only at
+    runtime); `kit_rel/provision.sh` gates on that warning.
+  - **On-disk audit (2026-06-19, still true):** secrets encrypted at rest
+    (`EncryptedSharedPreferences` AES256; signing key in hardware
+    Keystore/StrongBox); only plaintext item is the non-secret `device_id`
+    (in every burst header anyway). Whole disk-write surface = encrypted config
+    store + device_id + transient OTA APK; **no audio, no DB, no external
+    storage** (audio is memory-only → HTTPS).
   - **Server/ops hardening — TOOLING BUILT (Knox-portable), see
     [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md).** The
     **ingest token allowlist is the platform-agnostic kill switch** (a device with
@@ -906,22 +857,22 @@ Run the simulator (`dronesim.main`), then each consumer with
 
 `infra/terraform/` provisions (into BattleLabAFTAC): Redis, ACR, Log Analytics,
 managed identity, Cosmos (serverless + TTL; incl. the `device_keys`/`device_slots`
-signing registry), a Container Apps environment, and all apps — `ingest` (HTTPS,
+signing registry + `soh_history`), a Container Apps environment, and all apps —
+`ingest` (HTTPS,
 also hosts the signed management endpoints), `detector`/`validator`/
 `tak_publisher` (internal; live scalers are now **CPU 65%** on the hot-path
 consumers — redis-streams PEL never fired on lag; tak-publisher keeps it),
-`admin`/`review` (HTTPS),
-`simulator` + `shaw_bridge` + `webcam_bridge` (internal, 1 replica each). Flow:
+the Specter pair (`specter.tf`), `admin` (HTTPS), and the count-gated test rigs. Flow:
 
 ```bash
 export ARM_ENVIRONMENT=usgovernment ARM_SUBSCRIPTION_ID=90801063-ff19-42e4-ac07-e840b1368264
 cd infra/terraform && terraform init
 terraform apply -var-file=mchmr.auto.tfvars                  # placeholder images
 ACR=droneaudioacrmchmr
-for s in ingest detector validator tak_publisher admin review; do az acr build -r $ACR -t $s:v1 ../../$s; done
-# Roll real images. The apps set lifecycle.ignore_changes on the image, so
+for s in ingest detector validator tak_publisher admin; do az acr build -r $ACR -t $s:v1 ../../$s; done
+# Roll real images. The apps set lifecycle.ignore_changes on image+env, so
 # update them OUT OF BAND rather than via -var (TF won't push image changes):
-for a in ingest detector validator tak-publisher admin review; do
+for a in ingest detector validator tak-publisher admin; do
   az containerapp update -g BattleLabAFTAC -n drone-audio-$a --image $ACR.azurecr.us/$a:v1; done
 ```
 
@@ -941,28 +892,23 @@ for a in ingest detector validator tak-publisher admin review; do
   `count`-gated on `qst_client_secret` — pass QST creds at apply (see Pointers).
 
 **Terraform apply discipline (read before any apply):**
-- **Do NOT run a blanket `terraform apply`.** Use **targeted** applies for a
-  single resource: `terraform apply -target=azurerm_container_app.<x> -var=...`.
-  Roll image changes **out of band** (`az containerapp update --image`) — images
-  are `lifecycle.ignore_changes`d, so TF never pushes them.
-- **A full `terraform plan/apply` needs the apply-time vars** or it shows false
-  **destroys**: pass `qst_*` creds (Shaw bridge is `count`-gated on
-  `qst_client_secret`) **and** `webcam_bridge_enabled=true` (+ images). None live
-  in `mchmr.auto.tfvars`. With those vars, a full plan is otherwise in sync for
-  the data-plane services (ast_filter/detector/validator/bridges).
-- **Known standing drift (2026-06): `admin` + `review` container apps.** Their
-  deployed config (e.g. `REVIEW_BLOB_CONNECTION_STRING` secret/env, admin v13/
-  review v19) is **ahead of the committed `.tf`**, so a full apply would *revert*
-  them. Land the admin/review `.tf` changes before any apply that touches them;
-  until then keep applies targeted to the resource you're changing.
-- **A targeted apply reverts out-of-band env on THAT resource.** Lesson from
-  2026-06-12: the teardown's targeted validator apply silently flipped
-  `VALIDATOR_BACKEND` from the live out-of-band `ganon-v4` back to the stale TF
-  default `kilo` — the production validator ran Kilo for ~2 min before the log
-  line `backend=kilo-lani` gave it away. Before any apply that touches an app,
-  diff its live env (`az containerapp show ... env`) against the `.tf`, and keep
-  TF variable defaults equal to production truth (validator_backend now defaults
-  `ganon-v4`).
+- **Option A drift policy (2026-07-02):** every container app has
+  `lifecycle.ignore_changes = [template[0].container[0].image, …env]` — **image
+  AND env are managed out-of-band via `az containerapp update`**; TF owns
+  structure (ingress, scale, secrets wiring, identity). So an apply no longer
+  reverts live env/image — but keep TF **variable defaults equal to production
+  truth** anyway (they seed any recreate; e.g. `validator_backend=ganon-v4`,
+  `admin_require_auth=true`, `enable_specter=true`, `gov_poll_enabled=true`).
+- **Still prefer targeted applies** (`terraform apply
+  -target=azurerm_container_app.<x> -var=...`). A **full** plan without the
+  apply-time vars shows false **destroys** on count-gated apps — notably
+  `quarantine_watch_enabled` defaults **false** while the app is RUNNING, so a
+  blanket apply would destroy it; pass `-var=quarantine_watch_enabled=true` (and
+  any `qst_*`/`webcam` vars if re-enabling those).
+- **History (why Option A exists):** pre-Option-A, a targeted apply reverted
+  out-of-band env on that resource — a 2026-06-12 teardown apply silently
+  flipped the live validator back to the stale `kilo` default for ~2 min. Env
+  is now ignored, but the "defaults = production truth" rule stands.
 
 CI (`.github/workflows/build-images.yml`) does the `az acr build` matrix via
 OIDC; see `docs/CI.md` for federated-credential setup.
@@ -1016,20 +962,41 @@ also `sf.read`s) never sees the phone's container.
    expired; a precomputed rollup table is only a future *read-perf* optimization,
    not a retention one.
 
-**Live in Azure (usgovtexas compute, usgovvirginia data):** the 6 service apps are
-deployed on **real images** and Healthy. (`simulator` + `shaw_bridge` were
-**disabled/removed 2026-07-02** — see their rows; Argos remote is permanently
-down.) The
-full chain is verified end to end: simulator/phones → Redis → detector
+**Live in Azure (usgovtexas compute, usgovvirginia data):** 13 drone-audio
+Container Apps deployed on **real images** and Healthy (see the footprint table):
+the hot path (ingest, voice-filter, detector, resampler, archiver, validator,
+tak-publisher), the **Specter** 16k branch (detector-16k, validator-specter),
+admin (min=1, no cold starts), gov-receiver, quarantine-watch, tak-receiver
+(+ the co-tenant `qst`). `simulator` + `shaw_bridge` were **disabled/removed
+2026-07-02** (Argos/QST remote permanently down). The
+full chain is verified end to end: phones → Redis → detector
 candidates → validator **CONFIRMED** → **Cosmos (201)** → admin. The management
 plane is the **device-signed HTTPS endpoints** on `ingest` (Barrel Proof) + the
 Cosmos `device_keys`/`device_slots` registry — **IoT Hub + DPS are DECOMMISSIONED**
 (both hubs deleted 2026-06-20; `azurerm_iothub.main` removed from TF state,
-`iothub.tf` tombstoned). 33 Shaw sensors (token feeders) + 2 real phones
-(GRANITE-003/004, signed) are live; the Shaw bridge live-pulls QST audio for the
-active SH stations.
+`iothub.tf` tombstoned). Live senders: signed phones (GRANITE, MESO fleets) +
+the gov Honolulu feed (`HNL01`, token-auth); archived Shaw audio remains
+readable (the live Shaw pull is gone with the bridge).
 
 Still open:
+- **SPECTER — parallel 16 kHz branch DEPLOYED (2026-07-02, `specter.tf`).**
+  `detector-16k` (5th `audio_bursts` group, `DETECTOR_MIN_SAMPLE_RATE=16000` so
+  8 kHz gov/Shaw bursts skip it) → `detection_candidates_16k` →
+  `validator-specter` (same cascade config + Shaw bank as prod;
+  `VALIDATOR_GANON_V4_NAME=Specter`) → `detections_specter` (kept off
+  `detections`; TAK never double-fires). Purpose: score the full 16 k band
+  (phone anti-alias capture) beside the prod 8 k-equivalent path and compare
+  Phantom vs Specter on the same bursts in admin Detections. TF default
+  `enable_specter=true` so applies don't tear it down.
+- **Fleet/admin sweep (2026-07-01/02):** signed-fleet 401 root-caused + fixed
+  (`_check_auth` `signed=` exemption — no phone had ever streamed before this);
+  **Camp Lejeune (MESO)** site added end-to-end and MESO phones streaming;
+  device-id claims scan forward past any id ever seen (slots + `audio_catalog`
+  + Redis) so retired numbers never reuse; admin **min=1** (cold starts gone);
+  `/pipeline` page fixed (Running = registered consumers, new Idle column, real
+  stream caps); Phantom/Specter labels on Detections; prebuilt phone kits
+  (`phone/kit`, `phone/kit_rel` R8) with `provision.sh --wipe` reload path;
+  **SoH history** (ToDo #2) + **gov listener live** (ToDo #1) — see Open ToDos.
 - **IoT-CUTOVER COMPLETE — Azure IoT Hub fully DECOMMISSIONED (2026-06-20).** Both
   hubs (prod + the F1 sim hub) were **deleted**; `azurerm_iothub.main` was
   `terraform state rm`'d and `iothub.tf` tombstoned to `iothub.tf.decommissioned`.
@@ -1040,7 +1007,7 @@ Still open:
   Knox-OTP auto-accept or admin Pending-Phones approval), key rotation (phone
   `KeyRotator`), SoH (`SohUploader` → `/v1/soh` → `sensors:soh`), and config/OTA/
   commands (`ConfigPoller` → `/v1/device-config`, replacing twin desired + C2D +
-  IoT OTA). Enforce is **per-origin** (`INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-` →
+  IoT OTA). Enforce is **per-origin** (`INGEST_ENFORCE_SIGNED_PREFIXES=<codeword prefixes>` →
   phones must sign; token feeders exempt). **Phone runs IoT-free**
   (`AppConfig.iotEnabled=false`, `IotHubManager` gated off). **Recovery anchor is
   now the signing key + Cosmos registry** (a dark device self-recovers via
@@ -1070,11 +1037,9 @@ Still open:
   in as a `*` token for back-compat). Empty map = auth disabled (dev). Code:
   `ingest/config.py` (`__post_init__` builds the map) + `app.py`
   `_check_auth`/`_owner_allows` (constant-time token compare, then 401 unknown /
-  403 wrong-device). **Live tokens:** PHONE-PATRICK-003/004 each have their OWN
-  device-bound token (historically pushed via IoT Hub twin `config.ingestToken`;
-  post-cutover the phone learns config via the signed `/v1/device-config` — no IoT,
-  no rebuild); shaw-bridge has a gateway token
-  bound to `ARGOS-SHAW-*` (`SHAW_INGEST_TOKEN` secret). Rolled with ZERO feeder
+  403 wrong-device). **Today phones don't use tokens at all** — the signature is
+  their auth (`signed=` exemption); `INGEST_AUTH_TOKENS` now only gates token
+  feeders (gov/webcam/any future bridge). Rolled with ZERO feeder
   drops (all phones + 9 Shaw stations stayed fresh through the flip). Verified:
   unauth→401, cross-device token→403, correct device→accepted. **Rollback:**
   `az containerapp update -g BattleLabAFTAC -n drone-audio-ingest --remove-env-vars
@@ -1217,80 +1182,26 @@ Still open:
   map). Verified end-to-end: the publisher's `a-f-G-E-S` presence heartbeat
   lands in the tab within ~30 s. This is a transport diagnostic, NOT a real TAK
   server (no relay, no EUD mgmt, no ATAK client). Set `tak_sink=drop` to
-  log-only, or `tak_receiver_enabled=false` to remove the receiver. Below: the
-  original FTS removal note + historical FreeTAKServer setup, for reference.
-- **(removed) FreeTAKServer + web UI** — tak_publisher had `sink=tak`. FTS
-  (core + web UI), `fts.tf`, the
-  `fts_proxy/` nginx sidecar, the `fts_*` vars, and the TF state were all
-  deleted. Why: external + open (default admin/password, ephemeral state, the
-  status widget never worked) and **never actually used** — no real ATAK/WinTAK
-  client ever connected, so it only relayed into a void. To bring back a TAK
-  endpoint: stand up a server, set `TAKPUB_TAK_HOST` + `tak_sink=tak`. The
-  publisher's heartbeat + PEL-redelivery + dedup fixes remain in its image. The
-  historical FreeTAKServer setup notes are kept below for reference only.
-- **(historical) FreeTAKServer + web UI** (`fts.tf`, deleted 2026-06-13).
-  tak_publisher ran `sink=tak` → plain TCP `drone-audio-fts:8087` (verified
-  "connected to TAK" in its logs; UI login + dashboard verified over HTTPS).
-  Hard-won Container Apps gotchas baked into fts.tf: (1) azurerm 4.60 has no
-  `additionalPortMappings`, so the FTS REST port 19023 is az-YAML-patched out
-  of band with `ignore_changes=[ingress]`; (2) **TCP-ingress apps are reached
-  app-to-app by BARE APP NAME + exposedPort** — the `.internal.<domain>` FQDN
-  times out for raw TCP; (3) the FTS UI **binds** to `FTS_UI_EXPOSED_IP`
-  (must be 0.0.0.0, not a FQDN) and needs its SQLite URI pointed at a writable
-  dir (`/tmp`, no volume); (4) `FTS_API_ADDRESS` is likewise the REST API's
-  **bind** address (must be 0.0.0.0 — an app-name value silently kills the
-  19023 listener and every UI login 500s with connection-reset; fixed
-  2026-06-12 same day). KNOWN LIMITATION: the dashboard's live system-status
-  widget runs `io.connect("http://<FTS_IP>:19023")` **from the browser** —
-  unreachable in this topology (internal hostname + would be blocked as mixed
-  content anyway), so that one widget shows a "connection issue" snack and
-  hides; login, users, server pages are server-side rendered and work. A real
-  fix needs a reverse proxy + UI template override; the widget is cosmetic.
-  FTS state is ephemeral (acceptable for CoT relay);
-  default UI login admin/password — change after first login. **CoT verified
-  end-to-end 2026-06-12** with injected test detections — which exposed and
-  fixed two tak_publisher bugs (`tak_publisher:fts-hb-v1`): (1) **TCP
-  blackhole**: after an FTS restart, the FIRST write to the dead socket
-  "succeeds" into the kernel buffer — the event was acked and silently lost;
-  fixed with a **30 s CoT ping heartbeat** (`TAK_HEARTBEAT_S`) that detects the
-  dead peer and reconnects (also keeps the publisher visible to FTS as a live
-  client). (2) **"will redeliver" never redelivered**: `>` reads never revisit
-  unacked PEL entries (the archiver/validator reclaim fix had not landed here)
-  — the pipeline now re-reads its own PEL + XPENDING→XCLAIMs dead consumers'
-  orphans every `REDELIVER_INTERVAL_S` (60 s); dedup marks an id seen only
-  AFTER a successful send, so a redelivered failure isn't dropped as a
-  "duplicate" (mark-on-check would have acked it unsent).
-- ~~**Phone DPS path 401s**~~ — **OBSOLETE / RESOLVED by the IoT-cutover
-  (2026-06-20).** Phones no longer use IoT Hub or DPS at all — identity is the
-  Barrel Proof signing key + Cosmos registry; enrollment is `/v1/enrollment/*`
-  (Knox OTP). There is no DPS symmetric-key path to fix.
+  log-only, or `tak_receiver_enabled=false` to remove the receiver.
+  (FreeTAKServer + its web UI were deleted 2026-06-13 — external + open +
+  never used by a real client. The tak_publisher hardening that came out of that
+  era survives in its image: a 30 s CoT ping **heartbeat** detects a dead TCP
+  peer whose first post-restart write silently "succeeds" into the kernel
+  buffer, PEL redelivery re-reads unacked entries + XCLAIMs dead consumers'
+  orphans, and dedup marks an id seen only AFTER a successful send. FTS setup
+  notes are in git history if a real TAK server ever returns.)
 - **`webcam_bridge`** (public-webcam live audio → ingest, `origin=webcam`,
   yt-dlp+ffmpeg → 16 kHz FLAC) is **staged OFF as of 2026-06-12** (app destroyed
-  via `webcam_bridge_enabled=false` targeted apply; `webcam-bridge:v2` stays in
+  via `webcam_bridge_enabled=false`; `webcam-bridge:v2` stays in
   ACR — re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=…`).
-  Everything below was verified while deployed and still applies on re-enable.
-  IoT device `WEBCAM-PANAMA-FEEDER` registered (`origin=webcam`).
-  Confirmed end-to-end: real Panama-feeder audio → 16 kHz FLAC → ingest →
-  `audio_bursts` → `sensors:audio` heartbeat. Roster ships one feed
-  (`WEBCAM-PANAMA-FEEDER`, Cornell fruit feeder — **confirmed live audio**); the
-  originally-requested SeeJH `WEBCAM-JACKSON-HOLE` was **dropped** (audio track
-  dead silent ~-90 dB). yt-dlp needs `--hls-use-mpegts` + `--extractor-args
-  youtube:player_client=android_vr` (`WEBCAM_YTDLP_CLIENT`, default set) — other
-  clients hit PO-token segment 403s. Not in the CI matrix (build via
-  `az acr build`, like `shaw_bridge`).
-- **Voice gate throughput — RESOLVED (Silero VAD).** The old AST transformer was
-  ~2.5 vCPU-s/burst (~0.3-0.5 burst/s/replica), so on 1 replica it fell ~33 min
-  behind and `audio_bursts_raw` (`maxlen=2000`) trimmed bursts before processing
-  (silent loss). Replaced with **Silero VAD** (`ast-filter:silero-v1`, ONNX/
-  onnxruntime, no torch): **~17 ms/burst, ~59 burst/s/replica (~290 sensors)**.
-  Backlog cleared from ~33 min to ~0 in under a minute; service right-sized to
-  **0.5 vCPU / 1Gi / min=1** (was 2/4Gi/min4). The fleet-wide audio-loss risk and
-  the ~30-min new-sensor lag are gone. The two scaling fixes from the AST era
-  remain in place and still correct: per-replica unique consumer names
-  (`AST_CONSUMER`=hostname) so the group distributes if KEDA scales out, and the
-  `var.ast_filter_min_replicas` knob. (KEDA still uses a PEL trigger, not lag —
-  irrelevant now that one replica has ~150x headroom; revisit only if a much
-  heavier gate returns. Redis-7 `lagCount` note still applies for other streams.)
+  Was verified end-to-end (Cornell Panama fruit-feeder feed). yt-dlp gotchas are
+  in `webcam_bridge/README.md`. Not in the CI matrix.
+- **Voice gate throughput — RESOLVED (Silero VAD).** The old AST transformer
+  (~2.5 vCPU-s/burst) fell ~33 min behind on one replica and the ring trimmed
+  bursts before processing (silent loss). **Silero VAD** (ONNX, no torch) runs
+  **~17 ms/burst, ~59 burst/s/replica (~290 sensors)** — the audio-loss risk and
+  new-sensor lag are gone. Still-correct AST-era fixes: per-replica unique
+  consumer names (`AST_CONSUMER`=hostname) so the group distributes on scale-out.
 - **Scaling + latency at 500 sensors (2026-06-11 session) — READ THIS before scaling.**
   Hard-won findings from driving the sim to 500:
   - **Every stream consumer name MUST be per-replica (= hostname).** ast had this;
@@ -1325,12 +1236,17 @@ Still open:
   - **Env vCPU budget is tight** — a detector rollout runs old+new together; at
     high mins that 2× overlap won't schedule → "Degraded / 0/N ready". Keep mins
     modest; revert band-aid bumps after.
-- **Pipeline Status page** at `/pipeline` on the admin: live per-group **lag**
+- **Pipeline Status page** at `/pipeline` on the admin — **Redis-derived only**
+  (the admin has no Container Apps ARM role): live per-group **lag**
   (the real keeping-up signal; XLEN/cap is shown but never alarmed for grouped
-  streams — they pin at cap by design) + servers-vs-min/max + the operator's
-  last-3 reports + a cost estimate (Container Apps vs reserved-VM crossover).
-  Reports POST to `/api/pipeline/report` with `ADMIN_REPORT_TOKEN` (set live,
-  NOT yet in admin.tf); Redis-backed store.
+  streams — they pin at cap by design), a servers table where **Running = the
+  stage's registered consumer count** (≈ live containers) + an **Idle** column
+  (time since the freshest replica read; green <30 s), min/max as a static
+  reference, the operator's
+  last-3 reports, and a cost estimate. Stream caps in `pipeline.py` STREAMS
+  mirror the producers' live MAXLEN — **keep in sync by hand on a maxlen
+  change**. Reports POST to `/api/pipeline/report` with `ADMIN_REPORT_TOKEN`
+  (set live, NOT in admin.tf); Redis-backed store.
 - **Archiver PEL leak — FIXED.** It read `>` only and Redis 6.0 has no XAUTOCLAIM,
   so entries delivered to dead consumers orphaned in the group PEL (~423k). Added
   `reclaim_orphans` (XPENDING idle-filtered → XCLAIM existing / XACK trimmed; note
@@ -1351,55 +1267,19 @@ Still open:
   one replica hog ~10 MB of candidates + defer acks while siblings idled); admin
   /pipeline now computes per-group **lag** (newest-id minus last-delivered-id, in
   seconds) and alarms on that, never on `%` of cap for grouped streams.
-- **Cosmos → Texas co-location — DONE (2026-06-11, supervised).** Serverless
-  Cosmos is single-region, so the in-place TF idea was off the table; the move
-  was: new serverless account **`drone-audio-detections-mchmr-tx`** in
-  usgovtexas (same `drone` DB, all 5 containers, same MI role assignment) →
-  bulk + delta data copy (all docs; per-doc `ttl` recomputed against original
-  `_ts` so absolute expiry was preserved; ~7.8k detections, ~2.8k audio_catalog,
-  12 audit; `users`/`signatures` were empty) → the 5 apps' `*_COSMOS_ENDPOINT`
-  env repointed out-of-band (validator/ast-filter/archiver/admin/review, new
-  revisions verified Healthy + fresh writes landing in Texas) → Virginia account
-  `drone-audio-detections-mchmr` deleted. TF reconciled via state surgery
-  (`state rm` old + `state mv` from temp `_tx` names); `cosmos.tf` now pins
-  `local.compute_location` and `mchmr.auto.tfvars` carries the `-tx` name; a
-  targeted cosmos plan is clean. Caveat: copied docs got a fresh Cosmos `_ts`,
-  so `_ts`-windowed views (review/admin recent-detections) show pre-migration
-  docs as written at cutover time — cosmetic, ages out within the 24 h window.
-  **Post-migration casualty found+fixed 2026-06-12: the standalone `qst` app**
-  (qst:v6, NOT in this repo's TF) still pointed at the deleted Virginia account,
-  and its three QST-only containers (`qst_users` /id, `qst_audit` /actor 1-yr
-  TTL, `qst_signatures` /station_name) were never copied. Fixed: containers
-  recreated EMPTY on `-tx` (PKs read from the image's code), `COSMOS_ENDPOINT`
-  repointed (rev qst--0000007), Cosmos read path verified (login → clean 401).
-  **Data in those three containers was lost with the account; recovered
-  2026-06-12 where a source existed:** `qst_users` — `test_qst` (analyst)
-  re-seeded by writing the Argon2id doc directly (the in-app seed CLI needs a
-  TTY `containerapp exec` we couldn't get; login verified 200). `qst_signatures`
-  — the **6 reference signatures restored from this repo's
-  `review/src/review/seed/signatures.json`** via the QST create API (proper
-  lineage/version fields; original ids kept in `legacy_sigid`; the old
-  API_MAP's "DB reports 6 signatures" suggests that was the full prior
-  contents). `qst_audit` history is gone (Azure support restore of the deleted
-  account is the only path, ~30-day window from 2026-06-11). Lesson: a
-  data-store migration must inventory CONSUMERS, not just this repo's apps.
-  **Follow-on fix — `qst:v7` (2026-06-12):** the QST map page 500'd on
-  `/api/map/signatures` — `count_signatures_by_station` used a cross-partition
-  `GROUP BY` aggregate, which the **Python Cosmos SDK cannot run** (gateway:
-  "only supports 'VALUE <AggregateFunc>'"). Rewritten to `SELECT VALUE
-  c.station_name` + client-side count. Shipped as an **overlay image** (`FROM
-  qst:v6` + one COPY — the qst app's source tree is NOT on this machine;
-  upstream the patch to wherever that source lives). **`qst:v8` (same day):**
-  the Metrics/map page was empty because the azure provider never implemented
-  the map detection aggregates (v6 capability gap, not a migration break) —
-  `get_map_detections` + `get_map_detection_timeseries` now implemented on top
-  of `_filtered_detection_docs` (client-side aggregation, same Python-SDK
-  no-GROUP-BY constraint; counts clip at the `detections_scan` cap). Both
-  overlay patches (v7+v8) need **upstreaming to the qst source tree**, which
-  is NOT on this machine. Transient: provider windows filter on `c._ts`, and
-  migrated docs carry a fresh `_ts` (2026-06-11), so map windows include
-  pre-migration events until ~2026-06-18 (bucket timestamps still show true
-  event time).
+- **Cosmos → Texas co-location — DONE (2026-06-11).** Serverless Cosmos is
+  single-region, so the move was a new account **`drone-audio-detections-mchmr-tx`**
+  (usgovtexas) + data copy (per-doc `ttl` recomputed against original `_ts` so
+  absolute expiry was preserved) + app `*_COSMOS_ENDPOINT` repoints + delete of
+  the Virginia account; TF reconciled via state surgery. **Lessons that stand:**
+  (1) a data-store migration must inventory **CONSUMERS**, not just this repo's
+  apps — the co-tenant `qst` app still pointed at the deleted account and its
+  three QST-only containers were lost (recovered where a source existed;
+  `qst_audit` history gone); (2) the **Python Cosmos SDK can't run
+  cross-partition `GROUP BY`** — aggregate client-side (`SELECT VALUE` + count);
+  (3) copied docs get a fresh `_ts`, so `_ts`-windowed views show migrated docs
+  as new until the window ages out. The qst overlay fixes (`qst:v7/v8`) still
+  need upstreaming to the qst source tree (not on this machine).
 - **Component-repo split — IN PROGRESS.** Ganon/Kilo/QST each now have their own
   private repo (`ganon-v4`, `kilo-lani`, `qst-client`). Done: Ganon removed from
   this repo; kilo-lani + qst-client created/populated. **Pending:** de-vendor the
@@ -1434,65 +1314,12 @@ browse + right-hand Leaflet map, hour/day/month/all; `admin/repos/detections.py`
 and **Availability** (`/availability`, Live/Hot/Cool/Archive stage boxes;
 `admin/repos/catalog.py` incl. `live_coverage`). The review-only features (Live
 spectrogram, **Multi** grid, signature library UI, time-window audio retrieval)
-were **NOT ported** and are gone with the app — recoverable from git history if
-ever needed. The historical design notes below are retained for reference only.
-
-A read-mostly **operator review** service modeled on Argos **QST** ("Quick
-Spectrogram Tool"; reverse-engineered in `../qst-extracted`). One FastAPI app
-serves a static SPA **and** its `/api/*` **and** a live WebSocket — QST's
-single-process monolith shape — reading the **Redis** data plane for live audio
-and **Cosmos** for detections + signatures. The browser does the FFT; the server
-never computes spectra.
-
-**Pages / capabilities:**
-- **Live** — `GET /api/ws/live?device_id=&site=` taps `audio_bursts_8k`, pushes
-  raw FLAC; the browser decodes + FFTs into a rolling tail. The tap is an
-  ephemeral `XREAD` (never a consumer group, can't steal bursts). Robustness:
-  **backfill on connect** (replays the recent buffered tail via `XREVRANGE`, so
-  the canvas fills instantly + masks scale-to-zero cold starts), **browser
-  auto-reconnect**, a **timeout-resilient loop** (catches Azure Redis
-  blocked-read timeouts so a quiet device doesn't kill the feed), and a
-  "last burst Xs ago" indicator.
-- **Multi** — pick N devices → a grid of independent live spectrograms (one WS
-  tap each). Picker lists devices from the **`sensors:audio` heartbeat**
-  (audio-delivery liveness, same source as admin's Sensors page) — NOT IoT Hub
-  `connection_state`, which wrongly marks bridge-fed Shaw sensors offline.
-- **Availability** (`/api/availability`) — audio coverage across **Live (Redis)
-  / Hot / Cool / Archive**, each independent, with a device filter. Live from a
-  Redis tail scan; **Hot** from a blob list (online, exact); **Cool/Archive**
-  from the Cosmos **`audio_catalog`**, tier age-derived from `written_at_ms`
-  (no blob walk, no Archive rehydration).
-- **Time-window audio** — `GET /api/audio?device_id=&start_ms=&end_ms=` returns
-  the bursts ingested in the window (audio base64; the browser stitches). QST's
-  `/stream/audio` analog, recent (Redis) tier, keyed on **ingestion** time
-  (replayed audio carries historical capture timestamps). Blob-archive tier TBD.
-- **Signature library** — `GET/POST/DELETE /api/signatures`. The **6 QST
-  reference signatures are seeded in-memory** from a baked file
-  (`src/review/seed/signatures.json`) — the cost fix: GCP QST's always-on Cloud
-  SQL becomes serverless Cosmos + an in-memory seed, so reference reads cost $0;
-  net-new analyst signatures persist to Cosmos `signatures` (no TTL).
-- **Detection browse / map / timeseries** — `/api/detections[/facets]`,
-  `/api/map/*`. Windowed by Cosmos write time **`_ts`** (NOT `captured_ms` —
-  replayed audio's historical capture time hid everything; NOT `confirmed_ms` —
-  only ~60% of docs carry it), 24 h window, and **excludes the voice-gate audit**
-  (`kind=voice` / `model_name=ast`) so only drone detections show. **`admin`
-  carries the identical fix** on its Status page; the voice gate itself is
-  untouched.
-
-**Deploy.** `infra/terraform/review.tf` — external HTTPS Container App carrying
-the `redis-url` + `blob-conn` (storage list; the shared MI has no Storage role)
-secrets + `REVIEW_COSMOS_*`. **`min_replicas = 0` (scale-to-zero)** — backfill +
-auto-reconnect make the WS safe through a cold start, so idle ≈ $1/yr. Un-hashed
-SPA assets carry `Cache-Control: no-cache` so a redeploy is actually picked up.
-Roll images out-of-band (`az containerapp update --image`); the image is
-`ignore_changes`. Config prefix **`REVIEW_`**; mock/local-by-default (Redis +
-in-memory signatures). NOTE: several runtime env (`REVIEW_DEVICES_SOURCE=heartbeat`,
-`REVIEW_BLOB_CONNECTION_STRING`, catalog container) are set **out-of-band, not yet
-in `review.tf`** — drift to reconcile.
-
-**Status:** ✅ **deployed** (`review:v30`, HTTPS, scale-to-zero). Live tap is hot
-(cloud resampler deployed). Production SPA should still become a Vite/React build
-fronted by Static Web Apps / CDN rather than served through the API.
+were **NOT ported** and are gone with the app — the full design notes and code
+are recoverable from git history if ever needed. Two of its lessons live on in
+the admin: detection windows key on Cosmos write time **`_ts`** (NOT
+`captured_ms` — replayed audio's historical capture time hides everything; NOT
+`confirmed_ms` — only ~60% of docs carry it) and **exclude the voice-gate audit**
+(`kind=voice` / `model_name=ast`) so only drone detections show.
 
 ## Deployed footprint (sizing / cost basis)
 
@@ -1500,48 +1327,40 @@ Container Apps (Consumption, usgovtexas). Always-on cost = `min` replicas
 running 24/7; `max` is the scale ceiling under load. **Hot-path consumers now
 scale on CPU utilization 65%, not KEDA redis-streams** (the PEL trigger never
 fired on lag — see the 500-sensor findings); tak-publisher still has the
-redis-streams rule. Table = LIVE config 2026-06-12 **steady-state** (the
-500-sensor test concluded; simulator + webcam-bridge destroyed, mins reverted
-via tfvars + targeted apply — the 1k-test values are in `docs/STRESS_TEST_1K.md`).
+redis-streams rule. Table = LIVE config **2026-07-03** (read via
+`az containerapp list`; 1k-test values are in `docs/STRESS_TEST_1K.md`).
 
 | App | vCPU | Mem | min | max | notes |
 |---|---|---|---|---|---|
-| voice-filter | 0.5 | 1Gi | 2 | 6 | REAL Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail. App `drone-audio-voice-filter` (renamed from `ast-filter` 2026-06-18); parallel `ast` consumer of `audio_bursts` |
-| detector | 1.0 | 2Gi | 2 | 6 | REAL Angels Envy **Triple Oak** (YAMNet+head, 16 kHz, ~27 ms/burst; peak ~1.1Gi; −50 dBFS RMS floor) |
-| validator | 0.5 | 1Gi | 2 | 4 | REAL GANON v6p (in-process, 8 kHz, candidates-only; peak ~0.44Gi) |
-| ingest | 0.5 | 1Gi | 1 | 5 | HTTPS |
+| voice-filter | 0.5 | 1Gi | 2 | 6 | Silero VAD (ONNX, ~17 ms/burst); min=2 for the latency tail; parallel `ast` consumer of `audio_bursts` |
+| detector | 1.0 | 2Gi | 2 | 6 | Angels Envy **Triple Oak** (YAMNet+head, ~27 ms/burst; −50 dBFS RMS floor) |
+| detector-16k | 1.0 | 2Gi | 1 | 3 | **Specter** stage 1 (`rategate16k-v1`, skips <16 kHz bursts) |
+| validator | 0.5 | 1Gi | 2 | 4 | GANON v6p "Phantom" (in-process, 8 kHz, candidates-only) |
+| validator-specter | 0.5 | 1Gi | 1 | 3 | **Specter** stage 2 → `detections_specter` |
+| ingest | 0.5 | 1Gi | 1 | 5 | HTTPS + management plane |
 | resampler | 0.5 | 1Gi | 1 | 3 | |
-| archiver | 0.5 | 1Gi | 1 | 1 | |
-| shaw-bridge | 0.5 | 1Gi | 1 | 1 | |
-| review | 0.5 | 1Gi | 0 | 2 | scale-to-zero (reconciled live 2026-06) |
-| tak-publisher | 0.25 | 0.5Gi | 1 | 2 | sink=tak → fts:8087 |
-| ~~fts / fts-ui~~ | — | — | — | — | **REMOVED 2026-06-13** (FreeTAKServer core + UI deleted; ~−1.75 vCPU / −3.5 GiB off the baseline) |
-| tak-receiver | 0.25 | 0.5Gi | 1 | 1 | CoT test receiver (internal TCP 8087 → Redis `cot_received`); replaces FTS for transport testing |
-| quarantine-watch | 0.25 | 0.5Gi | 1 | 1 | anomaly watchdog, **ALERT-ONLY** (scans Cosmos+Redis every 300 s, no action); deployed 2026-06-19 |
-| admin | 2.0 | 4Gi | 0 | 1 | scale-to-zero; 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
-| webcam-bridge | — | — | — | — | ⏹ staged off 2026-06-12 (destroyed; `webcam-bridge:v2` in ACR, re-enable via targeted apply) |
-| simulator | — | — | — | — | ⏹ staged off 2026-06-12 (500-sensor test concluded; `simulator:staggered-v1` in ACR; 1k runbook `docs/STRESS_TEST_1K.md`) |
+| archiver | 0.5 | 1Gi | 1 | 2 | |
+| gov-receiver | 0.5 | 1Gi | 1 | 1 | permanent gov blob→Redis ingress |
+| tak-publisher | 0.25 | 0.5Gi | 1 | 2 | sink=tak → tak-receiver:8087 |
+| tak-receiver | 0.25 | 0.5Gi | 0 | 1 | CoT test receiver (scale-to-zero) |
+| quarantine-watch | 0.25 | 0.5Gi | 1 | 1 | anomaly watchdog, **ALERT-ONLY**; count-gated var defaults false — pass `-var=quarantine_watch_enabled=true` on a full apply |
+| admin | 2.0 | 4Gi | **1** | 1 | **min=1 since 2026-07-02** (cold starts killed); 2/4Gi + max=1 for the Replay tab (GANON batch jobs, in-memory job state) |
+| webcam-bridge / simulator / shaw-bridge | — | — | — | — | ⏹ off/removed (webcam 2026-06-12; simulator + shaw-bridge 2026-07-02 — images stay in ACR, count-gated re-enable) |
 
-Always-on baseline (sum of `min` replicas, drone-audio, simulator off): **~6.5
-vCPU + ~13 GiB** (FreeTAKServer pair removed 2026-06-13: −1.75 vCPU / −3.5 GiB;
-quarantine-watch added 2026-06-19: +0.25 vCPU / +0.5 GiB). Live: ast 1.0,
-detector 2.0, validator 1.0, ingest/resampler/archiver/shaw 0.5 each, tak 0.25,
-quarantine-watch 0.25; `review`/`admin` min=0.
-(It was ~8.0 vCPU with the now-deleted fts 1.0 + fts-ui 0.75 — the COST_MODEL.md
-+ scripts/cost_projection.py figures still cite the 8.0 baseline and should be
-refreshed.) The hot-path consumers run min=2 to hold data→detect <1s — the
-micro-queue at min=1 produced a >1s tail even on real phone traffic; KEDA never
+Always-on baseline (sum of `min` replicas, drone-audio): **~10.0 vCPU + ~20 GiB**
+(Specter pair +1.5 vCPU, gov-receiver +0.5, admin min=1 +2.0 vs the ~6.5 vCPU
+2026-06 steady state; shaw-bridge −0.5 removed). The hot-path consumers run
+min=2 to hold data→detect <1 s — the
+micro-queue at min=1 produced a >1 s tail even on real phone traffic; KEDA never
 tripped because low-but-bursty load doesn't build PEL backlog. The
-co-tenant `qst` app adds ~0.5 vCPU in the same RG (not counted here). After the
+co-tenant `qst` app adds ~1.0 vCPU in the same RG (not counted here). After the
 Silero gate + the AE/GANON cascade, **no service is heavy anymore** — all
 hot-path models are measured cheap (Silero 0.017, AE 0.054, GANON v6p ~0.04–0.09
 vCPU-s/burst), though the 500-run showed real compute lands ~15-25% above the
 per-burst estimates. Compute is no longer the cost driver; see
 `docs/COST_MODEL.md` (+ `scripts/cost_projection.py`, the single source of truth
-for totals + the chart). (During the 500-sensor run the footprint was ~14.75
-vCPU +2.0 sim and the reserved-VM crossover was CROSSED — ~$16.7k/yr Gov vs
-~$8.3k reserved; at steady state Container Apps wins again. admin /pipeline shows
-the live estimate.) **NOTE: if the 10-sensor sim is running, add +2.0 vCPU / ~$60/mo Gov.**
+for totals + the chart). admin `/pipeline` shows
+the live estimate. **NOTE: if the 10-sensor sim is re-enabled, add +2.0 vCPU / ~$60/mo Gov.**
 
 Backing resources (usgovvirginia unless noted):
 - **Redis** Standard **C1** (1 GB) — fixed monthly.
@@ -1572,28 +1391,26 @@ cheap — Silero+AE+Kilo); **archive is the only term that grows with time**
 (`prod` kept forever, `Hot→Cool→Archive`). Chart: `Cost_Projection_Azure.svg`
 (+ `.png`) — one panel per fleet, three lines (Compute / Archive / Total).
 **Second (UNTESTED) scenario** — pre-allocated reserved-VM compute at ≥300
-sensors (~$47/vCPU/mo Gov, saves ~11–17%): `Cost_Projection_Azure_PreAllocated.{svg,png}`
+sensors (~$47/vCPU/mo Gov, saves ~9–17%): `Cost_Projection_Azure_PreAllocated.{svg,png}`
 + the "pre-allocated" section in `docs/COST_MODEL.md`. Both charts + tables come
 from `scripts/cost_projection.py`.
 
-Recalculated bottom-up **2026-06-13** (`scripts/cost_projection.py`, the source
-of truth for this table + the chart) and **validated against the live
-deployment** (baseline **8.0 vCPU**; ~~IoT S1×1~~ **IoT Hub removed 2026-06-20 — the
-~$50/mo Gov IoT line is gone; refresh the cost model**; Redis C1; Log Analytics
-~0.3 GB/day ≈ $30/mo at 10 devices; archive ~0 GB so far). Gov ~list, +25% uplift. The
-2026-06-13 baseline correction (4.75 → 8.0 vCPU: FTS pair + hot-path min=2)
-adds **~$105/mo Gov flat** to Compute/Total at every fleet size vs the prior
-2026-06-07 figures.
+Recalculated bottom-up **2026-07-03** (`scripts/cost_projection.py`, the source
+of truth for this table + the chart) against the **live 10.0 vCPU / 20 GiB
+baseline** (Specter pair + gov-receiver + admin min=1; FTS/shaw/review gone;
+Redis C1; Log Analytics ~0.3 GB/day ≈ $30/mo at 10 devices). Gov ~list, +25%
+uplift. Vs the June 8.0-vCPU model this is a flat **~+$65/mo Gov** at every
+fleet size — no slope change.
 
 | Sensors | Compute/mo (flat) | Archive/mo @12 / @36 | **Total/mo: yr-1 → 3-yr** | Annual yr-1 / yr-3 run-rate |
 |--:|--:|--:|--:|--:|
-| 10   | $279   | $20 / $45       | **$495 → $520**     | $5.9k / $6.2k |
-| 100  | $462   | $185 / $435     | **$963 → $1,213**   | $11.6k / $14.6k |
-| 300  | $868   | $550 / $1,310   | **$2,003 → $2,763** | $24.0k / $33.2k |
-| 500  | $1,274 | $915 / $2,180   | **$3,042 → $4,307** | $36.5k / $51.7k |
-| 1000 | $2,289 | $1,830 / $4,355 | **$5,644 → $8,169** | $67.7k / $98.0k |
+| 10   | $344   | $20 / $45       | **$559 → $584**     | $6.7k / $7.0k |
+| 100  | $527   | $185 / $435     | **$1,028 → $1,278** | $12.3k / $15.3k |
+| 300  | $933   | $550 / $1,310   | **$2,068 → $2,828** | $24.8k / $33.9k |
+| 500  | $1,339 | $915 / $2,180   | **$3,107 → $4,372** | $37.3k / $52.5k |
+| 1000 | $2,354 | $1,830 / $4,355 | **$5,709 → $8,234** | $68.5k / $98.8k |
 
-Compute = baseline idle (8.0 vCPU ≈ $259/mo Gov) + measured per-sensor (≈0.02 vCPU/sensor); flat in time. (Annual = 12 × that year's monthly run-rate.)
+Compute = baseline idle (10.0 vCPU ≈ $324/mo Gov) + measured per-sensor (≈0.02 vCPU/sensor); flat in time. (Annual = 12 × that year's monthly run-rate.)
 Platform (Redis · Cosmos · ACR · Log Analytics — **IoT Hub removed 2026-06-20**, ~$200–1,500/mo) is the
 gap between Total and Compute+Archive. **Archive is the only term that grows with
 time** (prod kept forever); it overtakes compute at ≥300 sensors past ~2 yr,

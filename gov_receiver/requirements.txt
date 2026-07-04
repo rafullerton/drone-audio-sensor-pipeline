@@ -2,3 +2,7 @@ redis==5.2.1
 azure-storage-blob==12.24.0
 soundfile==0.13.1
 numpy==2.2.1
+# Offline lat/lon -> site fallback (US state / country / water body) for
+# stations with no `group`. Bundled gazetteer — no external geocoding (gov cloud).
+reverse_geocoder==1.5.1
+scipy>=1.11

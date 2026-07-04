@@ -50,6 +50,12 @@ class RedisConfig:
     # up. Low volume — only bursts that pass the AE gate land here.
     candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
     candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 5000))
+    # Output stage. "candidates" (default) = quad cascade: publish candidates
+    # for the GANON validator. "detections" = OWA/Stagg pipeline: publish a
+    # confirmed detections-schema record DIRECT to `detections` (no validator).
+    publish_mode: str = field(default_factory=lambda: _env("PUBLISH", "candidates"))
+    detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
+    detections_maxlen: int = field(default_factory=lambda: _env_int("DETECTIONS_MAXLEN", 10000))
     # Reclaim/sweep PEL maintenance (Redis-6.0 compatible; same pattern as the
     # validator). Bursts delivered but never acked (a replica crashed/restarted
     # mid-batch) are reclaimed once idle this long so they don't sit in the PEL
@@ -109,6 +115,12 @@ class PrimaryConfig:
     kilo_mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
     kilo_sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
     kilo_method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
+    # Stagg (OWA/Shahed) — ONNX YAMNet, 256-mel. Selected with PRIMARY_MODEL=stagg
+    # for the OWA deployment, which also sets SOURCE_STREAM=audio_bursts_owa (its
+    # own ring). Site→ring routing happens at INGEST, not here.
+    stagg_model_path: str = field(
+        default_factory=lambda: _env("STAGG_MODEL_PATH", "models/stagg_1.4.3.40.onnx")
+    )
 
 
 @dataclass

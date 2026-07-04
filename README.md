@@ -42,7 +42,10 @@ Every sensor does exactly one thing on the data plane: **POST 5-second FLAC
 audio bursts to an HTTPS `ingest` endpoint**. From there the burst flows through
 a shared cascade — a Silero voice/PII gate, the **Angels Envy** YAMNet detector,
 and the **GANON v6p "Phantom"** validator — and confirmed drone detections are
-published as Cursor-on-Target and mirrored to Cosmos DB for the dashboard.
+published as Cursor-on-Target and mirrored to Cosmos DB for the dashboard. A
+parallel **"Specter"** branch (detector-16k → validator-specter) scores 16 kHz
+bursts on the full band and writes to its own `detections_specter` stream for
+side-by-side comparison — it never feeds TAK.
 
 Adding a new audio source means writing **only** the `source → bursts` adapter;
 the entire cascade is reused.
@@ -70,24 +73,44 @@ The system deliberately separates **management** from **data**:
    │                    /v1/soh (SoH → sensors:soh),
    │                    /v1/device-config (Azure-signed: config + OTA + commands)
    │
-   └── data: HTTPS POST ──▶ ingest ──XADD──▶ Redis: audio_bursts (memory-only)
-                                              │  FOUR parallel consumer groups read audio_bursts:
-        ┌──────────────────┬─────────────────┼───────────────────┬─────────────────────────────┐
-        │ grp "detector"   │ grp "resampler" │ grp "archiver"    │ grp "ast" = voice gate (SIDECAR)
-        ▼                  ▼                 ▼                   ▼  (parallel, NOT in series ahead
-   Angels Envy         audio_bursts_8k   Azure Blob (hourly      of the detector)
-   Triple Oak          (8 kHz, for Kilo) FLAC, sim/+prod/ tiered) Silero VAD → writes verdict
-   (YAMNet, 16 kHz,                      joins voice verdict at   voice:<msg_id> (TTL). Read only
-    −50 dBFS floor)                      flush; strips voice-only by the archiver, at archive time.
-        │ gate fires                     bursts (PII)
-        ▼
-   Redis: detection_candidates
-        │ grp "validator"
-        ▼
-   GANON v6p "Phantom"  (spectrogram template match + RandomForest TP/FP gate)
-   confirm ──┬──▶ Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ TAK endpoint
-             └──▶ Cosmos DB (per-origin TTL: sim 1 h / prod 1 y) ──▶ admin dashboard
+   └── data: HTTPS POST ──▶ ingest ── stamps server-side `site`, then ROUTES BY SITE
+                                       to one of TWO rings (a site is EITHER Quad OR OWA):
+
+━━ QUAD sites ━━▶ Redis: audio_bursts (16k, memory-only)   ── the 8/16-parallel quad cascade ──
+   ├─ grp "detector"      ─▶ Angels Envy Triple Oak (AE; scores 8k + upsampled-16k; −50 dBFS floor)
+   │                          └─ gate ─▶ detection_candidates ─▶ grp "validator"
+   │                                     ─▶ GANON v6p "Phantom" (template + RF) ─▶ Redis: detections
+   ├─ grp "detector-16k"   ─▶ Angels Envy SPECTER (≥16 kHz ONLY; DETECTOR_MIN_SAMPLE_RATE=16000)
+   │                          └─ gate ─▶ detection_candidates_16k ─▶ validator-specter
+   │                                     ─▶ detections_specter   (admin only — NOT on `detections`, no TAK)
+   ├─ grp "resampler"      ─▶ audio_bursts_8k   (8k Kilo path / QST Live tap)
+   └─ grp "archiver" / grp "ast"  (hourly FLAC archive; Silero voice sidecar — parallel, OFF hot path)
+
+━━ OWA sites ━━━▶ Redis: audio_bursts_owa (16k, OWN ring)   ── separate OWA pipeline ──
+   ▲  gov_receiver routes stations BY GEOGRAPHY: US (incl. HI) → audio_bursts (quad);
+   │  OCONUS / water / unknown → here. Site = group map, else geolocated from lat/lon
+   │  (US state / country / water body).
+   └─ grp "owa"            ─▶ Stagg (yamnet_1.4.3.40 ONNX; 256-mel log-mel; out [UAS, OWA])
+                              └─ gate ─▶ Redis: detections   (DIRECT — no candidates, no GANON validator)
+
+   Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ TAK endpoint
+                    └──▶ Cosmos DB (per-origin TTL: sim 1 h / prod 1 y) ──▶ admin dashboard
 ```
+
+**Two independent detection pipelines, chosen per site (DEPLOYED 2026-07-04):** a
+site is **either Quad or OWA**. Phones route at ingest: it stamps each burst's
+server-side `site` (`INGEST_DEVICE_MAP`) and picks the ring (`INGEST_OWA_SITES`,
+currently empty — all phone sites Quad). **Gov stations route by GEOGRAPHY**:
+`gov_receiver` sends US stations (50 states + DC, incl. Honolulu) to the quad
+ring and OCONUS/water/unknown-location stations to `audio_bursts_owa`,
+auto-creating new stations (verbatim `device_id`, or synthetic
+`GOV-<group>-<hash>`) with site = mapped group, else **geolocated** from the
+station lat/lon (US state / country / water body — offline gazetteer). The **Stagg** service (`drone-audio-detector-owa`,
+scale-to-zero + KEDA wake-on-stream-data) consumes the OWA ring and writes
+**straight to `detections`** (no candidates, no GANON — GANON is a quad
+validator). Both pipelines converge on `detections` → TAK + Cosmos. (⚠ Stagg
+still needs vendor-preprocessing confirmation + threshold tuning — the gov feed
+is currently idle, so no OWA traffic flows yet.)
 
 **Why the cascade ordering:** Stage 1 (**Angels Envy**, ~27 ms/burst) is a cheap,
 high-recall YAMNet gate run on *every* burst; it fires a candidate. Stage 2
@@ -112,19 +135,21 @@ a `src/<pkg>/` layout and a per-service env prefix.
 
 | Dir | Role | In → Out |
 |---|---|---|
-| `ingest/` | HTTPS burst receiver; per-device bearer auth + **Barrel Proof signature verify (shadow)** + device registry/enrollment | HTTPS → `audio_bursts` |
+| `ingest/` | HTTPS burst receiver; **per-origin auth** — phones must sign (Barrel Proof, enforced), token feeders use bearer tokens; device registry/enrollment | HTTPS → `audio_bursts` |
 | `ast_filter/` (app **`drone-audio-voice-filter`**) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver; XACKs a burst only once its verdict is durably written (ack-after-verdict) | `audio_bursts` → `voice:<msg_id>` |
-| `detector/` | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate | `audio_bursts` → `detection_candidates` |
+| `detector/` (Quad) | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate. The Specter branch (`drone-audio-detector-16k`) is the same image, 16 kHz-only | `audio_bursts` → `detection_candidates` |
+| `detector/` as **Stagg** (OWA) | **NEW, not deployed** — same detector image run with `PRIMARY_MODEL=stagg`, `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Only for OWA sites; no OWA site exists yet | `audio_bursts_owa` → `detections` |
 | `resampler/` | antialias 16 k→8 k (soxr) for the Kilo path / Live tap | `audio_bursts` → `audio_bursts_8k` |
 | `validator/` | **GANON v6p "Phantom"** — template match + RF TP/FP gate; confirms candidates | `detection_candidates` → `detections` + Cosmos |
+| **Specter** (apps `drone-audio-detector-16k` + `-validator-specter`) | parallel 16 kHz branch (same detector/validator images; `DETECTOR_MIN_SAMPLE_RATE=16000` skips 8 kHz sources; validator labeled **Specter**) | `audio_bursts` → `detection_candidates_16k` → `detections_specter` |
 | `archiver/` | hourly FLAC blobs + manifest; voice-strip at flush; tiered lifecycle | `audio_bursts` (+ verdict) → Blob + Cosmos `audio_catalog` |
 | `tak_publisher/` | detections → CoT XML → sink (`drop` / `file` / `tak`) | `detections` → TAK |
 | `tak_receiver/` | **test-only** CoT receiver (TCP 8087 → Redis `cot_received`, shown in admin TAK tab) | TCP → Redis |
 | `admin/` | operator dashboard (Status, Detections, Availability, Sensors, Registered, **Pending Phones**, Replay, TAK, Users); Registered reads the signing registry (`ADMIN_DEVICES_SOURCE=registry`), Sensors shows signed SoH + key-validation stoplight; auth + site-RBAC | Cosmos + Redis + Blob |
-| `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off). Self-enrolls → admin approves in **Pending Phones** → adopts a codeword device id `<CODEWORD>-NNN` (no site embedded). Prebuilt USB kit in `phone/kit/` (`provision.sh`, `--wipe` to reload) (Kotlin) | → ingest |
-| `gov_receiver/` (app **`drone-audio-gov-receiver`**) | **temporary** dual-path A/B latency harness for a government `zip{json,wav}` feed (SAS/blob path vs direct/Redis path — one archived, one not). Teardown reminder in `gov_receiver.tf` | gov zip → Blob / Redis |
+| `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off). Self-enrolls → admin approves in **Pending Phones** → adopts a codeword device id `<CODEWORD>-NNN` (no site embedded). Prebuilt USB kits: `phone/kit/` (debug) + `phone/kit_rel/` (R8-obfuscated) — `provision.sh`, `--wipe` to reload (Kotlin) | → ingest |
+| `gov_receiver/` (app **`drone-audio-gov-receiver`**) | **permanent** gov blob→Redis ingress: polls a SAS-written inbound container for `zip{json,wav}` packets → 5 s FLAC bursts (`HNL01`, site Honolulu, `origin=gov`, archived); direct `/gov/upload` path retained as unused fallback | gov zip → Redis |
 | `gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
-| `shaw_bridge/` | QST live-pull → ingest (pull-API feeder; device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
+| `shaw_bridge/` | **removed from cloud 2026-07-02** (upstream QST remote permanently down) — QST live-pull → ingest recipe kept in-repo (device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
 | `webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
 | `simulator/` | **test-only** fake-phone fleet — **BLANTONS** @ Buffalo Trace (never archived) | → `audio_bursts` |
 | `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed) | Blob → Cosmos |
@@ -146,9 +171,13 @@ binding + audio hash, then stamp `signature_verified`. Relays (GCP/AWS `gateway/
 forward the JWS opaquely — they can't mint identity. Enrollment is **Rickhouse**
 (`/v1/enrollment/*`).
 
-Currently **shadow** (verify + stamp, never drop); the admin Sensors page shows a
-per-device stoplight (🟢 verified / 🔴 failed / 🟡 unsigned). Full design:
-[docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md](docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md).
+Enforcement is **per-origin and live**: device-id prefixes in
+`INGEST_ENFORCE_SIGNED_PREFIXES` (all phone site codewords — `GRANITE-,
+IRONWOOD-,COOPER-,MESO-,BENCH-`) **must** sign (401 otherwise; the signature is
+the auth — no bearer token needed); token feeders are exempt. The admin Sensors
+page shows a per-device stoplight (🟢 verified / 🔴 failed / 🟡 unsigned). (The
+full design doc is local-only/gitignored:
+`docs/DEVICE_SIGNING_ARCHITECTURE_PLAN.local.md`.)
 
 ### Redis stream contracts
 
@@ -160,19 +189,24 @@ JSON envelope).
   origin, audio`. `received_ms` is the ingest (server) clock; `captured_ms` is the
   device clock.
 - **`audio_bursts_8k`**: same + `source_rate`.
-- **`detection_candidates`**: burst fields + `ae_drone_score/ae_peak/
+- **`detection_candidates`** (and the Specter twin **`detection_candidates_16k`**):
+  burst fields + `ae_drone_score/ae_peak/
   ae_seconds_over/ae_over_count` + `audio`.
-- **`detections`** (lightweight, no audio): `detection_id, device_id, captured_ms,
+- **`detections`** (and the Specter twin **`detections_specter`**; lightweight,
+  no audio): `detection_id, device_id, captured_ms,
   received_ms, site, lat, lon, model_name, model_version, ae_*, validator,
-  ganon_correlation, confirmed, confirmed_ms`.
+  ganon_correlation, confirmed, confirmed_ms`. `validator` = `Phantom` (prod) or
+  `Specter` (16k branch).
 - **`voice:<msg_id>`** (side-channel key, TTL'd): the voice gate's per-burst
   verdict `<0|1>:<score>`, keyed by the `audio_bursts` entry id.
 
 > **Producers write to `audio_bursts`.** `ingest`, `simulator`, and every feeder
 > XADD directly to `audio_bursts` (`INGEST_REDIS_STREAM` / `SIM_REDIS_STREAM` /
-> etc. = `audio_bursts`); the voice gate, detector, resampler, and archiver are all
-> parallel consumer groups on it. `audio_bursts` is trimmed by the **producers'**
-> `*_REDIS_MAXLEN` (the lowest wins the trim, so keep them equal, e.g. 2000). If a
+> etc. = `audio_bursts`); the voice gate, detector(s), resampler, and archiver are
+> all parallel consumer groups on it. Streams are **count-capped rings, not
+> time-based** — `audio_bursts` is trimmed by the **producers'**
+> `*_REDIS_MAXLEN` (the lowest wins the trim, so keep them equal; live cap is
+> **10000**). If a
 > producer comes up but its `sensors:audio` heartbeat never appears, check its
 > `*_REDIS_STREAM` is `audio_bursts`.
 
@@ -183,7 +217,7 @@ JSON envelope).
 ```
 ingest/ ast_filter/ detector/ resampler/ validator/ archiver/   # the cascade (Python, src/<pkg>/)
 tak_publisher/ tak_receiver/ admin/                             # output + ops
-phone/                                                          # Android app (Kotlin); phone/kit/ = prebuilt APK + provision.sh
+phone/                                                          # Android app (Kotlin); kit/ + kit_rel/ = prebuilt APK + provision.sh
 shaw_bridge/ webcam_bridge/ simulator/                          # feeders + stress rig
 gateway/                                                        # phone→ingest middle-man relay (deploy anywhere; not in this repo's TF/CI)
 infra/terraform/                                                # all Azure IaC
@@ -244,13 +278,15 @@ az containerapp update -g BattleLabAFTAC -n drone-audio-detector --image $ACR.az
 
 ### Deploy discipline (read before any `terraform apply`)
 
-- **Never run a blanket `terraform apply`.** Use **targeted** applies:
+- **Image AND env are `lifecycle.ignore_changes`d on every app** (drift policy,
+  2026-07-02): roll both out-of-band with `az containerapp update`; Terraform
+  owns structure (ingress, scale, secrets wiring, identity). Keep TF variable
+  defaults equal to production truth anyway — they seed any recreate.
+- **Prefer targeted applies:**
   `terraform apply -target=azurerm_container_app.<x> -var=...`.
-- A **targeted apply reverts out-of-band env on that resource** — diff live env
-  (`az containerapp show … env`) against the `.tf` first, and keep TF variable
-  defaults equal to production truth.
-- A full plan needs apply-time vars (`qst_*` creds, `webcam_bridge_enabled=…`,
-  image vars) or it shows false **destroys**.
+- A full plan needs apply-time vars or it shows false **destroys** on
+  count-gated apps — notably `quarantine_watch_enabled=true` (the app is running
+  but the var defaults false).
 - **ACR pull** uses an **admin-cred registry fallback** (`grant_acr_pull=false` —
   no role-assignment rights); a managed-identity registry hangs provisioning.
 
@@ -383,10 +419,10 @@ Two delivery models — pick by sensor type:
   gateway token. This is the normal path; it needs **no Azure deployment** —
   just an ingest token. (A phone instead enrolls itself via the signed
   `/v1/enrollment/*` flow; no gateway token.) See the feeder how-to above.
-- **Shaw / QST → the temporary `shaw_bridge` Container App.** The *only* feeder
-  hosted in this Azure deployment, because it must pull from the upstream QST
-  API. Treat it as a **stopgap**, Shaw-specific — see "Adding Shaw (QST) sensors"
-  below.
+- **Pull-style sources → a co-located Container App** (only when the source must
+  be pulled, e.g. the retired `shaw_bridge` QST puller or the live
+  `gov_receiver` blob poller). Treat these as source-specific — see "Adding Shaw
+  (QST) sensors" below for the recipe.
 
 Onboarding depends on the origin: **a feeder** (token-bearer) needs only an
 entry in the ingest token allowlist (`INGEST_AUTH_TOKENS`) — feeders are exempt
@@ -429,11 +465,13 @@ map — otherwise the feeder 401s until it has the token.
 There is **no IoT Hub registration**. The management plane is the device-signed
 HTTPS endpoints on `ingest`, and enforcement is **per-origin**:
 
-- **Phones** (`GRANITE-*` prefix) **must sign**. A phone enrolls itself through
+- **Phones** (any site-codeword prefix — `GRANITE-`, `IRONWOOD-`, `COOPER-`,
+  `MESO-`, `BENCH-`) **must sign**. A phone enrolls itself through
   the signed `/v1/enrollment/{challenge,register,status,rotate}` flow — its ES256
   key lands in the Cosmos signing registry (`device_keys`/`device_slots`). Knox
   batch OTP auto-accepts; otherwise an admin approves it on the **Pending Phones**
-  page. It then receives config/OTA/commands via the signed `/v1/device-config`.
+  page (pick a site → it adopts the next free `<CODEWORD>-NNN`). It then receives
+  config/OTA/commands via the signed `/v1/device-config`.
 - **Token feeders** (Shaw `ARGOS-SH*`, webcam, `GOV-*`) use bearer tokens and are
   **exempt from signing** — adding one is just the `INGEST_AUTH_TOKENS` allowlist
   entry above. They don't enroll and aren't in the signing registry.
@@ -478,11 +516,11 @@ scripts/twin_refresh.py --apply --interval 21600              # every 6 h; dry-r
 
 ### Adding Shaw (QST) sensors specifically
 
-> **Temporary, Shaw-only.** This is the one feeder hosted inside the Azure
-> deployment — it has to be co-located to pull the upstream QST API. It is a
-> stopgap until Shaw audio arrives over the same gateway→`ingest` path as phones.
-> For any *new* (non-Shaw) sensor, use the middle-man gateway model above instead
-> of standing up another Container App.
+> **Currently removed (2026-07-02).** The upstream Argos/QST remote
+> (`qst.project-argos.com`) is permanently down, so the bridge app was deleted;
+> this section is the recipe if a QST-style source ever returns. It was always a
+> Shaw-only stopgap — for any *new* sensor, use the middle-man gateway model
+> above instead of standing up another Container App.
 
 Shaw stations (`ARGOS-SHAW-SH###`) are fed by the **`shaw_bridge`** Container App,
 which live-pulls audio windows from the upstream QST API (`/api/v1/audio`, clean
@@ -587,7 +625,9 @@ v4/v6/v6p outputs) lives in `data/examples/quiet_room_patrick_2026-06-12/`.
   consumer group can't distribute and scaling does nothing.
 - Stream `MAXLEN` is set by the **producers** (`INGEST_REDIS_MAXLEN`,
   `SIM_REDIS_MAXLEN`, `RESAMPLER_DEST_MAXLEN`, validator `DETECTIONS_MAXLEN`) — the
-  lowest producer maxlen wins the trim. Keep Redis `used_memory < 70 %` and
+  lowest producer maxlen wins the trim. Live caps: `audio_bursts` 10000,
+  `audio_bursts_8k` 2000, candidates 5000, detections 10000 (mirror any change
+  into `admin/src/admin/pipeline.py` STREAMS). Keep Redis `used_memory < 70 %` and
   `evicted_keys` at 0 (`scripts/redis_stream_check.py`).
 
 See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling findings.
@@ -612,9 +652,10 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
   re-read each request. Login lockout (5/15 min, per-email **and** per-IP). Full
   runbook: **[docs/AUTH.md](docs/AUTH.md)**.
 - **Site-RBAC:** every site-bearing view is filtered to the caller's
-  `allowed_sites` (admins bypass). Sites (`Patrick · Shaw · R&D`) are derived at
-  read time from the record's `site` (now server-assigned via `INGEST_DEVICE_MAP`)
-  and the device-id codeword (`admin/site.py`, e.g. `GRANITE*` → Patrick).
+  `allowed_sites` (admins bypass). Sites (`Patrick · Shaw · Buffalo Trace ·
+  Camp Lejeune · Honolulu · R&D`) are derived at
+  read time from the record's `site` (server-assigned) and the device-id
+  codeword (`admin/site.py`, e.g. `GRANITE*` → Patrick, `MESO*` → Camp Lejeune).
 - **Identity:** managed identities everywhere (passwordless); one user-assigned
   identity holds AcrPull-fallback + Cosmos Data Contributor, reused by all apps.
 
@@ -630,4 +671,5 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
 | [docs/COST_MODEL.md](docs/COST_MODEL.md) | Cost model + fleet×time projections |
 | [docs/TEST_COMPONENTS.md](docs/TEST_COMPONENTS.md) | Test-only components + production deploy checklist |
 | [docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md) | Scaling findings at 500–1000 sensors |
-```
+| [docs/DEVICE_LIFECYCLE.md](docs/DEVICE_LIFECYCLE.md) | Knox/KME zero-touch fleet provisioning + update model |
+| [docs/SENSOR_SECURITY_RUNBOOK.md](docs/SENSOR_SECURITY_RUNBOOK.md) | Credential revoke/rotate, OTA hygiene, quarantine |

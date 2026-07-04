@@ -1,20 +1,46 @@
-# Detector — Angels Envy (cascade stage 1)
+# Detector — Angels Envy Triple Oak (cascade stage 1)
 
 The fast primary. Scores every 5-second burst off the Redis `audio_bursts`
-stream with the **clean Angels Envy** head (YAMNet embeddings + trained binary
+stream with the **Angels Envy** head (YAMNet embeddings + trained binary
 head), applies a seconds-over-threshold gate with per-device suppression, and
 publishes **candidates** (audio + AE evidence) to `detection_candidates`. It does
-**not** run the validator — that's the separate, CPU-heavy `validator/` service, so the
+**not** run the validator — that's the separate `validator/` service, so the
 slow second opinion never stalls ingestion.
 
 ```
 audio_bursts ─▶ detector (AE, fast) ──gate fires──▶ detection_candidates ─▶ validator
 ```
 
+- **Site routing — Quad (Angels Envy) vs OWA (Stagg), NEW:** the detector is a
+  per-burst **site router**. Sites listed in `DETECTOR_OWA_SITES` (comma-sep,
+  **empty by default**) score with the **Stagg** OWA/Shahed head; all other
+  sites use Angels Envy. Empty list ⇒ every burst is Quad and Stagg is **never
+  loaded** (its `onnxruntime`/`librosa` deps import lazily), so a pure-Quad
+  deployment is byte-for-byte unchanged. Stagg = vendor `yamnet_1.4.3.40` ONNX
+  (YAMNet MobileNet, 256-mel log-mel frontend, outputs `[UAS, OWA]`;
+  `drone_score`=OWA). `models/stagg.py` + `models/router.py`.
+
+  ```
+  burst(site) ─▶ router ─┬─ site ∈ DETECTOR_OWA_SITES ─▶ Stagg (OWA)  ─┐
+                         └─ else ───────────────────────▶ Angels Envy ─┴─▶ gate ─▶ candidates
+  ```
+
+  ⚠ Not yet production-calibrated: Stagg's 256-mel preprocessing was
+  reverse-engineered (no vendor spec shipped) and the OWA threshold isn't tuned
+  on a clean eval set; OWA candidates currently share the GANON quad validator.
+  Safe because dormant until a site is added to `DETECTOR_OWA_SITES`.
+
+- **Loudness floor ("Triple Oak", production default):** a **−50 dBFS RMS**
+  pre-scoring floor (`DETECTOR_RMS_FLOOR_DBFS`, `model_version=triple-oak`)
+  skips near-silent bursts so neither model hallucinates a drone in a quiet-room
+  noise floor (real drones ~−28 dBFS; quiet rooms ~−67). Disable with `-120`.
+- **Sample-rate gate:** `DETECTOR_MIN_SAMPLE_RATE` (default 0 = off) drops
+  bursts below the given rate — the **Specter** deployment
+  (`drone-audio-detector-16k`, consumer group `detector-16k`) sets `16000` so
+  8 kHz sources (gov, Shaw) skip the 16 k branch and only the prod detector
+  scores them.
 - **16 kHz preferred, 8 kHz fallback.** Consumes `audio_bursts` (16k, YAMNet's
-  native rate) if present, else `audio_bursts_8k`; the AE adapter upsamples to
-  16 kHz either way.
-- **Clean head, not hardneg** — `model_version=clean` by default.
+  native rate); the AE adapter upsamples lower rates to 16 kHz.
 - **Gate** (ported from GCP inference): fires when seconds-of-over-threshold
   audio in the window reach `MIN_SECONDS_OVER` (default 5 = one strong burst),
   then suppresses the device for `SUPPRESSION_WINDOW_SECONDS` (60).

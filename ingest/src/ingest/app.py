@@ -144,6 +144,7 @@ def create_app(
             site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
             try:
                 msg_id = await sink.publish_burst_verified(
+                    stream_key=cfg.stream_for_site(site_label),
                     device_id=vb.device_id, session_id=x_session_id or "live",
                     seq=vb.sequence, sample_rate=vb.sample_rate, codec=vb.codec,
                     duration_ms=vb.duration_ms, captured_ms=vb.captured_ms,
@@ -163,6 +164,7 @@ def create_app(
         if vb is not None:
             site_label, origin = cfg.site_origin_for(vb.device_id, None, None)
             msg_id = await sink.publish_burst(
+                stream_key=cfg.stream_for_site(site_label),
                 device_id=vb.device_id, session_id=x_session_id or "live",
                 seq=vb.sequence, sample_rate=vb.sample_rate, codec=vb.codec,
                 duration_ms=vb.duration_ms, captured_ms=vb.captured_ms,
@@ -181,6 +183,7 @@ def create_app(
         # mapped devices (phones send neither), else the client header (feeders).
         site_label, origin = cfg.site_origin_for(x_device_id, x_site, x_origin)
         msg_id = await sink.publish_burst(
+            stream_key=cfg.stream_for_site(site_label),
             device_id=x_device_id, session_id=x_session_id or "live",
             seq=int(x_seq or 0), sample_rate=int(x_sample_rate or 16000),
             codec=x_codec or "flac", duration_ms=int(x_duration_ms or 5000),

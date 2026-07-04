@@ -1,8 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1740 800" font-family="system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1740 880" font-family="system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <defs>
     <marker id="a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#5F6368"/></marker>
     <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#C5372C"/></marker>
     <marker id="ao" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#C77C2B"/></marker>
+    <marker id="ag" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#1E6B2A"/></marker>
     <style>
       .t{font-size:13px;font-weight:600;fill:#1a1a1a}
       .s{font-size:10px;fill:#5F6368}
@@ -16,202 +17,244 @@
     </style>
   </defs>
 
-  <rect x="0" y="0" width="1740" height="800" fill="#ffffff"/>
+  <rect x="0" y="0" width="1740" height="880" fill="#ffffff"/>
   <text x="28" y="30" class="title">Drone Audio Sensor — Azure Government · end-to-end data flow</text>
-  <text x="28" y="50" class="cap">Updated 2026-07-02: Shaw bridge + Simulator disabled in cloud (Argos remote down; sim kept in repo). Source of truth: LLM_CONTEXT.md.</text>
+  <text x="28" y="50" class="cap">Updated 2026-07-04: TWO detection pipelines, ring by GEOGRAPHY for gov stations — US (incl. HI) → QUAD (audio_bursts → Angels Envy → GANON, 8k/16k Specter parallel) · OCONUS → OWA (audio_bursts_owa → Stagg → detections DIRECT; scale-to-zero, wake-on-data). Source: LLM_CONTEXT.md.</text>
 
-  <!-- grouping bands -->
-  <rect x="614" y="532" width="640" height="158" rx="12" fill="#FFF7F6" stroke="#E0B4AE" stroke-dasharray="3 4"/>
-  <text x="626" y="550" class="band" fill="#C5372C">VOICE SIDECAR — PII gate (parallel consumer, OFF the detection hot path)</text>
-  <rect x="884" y="402" width="566" height="116" rx="12" fill="#FAFBFC" stroke="#C9CDD2" stroke-dasharray="3 4"/>
-  <text x="896" y="418" class="band">DATA ARCHIVING — Blob tiered lifecycle + Cosmos catalog</text>
+  <!-- ════════ management plane ════════ -->
+  <rect x="24" y="64" width="330" height="52" rx="9" fill="#E8EAF6" stroke="#3949AB" stroke-width="1.5"/>
+  <text x="38" y="86" class="t" fill="#283593">Signed mgmt: ingest /v1/* (no IoT Hub)</text>
+  <text x="38" y="102" class="s">enroll/rotate · SoH · config/OTA/cmd (Azure-signed) — no audio</text>
+  <path d="M109,150 L109,116" fill="none" stroke="#3949AB" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="360" y="94" class="lbl" fill="#3949AB">management plane (no audio)</text>
 
-  <!-- management plane -->
-  <rect x="460" y="60" width="330" height="56" rx="9" fill="#E8EAF6" stroke="#3949AB" stroke-width="1.5"/>
-  <text x="474" y="84" class="t" fill="#283593">Signed mgmt: ingest /v1/* (no IoT Hub)</text>
-  <text x="474" y="101" class="s">enroll/rotate · SoH · config/OTA/cmd (Azure-signed) — no audio</text>
-  <path d="M109,180 L109,150 L625,150 L625,118" fill="none" stroke="#3949AB" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#a)"/>
-  <text x="300" y="144" class="lbl" fill="#3949AB">management plane (no audio)</text>
+  <!-- ════════ sources ════════ -->
+  <rect x="24" y="150" width="170" height="56" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.4"/>
+  <text x="38" y="174" class="t" fill="#37474F">Phones — GRANITE-003/4</text>
+  <text x="38" y="191" class="s">Android · 16k 5s FLAC · signed</text>
+  <rect x="24" y="216" width="170" height="48" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="38" y="237" class="t" fill="#1F4E79">Shaw bridge · OFF</text>
+  <text x="38" y="253" class="s">Argos remote DOWN (perm)</text>
+  <rect x="24" y="274" width="170" height="48" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="38" y="295" class="t" fill="#1F4E79">Webcam bridge · OFF</text>
+  <text x="38" y="311" class="s">YouTube · staged off</text>
+  <rect x="24" y="332" width="170" height="48" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="38" y="353" class="t" fill="#1F4E79">Simulator · OFF</text>
+  <text x="38" y="369" class="s">BLANTONS @ Buffalo Trace</text>
 
-  <!-- sources -->
-  <rect x="24" y="180" width="170" height="56" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.4"/>
-  <text x="38" y="204" class="t" fill="#37474F">Phones — GRANITE-003/4</text>
-  <text x="38" y="221" class="s">Android · 16k 5s FLAC</text>
-  <rect x="24" y="248" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
-  <text x="38" y="272" class="t" fill="#1F4E79">Shaw bridge · OFF</text>
-  <text x="38" y="289" class="s">Argos remote DOWN (perm)</text>
-  <rect x="24" y="316" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
-  <text x="38" y="340" class="t" fill="#1F4E79">Webcam bridge · OFF</text>
-  <text x="38" y="357" class="s">YouTube · staged off</text>
-  <rect x="24" y="384" width="170" height="56" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4" stroke-dasharray="5 4"/>
-  <text x="38" y="408" class="t" fill="#1F4E79">Simulator · OFF</text>
-  <text x="38" y="425" class="s">BLANTONS @ Buffalo Trace</text>
+  <!-- ════════ ingest = SITE ROUTER ════════ -->
+  <rect x="246" y="182" width="160" height="84" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.8"/>
+  <text x="260" y="206" class="t" fill="#1F4E79">ingest — SITE ROUTER</text>
+  <text x="260" y="222" class="s">HTTPS · FastAPI · verify JWS</text>
+  <text x="260" y="237" class="s">stamps server-side site,</text>
+  <text x="260" y="250" class="s">routes burst to its ring</text>
+  <path d="M194,178 L220,178 L220,206 L246,206" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="200" y="172" class="lbl">HTTPS</text>
+  <path d="M194,240 L246,240" fill="none" stroke="#5F6368" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <path d="M194,298 L220,298 L220,252 L246,252" fill="none" stroke="#5F6368" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <path d="M194,356 L228,356 L228,262 L246,262" fill="none" stroke="#5F6368" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a)"/>
 
-  <!-- ingest -->
-  <rect x="230" y="250" width="120" height="64" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
-  <text x="244" y="278" class="t" fill="#1F4E79">ingest</text>
-  <text x="244" y="295" class="s">HTTPS · FastAPI</text>
-  <path d="M194,208 L212,208 L212,266 L230,266" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="200" y="200" class="lbl">HTTPS</text>
-  <path d="M194,276 L230,280" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-  <path d="M194,344 L212,344 L212,300 L230,300" fill="none" stroke="#5F6368" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <!-- ring choice -->
+  <path d="M406,210 L470,210 L470,196" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="412" y="202" class="lbl">QUAD sites (all today) · XADD</text>
+  <path d="M406,252 L440,252 L440,652 L470,652" fill="none" stroke="#1E6B2A" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ag)"/>
+  <text x="414" y="286" class="lbl" fill="#1E6B2A">OWA sites</text>
+  <text x="414" y="297" class="lbl" fill="#1E6B2A">(none yet)</text>
 
-  <!-- audio_bursts -->
-  <rect x="400" y="250" width="180" height="64" rx="32" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.6"/>
-  <text x="416" y="278" class="t" fill="#8A5A00">Redis: audio_bursts</text>
-  <text x="416" y="295" class="s">16k · memory-only (no disk)</text>
-  <path d="M350,282 L400,282" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
-  <text x="356" y="274" class="lbl">XADD</text>
-  <path d="M194,412 L490,412 L490,316" fill="none" stroke="#5F6368" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#a)"/>
-  <text x="300" y="404" class="lbl">direct XADD</text>
-  <text x="588" y="244" class="grp">4 parallel consumer groups</text>
+  <!-- ════════ QUAD PIPELINE ════════ -->
+  <rect x="456" y="86" width="1000" height="500" rx="14" fill="#FBFDFB" stroke="#B9CDBB" stroke-dasharray="3 4"/>
+  <text x="470" y="104" class="band" fill="#2E7D32">QUAD PIPELINE — Angels Envy → GANON cascade (8k/16k parallel) · all current sites</text>
 
-  <!-- fan-out arrows from audio_bursts -->
-  <path d="M580,278 L606,278 L606,273 L630,273" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
-  <text x="592" y="266" class="grp">detector</text>
-  <path d="M580,290 L600,290 L600,356 L630,356" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="604" y="350" class="grp">resampler</text>
-  <path d="M580,300 L594,300 L594,449 L630,449" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="598" y="443" class="grp">archiver</text>
-  <path d="M580,308 L588,308 L588,593 L630,593" fill="none" stroke="#C5372C" stroke-width="1.5" marker-end="url(#ar)"/>
-  <text x="592" y="586" class="grp" fill="#C5372C">grp "ast"</text>
+  <!-- quad ring -->
+  <rect x="470" y="140" width="180" height="60" rx="30" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.6"/>
+  <text x="486" y="166" class="t" fill="#8A5A00">Redis: audio_bursts</text>
+  <text x="486" y="182" class="s">16k · memory-only</text>
 
-  <!-- detector / hot path -->
-  <rect x="636" y="250" width="220" height="58" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.2" opacity="0.5"/>
-  <rect x="630" y="244" width="220" height="58" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.5"/>
-  <text x="644" y="268" class="t" fill="#1E6B2A">Detector — Angels Envy</text>
-  <text x="644" y="285" class="s">Triple Oak · YAMNet 16k · −50dBFS · ×N</text>
+  <!-- Specter 16k parallel row -->
+  <path d="M650,158 L680,158 L680,132 L706,132" fill="none" stroke="#5F6368" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#a)"/>
+  <text x="656" y="126" class="grp">grp "detector-16k" — SPECTER (≥16 kHz only)</text>
+  <rect x="706" y="112" width="164" height="46" rx="8" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.3"/>
+  <text x="718" y="131" class="t" fill="#1E6B2A">Detector-16k · AE</text>
+  <text x="718" y="147" class="s">Specter · 16 kHz only</text>
+  <rect x="896" y="112" width="140" height="46" rx="23" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.3"/>
+  <text x="908" y="131" class="t" fill="#8A5A00">candidates_16k</text>
+  <text x="908" y="147" class="s">Redis stream</text>
+  <rect x="1062" y="112" width="150" height="46" rx="8" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.3"/>
+  <text x="1074" y="131" class="t" fill="#59138A">validator-specter</text>
+  <text x="1074" y="147" class="s">GANON · 16k</text>
+  <rect x="1238" y="112" width="196" height="46" rx="23" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.3"/>
+  <text x="1250" y="131" class="t" fill="#8A5A00">detections_specter</text>
+  <text x="1250" y="147" class="s">admin only · NOT TAK</text>
+  <path d="M870,135 L896,135" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <path d="M1036,135 L1062,135" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <path d="M1212,135 L1238,135" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
 
-  <rect x="900" y="244" width="190" height="58" rx="29" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.6"/>
-  <text x="914" y="268" class="t" fill="#8A5A00">Redis: detection_candidates</text>
-  <text x="914" y="285" class="s">burst + ae_* + audio</text>
-  <path d="M850,273 L900,273" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
-  <text x="856" y="265" class="lbl">gate fires</text>
+  <!-- main quad row: AE -> candidates -> GANON -->
+  <path d="M650,176 L678,176 L678,241 L706,241" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="660" y="235" class="grp">grp "detector"</text>
+  <rect x="712" y="218" width="204" height="56" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.1" opacity="0.5"/>
+  <rect x="706" y="212" width="204" height="56" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.5"/>
+  <text x="720" y="235" class="t" fill="#1E6B2A">Detector — Angels Envy</text>
+  <text x="720" y="252" class="s">Triple Oak · YAMNet · −50dBFS · ×N</text>
+  <rect x="946" y="212" width="170" height="56" rx="28" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
+  <text x="960" y="235" class="t" fill="#8A5A00">detection_candidates</text>
+  <text x="960" y="252" class="s">burst + ae_* + audio</text>
+  <path d="M910,240 L946,240" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="912" y="232" class="lbl">gate</text>
+  <rect x="1148" y="218" width="200" height="60" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.1" opacity="0.5"/>
+  <rect x="1142" y="212" width="200" height="60" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.5"/>
+  <text x="1156" y="235" class="t" fill="#59138A">Validator — GANON v6p</text>
+  <text x="1156" y="252" class="s">"Phantom" · tmpl + RF gate · ×N</text>
+  <text x="1156" y="265" class="s">QUAD-ONLY validator</text>
+  <path d="M1116,240 L1142,240" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <path d="M1342,240 L1500,240 L1500,250" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="1360" y="232" class="lbl">confirm</text>
 
-  <rect x="1136" y="244" width="220" height="64" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.2" opacity="0.5"/>
-  <rect x="1130" y="238" width="220" height="64" rx="9" fill="#F3E8FB" stroke="#7B1FA2" stroke-width="1.5"/>
-  <text x="1144" y="262" class="t" fill="#59138A">Validator — GANON v6p</text>
-  <text x="1144" y="279" class="s">"Phantom" · tmpl match + RF gate · ×N</text>
-  <path d="M1090,273 L1130,271" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
+  <!-- resampler row -->
+  <path d="M650,186 L672,186 L672,336 L706,336" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="676" y="330" class="grp">grp "resampler"</text>
+  <rect x="706" y="312" width="150" height="48" rx="8" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4"/>
+  <text x="718" y="332" class="t" fill="#1F4E79">Resampler</text>
+  <text x="718" y="348" class="s">16k → 8k (soxr)</text>
+  <rect x="896" y="312" width="170" height="48" rx="24" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.4"/>
+  <text x="908" y="332" class="t" fill="#8A5A00">audio_bursts_8k</text>
+  <text x="908" y="348" class="s">Kilo path · QST Live tap</text>
+  <path d="M856,336 L896,336" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
 
-  <rect x="1390" y="244" width="160" height="58" rx="29" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.6"/>
-  <text x="1404" y="268" class="t" fill="#8A5A00">Redis: detections</text>
-  <text x="1404" y="285" class="s">lightweight · no audio</text>
-  <path d="M1350,271 L1390,273" fill="none" stroke="#5F6368" stroke-width="1.8" marker-end="url(#a)"/>
-  <text x="1356" y="263" class="lbl">confirm</text>
-
-  <!-- tak path -->
-  <rect x="1390" y="140" width="150" height="54" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
-  <text x="1404" y="164" class="t" fill="#1F4E79">tak_publisher</text>
-  <text x="1404" y="181" class="s">→ CoT XML</text>
-  <rect x="1560" y="140" width="170" height="54" rx="9" fill="#FDECEA" stroke="#C5372C" stroke-width="1.5"/>
-  <text x="1574" y="164" class="t" fill="#A52714">tak_receiver</text>
-  <text x="1574" y="181" class="s">CoT test recv → admin TAK tab</text>
-  <path d="M1465,244 L1465,194" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
-  <text x="1470" y="222" class="lbl">CoT</text>
-  <path d="M1540,167 L1560,167" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
-  <text x="1505" y="159" class="lbl">TCP</text>
-
-  <!-- cosmos detections + admin -->
-  <rect x="1390" y="340" width="160" height="58" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.5"/>
-  <text x="1404" y="364" class="t" fill="#006972">Cosmos DB (detections)</text>
-  <text x="1404" y="381" class="s">TTL sim 1h / prod 1y</text>
-  <rect x="1560" y="340" width="170" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
-  <text x="1574" y="364" class="t" fill="#1F4E79">admin</text>
-  <text x="1574" y="381" class="s">ops dashboard + TAK tab</text>
-  <path d="M1465,302 L1465,340" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
-  <text x="1470" y="324" class="lbl">write</text>
-  <path d="M1550,369 L1560,369" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
-
-  <!-- resampler -->
-  <rect x="630" y="330" width="160" height="52" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
-  <text x="644" y="354" class="t" fill="#1F4E79">Resampler</text>
-  <text x="644" y="370" class="s">16k → 8k (soxr)</text>
-  <rect x="900" y="330" width="180" height="52" rx="26" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
-  <text x="914" y="354" class="t" fill="#8A5A00">Redis: audio_bursts_8k</text>
-  <text x="914" y="370" class="s">8k · Kilo path + Live tap</text>
-  <path d="M790,356 L900,356" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- archiver -->
-  <rect x="630" y="420" width="160" height="58" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
-  <text x="644" y="444" class="t" fill="#1F4E79">Archiver</text>
-  <text x="644" y="461" class="s">hourly FLAC + voice strip</text>
-  <path d="M790,449 L900,449" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-
-  <!-- blob archive -->
-  <rect x="900" y="420" width="330" height="86" rx="9" fill="#ECEFF1" stroke="#546E7A" stroke-width="1.5"/>
-  <text x="914" y="442" class="t" fill="#37474F">Azure Blob — ARCHIVE</text>
-  <rect x="914" y="452" width="66" height="24" rx="6" fill="#FFE6C2" stroke="#E8820C" stroke-width="1.2"/>
-  <text x="947" y="468" class="tier" fill="#B5630A" text-anchor="middle">Hot</text>
-  <rect x="1012" y="452" width="66" height="24" rx="6" fill="#D7EAF7" stroke="#4A7FC0" stroke-width="1.2"/>
-  <text x="1045" y="468" class="tier" fill="#1F4E79" text-anchor="middle">Cool</text>
-  <rect x="1110" y="452" width="80" height="24" rx="6" fill="#E6E6E6" stroke="#9E9E9E" stroke-width="1.2"/>
-  <text x="1150" y="468" class="tier" fill="#5F6368" text-anchor="middle">Archive</text>
-  <path d="M980,464 L1010,464" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
-  <path d="M1078,464 L1108,464" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
-  <text x="914" y="496" class="s">prod kept · sim → Cold → delete ~48h · 1d→Cool 30d→Archive</text>
-
-  <!-- audio catalog -->
-  <rect x="1270" y="430" width="170" height="56" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.5"/>
-  <text x="1284" y="454" class="t" fill="#006972">Cosmos: audio_catalog</text>
-  <text x="1284" y="471" class="s">3-way index (what exists)</text>
-  <path d="M1230,458 L1270,458" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
-  <text x="1234" y="450" class="lbl">index</text>
+  <!-- archiving row -->
+  <rect x="690" y="380" width="750" height="118" rx="10" fill="#FAFBFC" stroke="#C9CDD2" stroke-dasharray="3 4"/>
+  <text x="702" y="396" class="band">DATA ARCHIVING — Blob tiered lifecycle + Cosmos catalog</text>
+  <path d="M650,194 L664,194 L664,432 L706,432" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="668" y="426" class="grp">grp "archiver"</text>
+  <rect x="706" y="408" width="150" height="54" rx="8" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4"/>
+  <text x="718" y="430" class="t" fill="#1F4E79">Archiver</text>
+  <text x="718" y="446" class="s">hourly FLAC · voice strip</text>
+  <rect x="886" y="404" width="310" height="82" rx="8" fill="#ECEFF1" stroke="#546E7A" stroke-width="1.4"/>
+  <text x="898" y="424" class="t" fill="#37474F">Azure Blob — ARCHIVE</text>
+  <rect x="898" y="432" width="60" height="22" rx="5" fill="#FFE6C2" stroke="#E8820C" stroke-width="1.1"/>
+  <text x="928" y="447" class="tier" fill="#B5630A" text-anchor="middle">Hot</text>
+  <rect x="986" y="432" width="60" height="22" rx="5" fill="#D7EAF7" stroke="#4A7FC0" stroke-width="1.1"/>
+  <text x="1016" y="447" class="tier" fill="#1F4E79" text-anchor="middle">Cool</text>
+  <rect x="1074" y="432" width="72" height="22" rx="5" fill="#E6E6E6" stroke="#9E9E9E" stroke-width="1.1"/>
+  <text x="1110" y="447" class="tier" fill="#5F6368" text-anchor="middle">Archive</text>
+  <path d="M958,443 L984,443" fill="none" stroke="#5F6368" stroke-width="1.2" marker-end="url(#a)"/>
+  <path d="M1046,443 L1072,443" fill="none" stroke="#5F6368" stroke-width="1.2" marker-end="url(#a)"/>
+  <text x="898" y="474" class="s">prod kept · sim → Cold → delete ~48h · 1d→Cool 30d→Archive</text>
+  <path d="M856,435 L886,435" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <rect x="1226" y="410" width="176" height="54" rx="8" fill="#E0F2F4" stroke="#00838F" stroke-width="1.4"/>
+  <text x="1238" y="432" class="t" fill="#006972">Cosmos: audio_catalog</text>
+  <text x="1238" y="448" class="s">3-way index (what exists)</text>
+  <path d="M1196,437 L1226,437" fill="none" stroke="#5F6368" stroke-width="1.3" marker-end="url(#a)"/>
 
   <!-- voice sidecar -->
-  <rect x="630" y="560" width="250" height="66" rx="9" fill="#FCE9E7" stroke="#C5372C" stroke-width="1.5"/>
-  <text x="644" y="584" class="t" fill="#A52714">Voice filter — Silero VAD</text>
-  <text x="644" y="600" class="s">SIDECAR · parallel · ~17 ms/burst</text>
-  <text x="644" y="615" class="s">scores voice · forwards no audio · no XDEL</text>
-  <rect x="900" y="556" width="210" height="50" rx="25" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
-  <text x="914" y="578" class="t" fill="#8A5A00">Redis: voice:&lt;msg_id&gt;</text>
-  <text x="914" y="594" class="s">per-burst verdict · TTL 3h</text>
-  <rect x="900" y="624" width="338" height="46" rx="9" fill="#FCE9E7" stroke="#C5372C" stroke-width="1.3" stroke-dasharray="5 4"/>
-  <text x="914" y="645" class="t" fill="#A52714">voice_suppressed audit + Cosmos kind=voice</text>
-  <text x="914" y="661" class="s">observability only (audio-free) · never on detections</text>
-  <path d="M880,593 L890,593 L890,581 L900,581" fill="none" stroke="#C5372C" stroke-width="1.5" marker-end="url(#ar)"/>
-  <path d="M824,626 L824,646 L900,646" fill="none" stroke="#C5372C" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ar)"/>
+  <rect x="690" y="506" width="560" height="72" rx="10" fill="#FFF7F6" stroke="#E0B4AE" stroke-dasharray="3 4"/>
+  <text x="702" y="522" class="band" fill="#C5372C">VOICE SIDECAR — PII gate (parallel consumer, OFF the detection hot path)</text>
+  <path d="M650,196 L658,196 L658,552 L706,552" fill="none" stroke="#C5372C" stroke-width="1.4" marker-end="url(#ar)"/>
+  <text x="662" y="546" class="grp" fill="#C5372C">grp "ast"</text>
+  <rect x="706" y="530" width="216" height="40" rx="8" fill="#FCE9E7" stroke="#C5372C" stroke-width="1.4"/>
+  <text x="718" y="547" class="t" fill="#A52714">Voice filter — Silero VAD</text>
+  <text x="718" y="562" class="s">scores voice · forwards nothing · ~17 ms</text>
+  <rect x="956" y="530" width="180" height="40" rx="20" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.3"/>
+  <text x="968" y="547" class="t" fill="#8A5A00">voice:&lt;msg_id&gt;</text>
+  <text x="968" y="562" class="s">verdict · TTL 3h</text>
+  <path d="M922,550 L956,550" fill="none" stroke="#C5372C" stroke-width="1.4" marker-end="url(#ar)"/>
+  <path d="M1046,530 L1046,510 L781,510 L781,462" fill="none" stroke="#C77C2B" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ao)"/>
+  <text x="800" y="504" class="lbl" fill="#C77C2B">join at flush → strip voice unless confirmed detn ±60 s</text>
 
-  <!-- verdict join back to archiver -->
-  <path d="M905,556 L905,520 L710,520 L710,478" fill="none" stroke="#C77C2B" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ao)"/>
-  <text x="716" y="512" class="lbl" fill="#C77C2B">join at flush → strip voice unless confirmed detn ±60s</text>
+  <!-- gov feed → gov_receiver (the OWA producer) -->
+  <rect x="24" y="596" width="170" height="56" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.4"/>
+  <text x="38" y="618" class="t" fill="#37474F">Gov feed — RedVox/ENSCO</text>
+  <text x="38" y="634" class="s">zip{json,wav} · blob SAS / HTTP</text>
+  <rect x="224" y="590" width="182" height="100" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.6"/>
+  <text x="238" y="610" class="t" fill="#1F4E79">gov_receiver — GEO ROUTER</text>
+  <text x="238" y="626" class="s">unzip → 5 s FLAC bursts</text>
+  <text x="238" y="640" class="s">auto-creates stations (GOV-*)</text>
+  <text x="238" y="654" class="s">site: group map, else geolocated</text>
+  <text x="238" y="668" class="s">ring by GEOGRAPHY:</text>
+  <text x="238" y="681" class="s">US → Quad · OCONUS → OWA</text>
+  <path d="M194,624 L224,624" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M406,652 L470,660" fill="none" stroke="#1E6B2A" stroke-width="1.7" marker-end="url(#ag)"/>
+  <text x="410" y="644" class="lbl" fill="#1E6B2A">OCONUS</text>
+  <path d="M315,590 L315,440 L448,440 L448,192 L470,192" fill="none" stroke="#5F6368" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="322" y="470" class="lbl">US stations (incl. HI) → QUAD ring</text>
 
-  <!-- QST operator web app (co-tenant — NOT in this repo's TF) -->
-  <rect x="1264" y="490" width="466" height="196" rx="12" fill="#FFF8EE" stroke="#E0A95E" stroke-dasharray="3 4"/>
-  <text x="1276" y="508" class="band" fill="#B5630A">QST OPERATOR WEB APP — co-tenant (not in this repo's TF)</text>
-  <text x="1276" y="521" class="lbl" fill="#9A5212">reads the shared Cosmos · distinct from the upstream QST audio source the Shaw bridge pulls</text>
-  <rect x="1280" y="528" width="210" height="52" rx="9" fill="#FFF4E5" stroke="#E8820C" stroke-width="1.5"/>
-  <text x="1294" y="549" class="t" fill="#B5630A">QST back end — API</text>
-  <text x="1294" y="564" class="s">FastAPI · login (qst_users)</text>
-  <rect x="1280" y="600" width="210" height="52" rx="9" fill="#FFF4E5" stroke="#E8820C" stroke-width="1.5"/>
-  <text x="1294" y="621" class="t" fill="#B5630A">QST front end — SPA</text>
-  <text x="1294" y="636" class="s">map · metrics · spectrogram · signatures</text>
-  <rect x="1510" y="556" width="210" height="66" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.4"/>
-  <text x="1524" y="580" class="t" fill="#006972">Cosmos: qst_* containers</text>
-  <text x="1524" y="596" class="s">qst_users · qst_audit (1y)</text>
-  <text x="1524" y="610" class="s">qst_signatures (/station)</text>
-  <path d="M1385,580 L1385,600" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="1390" y="595" class="lbl">HTTPS/WS</text>
-  <path d="M1490,558 L1510,578" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
-  <text x="1492" y="550" class="lbl">qst_* r/w</text>
-  <path d="M1490,540 L1502,540 L1502,398" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-  <text x="1506" y="470" class="lbl">reads detections</text>
-  <path d="M1080,356 L1245,356 L1245,548 L1280,548" fill="none" stroke="#9AA0A6" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#a)"/>
-  <text x="1090" y="349" class="lbl">live spectrogram (XREAD)</text>
+  <!-- ════════ OWA PIPELINE ════════ -->
+  <rect x="456" y="602" width="800" height="112" rx="14" fill="#F2F8F3" stroke="#7CA983" stroke-dasharray="3 4"/>
+  <text x="470" y="620" class="band" fill="#1E6B2A">OWA PIPELINE — Shahed/one-way-attack · own ring · NO validator stage · OCONUS gov stations (Stagg: scale-to-zero, wakes on stream data)</text>
+  <rect x="470" y="632" width="200" height="56" rx="28" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
+  <text x="484" y="655" class="t" fill="#8A5A00">Redis: audio_bursts_owa</text>
+  <text x="484" y="671" class="s">16k · separate ring</text>
+  <path d="M670,660 L710,660" fill="none" stroke="#1E6B2A" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="676" y="652" class="grp" fill="#1E6B2A">grp "owa"</text>
+  <rect x="710" y="632" width="230" height="56" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="724" y="653" class="t" fill="#1E6B2A">Stagg — OWA detector</text>
+  <text x="724" y="668" class="s">yamnet_1.4.3.40 ONNX · 256-mel · [UAS, OWA]</text>
+  <text x="724" y="681" class="s">PRIMARY_MODEL=stagg · PUBLISH=detections</text>
+  <path d="M940,660 L1218,660 L1218,290 L1480,290" fill="none" stroke="#1E6B2A" stroke-width="1.6" stroke-dasharray="7 4" marker-end="url(#ag)"/>
+  <text x="950" y="653" class="lbl" fill="#1E6B2A">gate fires → DIRECT to detections (no candidates · no GANON)</text>
 
-  <!-- legend -->
-  <line x1="28" y1="700" x2="1712" y2="700" stroke="#E0E0E0"/>
-  <rect x="28" y="714" width="14" height="12" rx="3" fill="#FEF3D6" stroke="#C98A00"/><text x="48" y="724" class="leg">Redis stream</text>
-  <rect x="150" y="714" width="14" height="12" rx="3" fill="#E8F0FE" stroke="#1F4E79"/><text x="170" y="724" class="leg">Compute</text>
-  <rect x="262" y="714" width="14" height="12" rx="3" fill="#E6F4EA" stroke="#2E7D32"/><text x="282" y="724" class="leg">Detector (AE)</text>
-  <rect x="388" y="714" width="14" height="12" rx="3" fill="#F3E8FB" stroke="#7B1FA2"/><text x="408" y="724" class="leg">Validator (GANON)</text>
-  <rect x="538" y="714" width="14" height="12" rx="3" fill="#ECEFF1" stroke="#546E7A"/><text x="558" y="724" class="leg">Storage / Blob</text>
-  <rect x="664" y="714" width="14" height="12" rx="3" fill="#E0F2F4" stroke="#00838F"/><text x="684" y="724" class="leg">Cosmos</text>
-  <rect x="760" y="714" width="14" height="12" rx="3" fill="#FDECEA" stroke="#C5372C"/><text x="780" y="724" class="leg">TAK / voice gate</text>
-  <rect x="900" y="714" width="14" height="12" rx="3" fill="#E8EAF6" stroke="#3949AB"/><text x="920" y="724" class="leg">signed mgmt plane</text>
-  <line x1="1024" y1="720" x2="1052" y2="720" stroke="#C77C2B" stroke-width="2" stroke-dasharray="6 4"/><text x="1058" y="724" class="leg">verdict join (at flush)</text>
-  <rect x="1240" y="714" width="14" height="12" rx="3" fill="#FFF4E5" stroke="#E8820C"/><text x="1260" y="724" class="leg">QST web (co-tenant)</text>
+  <!-- ════════ detections + fan-out ════════ -->
+  <rect x="1480" y="250" width="176" height="58" rx="29" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.7"/>
+  <text x="1494" y="274" class="t" fill="#8A5A00">Redis: detections</text>
+  <text x="1494" y="291" class="s">lightweight · no audio</text>
+  <text x="1480" y="242" class="lbl">CONVERGENCE — both pipelines land here</text>
 
-  <text x="28" y="756" class="s">The voice gate is a PARALLEL consumer of audio_bursts (sidecar), OFF the detection hot path: the detector sees a burst the instant it is XADDed. The gate writes a</text>
-  <text x="28" y="772" class="s">voice:&lt;msg_id&gt; verdict the archiver joins at flush to strip speech before archive. audio_bursts is memory-only; PII is removed at the blob, never in transit. Data plane usgovtexas; Blob usgovvirginia (IoT Hub decommissioned).</text>
+  <rect x="1480" y="120" width="150" height="52" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="1494" y="142" class="t" fill="#1F4E79">tak_publisher</text>
+  <text x="1494" y="158" class="s">→ CoT XML · TCP</text>
+  <rect x="1480" y="48" width="160" height="52" rx="9" fill="#FDECEA" stroke="#C5372C" stroke-width="1.5"/>
+  <text x="1494" y="70" class="t" fill="#A52714">tak_receiver</text>
+  <text x="1494" y="86" class="s">CoT test recv → admin TAK tab</text>
+  <path d="M1560,250 L1560,172" fill="none" stroke="#5F6368" stroke-width="1.6" marker-end="url(#a)"/>
+  <text x="1566" y="216" class="lbl">CoT</text>
+  <path d="M1555,120 L1555,100" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+
+  <rect x="1480" y="340" width="176" height="56" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.5"/>
+  <text x="1494" y="363" class="t" fill="#006972">Cosmos DB (detections)</text>
+  <text x="1494" y="379" class="s">TTL sim 1h / prod 1y</text>
+  <rect x="1480" y="416" width="176" height="50" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.5"/>
+  <text x="1494" y="437" class="t" fill="#1F4E79">admin</text>
+  <text x="1494" y="453" class="s">ops dashboard + TAK tab</text>
+  <path d="M1568,308 L1568,340" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <text x="1574" y="328" class="lbl">write</text>
+  <path d="M1568,396 L1568,416" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+
+  <!-- ════════ QST co-tenant panel ════════ -->
+  <rect x="1270" y="506" width="460" height="290" rx="12" fill="#FFF8EE" stroke="#E0A95E" stroke-dasharray="3 4"/>
+  <text x="1282" y="524" class="band" fill="#B5630A">QST OPERATOR WEB APP — co-tenant (not in this repo's TF)</text>
+  <text x="1282" y="537" class="lbl" fill="#9A5212">reads the shared Cosmos · distinct from the upstream QST audio source</text>
+  <rect x="1286" y="546" width="200" height="50" rx="9" fill="#FFF4E5" stroke="#E8820C" stroke-width="1.4"/>
+  <text x="1300" y="567" class="t" fill="#B5630A">QST back end — API</text>
+  <text x="1300" y="582" class="s">FastAPI · login (qst_users)</text>
+  <rect x="1286" y="614" width="200" height="50" rx="9" fill="#FFF4E5" stroke="#E8820C" stroke-width="1.4"/>
+  <text x="1300" y="635" class="t" fill="#B5630A">QST front end — SPA</text>
+  <text x="1300" y="650" class="s">map · metrics · spectrogram</text>
+  <rect x="1506" y="560" width="204" height="64" rx="9" fill="#E0F2F4" stroke="#00838F" stroke-width="1.4"/>
+  <text x="1520" y="582" class="t" fill="#006972">Cosmos: qst_* containers</text>
+  <text x="1520" y="597" class="s">qst_users · qst_audit (1y)</text>
+  <text x="1520" y="611" class="s">qst_signatures (/station)</text>
+  <path d="M1386,596 L1386,614" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="1392" y="610" class="lbl">HTTPS/WS</text>
+  <path d="M1486,566 L1506,578" fill="none" stroke="#5F6368" stroke-width="1.3" marker-end="url(#a)"/>
+  <path d="M1486,556 L1496,556 L1496,480 L1568,480 L1568,466" fill="none" stroke="#5F6368" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#a)"/>
+  <text x="1500" y="476" class="lbl">reads detections (via admin/Cosmos)</text>
+  <path d="M1066,336 L1258,336 L1258,566 L1286,566" fill="none" stroke="#9AA0A6" stroke-width="1.3" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="1076" y="330" class="lbl">live spectrogram (XREAD tap)</text>
+
+  <!-- ════════ legend ════════ -->
+  <line x1="28" y1="812" x2="1712" y2="812" stroke="#E0E0E0"/>
+  <rect x="28" y="824" width="14" height="12" rx="3" fill="#FEF3D6" stroke="#C98A00"/><text x="48" y="834" class="leg">Redis stream</text>
+  <rect x="150" y="824" width="14" height="12" rx="3" fill="#E8F0FE" stroke="#1F4E79"/><text x="170" y="834" class="leg">Compute</text>
+  <rect x="262" y="824" width="14" height="12" rx="3" fill="#E6F4EA" stroke="#2E7D32"/><text x="282" y="834" class="leg">Detector (AE / Stagg)</text>
+  <rect x="420" y="824" width="14" height="12" rx="3" fill="#F3E8FB" stroke="#7B1FA2"/><text x="440" y="834" class="leg">Validator (GANON — quad only)</text>
+  <rect x="622" y="824" width="14" height="12" rx="3" fill="#ECEFF1" stroke="#546E7A"/><text x="642" y="834" class="leg">Storage / Blob</text>
+  <rect x="748" y="824" width="14" height="12" rx="3" fill="#E0F2F4" stroke="#00838F"/><text x="768" y="834" class="leg">Cosmos</text>
+  <rect x="846" y="824" width="14" height="12" rx="3" fill="#FDECEA" stroke="#C5372C"/><text x="866" y="834" class="leg">TAK / voice gate</text>
+  <rect x="986" y="824" width="14" height="12" rx="3" fill="#E8EAF6" stroke="#3949AB"/><text x="1006" y="834" class="leg">signed mgmt plane</text>
+  <line x1="1110" y1="830" x2="1138" y2="830" stroke="#C77C2B" stroke-width="2" stroke-dasharray="6 4"/><text x="1144" y="834" class="leg">verdict join (at flush)</text>
+  <line x1="1270" y1="830" x2="1298" y2="830" stroke="#1E6B2A" stroke-width="2" stroke-dasharray="7 4"/><text x="1304" y="834" class="leg">OWA path (site-routed)</text>
+  <rect x="1444" y="824" width="14" height="12" rx="3" fill="#FFF4E5" stroke="#E8820C"/><text x="1464" y="834" class="leg">QST web (co-tenant)</text>
+
+  <text x="28" y="858" class="s">A site is EITHER Quad OR OWA — ingest stamps the server-side site and XADDs each burst to exactly one ring. GANON validates quad candidates only; Stagg publishes confirmed detections directly. Both pipelines converge on Redis: detections → TAK + Cosmos.</text>
+  <text x="28" y="872" class="s">Voice gate is a PARALLEL consumer (sidecar), OFF the hot path; PII stripped at the blob, never in transit. audio_bursts / audio_bursts_owa are memory-only. Data plane usgovtexas; Blob usgovvirginia. IoT Hub decommissioned.</text>
 </svg>
