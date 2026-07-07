@@ -31,7 +31,7 @@ class Config:
 
     # OWA site→ring routing. A site is EITHER Quad OR OWA: bursts whose
     # (server-stamped) site is in INGEST_OWA_SITES (csv) are XADDed to the OWA
-    # ring (`audio_bursts_owa`, consumed by the Stagg pipeline → detections
+    # ring (`audio_bursts_owa`, consumed by the Thrifty pipeline → detections
     # direct) instead of `audio_bursts` (the Angels Envy/GANON quad cascade).
     # Empty (default) = no OWA sites; everything flows to the quad ring.
     owa_stream_key: str = field(default_factory=lambda: _env("OWA_STREAM", "audio_bursts_owa"))

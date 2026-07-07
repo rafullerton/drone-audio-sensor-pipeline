@@ -51,7 +51,7 @@ class RedisConfig:
     candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
     candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 5000))
     # Output stage. "candidates" (default) = quad cascade: publish candidates
-    # for the GANON validator. "detections" = OWA/Stagg pipeline: publish a
+    # for the GANON validator. "detections" = OWA/Thrifty pipeline: publish a
     # confirmed detections-schema record DIRECT to `detections` (no validator).
     publish_mode: str = field(default_factory=lambda: _env("PUBLISH", "candidates"))
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
@@ -115,11 +115,11 @@ class PrimaryConfig:
     kilo_mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
     kilo_sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
     kilo_method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
-    # Stagg (OWA/Shahed) — ONNX YAMNet, 256-mel. Selected with PRIMARY_MODEL=stagg
+    # Thrifty (OWA/Shahed) — ONNX YAMNet, 256-mel. Selected with PRIMARY_MODEL=thrifty
     # for the OWA deployment, which also sets SOURCE_STREAM=audio_bursts_owa (its
     # own ring). Site→ring routing happens at INGEST, not here.
-    stagg_model_path: str = field(
-        default_factory=lambda: _env("STAGG_MODEL_PATH", "models/stagg_1.4.3.40.onnx")
+    thrifty_model_path: str = field(
+        default_factory=lambda: _env("THRIFTY_MODEL_PATH", "models/thrifty_1.4.3.40.onnx")
     )
 
 

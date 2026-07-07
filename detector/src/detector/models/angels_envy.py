@@ -92,21 +92,21 @@ def build_primary(cfg):
         from .mock import MockAngelsEnvy
         return MockAngelsEnvy()
 
-    if cfg.primary.model == "stagg":
+    if cfg.primary.model == "thrifty":
         # OWA/Shahed deployment: reads its own ring (SOURCE_STREAM=audio_bursts_owa),
         # publishes direct to detections. Site→ring routing is at ingest.
-        can = os.path.exists(cfg.primary.stagg_model_path)
+        can = os.path.exists(cfg.primary.thrifty_model_path)
         if mode == "real" and not can:
             raise RuntimeError(
-                f"PRIMARY_MODEL=stagg, MODE=real but model missing "
-                f"(path={cfg.primary.stagg_model_path})")
+                f"PRIMARY_MODEL=thrifty, MODE=real but model missing "
+                f"(path={cfg.primary.thrifty_model_path})")
         if can:
             try:
-                from .stagg import Stagg
-                return Stagg(cfg.primary.stagg_model_path, cfg.primary.target_rate)
+                from .thrifty import Thrifty
+                return Thrifty(cfg.primary.thrifty_model_path, cfg.primary.target_rate)
             except Exception as e:
-                log.warning("Stagg real load failed (%s); using mock", e)
-        log.info("Stagg (OWA): using mock primary")
+                log.warning("Thrifty real load failed (%s); using mock", e)
+        log.info("Thrifty (OWA): using mock primary")
         from .mock import MockAngelsEnvy
         return MockAngelsEnvy()
 

@@ -11,21 +11,21 @@ slow second opinion never stalls ingestion.
 audio_bursts ─▶ detector (AE, fast) ──gate fires──▶ detection_candidates ─▶ validator
 ```
 
-- **Site routing — Quad (Angels Envy) vs OWA (Stagg), NEW:** the detector is a
+- **Site routing — Quad (Angels Envy) vs OWA (Thrifty), NEW:** the detector is a
   per-burst **site router**. Sites listed in `DETECTOR_OWA_SITES` (comma-sep,
-  **empty by default**) score with the **Stagg** OWA/Shahed head; all other
-  sites use Angels Envy. Empty list ⇒ every burst is Quad and Stagg is **never
+  **empty by default**) score with the **Thrifty** OWA/Shahed head; all other
+  sites use Angels Envy. Empty list ⇒ every burst is Quad and Thrifty is **never
   loaded** (its `onnxruntime`/`librosa` deps import lazily), so a pure-Quad
-  deployment is byte-for-byte unchanged. Stagg = vendor `yamnet_1.4.3.40` ONNX
+  deployment is byte-for-byte unchanged. Thrifty = vendor `yamnet_1.4.3.40` ONNX
   (YAMNet MobileNet, 256-mel log-mel frontend, outputs `[UAS, OWA]`;
-  `drone_score`=OWA). `models/stagg.py` + `models/router.py`.
+  `drone_score`=OWA). `models/thrifty.py` + `models/router.py`.
 
   ```
-  burst(site) ─▶ router ─┬─ site ∈ DETECTOR_OWA_SITES ─▶ Stagg (OWA)  ─┐
+  burst(site) ─▶ router ─┬─ site ∈ DETECTOR_OWA_SITES ─▶ Thrifty (OWA)  ─┐
                          └─ else ───────────────────────▶ Angels Envy ─┴─▶ gate ─▶ candidates
   ```
 
-  ⚠ Not yet production-calibrated: Stagg's 256-mel preprocessing was
+  ⚠ Not yet production-calibrated: Thrifty's 256-mel preprocessing was
   reverse-engineered (no vendor spec shipped) and the OWA threshold isn't tuned
   on a clean eval set; OWA candidates currently share the GANON quad validator.
   Safe because dormant until a site is added to `DETECTOR_OWA_SITES`.

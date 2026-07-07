@@ -61,7 +61,7 @@ POLL_S = float(os.environ.get("RECV_POLL_S", "3"))
 POLL_ENABLED = os.environ.get("RECV_POLL_ENABLED", "1").strip().lower() in ("1", "true", "yes")
 # Ring choice is GEOGRAPHIC (2026-07-04): US stations (50 states + DC) → the
 # QUAD ring (Angels Envy/GANON cascade); OCONUS (foreign, territories, open
-# water) → the OWA ring (Stagg → detections direct). Unknown location → OWA
+# water) → the OWA ring (Thrifty → detections direct). Unknown location → OWA
 # (the gov feed's growth is OCONUS) with a log warning. RECV_STREAM is honored
 # as a legacy override for the OWA ring name.
 QUAD_STREAM = os.environ.get("RECV_QUAD_STREAM", "audio_bursts")

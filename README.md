@@ -90,7 +90,7 @@ The system deliberately separates **management** from **data**:
    ▲  gov_receiver routes stations BY GEOGRAPHY: US (incl. HI) → audio_bursts (quad);
    │  OCONUS / water / unknown → here. Site = group map, else geolocated from lat/lon
    │  (US state / country / water body).
-   └─ grp "owa"            ─▶ Stagg (yamnet_1.4.3.40 ONNX; 256-mel log-mel; out [UAS, OWA])
+   └─ grp "owa"            ─▶ Thrifty (yamnet_1.4.3.40 ONNX; 256-mel log-mel; out [UAS, OWA])
                               └─ gate ─▶ Redis: detections   (DIRECT — no candidates, no GANON validator)
 
    Redis: detections ──▶ tak_publisher ──CoT/TCP──▶ TAK endpoint
@@ -105,10 +105,10 @@ currently empty — all phone sites Quad). **Gov stations route by GEOGRAPHY**:
 ring and OCONUS/water/unknown-location stations to `audio_bursts_owa`,
 auto-creating new stations (verbatim `device_id`, or synthetic
 `GOV-<group>-<hash>`) with site = mapped group, else **geolocated** from the
-station lat/lon (US state / country / water body — offline gazetteer). The **Stagg** service (`drone-audio-detector-owa`,
+station lat/lon (US state / country / water body — offline gazetteer). The **Thrifty** service (`drone-audio-detector-owa`,
 scale-to-zero + KEDA wake-on-stream-data) consumes the OWA ring and writes
 **straight to `detections`** (no candidates, no GANON — GANON is a quad
-validator). Both pipelines converge on `detections` → TAK + Cosmos. (⚠ Stagg
+validator). Both pipelines converge on `detections` → TAK + Cosmos. (⚠ Thrifty
 still needs vendor-preprocessing confirmation + threshold tuning — the gov feed
 is currently idle, so no OWA traffic flows yet.)
 
@@ -138,7 +138,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `ingest/` | HTTPS burst receiver; **per-origin auth** — phones must sign (Barrel Proof, enforced), token feeders use bearer tokens; device registry/enrollment | HTTPS → `audio_bursts` |
 | `ast_filter/` (app **`drone-audio-voice-filter`**) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver; XACKs a burst only once its verdict is durably written (ack-after-verdict) | `audio_bursts` → `voice:<msg_id>` |
 | `detector/` (Quad) | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate. The Specter branch (`drone-audio-detector-16k`) is the same image, 16 kHz-only | `audio_bursts` → `detection_candidates` |
-| `detector/` as **Stagg** (OWA) | **NEW, not deployed** — same detector image run with `PRIMARY_MODEL=stagg`, `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Only for OWA sites; no OWA site exists yet | `audio_bursts_owa` → `detections` |
+| `detector/` as **Thrifty** (OWA) | **NEW, not deployed** — same detector image run with `PRIMARY_MODEL=thrifty`, `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Only for OWA sites; no OWA site exists yet | `audio_bursts_owa` → `detections` |
 | `resampler/` | antialias 16 k→8 k (soxr) for the Kilo path / Live tap | `audio_bursts` → `audio_bursts_8k` |
 | `validator/` | **GANON v6p "Phantom"** — template match + RF TP/FP gate; confirms candidates | `detection_candidates` → `detections` + Cosmos |
 | **Specter** (apps `drone-audio-detector-16k` + `-validator-specter`) | parallel 16 kHz branch (same detector/validator images; `DETECTOR_MIN_SAMPLE_RATE=16000` skips 8 kHz sources; validator labeled **Specter**) | `audio_bursts` → `detection_candidates_16k` → `detections_specter` |
