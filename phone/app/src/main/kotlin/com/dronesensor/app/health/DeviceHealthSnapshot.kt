@@ -111,6 +111,7 @@ object DeviceHealthSnapshot {
             "cpuUsagePercent" to cpuUsagePercent(),
             "cpuTempC" to cpuTempC(),
             "gpuTempC" to gpuTempC(),
+            "thermalZones" to thermalZonesDiag(),
             "lastCrash" to pendingCrash,
         ).apply {
             if (location != null) {
@@ -169,22 +170,58 @@ object DeviceHealthSnapshot {
         ((dTotal - dIdle) * 100.0) / dTotal
     }.getOrElse { null }
 
-    // Returns the maximum temperature in °C across thermal zones whose type contains typeFilter.
-    private fun thermalZoneTemp(typeFilter: String): Double? = runCatching {
+    // CPU/GPU thermal-zone type aliases. Generic "cpu"/"gpu" cover Pixel/AOSP;
+    // Exynos (Galaxy S8 = Exynos 8895) names zones by silicon block, NOT "cpu":
+    // big cluster = MNGS (Mongoose), little = APOLLO, Mali GPU = G3D. Qualcomm
+    // uses cpuss/kgsl. Matched case-insensitively as substrings.
+    private val cpuZoneAliases = listOf("cpu", "mngs", "apollo", "big", "little",
+        "cluster", "kryo", "cpuss", "soc-thermal")
+    private val gpuZoneAliases = listOf("gpu", "g3d", "mali", "kgsl", "adreno")
+
+    // Max temperature (°C) across thermal zones whose type matches any alias.
+    private fun thermalZoneTemp(aliases: List<String>): Double? = runCatching {
         val base = File("/sys/class/thermal")
         if (!base.exists()) return null
         base.listFiles { f -> f.isDirectory && f.name.startsWith("thermal_zone") }
             ?.mapNotNull { zone ->
-                val type = File(zone, "type").takeIf { it.exists() }?.readText()?.trim() ?: return@mapNotNull null
-                if (!type.contains(typeFilter, ignoreCase = true)) return@mapNotNull null
+                val type = File(zone, "type").takeIf { it.exists() }?.readText()?.trim()
+                    ?: return@mapNotNull null
+                if (aliases.none { type.contains(it, ignoreCase = true) }) return@mapNotNull null
                 File(zone, "temp").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+                    ?.let(::normalizeTempC)
             }
             ?.maxOrNull()
-            ?.let { it / 1000.0 }
     }.getOrElse { null }
 
-    private fun cpuTempC(): Double? = thermalZoneTemp("cpu")
-    private fun gpuTempC(): Double? = thermalZoneTemp("gpu")
+    // Linux thermal is milli-°C (45000 = 45°C); some Samsung zones report whole
+    // °C or deci-°C. Normalize to plausible °C (guards the ÷1000 from turning a
+    // bare "45" into 0.045).
+    private fun normalizeTempC(raw: Long): Double = when {
+        raw > 1000 -> raw / 1000.0     // milli-°C
+        raw > 200  -> raw / 10.0       // deci-°C
+        else       -> raw.toDouble()   // already °C
+    }
+
+    private fun cpuTempC(): Double? = thermalZoneTemp(cpuZoneAliases)
+    private fun gpuTempC(): Double? = thermalZoneTemp(gpuZoneAliases)
+
+    // Diagnostic: comma-joined "<type>=<°C>" for every readable thermal zone (or
+    // "unreadable" when /sys/class/thermal exists but SELinux blocks the reads,
+    // "absent" when the dir is missing). One S8 SoH heartbeat then tells us the
+    // real Exynos zone names — no more guessing. Remove once naming is confirmed.
+    private fun thermalZonesDiag(): String = runCatching {
+        val base = File("/sys/class/thermal")
+        if (!base.exists()) return "absent"
+        val zones = base.listFiles { f -> f.isDirectory && f.name.startsWith("thermal_zone") }
+            ?: return "unreadable"
+        val seen = zones.mapNotNull { zone ->
+            val type = File(zone, "type").takeIf { it.exists() }?.readText()?.trim()
+                ?: return@mapNotNull null
+            val t = File(zone, "temp").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+            if (t == null) "$type=?" else "$type=${"%.0f".format(normalizeTempC(t))}"
+        }
+        if (seen.isEmpty()) "unreadable" else seen.joinToString(",").take(400)
+    }.getOrElse { "err:${it.javaClass.simpleName}" }
 
     private fun cellularRssiDbm(context: Context): Int {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE)
