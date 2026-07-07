@@ -1,4 +1,4 @@
-"""Stagg — OWA (one-way-attack drone) primary detector.
+"""Thrifty — OWA (one-way-attack drone) primary detector.
 
 A vendor YAMNet-architecture ONNX model (yamnet_1.4.3.40, "SD_OWA_UAS") that
 scores the Shahed-136/Geran "moped" acoustic signature. Runs on the SAME
@@ -18,7 +18,7 @@ the absolute threshold in production):
     it. y[:,0] (UAS/activity) is kept in class_scores for context.
 
 onnxruntime + librosa import lazily in __init__ so the quad-only deployment
-(no OWA site) never loads them — Stagg is built only when a site routes to it.
+(no OWA site) never loads them — Thrifty is built only when a site routes to it.
 """
 
 from __future__ import annotations
@@ -43,8 +43,8 @@ PATCH_FRAMES = 96  # 0.96 s
 PATCH_HOP = 48     # 0.48 s
 
 
-class Stagg:
-    name = "stagg"
+class Thrifty:
+    name = "thrifty"
 
     def __init__(self, model_path: str, target_rate: int = SR) -> None:
         import librosa
@@ -57,7 +57,7 @@ class Stagg:
         # Precompute the mel filterbank once (librosa caches, but be explicit).
         self._mel_fb = librosa.filters.mel(
             sr=SR, n_fft=N_FFT, n_mels=N_MELS, fmin=FMIN, fmax=FMAX)
-        log.info("Stagg (OWA) loaded: model=%s rate=%d", model_path, target_rate)
+        log.info("Thrifty (OWA) loaded: model=%s rate=%d", model_path, target_rate)
 
     def _patches(self, pcm16: np.ndarray, sr: int) -> np.ndarray:
         """int16 PCM -> (n_patches, 96, 256) log-mel patches."""

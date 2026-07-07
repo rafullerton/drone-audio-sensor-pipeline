@@ -132,6 +132,7 @@ class SensorsRepo:
                 "gpu_temp_c": d.get("gpuTempC"),
                 "last_crash": d.get("lastCrash"),
                 "thermal_state": d.get("thermalState"),
+                "thermal_zones": d.get("thermalZones"),
                 "battery_voltage_mv": d.get("batteryVoltageMv"),
                 "battery_health": _BATTERY_HEALTH.get(d.get("batteryHealth")),
                 "free_disk_bytes": d.get("freeDiskBytes"),

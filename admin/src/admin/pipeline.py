@@ -66,12 +66,24 @@ SERVER_GROUPS = [
     {"app": "validator",         "stream": "detection_candidates",     "group": "validator",         "min": 2, "max": 4},
     {"app": "validator-specter", "stream": "detection_candidates_16k", "group": "validator-specter", "min": 1, "max": 3},
     {"app": "tak-publisher",     "stream": "detections",               "group": "tak-publisher",     "min": 1, "max": 2},
+    # OWA pipeline (Thrifty): scale-to-zero (min 0), wakes on audio_bursts_owa data.
+    # At 0 replicas with an empty ring it reads "idle" (not DOWN) — expected until
+    # an OCONUS gov station streams.
+    {"app": "detector-owa",      "stream": "audio_bursts_owa",         "group": "owa",               "min": 0, "max": 2},
 ]
 # "Freshly read" threshold for the Idle column colouring: a live consumer that
 # just processed reads well under this; a long-quiet (no new work) or stuck one
 # reads over it. NOT used to derive the running count anymore (that under-reported
 # live-but-quiet consumers to zero) — Running is now the REGISTERED consumer count.
 SERVER_IDLE_FRESH_MS = 30_000
+
+# A stage with 0 registered consumers is only DOWN if there is actually work it
+# is failing to do: unacked pending entries, OR undelivered stream lag beyond
+# this. Otherwise it's merely IDLE — the pipeline has no input (all delivered +
+# acked, stream quiet) and the maintenance sweep has removed the idle replicas'
+# consumer registrations; they re-register on the next burst. Without this,
+# every quiet stage read as red "DOWN" during normal idle periods.
+SERVER_DOWN_LAG_S = 60.0
 
 # vCPU per replica per app — for the cost estimate off the live provisioned count.
 CPU_PER_APP = {
@@ -84,6 +96,24 @@ CPU_PER_APP = {
 # fixed services. Mirrors docs/COST_MODEL.md and the operator's crossover analysis.
 _FIXED_MO = 120.0
 _GOV = 1.3
+
+
+def _server_status(replicas, pending: int, lag_s, mn: int, mx: int) -> str:
+    """Stage status for the pipeline page. Distinguishes real DOWN (0 consumers
+    WITH work waiting) from IDLE (0 consumers, caught up, no input) so a quiet
+    pipeline doesn't read as an outage. See SERVER_DOWN_LAG_S."""
+    if replicas is None:
+        return "no_group"           # group never created (no traffic ever)
+    if replicas == 0:
+        behind = pending > 0 or (lag_s is not None and lag_s > SERVER_DOWN_LAG_S)
+        return "down" if behind else "idle"
+    if replicas >= mx:
+        return "at_max"
+    if replicas > mn:
+        return "scaled_out"
+    if replicas < mn:
+        return "below_min"
+    return "baseline"
 
 
 def cost_estimate(servers: list[dict]) -> dict | None:
@@ -193,18 +223,46 @@ class PipelineStatus:
         for spec in SERVER_GROUPS:
             replicas = None
             idle_ms = None
+            pending = 0
+            lag_s = None
             try:
                 cons = await r.xinfo_consumers(spec["stream"], spec["group"])
                 replicas = len(cons)
                 idles = [int(c.get("idle") or 0) for c in cons]
                 idle_ms = min(idles) if idles else None  # freshest read across replicas
+                # Backlog signals to tell real DOWN from mere IDLE: unacked
+                # pending + undelivered lag (newest entry vs group's last-delivered).
+                newest_ms = self._id_ms(
+                    {self._dec(k): v for k, v in
+                     (await r.xinfo_stream(spec["stream"])).items()}.get("last-generated-id"))
+                for g in await r.xinfo_groups(spec["stream"]):
+                    g = {self._dec(k): v for k, v in g.items()}
+                    if self._dec(g.get("name")) != spec["group"]:
+                        continue
+                    pending = int(g.get("pending") or 0)
+                    delivered_ms = self._id_ms(g.get("last-delivered-id"))
+                    lag_s = max(0.0, (newest_ms - delivered_ms) / 1000) if delivered_ms else None
             except Exception:
                 pass  # group/stream not created yet
+            status = _server_status(replicas, pending, lag_s, spec["min"], spec["max"])
+            # Displayed running count. Redis consumer registrations get swept
+            # during idle, so a caught-up always-on app (min>=1) reads 0 consumers
+            # even though Azure keeps >=min replicas alive and ready. Show the min
+            # floor (marked inferred) in that case — 0 is only truthful for a
+            # scale-to-zero app or a genuine DOWN.
+            if replicas and replicas > 0:
+                running, inferred = replicas, False
+            elif status == "idle" and spec["min"] >= 1:
+                running, inferred = spec["min"], True   # up but deregistered
+            else:
+                running, inferred = replicas, False      # 0 (scale-to-zero/down) or None
             rows.append({
                 "app": spec["app"], "replicas": replicas,
+                "running": running, "running_inferred": inferred,
                 "idle_s": round(idle_ms / 1000, 1) if idle_ms is not None else None,
                 "idle_fresh": (idle_ms is not None and idle_ms <= SERVER_IDLE_FRESH_MS),
                 "min": spec["min"], "max": spec["max"],
+                "status": status,
             })
         return rows
 

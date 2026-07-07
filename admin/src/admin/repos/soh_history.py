@@ -110,6 +110,7 @@ class SohHistoryRepo:
                       self._BUCKETS_MS[-1])
         q = ("SELECT MAX(c.captured_ms) AS at_ms, "
              "AVG(c.batteryPercent) AS batt, AVG(c.batteryTemperatureDeciC) AS temp_dc, "
+             "AVG(c.charging ? 1 : 0) AS chg, "
              "AVG(c.wifiRssiDbm) AS wifi, AVG(c.cellularRssiDbm) AS cell, "
              "AVG(c.cpuUsagePercent) AS cpu_usage, AVG(c.cpuTempC) AS cpu_temp, "
              "AVG(c.gpuTempC) AS gpu_temp "
@@ -124,7 +125,9 @@ class SohHistoryRepo:
                 "at_ms": int(r.get("at_ms") or 0),
                 "battery_percent": round(bp) if isinstance(bp, (int, float)) else None,
                 "battery_temp_c": round(temp_dc / 10.0, 1) if isinstance(temp_dc, (int, float)) else None,
-                "charging": False,  # a bucket average has no single charge state
+                # bucket "charge state" = was the device charging for the
+                # MAJORITY of the bucket (fraction of charging heartbeats)
+                "charging": isinstance(r.get("chg"), (int, float)) and r["chg"] >= 0.5,
                 "wifi_rssi_dbm": round(r["wifi"]) if isinstance(r.get("wifi"), (int, float)) else None,
                 "cell_rssi_dbm": round(r["cell"]) if isinstance(r.get("cell"), (int, float)) else None,
                 "network_type": "",

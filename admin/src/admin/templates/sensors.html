@@ -41,7 +41,7 @@
             <td>{% if s.altitude is number %}{{ '%.1f'|format(s.altitude) }} m{% else %}—{% endif %}</td>
             <td>
                 {% if s.battery_percent is number %}
-                    {{ s.battery_percent }}%{% if s.charging %} ⚡{% endif %}
+                    <span class="{{ 'batt-chg' if s.charging else 'batt-dis' }}" title="{{ 'charging' if s.charging else 'on battery' }}">{{ s.battery_percent }}%{% if s.charging %} ⚡{% endif %}</span>
                     {% if s.battery_temp_c is number %} · {{ '%.1f'|format(s.battery_temp_c) }}°C{% endif %}
                     {% if s.network_type is defined and s.network_type == 'wifi' %} · wifi{% if s.wifi_rssi_dbm is number and s.wifi_rssi_dbm != 0 %} {{ s.wifi_rssi_dbm }}dBm{% endif %}{% endif %}
                     {% if s.cell_rssi_dbm is number and s.cell_rssi_dbm != 0 %} · cell {{ s.cell_rssi_dbm }}dBm{% endif %}
@@ -54,6 +54,7 @@
                     {%- if s.battery_health and s.battery_health != 'good' %} · <span class="soh-warn">batt {{ s.battery_health }}</span>{% endif %}
                     {%- if s.soh_reported_ms is number %} · {{ s.soh_reported_ms | ms }}{% endif %}
                     </span>
+                    {%- if s.thermal_zones and (s.cpu_temp_c is not number or s.gpu_temp_c is not number) %}<br><span class="soh-detail" title="raw thermal zones — for mapping Exynos/Qualcomm names to cpu/gpu">zones: {{ s.thermal_zones }}</span>{% endif %}
                     {% if s.last_crash is mapping %}<br><span class="crash-badge" title="{{ s.last_crash.exception }}: {{ s.last_crash.message }}">&#9888; crash {{ s.last_crash.crashedAtMs | ms }}</span>{% endif %}
                     <br><button class="soh-toggle" data-dev="{{ s.device_id }}" title="battery / temp / signal history">history ▾</button>
                 {% else %}<span class="muted">N/A</span>{% endif %}
@@ -72,11 +73,13 @@
 
 <style>
 /* SoH history — palette validated (dataviz six checks) against panel #1a2128:
-   battery #3987e5 · batt-temp #199e70 · wifi #c98500 · cell #008300
-   cpu-usage #e05c42 · cpu-temp #a855f7 · gpu-temp #06b6d4 */
-.soh-panel { --s-batt:#3987e5; --s-temp:#199e70; --s-wifi:#c98500; --s-cell:#008300;
-  --s-cpu-usage:#e05c42; --s-cpu-temp:#a855f7; --s-gpu-temp:#06b6d4;
+   battery #3987e5 (charging segments #e6b400) · batt-temp #199e70 · wifi #c98500
+   · cell #008300 · cpu-usage #e05c42 · cpu-temp #a855f7 · gpu-temp #06b6d4 */
+.soh-panel { --s-batt:#3987e5; --s-batt-chg:#e6b400; --s-temp:#199e70; --s-wifi:#c98500;
+  --s-cell:#008300; --s-cpu-usage:#e05c42; --s-cpu-temp:#a855f7; --s-gpu-temp:#06b6d4;
   padding: 10px 6px; }
+.batt-chg { color: #e6b400; }   /* row battery readout while charging */
+.batt-dis { color: #3987e5; }   /* row battery readout on battery */
 .crash-badge { color: #e05c42; font-size: 0.85em; cursor: help; }
 .soh-detail { color: var(--muted, #8b98a5); font-size: 0.85em; }
 .soh-warn { color: #e05c42; }
@@ -114,7 +117,9 @@
     { key: "cell_rssi_dbm",   panel: "rssi", label: "cell",    unit: "dBm", var: "--s-cell" },
   ];
   const PANELS = [
-    { id: "batt", title: "Battery / CPU %", fixed: [0, 100] },
+    { id: "batt", title: "Battery / CPU %", fixed: [0, 100],
+      hint: ' · battery: <span style="color:var(--s-batt-chg)">yellow ⚡ charging</span>' +
+            ' / <span style="color:var(--s-batt)">blue on battery</span>' },
     { id: "temp", title: "Temp °C" },
     { id: "rssi", title: "Signal dBm" },
   ];
@@ -201,6 +206,7 @@
   function drawCharts(body, panelEl, pts) {
     const t0 = pts[0].at_ms, t1 = pts[pts.length - 1].at_ms, span = Math.max(1, t1 - t0);
     const css = getComputedStyle(panelEl);
+    const battChg = css.getPropertyValue("--s-batt-chg").trim() || "#e6b400";
     const wrap = document.createElement("div");
     wrap.className = "soh-charts";
     body.appendChild(wrap);
@@ -225,11 +231,30 @@
       svg += `<text x="${PAD.l - 4}" y="${Y(hi) + 4}" text-anchor="end" font-size="9" fill="var(--muted)">${p.fixed ? hi : hi.toFixed(0)}</text>`;
       svg += `<text x="${PAD.l - 4}" y="${Y(lo) + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${p.fixed ? lo : lo.toFixed(0)}</text>`;
       for (const s of series) {
-        const line = stride(s.pts, 400).map(d => `${X(d.at_ms).toFixed(1)},${Y(d[s.key]).toFixed(1)}`).join(" ");
-        svg += `<polyline points="${line}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+        const sp = stride(s.pts, 400);
+        /* battery: the charge state colours the line — yellow while charging,
+           blue on battery. Runs split by each segment's END report; the
+           transition point is shared so the line stays connected. */
+        let polys;
+        if (s.key === "battery_percent") {
+          polys = [];
+          let cur = null;
+          for (let i = 1; i < sp.length; i++) {
+            const col = sp[i].charging ? battChg : s.color;
+            if (!cur || cur.color !== col) { cur = { color: col, pts: [sp[i - 1]] }; polys.push(cur); }
+            cur.pts.push(sp[i]);
+          }
+        } else {
+          polys = [{ color: s.color, pts: sp }];
+        }
+        for (const seg of polys) {
+          const line = seg.pts.map(d => `${X(d.at_ms).toFixed(1)},${Y(d[s.key]).toFixed(1)}`).join(" ");
+          svg += `<polyline points="${line}" fill="none" stroke="${seg.color}" stroke-width="2" stroke-linejoin="round"/>`;
+        }
         const last = s.pts[s.pts.length - 1];
-        /* direct label at line end: identity chip in series color, value in text ink */
-        svg += `<circle cx="${X(last.at_ms)}" cy="${Y(last[s.key])}" r="2.5" fill="${s.color}"/>`;
+        const endCol = s.key === "battery_percent" && last.charging ? battChg : s.color;
+        /* direct label at line end: identity chip in state/series color, value in text ink */
+        svg += `<circle cx="${X(last.at_ms)}" cy="${Y(last[s.key])}" r="2.5" fill="${endCol}"/>`;
         svg += `<text x="${X(last.at_ms) + 5}" y="${Y(last[s.key]) + 3.5}" font-size="9" fill="var(--text)">` +
                `${series.length > 1 ? s.label + " " : ""}${last[s.key]}</text>`;
       }
@@ -238,7 +263,7 @@
 
       const fig = document.createElement("div");
       fig.className = "soh-fig";
-      fig.innerHTML = `<h4>${p.title}</h4>${svg}
+      fig.innerHTML = `<h4>${p.title}${p.hint || ""}</h4>${svg}
         <div class="soh-meta"><span>${fmtT(t0, span)}</span><span>${fmtT(t1, span)}</span></div>`;
       wrap.appendChild(fig);
 
@@ -257,7 +282,7 @@
         if (!tip) { tip = document.createElement("div"); tip.className = "soh-tip"; document.body.appendChild(tip); }
         tip.innerHTML = `<div>${new Date(best.at_ms).toLocaleString()}${best.charging ? " ⚡ charging" : ""}</div>` +
           series.map(s => typeof best[s.key] === "number"
-            ? `<div><span class="chip" style="background:${s.color}"></span>${s.label} ${best[s.key]}${s.unit}</div>` : "").join("");
+            ? `<div><span class="chip" style="background:${s.key === "battery_percent" && best.charging ? battChg : s.color}"></span>${s.label} ${best[s.key]}${s.unit}</div>` : "").join("");
         tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
         tip.style.top = (ev.clientY + 12) + "px";
         tip.style.display = "block";
