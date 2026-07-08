@@ -19,7 +19,7 @@
     {% if sensors %}
     <table>
         <thead><tr>
-            <th>Status</th><th title="Barrel Proof signature: green = key validated, red = signature present but NOT validated, yellow = unsigned / no key">Key</th><th>Sensor</th><th>Device</th><th>Site</th><th title="how the audio reaches the pipeline: phone direct, routed via a gateway, pulled from QST/stream, or local sim">Source</th>
+            <th>Status</th><th title="green = key validated (Barrel Proof PKI) OR blob-authenticated (gov feed — needs the SAS credential to write); red = signature present but NOT validated; yellow = unsigned / no key">Key</th><th>Sensor</th><th>Device</th><th>Site</th><th title="how the audio reaches the pipeline: phone direct, routed via a gateway, pulled from QST/stream, or local sim">Source</th>
             <th>Latitude</th><th>Longitude</th><th>Altitude</th>
             <th title="battery % · temp · charging · WiFi/cell signal · cpu/gpu · thermal · disk · crash (phones report it; Argos sensors have no SoH)">SoH</th><th>Version</th><th>Last audio</th>
         </tr></thead>
@@ -28,8 +28,8 @@
         <tr>
             <td><span class="dot {{ s.online }}"></span> {{ s.online }}</td>
             <td>
-                {% set kc = {'verified':'#22c55e','failed':'#ef4444'}.get(s.key_state, '#f59e0b') %}
-                {% set kt = {'verified':'key validated (Barrel Proof)','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
+                {% set kc = {'verified':'#22c55e','blob':'#22c55e','failed':'#ef4444'}.get(s.key_state, '#f59e0b') %}
+                {% set kt = {'verified':'key validated (Barrel Proof)','blob':'blob-authenticated (SAS credential required to write) — transport auth, not per-device PKI','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
                 <span class="dot" style="background:{{ kc }}" title="{{ kt }}{% if s.key_enrolled_ms %} · registered {{ s.key_enrolled_ms | ms }}{% endif %}{% if s.key_expires_ms %} · expires {{ s.key_expires_ms | ms }}{% endif %}"></span>
             </td>
             <td><strong>{{ s.device_id }}</strong></td>
