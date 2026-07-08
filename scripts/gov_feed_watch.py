@@ -53,22 +53,29 @@ def save_state(st):
 
 
 def check_blobs():
-    blobs = _az("storage", "blob", "list", "--account-name", ACCOUNT, "-c", CONTAINER,
-                "--auth-mode", "key", "--num-results", "10") or []
-    return [b["name"] for b in blobs]
+    blobs = [b["name"] for b in (_az("storage", "blob", "list", "--account-name", ACCOUNT,
+                                     "-c", CONTAINER, "--auth-mode", "key",
+                                     "--num-results", "20") or [])]
+    # failed/ = the receiver QUARANTINED a zip it couldn't process (owa-geo-v3
+    # behavior) — that's an incident signal, report it distinctly.
+    return ([b for b in blobs if not b.startswith("failed/")],
+            [b for b in blobs if b.startswith("failed/")])
 
 
 def check_metrics():
-    """ApiName-split Transactions, last 2 h. Idle baseline is ListBlobs only."""
+    """Write-class blob ops (PutBlob/PutBlock/PutBlockList), last 75 min.
+    ONLY sender uploads (or the receiver parking a failed zip) do PUTs — the
+    poller's own List/Get/Delete and any operator az reads are ignored so ops
+    activity can't false-alarm the watcher."""
     out = _az("monitor", "metrics", "list", "--resource", SA_ID + "/blobServices/default",
               "--metric", "Transactions", "--filter", "ApiName eq '*'",
-              "--interval", "PT1H", "--offset", "2h")
+              "--interval", "PT15M", "--offset", "1h15m")
     hits = {}
     for series in (out or {}).get("value", [{}])[0].get("timeseries", []):
         meta = series.get("metadatavalues") or [{}]
         api = meta[0].get("value") or "?"
         n = int(sum(d.get("total") or 0 for d in series.get("data", [])))
-        if api.lower() != "listblobs" and n > 0:
+        if api.lower().startswith("put") and n > 0:
             hits[api] = n
     return hits
 
@@ -91,16 +98,19 @@ def main():
     findings = []
 
     try:
-        blobs = check_blobs()
-        if blobs:
-            findings.append(f"{len(blobs)} zip(s) waiting in inbound: {', '.join(blobs[:5])}")
+        waiting, failed = check_blobs()
+        if waiting:
+            findings.append(f"{len(waiting)} blob(s) waiting in inbound: {', '.join(waiting[:5])}")
+        if failed:
+            findings.append(f"QUARANTINED zips under failed/ (receiver could not process them "
+                            f"— investigate): {', '.join(failed[:5])}")
     except Exception as e:
         print(f"warn: blob check failed: {e}")
 
     try:
         hits = check_metrics()
         if hits:
-            findings.append("storage ops beyond idle polling (last 2h): "
+            findings.append("sender uploads (PUT ops, last 75m): "
                             + ", ".join(f"{k}={v}" for k, v in sorted(hits.items())))
     except Exception as e:
         print(f"warn: metric check failed: {e}")

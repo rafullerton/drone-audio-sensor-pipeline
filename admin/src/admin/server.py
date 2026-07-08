@@ -534,10 +534,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         backlogs = await pipeline.backlogs()
         servers = await pipeline.servers()
         reports = await pipeline.reports(3)
+        gov = await pipeline.gov_feed()
         latest = reports[0] if reports else None
         return templates.TemplateResponse(request, "pipeline.html", {
             "cfg": cfg, "principal": p,
             "backlogs": backlogs, "servers": servers, "reports": reports, "latest": latest,
+            "gov": gov,
             "live_rec": pipeline.live_rec(backlogs),
             "cost": cost_estimate(servers),
         })

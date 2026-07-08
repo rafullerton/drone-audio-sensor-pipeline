@@ -45,6 +45,12 @@ import redis
 import soundfile as sf
 from azure.storage.blob import ContainerClient
 
+# Module-level ON PURPOSE: a missing/broken geo_site must kill the container at
+# STARTUP (a visible deploy failure), not per-packet after blobs are already
+# being consumed — 2026-07-08 the owa-geo-v2 image shipped without geo_site.py
+# and the lazy in-function import destroyed the sender's first 19 real packets.
+from geo_site import locate
+
 log = logging.getLogger("gov_receiver")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -67,11 +73,29 @@ POLL_ENABLED = os.environ.get("RECV_POLL_ENABLED", "1").strip().lower() in ("1",
 QUAD_STREAM = os.environ.get("RECV_QUAD_STREAM", "audio_bursts")
 OWA_STREAM = os.environ.get("RECV_OWA_STREAM",
                             os.environ.get("RECV_STREAM", "audio_bursts_owa"))
-MAXLEN = int(os.environ.get("RECV_MAXLEN", "2000"))
+MAXLEN = int(os.environ.get("RECV_MAXLEN", "2000"))          # OWA ring (ours alone)
+# The QUAD ring is SHARED with the whole phone fleet and capped at 10000 by its
+# producers — the lowest producer maxlen wins the XADD trim, so writing it with
+# the OWA-sized 2000 was silently trimming the fleet ring to ~1/5 retention.
+QUAD_MAXLEN = int(os.environ.get("RECV_QUAD_MAXLEN", "10000"))
 BURST_S = float(os.environ.get("RECV_BURST_S", "5"))
 BLOB_HOST = f"https://{ACCOUNT}.blob.core.usgovcloudapi.net"
 
 _r = redis.from_url(REDIS_URL, decode_responses=False)
+
+# Ops stats for the admin /pipeline "Gov feed" panel (Redis hash, best-effort —
+# stats must NEVER break ingest). Counters persist across restarts.
+STATS_KEY = "gov:stats"
+
+
+def _stat(mapping=None, incr=None) -> None:
+    try:
+        if mapping:
+            _r.hset(STATS_KEY, mapping={k: str(v) for k, v in mapping.items()})
+        for field, n in (incr or {}).items():
+            _r.hincrby(STATS_KEY, field, n)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _flac(samples: np.ndarray, sr: int) -> bytes:
@@ -83,10 +107,11 @@ def _flac(samples: np.ndarray, sr: int) -> bytes:
 # Gov feed group code -> canonical admin site name (admin site.py KNOWN_SITES).
 # The sender's `group` is an opaque code ("HI"); map it to the operator-facing
 # site. Extend as new gov groups/locations come online.
-GROUP_SITE = {"HI": "Honolulu"}
+GROUP_SITE = {"HI": "Honolulu", "SH": "Shaw"}
 # Known groups' US-ness (rings for mapped groups without trusting per-upload
-# GPS): Hawaii is a US state → quad.
-GROUP_US = {"HI": True}
+# GPS): Hawaii → quad; Shaw AFB (South Carolina) → quad. A mapped group NOT
+# listed here falls back to geolocation (see _site_ring_for) rather than OWA.
+GROUP_US = {"HI": True, "SH": True}
 
 
 def _site_ring_for(group, lat=None, lon=None) -> tuple[str, str]:
@@ -97,11 +122,11 @@ def _site_ring_for(group, lat=None, lon=None) -> tuple[str, str]:
     Ring: US (50 states + DC) → QUAD_STREAM; OCONUS/water → OWA_STREAM;
     undeterminable (no group knowledge AND no usable location) → OWA + warn.
     """
-    from geo_site import locate
     g = str(group or "").strip()
     if g and g.upper() in GROUP_SITE:
         site = GROUP_SITE[g.upper()]
-        us = GROUP_US.get(g.upper())
+        # GROUP_US wins when set; else geolocate (don't silently default to OWA).
+        us = GROUP_US[g.upper()] if g.upper() in GROUP_US else locate(lat, lon)["us"]
     elif g:
         site = g
         us = locate(lat, lon)["us"]
@@ -174,7 +199,8 @@ def _xadd(*, stream, device_id, seq, sr, captured_ms, audio, site, origin, trans
         b"kid": b"", b"signature_verified": b"0", b"transport": transport.encode(),
         b"audio": audio,
     }
-    _r.xadd(stream, fields, maxlen=MAXLEN, approximate=True)
+    _r.xadd(stream, fields,
+            maxlen=(QUAD_MAXLEN if stream == QUAD_STREAM else MAXLEN), approximate=True)
 
 
 def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int) -> None:
@@ -233,6 +259,9 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
              path_tag, device_id, n, captured_ms, ingress_lat,
              (time.time() - t0) * 1000, site, "quad" if stream == QUAD_STREAM else "owa",
              "y" if lat is not None else "n")
+    _stat(mapping={"last_zip_ms": int(time.time() * 1000), "last_device": device_id,
+                   "last_site": site, "last_ring": "quad" if stream == QUAD_STREAM else "owa"},
+          incr={"zips_ok": 1, "bursts_total": n})
 
 
 # ---- SAS path: poll the gov blob, download, process, delete -----------------
@@ -240,16 +269,29 @@ def poll_blob() -> None:
     cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
     log.info("SAS path: polling %s/%s every %.0fs", ACCOUNT, CONTAINER, POLL_S)
     while True:
+        _stat(mapping={"last_poll_ms": int(time.time() * 1000)})  # poller liveness
         try:
             for b in cc.list_blobs():
-                if not b.name.lower().endswith(".zip"):
+                # Skip non-zips AND our own quarantine prefix (failed/*.zip would
+                # otherwise be re-listed and reprocessed forever).
+                if not b.name.lower().endswith(".zip") or b.name.startswith("failed/"):
                     continue
                 up_ms = int(b.last_modified.timestamp() * 1000) if b.last_modified else int(time.time() * 1000)
                 data = cc.download_blob(b.name).readall()
+                # NEVER destroy a packet a bug couldn't process (the 2026-07-08
+                # lesson: delete-in-finally ate 19 packets). Success → consume;
+                # failure → park the bytes under failed/ THEN consume, so the
+                # data survives for reprocessing and the queue can't wedge on a
+                # poison zip. If even the quarantine copy fails, the outer except
+                # leaves the original in place for retry next cycle.
                 try:
                     handle(data, "SAS", "gov", "gov-sas", up_ms)
-                finally:
-                    cc.delete_blob(b.name)  # consume
+                except Exception as e:  # noqa: BLE001
+                    cc.upload_blob("failed/" + b.name, data, overwrite=True)
+                    log.error("SAS zip %s FAILED (%s) — parked under failed/, not ingested", b.name, e)
+                    _stat(mapping={"last_fail_ms": int(time.time() * 1000),
+                                   "last_fail_blob": b.name}, incr={"zips_failed": 1})
+                cc.delete_blob(b.name)  # consume
         except Exception as e:  # noqa: BLE001
             log.warning("SAS poll error: %s", e)
         time.sleep(POLL_S)

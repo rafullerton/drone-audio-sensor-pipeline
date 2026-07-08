@@ -30,6 +30,7 @@ STREAMS = [
     # audio_bursts_raw retired: the voice gate is a parallel consumer group on
     # audio_bursts now, not a relay from a pre-filter stream.
     ("audio_bursts", 10000),              # ingest INGEST_REDIS_MAXLEN=10000 (verified live 2026-07-02)
+    ("audio_bursts_owa", 2000),           # gov_receiver OWA ring (RECV_MAXLEN=2000) -> detector-owa
     ("audio_bursts_8k", 2000),            # resampler DEST_MAXLEN=2000 (verified live)
     ("detection_candidates", 5000),       # detector CANDIDATES_MAXLEN default 5000
     ("detection_candidates_16k", 5000),   # Specter detector-16k -> validator-specter
@@ -45,6 +46,14 @@ STREAMS = [
 BUFFER_STREAMS = {"audio_bursts_8k"}
 REPORTS_KEY = "pipeline:reports"
 REPORTS_KEEP = 10
+
+# Gov blob-ingress panel: the receiver's stats hash (written best-effort by
+# gov_receiver._stat) + freshness thresholds. Poller heartbeats every ~3 s, so
+# >60 s without one means the receiver is down/stuck; a packet within 15 min
+# counts as "actively receiving" (the sender batches, so minutes-quiet is normal).
+GOV_STATS_KEY = "gov:stats"
+GOV_POLL_STALE_MS = 60_000
+GOV_ACTIVE_MS = 15 * 60_000
 
 # Live running-replica counts are derived from Redis, NOT the Azure management
 # plane: the admin has no Container Apps read role (this RG has no
@@ -91,7 +100,8 @@ SERVER_DOWN_LAG_S = 60.0
 
 # vCPU per replica per app — for the cost estimate off the live provisioned count.
 CPU_PER_APP = {
-    "ast-filter": 0.5, "detector": 1.0, "detector-16k": 1.0, "validator": 1.0,
+    "ast-filter": 0.5, "detector": 1.0, "detector-16k": 1.0, "detector-owa": 1.0,
+    "detector-8k": 1.0, "validator": 1.0,
     "validator-specter": 1.0, "resampler": 0.5, "archiver": 0.5,
     "tak-publisher": 0.25, "ingest": 0.5,
 }
@@ -269,6 +279,75 @@ class PipelineStatus:
                 "status": status,
             })
         return rows
+
+    async def gov_feed(self) -> dict | None:
+        """Gov blob-ingress health, Redis-only: the receiver's `gov:stats` hash
+        (poller liveness, zip counters, last packet/failure — written by
+        gov_receiver `_stat()`) + per-station audio heartbeats (`sensors:audio`
+        entries whose origin is gov). Returns None before any stats exist so the
+        page can say 'no data yet' instead of rendering zeros.
+
+        Status: POLLER STALE (no poll heartbeat >60 s — receiver down/stuck) >
+        FAILURES (quarantined zips under failed/) > RECEIVING (packet <15 min) >
+        QUIET (poller alive, no recent packets)."""
+        r = await self._redis()
+        now_ms = time.time() * 1000
+        try:
+            stats = await r.hgetall(GOV_STATS_KEY)
+        except Exception:
+            stats = {}
+        stations = []
+        try:
+            hb = await r.hgetall("sensors:audio")
+            counts = await r.hgetall("sensors:audio_count")
+            for dev, raw in hb.items():
+                try:
+                    j = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if j.get("origin") not in ("gov", "gov-noarchive"):
+                    continue
+                last = int(j.get("last_ms") or 0)
+                stations.append({
+                    "device": dev, "site": j.get("site") or "—",
+                    "age_s": round(max(0.0, (now_ms - last) / 1000), 1) if last else None,
+                    "bursts": int(counts.get(dev) or 0),
+                })
+        except Exception:
+            pass
+        stations.sort(key=lambda s: s["age_s"] if s["age_s"] is not None else 1e12)
+        if not stats and not stations:
+            return None
+
+        def _i(key):
+            try:
+                return int(stats.get(key) or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        last_poll, last_zip, last_fail = _i("last_poll_ms"), _i("last_zip_ms"), _i("last_fail_ms")
+        age = lambda ms: round((now_ms - ms) / 1000, 1) if ms else None  # noqa: E731
+        out = {
+            "poll_age_s": age(last_poll), "zip_age_s": age(last_zip), "fail_age_s": age(last_fail),
+            "zips_ok": _i("zips_ok"), "zips_failed": _i("zips_failed"),
+            "bursts_total": _i("bursts_total"),
+            "last_device": stats.get("last_device") or "—",
+            "last_site": stats.get("last_site") or "—",
+            "last_ring": stats.get("last_ring") or "—",
+            "last_fail_blob": stats.get("last_fail_blob") or "",
+            "stations": stations,
+        }
+        if last_poll and (now_ms - last_poll) > GOV_POLL_STALE_MS:
+            out["status"], out["level"] = "POLLER STALE", "bad"
+        elif last_fail and (now_ms - last_fail) <= GOV_ACTIVE_MS:
+            out["status"], out["level"] = "FAILURES — zips quarantined under failed/", "warn"
+        elif last_zip and (now_ms - last_zip) <= GOV_ACTIVE_MS:
+            out["status"], out["level"] = "RECEIVING", "good"
+        elif last_poll:
+            out["status"], out["level"] = "QUIET (poller alive, no recent packets)", "hint"
+        else:
+            out["status"], out["level"] = "no receiver stats yet (pre-stats image?)", "hint"
+        return out
 
     async def reports(self, n: int = 3) -> list[dict]:
         r = await self._redis()
