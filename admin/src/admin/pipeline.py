@@ -35,6 +35,7 @@ STREAMS = [
     ("detection_candidates_16k", 5000),   # Specter detector-16k -> validator-specter
     ("detections", 10000),                # validator DETECTIONS_MAXLEN default 10000
     ("detections_specter", 10000),        # Specter validator output (kept off `detections`)
+    ("detections_kilo", 10000),           # Kilo 8k single-pass output (comparison, off `detections`)
 ]
 # Buffer streams have NO draining consumer group today, so they sit pinned at
 # their (small) cap by design — that's a full ring buffer, not backlog. Don't
@@ -65,6 +66,9 @@ SERVER_GROUPS = [
     {"app": "archiver",          "stream": "audio_bursts",             "group": "archiver",          "min": 1, "max": 2},
     {"app": "validator",         "stream": "detection_candidates",     "group": "validator",         "min": 2, "max": 4},
     {"app": "validator-specter", "stream": "detection_candidates_16k", "group": "validator-specter", "min": 1, "max": 3},
+    # Kilo 8k branch: SINGLE-PASS detector (Kilo Lani on the resampler's 8k ring),
+    # publishes DIRECT to detections_kilo — no validator (comparison branch).
+    {"app": "detector-8k",       "stream": "audio_bursts_8k",          "group": "detector-8k",       "min": 1, "max": 3},
     {"app": "tak-publisher",     "stream": "detections",               "group": "tak-publisher",     "min": 1, "max": 2},
     # OWA pipeline (Thrifty): scale-to-zero (min 0), wakes on audio_bursts_owa data.
     # At 0 replicas with an empty ring it reads "idle" (not DOWN) — expected until
