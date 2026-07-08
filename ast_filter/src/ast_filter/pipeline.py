@@ -81,6 +81,7 @@ class AstFilter:
             "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
             "lat": fields.get(b"lat", b"").decode(errors="replace"),
             "lon": fields.get(b"lon", b"").decode(errors="replace"),
+            "alt": fields.get(b"alt", b"").decode(errors="replace"),
         })
         try:
             await self._r.hset(rc.heartbeat_hash, dev, meta)
@@ -299,6 +300,7 @@ class AstFilter:
                 "sample_rate": fields.get(b"sample_rate", b"").decode(errors="replace"),
                 "lat": fields.get(b"lat", b"").decode(errors="replace"),
                 "lon": fields.get(b"lon", b"").decode(errors="replace"),
+                "alt": fields.get(b"alt", b"").decode(errors="replace"),
             })
             entries.append((dev, meta))
         if not entries:

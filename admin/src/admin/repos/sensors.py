@@ -88,6 +88,9 @@ class SensorsRepo:
                 "sample_rate": m.get("sample_rate", ""),
                 "lat": _float_or_none(m.get("lat")),
                 "lon": _float_or_none(m.get("lon")),
+                # Altitude from the audio heartbeat — the ONLY location source for
+                # sources with no SoH (gov stations); phones override via read_soh.
+                "altitude": _float_or_none(m.get("alt")),
                 "bursts": bursts,
                 "last_audio_ms": recv_ms,
                 "online": online,
