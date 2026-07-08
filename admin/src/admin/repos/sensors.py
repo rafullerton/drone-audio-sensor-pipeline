@@ -80,6 +80,14 @@ class SensorsRepo:
             if (thr > 0 and online == "offline" and bursts < thr
                     and origin not in ("gov", "argos")):
                 continue
+            kf = _key_fields(keystates.get(dev, ""))
+            # Gov/blob feeders don't per-device-sign bursts (no Barrel Proof PKI),
+            # but they DID authenticate — they need the SAS credential to write to
+            # the gov blob. Show that as a distinct green "blob-authenticated"
+            # state instead of the yellow "unsigned / no key" (which implies no
+            # auth at all). Only when there's no real signed keystate.
+            if not kf.get("key_state") and origin in ("gov", "gov-noarchive"):
+                kf["key_state"] = "blob"
             out.append({
                 "device_id": dev,
                 "site": normalize_site(m.get("site", ""), dev, origin),
@@ -94,7 +102,7 @@ class SensorsRepo:
                 "bursts": bursts,
                 "last_audio_ms": recv_ms,
                 "online": online,
-                **_key_fields(keystates.get(dev, "")),
+                **kf,
             })
         return sorted(out, key=lambda d: d["device_id"])
 
