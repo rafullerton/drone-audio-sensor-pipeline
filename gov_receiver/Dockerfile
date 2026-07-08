@@ -9,7 +9,9 @@ RUN pip install --no-cache-dir --upgrade pip wheel
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY receiver.py .
+# BOTH modules — omitting geo_site.py cost the first 19 real packets (2026-07-08:
+# owa-geo-v2 shipped without it; every zip crashed at routing and was consumed).
+COPY receiver.py geo_site.py ./
 ENV RECV_HTTP_PORT=8099
 EXPOSE 8099
 CMD ["python", "receiver.py"]
