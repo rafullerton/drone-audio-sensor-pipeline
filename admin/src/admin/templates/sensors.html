@@ -286,11 +286,11 @@
     else drawCharts(body, panelEl, pts);
   }
 
-  /* Bind the history toggles and re-open any panels remembered for this tab.
-     Runs on first load AND after every in-place rows swap — the buttons and
-     soh-rows are fresh DOM each swap, so handlers must be re-bound. */
-  function initRows() {
-    document.querySelectorAll(".soh-toggle").forEach(btn => {
+  /* Bind history toggles idempotently — safe to call after rows change; only
+     buttons not yet wired (no data-bound) get a handler. */
+  function bindToggles() {
+    document.querySelectorAll(".soh-toggle:not([data-bound])").forEach(btn => {
+      btn.dataset.bound = "1";
       btn.addEventListener("click", () => {
         const dev = btn.dataset.dev;
         const row = document.getElementById("soh-row-" + dev);
@@ -305,6 +305,12 @@
         }
       });
     });
+  }
+
+  /* Re-open panels remembered for this tab. Initial load only — the poll patches
+     rows in place and never tears an open panel down, so this must NOT re-run per
+     tick (that would redraw the chart every interval). */
+  function restorePanels() {
     const restored = openState();
     for (const dev of Object.keys(restored)) {
       const row = document.getElementById("soh-row-" + dev);
@@ -318,7 +324,7 @@
     saveState(restored);
   }
 
-  /* Recompute the summary pills + sensor count from the swapped-in rows. */
+  /* Recompute the summary pills + sensor count from the current rows. */
   function updateSummary() {
     const rows = document.querySelectorAll("#sensor-rows tr[data-online]");
     let on = 0, st = 0, off = 0;
@@ -334,26 +340,62 @@
     set("#sensor-count", rows.length);
   }
 
-  /* Poll the rows partial and swap the table body in place — replaces the old
-     full-page meta refresh (disabled for this page in base.html). Skipped while a
-     history panel is open so an inspected chart isn't torn down mid-view. */
+  /* Poll the rows partial and update the table IN PLACE — replaces the old
+     full-page meta refresh (disabled for this page in base.html). Only the main
+     data rows are patched (keyed by device); each device's history soh-row is
+     left untouched, so polling keeps running — and Last-audio keeps advancing —
+     even while a history panel is open. */
   const POLL_MS = {{ (cfg.refresh_seconds or 0) * 1000 }};
   async function pollRows() {
-    if (document.querySelector(".soh-row:not([hidden])")) return;   // a panel is open — leave it
     const tbody = document.getElementById("sensor-rows");
     if (!tbody) return;
     let res;
-    try { res = await fetch("/sensors/rows", { credentials: "same-origin" }); }
+    try { res = await fetch("/sensors/rows", { credentials: "same-origin", cache: "no-store" }); }
     catch (e) { return; }                          // transient network blip — retry next tick
     if (res.redirected) { location.reload(); return; }  // session expired — bounce to login
     if (!res.ok) return;                           // server error — skip this tick
-    tbody.innerHTML = await res.text();
-    for (const k in cache) delete cache[k];        // drop cached SoH history so a reopen refetches
+    const incoming = document.createElement("tbody");
+    incoming.innerHTML = await res.text();
+    const seen = new Set();
+    for (const nr of incoming.querySelectorAll("tr[data-dev]")) {
+      const dev = nr.dataset.dev;
+      seen.add(dev);
+      const cur = tbody.querySelector('tr[data-dev="' + CSS.escape(dev) + '"]');
+      if (cur) {
+        // patch the main row only when it changed (avoids churn / dropping a
+        // text selection); NEVER touch this device's soh-row (its open chart).
+        if (cur.innerHTML !== nr.innerHTML) {
+          cur.innerHTML = nr.innerHTML;
+          cur.dataset.online = nr.dataset.online;
+          const soh = document.getElementById("soh-row-" + dev);
+          if (soh && !soh.hidden) {                // panel open — keep the label in sync
+            const b = cur.querySelector(".soh-toggle");
+            if (b) b.textContent = "history ▴";
+          }
+        }
+      } else {
+        // new device: adopt its main row + its soh-row (next sibling in the
+        // fetched fragment) and append. Rare; slots in at the end until reload.
+        const soh = nr.nextElementSibling;
+        tbody.appendChild(nr);
+        if (soh && soh.classList.contains("soh-row")) tbody.appendChild(soh);
+      }
+    }
+    // drop devices that disappeared from the fleet
+    tbody.querySelectorAll("tr[data-dev]").forEach(r => {
+      if (!seen.has(r.dataset.dev)) {
+        const soh = document.getElementById("soh-row-" + r.dataset.dev);
+        r.remove();
+        if (soh) soh.remove();
+      }
+    });
+    for (const k in cache) delete cache[k];        // freshen SoH history for the next open
+    bindToggles();                                 // wire any newly-rendered toggle buttons
     updateSummary();
-    initRows();
   }
 
-  initRows();
+  bindToggles();
+  restorePanels();
   if (POLL_MS >= 1000) setInterval(pollRows, POLL_MS);
 })();
 </script>

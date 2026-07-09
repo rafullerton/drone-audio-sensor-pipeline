@@ -2,7 +2,7 @@
    own by /sensors/rows, which the page polls to update in place (no full reload).
    Keep this a bare row sequence (no <tbody>) so innerHTML-swap targets the tbody. #}
 {% for s in sensors %}
-<tr data-online="{{ s.online }}">
+<tr data-online="{{ s.online }}" data-dev="{{ s.device_id }}">
     <td><span class="dot {{ s.online }}"></span> {{ s.online }}</td>
     <td>
         {% set kc = {'verified':'#22c55e','blob':'#22c55e','failed':'#ef4444'}.get(s.key_state, '#f59e0b') %}
