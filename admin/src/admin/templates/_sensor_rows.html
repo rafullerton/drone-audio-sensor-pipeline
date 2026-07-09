@@ -1,0 +1,45 @@
+{# Table-body rows for the Sensors page. Rendered inline by /sensors AND on its
+   own by /sensors/rows, which the page polls to update in place (no full reload).
+   Keep this a bare row sequence (no <tbody>) so innerHTML-swap targets the tbody. #}
+{% for s in sensors %}
+<tr data-online="{{ s.online }}">
+    <td><span class="dot {{ s.online }}"></span> {{ s.online }}</td>
+    <td>
+        {% set kc = {'verified':'#22c55e','blob':'#22c55e','failed':'#ef4444'}.get(s.key_state, '#f59e0b') %}
+        {% set kt = {'verified':'key validated (Barrel Proof)','blob':'blob-authenticated (SAS credential required to write) — transport auth, not per-device PKI','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
+        <span class="dot" style="background:{{ kc }}" title="{{ kt }}{% if s.key_enrolled_ms %} · registered {{ s.key_enrolled_ms | ms }}{% endif %}{% if s.key_expires_ms %} · expires {{ s.key_expires_ms | ms }}{% endif %}"></span>
+    </td>
+    <td><strong>{{ s.device_id }}</strong></td>
+    <td>{{ s.device_type or '—' }}</td>
+    <td>{{ s.site or '—' }}</td>
+    <td>{{ s.routing or '—' }}</td>
+    <td>{% if s.lat is number %}{{ '%.6f'|format(s.lat) }}{% else %}—{% endif %}</td>
+    <td>{% if s.lon is number %}{{ '%.6f'|format(s.lon) }}{% else %}—{% endif %}</td>
+    <td>{% if s.altitude is number %}{{ '%.1f'|format(s.altitude) }} m{% else %}—{% endif %}</td>
+    <td>
+        {% if s.battery_percent is number %}
+            <span class="{{ 'batt-chg' if s.charging else 'batt-dis' }}" title="{{ 'charging' if s.charging else 'on battery' }}">{{ s.battery_percent }}%{% if s.charging %} ⚡{% endif %}</span>
+            {% if s.battery_temp_c is number %} · {{ '%.1f'|format(s.battery_temp_c) }}°C{% endif %}
+            {% if s.network_type is defined and s.network_type == 'wifi' %} · wifi{% if s.wifi_rssi_dbm is number and s.wifi_rssi_dbm != 0 %} {{ s.wifi_rssi_dbm }}dBm{% endif %}{% endif %}
+            {% if s.cell_rssi_dbm is number and s.cell_rssi_dbm != 0 %} · cell {{ s.cell_rssi_dbm }}dBm{% endif %}
+            {% if s.cpu_usage_pct is number %} · cpu {{ '%.0f'|format(s.cpu_usage_pct) }}%{% if s.cpu_temp_c is number %} {{ '%.0f'|format(s.cpu_temp_c) }}°C{% endif %}{% endif %}
+            {% if s.gpu_temp_c is number %} · gpu {{ '%.0f'|format(s.gpu_temp_c) }}°C{% endif %}
+            <br><span class="soh-detail">
+            {%- if s.thermal_state %}{{ s.thermal_state }}{% endif %}
+            {%- if s.free_disk_bytes is number %} · disk {{ '%.1f'|format(s.free_disk_bytes / 1073741824) }} GB{% endif %}
+            {%- if s.battery_voltage_mv is number and s.battery_voltage_mv > 0 %} · {{ '%.2f'|format(s.battery_voltage_mv / 1000) }} V{% endif %}
+            {%- if s.battery_health and s.battery_health != 'good' %} · <span class="soh-warn">batt {{ s.battery_health }}</span>{% endif %}
+            {%- if s.soh_reported_ms is number %} · {{ s.soh_reported_ms | ms }}{% endif %}
+            </span>
+            {%- if s.thermal_zones and (s.cpu_temp_c is not number or s.gpu_temp_c is not number) %}<br><span class="soh-detail" title="raw thermal zones — for mapping Exynos/Qualcomm names to cpu/gpu">zones: {{ s.thermal_zones }}</span>{% endif %}
+            {% if s.last_crash is mapping %}<br><span class="crash-badge" title="{{ s.last_crash.exception }}: {{ s.last_crash.message }}">&#9888; crash {{ s.last_crash.crashedAtMs | ms }}</span>{% endif %}
+            <br><button class="soh-toggle" data-dev="{{ s.device_id }}" title="battery / temp / signal history">history ▾</button>
+        {% else %}<span class="muted">N/A</span>{% endif %}
+    </td>
+    <td>{{ s.app_version or '—' }}</td>
+    <td>{{ s.last_audio_ms | ms }}</td>
+</tr>
+<tr class="soh-row" id="soh-row-{{ s.device_id }}" hidden>
+    <td colspan="12"><div class="soh-panel" data-dev="{{ s.device_id }}"{% if s.key_enrolled_ms %} data-key-reg="{{ s.key_enrolled_ms }}"{% endif %}{% if s.key_expires_ms %} data-key-exp="{{ s.key_expires_ms }}"{% endif %}></div></td>
+</tr>
+{% endfor %}

@@ -15,7 +15,7 @@
 </p>
 
 <section>
-    <h2>Sensors ({{ sensors|length }})</h2>
+    <h2>Sensors (<span id="sensor-count">{{ sensors|length }}</span>)</h2>
     {% if sensors %}
     <table>
         <thead><tr>
@@ -23,49 +23,8 @@
             <th>Latitude</th><th>Longitude</th><th>Altitude</th>
             <th title="battery % · temp · charging · WiFi/cell signal · cpu/gpu · thermal · disk · crash (phones report it; Argos sensors have no SoH)">SoH</th><th>Version</th><th>Last audio</th>
         </tr></thead>
-        <tbody>
-        {% for s in sensors %}
-        <tr>
-            <td><span class="dot {{ s.online }}"></span> {{ s.online }}</td>
-            <td>
-                {% set kc = {'verified':'#22c55e','blob':'#22c55e','failed':'#ef4444'}.get(s.key_state, '#f59e0b') %}
-                {% set kt = {'verified':'key validated (Barrel Proof)','blob':'blob-authenticated (SAS credential required to write) — transport auth, not per-device PKI','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
-                <span class="dot" style="background:{{ kc }}" title="{{ kt }}{% if s.key_enrolled_ms %} · registered {{ s.key_enrolled_ms | ms }}{% endif %}{% if s.key_expires_ms %} · expires {{ s.key_expires_ms | ms }}{% endif %}"></span>
-            </td>
-            <td><strong>{{ s.device_id }}</strong></td>
-            <td>{{ s.device_type or '—' }}</td>
-            <td>{{ s.site or '—' }}</td>
-            <td>{{ s.routing or '—' }}</td>
-            <td>{% if s.lat is number %}{{ '%.6f'|format(s.lat) }}{% else %}—{% endif %}</td>
-            <td>{% if s.lon is number %}{{ '%.6f'|format(s.lon) }}{% else %}—{% endif %}</td>
-            <td>{% if s.altitude is number %}{{ '%.1f'|format(s.altitude) }} m{% else %}—{% endif %}</td>
-            <td>
-                {% if s.battery_percent is number %}
-                    <span class="{{ 'batt-chg' if s.charging else 'batt-dis' }}" title="{{ 'charging' if s.charging else 'on battery' }}">{{ s.battery_percent }}%{% if s.charging %} ⚡{% endif %}</span>
-                    {% if s.battery_temp_c is number %} · {{ '%.1f'|format(s.battery_temp_c) }}°C{% endif %}
-                    {% if s.network_type is defined and s.network_type == 'wifi' %} · wifi{% if s.wifi_rssi_dbm is number and s.wifi_rssi_dbm != 0 %} {{ s.wifi_rssi_dbm }}dBm{% endif %}{% endif %}
-                    {% if s.cell_rssi_dbm is number and s.cell_rssi_dbm != 0 %} · cell {{ s.cell_rssi_dbm }}dBm{% endif %}
-                    {% if s.cpu_usage_pct is number %} · cpu {{ '%.0f'|format(s.cpu_usage_pct) }}%{% if s.cpu_temp_c is number %} {{ '%.0f'|format(s.cpu_temp_c) }}°C{% endif %}{% endif %}
-                    {% if s.gpu_temp_c is number %} · gpu {{ '%.0f'|format(s.gpu_temp_c) }}°C{% endif %}
-                    <br><span class="soh-detail">
-                    {%- if s.thermal_state %}{{ s.thermal_state }}{% endif %}
-                    {%- if s.free_disk_bytes is number %} · disk {{ '%.1f'|format(s.free_disk_bytes / 1073741824) }} GB{% endif %}
-                    {%- if s.battery_voltage_mv is number and s.battery_voltage_mv > 0 %} · {{ '%.2f'|format(s.battery_voltage_mv / 1000) }} V{% endif %}
-                    {%- if s.battery_health and s.battery_health != 'good' %} · <span class="soh-warn">batt {{ s.battery_health }}</span>{% endif %}
-                    {%- if s.soh_reported_ms is number %} · {{ s.soh_reported_ms | ms }}{% endif %}
-                    </span>
-                    {%- if s.thermal_zones and (s.cpu_temp_c is not number or s.gpu_temp_c is not number) %}<br><span class="soh-detail" title="raw thermal zones — for mapping Exynos/Qualcomm names to cpu/gpu">zones: {{ s.thermal_zones }}</span>{% endif %}
-                    {% if s.last_crash is mapping %}<br><span class="crash-badge" title="{{ s.last_crash.exception }}: {{ s.last_crash.message }}">&#9888; crash {{ s.last_crash.crashedAtMs | ms }}</span>{% endif %}
-                    <br><button class="soh-toggle" data-dev="{{ s.device_id }}" title="battery / temp / signal history">history ▾</button>
-                {% else %}<span class="muted">N/A</span>{% endif %}
-            </td>
-            <td>{{ s.app_version or '—' }}</td>
-            <td>{{ s.last_audio_ms | ms }}</td>
-        </tr>
-        <tr class="soh-row" id="soh-row-{{ s.device_id }}" hidden>
-            <td colspan="12"><div class="soh-panel" data-dev="{{ s.device_id }}"{% if s.key_enrolled_ms %} data-key-reg="{{ s.key_enrolled_ms }}"{% endif %}{% if s.key_expires_ms %} data-key-exp="{{ s.key_expires_ms }}"{% endif %}></div></td>
-        </tr>
-        {% endfor %}
+        <tbody id="sensor-rows">
+        {% include "_sensor_rows.html" %}
         </tbody>
     </table>
     {% else %}<p class="empty">No audio delivered yet (no sensors heard at the AST gate).</p>{% endif %}
@@ -294,8 +253,8 @@
     }
   }
 
-  /* Open panels (+ chosen range/view) persist per browser tab so the page's
-     auto-refresh (base.html meta refresh) doesn't close them. */
+  /* Open panels (+ chosen range/view) persist per browser tab so an in-place
+     rows refresh (or a manual reload) doesn't lose them. */
   const STORE_KEY = "soh-open";
   function openState() {
     try { return JSON.parse(sessionStorage.getItem(STORE_KEY)) || {}; }
@@ -327,34 +286,75 @@
     else drawCharts(body, panelEl, pts);
   }
 
-  document.querySelectorAll(".soh-toggle").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const dev = btn.dataset.dev;
-      const row = document.getElementById("soh-row-" + dev);
-      row.hidden = !row.hidden;
-      btn.textContent = row.hidden ? "history ▾" : "history ▴";
-      if (row.hidden) {
-        const st = openState();
-        delete st[dev];
-        saveState(st);
-      } else {
-        draw(row.querySelector(".soh-panel"), dev, 24, "chart");
-      }
+  /* Bind the history toggles and re-open any panels remembered for this tab.
+     Runs on first load AND after every in-place rows swap — the buttons and
+     soh-rows are fresh DOM each swap, so handlers must be re-bound. */
+  function initRows() {
+    document.querySelectorAll(".soh-toggle").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const dev = btn.dataset.dev;
+        const row = document.getElementById("soh-row-" + dev);
+        row.hidden = !row.hidden;
+        btn.textContent = row.hidden ? "history ▾" : "history ▴";
+        if (row.hidden) {
+          const st = openState();
+          delete st[dev];
+          saveState(st);
+        } else {
+          draw(row.querySelector(".soh-panel"), dev, 24, "chart");
+        }
+      });
     });
-  });
-
-  /* Re-open panels that were open before the auto-refresh, with their range/view. */
-  const restored = openState();
-  for (const dev of Object.keys(restored)) {
-    const row = document.getElementById("soh-row-" + dev);
-    const btn = document.querySelector('.soh-toggle[data-dev="' + CSS.escape(dev) + '"]');
-    if (!row || !btn) { delete restored[dev]; continue; }
-    row.hidden = false;
-    btn.textContent = "history ▴";
-    const s = restored[dev];
-    draw(row.querySelector(".soh-panel"), dev, s.hours || 24, s.view || "chart");
+    const restored = openState();
+    for (const dev of Object.keys(restored)) {
+      const row = document.getElementById("soh-row-" + dev);
+      const btn = document.querySelector('.soh-toggle[data-dev="' + CSS.escape(dev) + '"]');
+      if (!row || !btn) { delete restored[dev]; continue; }
+      row.hidden = false;
+      btn.textContent = "history ▴";
+      const s = restored[dev];
+      draw(row.querySelector(".soh-panel"), dev, s.hours || 24, s.view || "chart");
+    }
+    saveState(restored);
   }
-  saveState(restored);
+
+  /* Recompute the summary pills + sensor count from the swapped-in rows. */
+  function updateSummary() {
+    const rows = document.querySelectorAll("#sensor-rows tr[data-online]");
+    let on = 0, st = 0, off = 0;
+    rows.forEach(r => {
+      const v = r.dataset.online;
+      if (v === "online") on++; else if (v === "stale") st++; else if (v === "offline") off++;
+    });
+    const set = (sel, txt) => { const el = document.querySelector(sel); if (el) el.textContent = txt; };
+    set(".summary .pill.online", on + " delivering");
+    set(".summary .pill.stale", st + " stale");
+    set(".summary .pill.offline", off + " silent");
+    set(".summary .pill.det", rows.length + " sensors w/ audio");
+    set("#sensor-count", rows.length);
+  }
+
+  /* Poll the rows partial and swap the table body in place — replaces the old
+     full-page meta refresh (disabled for this page in base.html). Skipped while a
+     history panel is open so an inspected chart isn't torn down mid-view. */
+  const POLL_MS = {{ (cfg.refresh_seconds or 0) * 1000 }};
+  async function pollRows() {
+    if (document.querySelector(".soh-row:not([hidden])")) return;   // a panel is open — leave it
+    const tbody = document.getElementById("sensor-rows");
+    if (!tbody) return;
+    let res;
+    try { res = await fetch("/sensors/rows", { credentials: "same-origin" }); }
+    catch (e) { return; }                          // transient network blip — retry next tick
+    if (res.redirected) { location.reload(); return; }  // session expired — bounce to login
+    if (!res.ok) return;                           // server error — skip this tick
+    tbody.innerHTML = await res.text();
+    for (const k in cache) delete cache[k];        // drop cached SoH history so a reopen refetches
+    updateSummary();
+    initRows();
+  }
+
+  initRows();
+  if (POLL_MS >= 1000) setInterval(pollRows, POLL_MS);
 })();
 </script>
 {% endblock %}
