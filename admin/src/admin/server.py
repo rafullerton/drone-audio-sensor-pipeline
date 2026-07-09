@@ -458,13 +458,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
              "detections_source": detections.source, "devices_source": devices.source},
         )
 
-    @app.get("/sensors", response_class=HTMLResponse)
-    async def sensors_page(request: Request):
-        p = await require(request)
+    async def _sensors_with_soh(p):
+        """Sensor liveness rows joined with SoH, shared by the full Sensors page and
+        the /sensors/rows partial it polls. Returns (rows, status counts).
+        PRIMARY SoH source is the signed `/v1/soh` path (Redis sensors:soh,
+        transport-neutral — the IoT-cutover replacement); IoT-Hub twins are a
+        transition fallback for any device not yet on the signed path. Best-effort."""
         sensor_list = filter_by_site(await sensors.list_sensors(), p)
-        # Join SoH. PRIMARY source is the signed `/v1/soh` path (Redis sensors:soh,
-        # transport-neutral — the IoT-cutover replacement); IoT-Hub twins are a
-        # transition fallback for any device not yet on the signed path. Best-effort.
         try:
             soh_by_id = await sensors.read_soh()
         except Exception as e:  # pragma: no cover
@@ -493,16 +493,32 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "stale": sum(1 for s in sensor_list if s["online"] == "stale"),
             "offline": sum(1 for s in sensor_list if s["online"] == "offline"),
         }
+        return sensor_list, counts
+
+    @app.get("/sensors", response_class=HTMLResponse)
+    async def sensors_page(request: Request):
+        p = await require(request)
+        sensor_list, counts = await _sensors_with_soh(p)
+        # no_auto_refresh: this page updates its table in place via /sensors/rows
+        # (JS poll), so it opts out of base.html's whole-page meta refresh.
         return templates.TemplateResponse(
             request,
             "sensors.html",
             {
                 "sensors": sensor_list, "counts": counts, "total": len(sensor_list),
-                "cfg": cfg, "principal": p,
+                "cfg": cfg, "principal": p, "no_auto_refresh": True,
                 "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
+
+    @app.get("/sensors/rows", response_class=HTMLResponse)
+    async def sensors_rows(request: Request):
+        """Table-body rows only — polled by the Sensors page to refresh in place
+        without a full reload. Same data load and site-RBAC as /sensors."""
+        p = await require(request)
+        sensor_list, _counts = await _sensors_with_soh(p)
+        return templates.TemplateResponse(request, "_sensor_rows.html", {"sensors": sensor_list})
 
     @app.get("/api/sensors", response_class=JSONResponse)
     async def sensors_api(request: Request):

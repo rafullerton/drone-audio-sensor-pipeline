@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    {% if cfg.refresh_seconds %}<meta http-equiv="refresh" content="{{ cfg.refresh_seconds }}">{% endif %}
+    {% if cfg.refresh_seconds and not no_auto_refresh %}<meta http-equiv="refresh" content="{{ cfg.refresh_seconds }}">{% endif %}
     <title>{% block title %}Drone Sensor Admin{% endblock %}</title>
     <link rel="stylesheet" href="/static/styles.css">
     {% block head %}{% endblock %}
