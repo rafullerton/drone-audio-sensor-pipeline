@@ -22,6 +22,11 @@ def _env_float(name: str, default: float) -> float:
 class RedisConfig:
     url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     stream_key: str = field(default_factory=lambda: _env("REDIS_STREAM", "audio_bursts"))
+    # Pre-vetted edge-detection event audio (Stillhouse `/v1/segments`). When set,
+    # the archiver ALSO consumes this ring and archives it WITHOUT any voice logic
+    # (already-detected drone audio). EMPTY (default) = feature off; the archiver
+    # behaves exactly as before, so the new image is safe to deploy before enabling.
+    segments_stream_key: str = field(default_factory=lambda: _env("SEGMENTS_STREAM", ""))
     group: str = field(default_factory=lambda: _env("REDIS_GROUP", "archiver"))
     consumer: str = field(default_factory=lambda: _env("REDIS_CONSUMER", "archiver-1"))
     block_ms: int = field(default_factory=lambda: _env_int("REDIS_BLOCK_MS", 5000))

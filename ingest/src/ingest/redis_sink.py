@@ -241,6 +241,56 @@ class RedisSink:
             return result[1]
         raise ReplayRejected(status)
 
+    async def publish_segment(
+        self,
+        *,
+        device_id: str,
+        session_id: str,
+        seq: int,
+        sample_rate: int,
+        codec: str,
+        duration_ms: int,
+        captured_ms: int,
+        latitude: float | None,
+        longitude: float | None,
+        altitude: float | None,
+        site_label: str,
+        origin: str,
+        audio: bytes,
+        message_id: str = "",
+        boot_id: str = "",
+        kid: str = "",
+        signature_verified: bool = False,
+        transport: str = "direct",
+    ) -> bytes:
+        """Pre-vetted audio segment → the `audio_segments` ring (archiver-only, no
+        cascade). Same field schema as a burst PLUS `bypass_voice=1` so the
+        archiver never voice-strips it (it is already-detected drone audio, not a
+        candidate). Plain XADD — segments carry no replay window."""
+        assert self._client is not None, "connect() first"
+        fields = self._fields(
+            device_id=device_id, session_id=session_id, seq=seq,
+            sample_rate=sample_rate, codec=codec, duration_ms=duration_ms,
+            captured_ms=captured_ms, latitude=latitude, longitude=longitude,
+            altitude=altitude, site_label=site_label, origin=origin, audio=audio,
+            message_id=message_id, boot_id=boot_id, kid=kid,
+            signature_verified=signature_verified, transport=transport,
+        )
+        fields[b"bypass_voice"] = b"1"
+        return await self._client.xadd(
+            self._cfg.segments_stream_key, fields,
+            maxlen=self._cfg.segments_maxlen, approximate=True,
+        )
+
+    async def publish_detection(self, fields: dict[bytes, bytes]) -> bytes:
+        """XADD an edge detection to the `detections` stream (→ tak_publisher).
+        Fields are the detections-stream schema built by [DetectionWriter]."""
+        assert self._client is not None, "connect() first"
+        return await self._client.xadd(
+            self._cfg.detections_stream, fields,
+            maxlen=self._cfg.detections_maxlen, approximate=True,
+        )
+
     async def set_key_state(
         self, device_id: str, state: str,
         expires_at: float | None = None, enrolled_at: float | None = None,

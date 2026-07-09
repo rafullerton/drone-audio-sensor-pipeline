@@ -19,6 +19,7 @@ import logging
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
 from .config import Config
+from .detections import DetectionWriter
 from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
 from .redis_sink import RedisSink, ReplayRejected
 from .registry import CachedKeyResolver
@@ -42,6 +43,7 @@ def create_app(
     sink: RedisSink | None = None,
     enrollment: EnrollmentService | None = None,
     soh_history=None,
+    detections_container=None,
 ) -> FastAPI:
     cfg = cfg or Config()
     # Public endpoint — don't advertise the schema. openapi_url=None also disables
@@ -56,6 +58,10 @@ def create_app(
     # one, bursts are published unsigned (signature_verified=0) as before.
     app.state.verifier = BurstVerifier(resolver) if resolver is not None else None
     app.state.enrollment = enrollment
+    # Edge-detection writer (Stillhouse): detections stream + best-effort Cosmos
+    # mirror. The Cosmos container is optional — without it, edge detections still
+    # reach TAK via the stream, just not the admin dashboard.
+    app.state.detection_writer = DetectionWriter(sink, cfg, detections_container)
 
     @app.on_event("startup")
     async def _startup() -> None:
@@ -218,6 +224,90 @@ def create_app(
         if soh_history is not None:
             await asyncio.to_thread(soh_history.write, vb.device_id, soh)
         return {"device_id": vb.device_id, "stored": True}
+
+    # ---- Edge-detection plane (Stillhouse) — bypasses the cascade -----------
+    # A device that runs the detector on-board posts its signed DECISION here; the
+    # cloud does not re-detect. The message → `detections` stream (TAK) + Cosmos
+    # (admin). Same Barrel Proof signature path as /v1/soh (verify_signed).
+    @app.post("/v1/detections", status_code=202)
+    async def post_detection(request: Request) -> dict:
+        jws = (await request.body()).decode("ascii", "replace")
+        verifier = app.state.verifier
+        if not (cfg.verify_signature and verifier is not None):
+            raise HTTPException(status_code=503, detail="detection verification not configured")
+        try:
+            vb = verifier.verify_signed(jws)
+        except VerificationError as exc:
+            raise HTTPException(status_code=401, detail=f"detection signature: {exc}") from exc
+        # Per-origin enforce: a signed-fleet device MUST be signed (verify_signed
+        # already proved it). Publish the decision.
+        stream_id = await app.state.detection_writer.publish(
+            device_id=vb.device_id, payload=vb.payload, verified=True,
+        )
+        await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
+        return {"device_id": vb.device_id, "event_id": vb.payload.get("event_id"),
+                "id": stream_id, "verified": True}
+
+    # Pre-vetted audio SEGMENT (the event audio behind an edge detection). Same
+    # header/body contract as /v1/bursts, but routed to `audio_segments` — a ring
+    # NOTHING but the archiver reads, so it never touches the detector, Specter,
+    # resampler, or voice gate (bypass by construction). Archived verbatim.
+    @app.post("/v1/segments", status_code=202)
+    async def post_segment(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_device_jws: str | None = Header(default=None),
+        x_relay_route: str | None = Header(default=None),
+        x_device_id: str | None = Header(default=None),
+        x_seq: str | None = Header(default=None),
+        x_captured_ms: str | None = Header(default=None),
+        x_sample_rate: str | None = Header(default=None),
+        x_duration_ms: str | None = Header(default=None),
+        x_codec: str | None = Header(default=None),
+        x_session_id: str | None = Header(default=None),
+    ) -> dict:
+        _check_auth(cfg, authorization, x_device_id,
+                    signed=bool(x_device_jws) and cfg.must_sign(x_device_id or ""))
+        body = await request.body()
+        if not body:
+            raise HTTPException(status_code=400, detail="empty body")
+        if len(body) > cfg.max_body_bytes:
+            raise HTTPException(status_code=413, detail="segment too large")
+        transport = (x_relay_route or "direct")
+        verifier = app.state.verifier
+
+        vb = None
+        if cfg.verify_signature and verifier is not None and x_device_jws:
+            try:
+                vb = verifier.verify(x_device_jws, body)
+            except VerificationError as exc:
+                if cfg.require_signature:
+                    raise HTTPException(status_code=401, detail=f"signature: {exc}") from exc
+                log.warning("segment: shadow signature verify failed: %s", exc)
+        effective_id = vb.device_id if vb is not None else (x_device_id or "")
+        if cfg.must_sign(effective_id) and vb is None:
+            raise HTTPException(status_code=401, detail="signature required for this device")
+        if not effective_id:
+            raise HTTPException(status_code=400, detail="missing x-device-id")
+
+        did = vb.device_id if vb is not None else x_device_id
+        site_label, origin = cfg.site_origin_for(did, None, None)
+        msg_id = await sink.publish_segment(
+            device_id=did, session_id=x_session_id or "event",
+            seq=(vb.sequence if vb else int(x_seq or 0)),
+            sample_rate=(vb.sample_rate if vb else int(x_sample_rate or 16000)),
+            codec=(vb.codec if vb else (x_codec or "flac")),
+            duration_ms=(vb.duration_ms if vb else int(x_duration_ms or 5000)),
+            captured_ms=(vb.captured_ms if vb else int(x_captured_ms or 0)),
+            latitude=(vb.latitude if vb else None), longitude=(vb.longitude if vb else None),
+            altitude=(vb.altitude if vb else None),
+            site_label=site_label, origin=origin, audio=body,
+            message_id=(vb.message_id if vb else ""), boot_id=(vb.boot_id if vb else ""),
+            kid=(vb.kid if vb else ""), signature_verified=vb is not None, transport=transport,
+        )
+        if vb is not None:
+            await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
+        return {"id": msg_id.decode(), "bytes": len(body), "verified": vb is not None}
 
     if enrollment is not None:
 

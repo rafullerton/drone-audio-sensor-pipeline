@@ -22,28 +22,32 @@ class StreamConsumer:
         self._cfg = cfg.redis
         self._client: aioredis.Redis | None = None
 
+    @property
+    def _segments_key(self) -> str:
+        """The pre-vetted segments ring, or "" when the feature is off."""
+        return getattr(self._cfg, "segments_stream_key", "") or ""
+
     async def connect(self) -> None:
         self._client = aioredis.from_url(self._cfg.url, decode_responses=False)
         await self._client.ping()
-        try:
-            await self._client.xgroup_create(
-                self._cfg.stream_key, self._cfg.group, id="0", mkstream=True
-            )
-            log.info("created consumer group %s", self._cfg.group)
-        except aioredis.ResponseError as e:
-            if "BUSYGROUP" not in str(e):
-                raise
-        log.info(
-            "consumer connected: stream=%s group=%s", self._cfg.stream_key, self._cfg.group
-        )
+        streams = [self._cfg.stream_key] + ([self._segments_key] if self._segments_key else [])
+        for s in streams:
+            try:
+                await self._client.xgroup_create(s, self._cfg.group, id="0", mkstream=True)
+                log.info("created consumer group %s on %s", self._cfg.group, s)
+            except aioredis.ResponseError as e:
+                if "BUSYGROUP" not in str(e):
+                    raise
+        log.info("consumer connected: streams=%s group=%s", streams, self._cfg.group)
 
     @staticmethod
-    def _to_burst(msg_id: bytes | None, fields: dict) -> Burst:
+    def _to_burst(msg_id: bytes | None, fields: dict, bypass_voice: bool = False) -> Burst:
         # is_voice/voice_score are NOT read off the burst here: voice_filter no
         # longer tags the stream (it's a parallel consumer, not an in-line relay).
         # They are filled at flush from the verdict side-channel via the msg_id.
         # The inline fields are still read as a best-effort fallback so a burst
         # left over from the old serial-tagging path is still honored mid-rollout.
+        # bypass_voice bursts (from the segments ring) skip that join entirely.
         return Burst(
             device_id=fields[b"device_id"].decode(),
             origin=fields.get(b"origin", b"prod").decode(),
@@ -54,8 +58,9 @@ class StreamConsumer:
             flac=fields[b"audio"],
             codec=fields.get(b"codec", b"flac").decode(errors="replace"),
             msg_id=msg_id,
-            is_voice=fields.get(b"is_voice", b"0") == b"1",
+            is_voice=(not bypass_voice) and fields.get(b"is_voice", b"0") == b"1",
             voice_score=float(fields.get(b"voice_score", b"0") or b"0"),
+            bypass_voice=bypass_voice or fields.get(b"bypass_voice", b"0") == b"1",
         )
 
     async def fetch_voice_verdicts(
@@ -84,30 +89,40 @@ class StreamConsumer:
         return out
 
     async def read(self) -> list[tuple[bytes, Burst]]:
-        """Return (message_id, Burst) pairs; empty list on idle timeout."""
+        """Return (message_id, Burst) pairs; empty list on idle timeout. When the
+        segments ring is enabled, both streams are read in one XREADGROUP and
+        bursts from the segments ring are tagged bypass_voice (and acked to it)."""
         assert self._client is not None, "connect() first"
+        seg = self._segments_key
+        streams = {self._cfg.stream_key: ">"}
+        if seg:
+            streams[seg] = ">"
         try:
             resp = await self._client.xreadgroup(
-                self._cfg.group,
-                self._cfg.consumer,
-                {self._cfg.stream_key: ">"},
-                count=self._cfg.batch_count,
-                block=self._cfg.block_ms,
+                self._cfg.group, self._cfg.consumer, streams,
+                count=self._cfg.batch_count, block=self._cfg.block_ms,
             )
         except aioredis.TimeoutError:
-            # Blocking read hit the socket timeout with no new messages — idle.
             return []
+        seg_b = seg.encode() if seg else None
         out: list[tuple[bytes, Burst]] = []
-        for _stream, entries in resp or []:
+        for stream, entries in resp or []:
+            is_seg = seg_b is not None and stream == seg_b
             for msg_id, fields in entries:
-                out.append((msg_id, self._to_burst(msg_id, fields)))
+                out.append((msg_id, self._to_burst(msg_id, fields, bypass_voice=is_seg)))
         return out
 
-    async def ack(self, msg_ids: list[bytes]) -> None:
+    async def ack(self, msg_ids: list[bytes], segments: bool = False) -> None:
+        """Ack to the ring the ids came from — segment ids belong to the segments
+        stream's group PEL, burst ids to audio_bursts'. Mixing them would leave
+        real pending entries unacked (a slow PEL leak)."""
         if msg_ids and self._client is not None:
-            await self._client.xack(self._cfg.stream_key, self._cfg.group, *msg_ids)
+            key = self._segments_key if segments else self._cfg.stream_key
+            if key:
+                await self._client.xack(key, self._cfg.group, *msg_ids)
 
-    async def reclaim_orphans(self, min_idle_ms: int, max_total: int = 1_000_000):
+    async def reclaim_orphans(self, min_idle_ms: int, max_total: int = 1_000_000,
+                              stream_key: str | None = None, bypass: bool = False):
         """Drain stuck pending entries — delivered to a (now-dead) consumer in a
         prior run and never acked. With ``>`` reads they're never revisited, so
         the group PEL grew to ~423k and pinned that much Redis metadata.
@@ -116,9 +131,11 @@ class StreamConsumer:
         entries, so we do it explicitly: XPENDING (idle > threshold) -> XCLAIM the
         ones that still exist (return them to be archived/dropped) and XACK the
         ones that were trimmed away (clear the dangling ref). Returns
-        ``(claimed_bursts, scanned)``.
+        ``(claimed_bursts, scanned)``. ``stream_key`` selects the ring (defaults to
+        the main burst stream); ``bypass`` tags reclaimed bursts as segment audio.
         """
         assert self._client is not None, "connect() first"
+        sk = stream_key or self._cfg.stream_key
         out: list[tuple[bytes, Burst]] = []
         scanned = 0
         while scanned < max_total:
@@ -126,7 +143,7 @@ class StreamConsumer:
             # filter on time_since_delivered client-side. XCLAIM's min-idle IS
             # supported in 6.0, so it still protects genuinely in-flight entries.
             pend = await self._client.xpending_range(
-                self._cfg.stream_key, self._cfg.group, min="-", max="+", count=1000)
+                sk, self._cfg.group, min="-", max="+", count=1000)
             if not pend:
                 break
             old = [p for p in pend if int(p.get("time_since_delivered", 0)) >= min_idle_ms]
@@ -135,7 +152,7 @@ class StreamConsumer:
             ids = [p["message_id"] for p in old]
             scanned += len(ids)
             claimed = await self._client.xclaim(
-                self._cfg.stream_key, self._cfg.group, self._cfg.consumer, min_idle_ms, ids)
+                sk, self._cfg.group, self._cfg.consumer, min_idle_ms, ids)
             existing = set()
             for msg_id, fields in claimed:
                 # XCLAIM returns (None, None) for entries already trimmed from the
@@ -145,12 +162,12 @@ class StreamConsumer:
                     continue
                 existing.add(msg_id)
                 try:
-                    out.append((msg_id, self._to_burst(msg_id, fields)))
+                    out.append((msg_id, self._to_burst(msg_id, fields, bypass_voice=bypass)))
                 except Exception:  # malformed entry — clear it
-                    await self._client.xack(self._cfg.stream_key, self._cfg.group, msg_id)
+                    await self._client.xack(sk, self._cfg.group, msg_id)
             trimmed = [i for i in ids if i not in existing]
             if trimmed:  # dangling refs to trimmed entries — purge from PEL by original id
-                await self._client.xack(self._cfg.stream_key, self._cfg.group, *trimmed)
+                await self._client.xack(sk, self._cfg.group, *trimmed)
             if len(old) < len(pend):
                 break  # reached the live boundary (older orphans all handled)
         return out, scanned

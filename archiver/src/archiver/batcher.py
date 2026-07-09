@@ -37,7 +37,10 @@ class Batcher:
     def add(self, b: Burst, msg_id: bytes | None = None) -> None:
         captured_s = b.captured_ms // 1000
         bucket_start = (captured_s // self._window) * self._window
-        key = (b.device_id, bucket_start)
+        # bypass_voice is part of the key so a bucket's ids all belong to ONE
+        # stream (segments vs audio_bursts) — the flush acks the whole bucket to
+        # the right group, and segment audio never mixes with cascade audio.
+        key = (b.device_id, bucket_start, b.bypass_voice)
         bucket = self._buckets.get(key)
         if bucket is None:
             bucket = HourBucket(
@@ -46,6 +49,7 @@ class Batcher:
                 hour_key=_hour_key(bucket_start, self._window),
                 opened_monotonic=time.monotonic(),
                 bucket_start=bucket_start,
+                bypass_voice=b.bypass_voice,
             )
             self._buckets[key] = bucket
         bucket.add(b, msg_id)

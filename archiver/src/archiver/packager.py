@@ -39,6 +39,11 @@ class Burst:
     # fills them; a burst with NO verdict at flush is treated as voice (fail-closed).
     is_voice: bool = False
     voice_score: float = 0.0
+    # Pre-vetted segment (edge-detection event audio from the audio_segments
+    # ring). It is already-detected drone audio, NOT a candidate, so it skips the
+    # whole voice-verdict join + strip and is archived verbatim. Bursts from this
+    # ring are acked to it, not to audio_bursts (see StreamConsumer.ack).
+    bypass_voice: bool = False
 
 
 @dataclass
@@ -50,6 +55,9 @@ class HourBucket:
     bucket_start: int = 0  # epoch seconds of the window start
     sample_rate: int = 0
     site: str = ""
+    # Whole bucket is pre-vetted segment audio (all its bursts came from the
+    # audio_segments ring) — skip voice logic + ack to the segments stream.
+    bypass_voice: bool = False
     bursts: list[Burst] = field(default_factory=list)
     msg_ids: list[bytes] = field(default_factory=list)  # stream ids to ack on flush
     # Stream ids already in this bucket — the dedup guard. The reclaim can

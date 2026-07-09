@@ -1,0 +1,15 @@
+# Android build outputs + local/secret files (mirror phone/).
+.gradle/
+build/
+/local.properties
+/keystore.properties
+keystore/
+*.jks
+*.keystore
+*.apk
+.idea/
+*.iml
+.cxx/
+# Detector assets are baked per-build, not committed (large / operational).
+app/src/main/assets/specter/
+.DS_Store
