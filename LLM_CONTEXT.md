@@ -307,6 +307,22 @@ path) or `Specter` (16k branch) — set via `VALIDATOR_GANON_V4_NAME`; the admin
 (`ganon_correlation`/`ganon_detail`
 are **legacy field names** kept for schema compat — they carry the active
 validator's score; admin reads `kilo_correlation` OR `ganon_correlation`.)
+
+**Edge-detection plane (Stillhouse, server side BUILT 2026-07-09, uncommitted):**
+two new ingest paths that **bypass the cascade** — for the on-phone detector
+(`stillhouse/`, the app that runs GANON/Specter on-device). `POST /v1/detections`
+verifies a signed detection JWS (same Barrel Proof path as `/v1/soh`) and writes
+to the `detections` stream (→ tak_publisher → TAK, `validator=Cask`) + best-effort
+Cosmos `detections` mirror (one evolving doc per `event_id`;
+detection/still_active/cleared kinds). `POST /v1/segments` accepts pre-vetted
+event audio (same signed contract as `/v1/bursts`) → the new **`audio_segments`**
+ring — a stream **NOTHING but the archiver consumes** (bypass-by-construction: no
+detector/Specter/resampler/voice), tagged `bypass_voice=1`. The archiver reads it
+as a 2nd stream (`SEGMENTS_STREAM` env, **off by default** so the image is a no-op
+until enabled) and archives it verbatim with voice-strip disabled; segment buckets
+key on `bypass_voice` and ack to the segments group (reclaim covers both rings so
+no PEL leak). Code: `ingest/{detections.py,app.py,redis_sink.py,config.py,deps.py}`,
+`archiver/{consumer,batcher,packager,main,config}.py`. Not deployed; not committed.
 Admin shows two latencies to `confirmed_ms`: **Sensor→Detect** (`captured_ms`,
 device clock, skew-clamped) and **Data→Detect** (`received_ms`, skew-free in-cloud).
 

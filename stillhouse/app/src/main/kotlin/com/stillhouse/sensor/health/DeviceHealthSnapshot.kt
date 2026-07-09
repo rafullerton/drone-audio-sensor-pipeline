@@ -1,0 +1,288 @@
+// GENERATED COPY of phone/.../health/DeviceHealthSnapshot.kt — edit the Bonded original + re-run
+// stillhouse/tools/port_shared.sh. Do not hand-edit this file.
+package com.stillhouse.sensor.health
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.PowerManager
+import android.os.StatFs
+import android.telephony.CellSignalStrength
+import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
+import com.stillhouse.sensor.BuildConfig
+import com.stillhouse.sensor.config.AppConfig
+import com.stillhouse.sensor.location.GeoPoint
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Builds a state-of-health telemetry payload as JSON, sent to IoT Hub as a
+ * device-to-cloud message. Replaces the GCP proto DeviceHealth — the field set
+ * matches the simulator's SoH so the admin/dashboard sees one schema across
+ * sim and real devices.
+ */
+object DeviceHealthSnapshot {
+
+    private data class CpuStats(val total: Long, val idle: Long)
+    private var prevCpuStats: CpuStats? = null
+
+    fun captureJson(
+        context: Context,
+        deviceId: String,
+        droppedFrames: Int,
+        reconnectCount: Int,
+        framesSent: Long,
+        lastSequence: Long,
+        microphoneActive: Boolean,
+        location: GeoPoint?,
+        pendingCrash: JSONObject? = null,
+    ): String {
+        val battery = batteryStatus(context)
+        val config = AppConfig.get(context)
+        val o = JSONObject()
+        o.put("deviceId", deviceId)
+        o.put("ts", System.currentTimeMillis())
+        o.put("appVersion", BuildConfig.VERSION_NAME)
+        o.put("appVersionCode", BuildConfig.VERSION_CODE)
+        o.put("deviceType", deviceType())
+        o.put("framesSent", framesSent)
+        o.put("lastSeq", lastSequence)
+        o.put("droppedFrames", droppedFrames)
+        o.put("reconnectCount", reconnectCount)
+        o.put("microphoneActive", microphoneActive)
+        o.put("batteryPercent", battery.percent)
+        o.put("charging", battery.charging)
+        o.put("batteryTemperatureDeciC", battery.temperatureDeciC)
+        o.put("batteryVoltageMv", battery.voltageMv)
+        o.put("batteryHealth", battery.health)
+        o.put("thermalState", thermalState(context))
+        o.put("networkType", networkType(context))
+        o.put("cellularRssiDbm", cellularRssiDbm(context))
+        o.put("wifiRssiDbm", wifiRssiDbm(context))
+        o.put("freeDiskBytes", freeDiskBytes())
+        o.put("txBytesCumulative", txBytesCumulative(context))
+        o.put("lastRebootTimestampMs", config.lastRebootMs)
+        o.put("lastRebootReason", config.lastRebootReason)
+        cpuUsagePercent()?.let { o.put("cpuUsagePercent", it) }
+        cpuTempC()?.let { o.put("cpuTempC", it) }
+        gpuTempC()?.let { o.put("gpuTempC", it) }
+        pendingCrash?.let { o.put("lastCrash", it) }
+        if (location != null) {
+            o.put("lat", location.latitude)
+            o.put("lon", location.longitude)
+            location.altitude?.let { o.put("altitude", it) }
+            o.put("locationStatus", location.status.name.lowercase())
+        }
+        return o.toString()
+    }
+
+    /**
+     * SoH subset for IoT Hub twin REPORTED properties (flat keys, like the
+     * existing startup twin) — persistent + queryable by the admin without any
+     * telemetry routing. Distinct from captureJson (the full D2C telemetry).
+     */
+    fun reportedSoh(context: Context, location: GeoPoint?, pendingCrash: JSONObject? = null): Map<String, Any?> {
+        val b = batteryStatus(context)
+        return linkedMapOf<String, Any?>(
+            "sohReportedAtMs" to System.currentTimeMillis(),
+            "deviceType" to deviceType(),
+            // App version for the admin Sensors/Registered page (was lost when SoH
+            // moved off the IoT twin to the signed /v1/soh path).
+            "appVersion" to BuildConfig.VERSION_NAME,
+            "appVersionCode" to BuildConfig.VERSION_CODE,
+            "batteryPercent" to b.percent,
+            "charging" to b.charging,
+            "batteryTemperatureDeciC" to b.temperatureDeciC,
+            "batteryVoltageMv" to b.voltageMv,
+            "batteryHealth" to b.health,
+            "thermalState" to thermalState(context),
+            "networkType" to networkType(context),
+            "cellularRssiDbm" to cellularRssiDbm(context),
+            "wifiRssiDbm" to wifiRssiDbm(context),
+            "freeDiskBytes" to freeDiskBytes(),
+            "cpuUsagePercent" to cpuUsagePercent(),
+            "cpuTempC" to cpuTempC(),
+            "gpuTempC" to gpuTempC(),
+            "thermalZones" to thermalZonesDiag(),
+            "lastCrash" to pendingCrash,
+        ).apply {
+            if (location != null) {
+                put("location", linkedMapOf<String, Any?>(
+                    "lat" to location.latitude,
+                    "lon" to location.longitude,
+                    "altitude" to location.altitude,
+                ))
+            }
+        }
+    }
+
+    /** Battery percent + temperature in whole °C, for the on-device UI. */
+    fun batteryForUi(context: Context): Pair<Int, Double> {
+        val b = batteryStatus(context)
+        return b.percent to (b.temperatureDeciC / 10.0)
+    }
+
+    private data class Battery(
+        val percent: Int,
+        val charging: Boolean,
+        val temperatureDeciC: Int,
+        val voltageMv: Int,
+        val health: Int,
+    )
+
+    private fun batteryStatus(context: Context): Battery {
+        val intent: Intent? = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (intent == null) return Battery(-1, false, 0, 0, 0)
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val percent = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        val tempDeciC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+        val voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
+        val health = intent.getIntExtra(BatteryManager.EXTRA_HEALTH, 0)
+        return Battery(percent, charging, tempDeciC, voltageMv, health)
+    }
+
+    // Returns CPU usage % since the last call (null on the first call — no delta yet).
+    private fun cpuUsagePercent(): Double? = runCatching {
+        val line = File("/proc/stat").useLines { it.firstOrNull { l -> l.startsWith("cpu ") } }
+            ?: return null
+        val fields = line.trim().split("\\s+".toRegex())
+        // cpu user nice system idle iowait irq softirq steal guest guest_nice
+        val idle = fields[4].toLong()
+        val total = fields.drop(1).sumOf { it.toLong() }
+        val prev = prevCpuStats
+        prevCpuStats = CpuStats(total, idle)
+        if (prev == null) return null
+        val dTotal = total - prev.total
+        val dIdle = idle - prev.idle
+        if (dTotal <= 0) return null
+        ((dTotal - dIdle) * 100.0) / dTotal
+    }.getOrElse { null }
+
+    // CPU/GPU thermal-zone type aliases. Generic "cpu"/"gpu" cover Pixel/AOSP;
+    // Exynos (Galaxy S8 = Exynos 8895) names zones by silicon block, NOT "cpu":
+    // big cluster = MNGS (Mongoose), little = APOLLO, Mali GPU = G3D. Qualcomm
+    // uses cpuss/kgsl. Matched case-insensitively as substrings.
+    private val cpuZoneAliases = listOf("cpu", "mngs", "apollo", "big", "little",
+        "cluster", "kryo", "cpuss", "soc-thermal")
+    private val gpuZoneAliases = listOf("gpu", "g3d", "mali", "kgsl", "adreno")
+
+    // Max temperature (°C) across thermal zones whose type matches any alias.
+    private fun thermalZoneTemp(aliases: List<String>): Double? = runCatching {
+        val base = File("/sys/class/thermal")
+        if (!base.exists()) return null
+        base.listFiles { f -> f.isDirectory && f.name.startsWith("thermal_zone") }
+            ?.mapNotNull { zone ->
+                val type = File(zone, "type").takeIf { it.exists() }?.readText()?.trim()
+                    ?: return@mapNotNull null
+                if (aliases.none { type.contains(it, ignoreCase = true) }) return@mapNotNull null
+                File(zone, "temp").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+                    ?.let(::normalizeTempC)
+            }
+            ?.maxOrNull()
+    }.getOrElse { null }
+
+    // Linux thermal is milli-°C (45000 = 45°C); some Samsung zones report whole
+    // °C or deci-°C. Normalize to plausible °C (guards the ÷1000 from turning a
+    // bare "45" into 0.045).
+    private fun normalizeTempC(raw: Long): Double = when {
+        raw > 1000 -> raw / 1000.0     // milli-°C
+        raw > 200  -> raw / 10.0       // deci-°C
+        else       -> raw.toDouble()   // already °C
+    }
+
+    private fun cpuTempC(): Double? = thermalZoneTemp(cpuZoneAliases)
+    private fun gpuTempC(): Double? = thermalZoneTemp(gpuZoneAliases)
+
+    // Diagnostic: comma-joined "<type>=<°C>" for every readable thermal zone (or
+    // "unreadable" when /sys/class/thermal exists but SELinux blocks the reads,
+    // "absent" when the dir is missing). One S8 SoH heartbeat then tells us the
+    // real Exynos zone names — no more guessing. Remove once naming is confirmed.
+    private fun thermalZonesDiag(): String = runCatching {
+        val base = File("/sys/class/thermal")
+        if (!base.exists()) return "absent"
+        val zones = base.listFiles { f -> f.isDirectory && f.name.startsWith("thermal_zone") }
+            ?: return "unreadable"
+        val seen = zones.mapNotNull { zone ->
+            val type = File(zone, "type").takeIf { it.exists() }?.readText()?.trim()
+                ?: return@mapNotNull null
+            val t = File(zone, "temp").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()
+            if (t == null) "$type=?" else "$type=${"%.0f".format(normalizeTempC(t))}"
+        }
+        if (seen.isEmpty()) "unreadable" else seen.joinToString(",").take(400)
+    }.getOrElse { "err:${it.javaClass.simpleName}" }
+
+    private fun cellularRssiDbm(context: Context): Int {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE)
+            != PackageManager.PERMISSION_GRANTED
+        ) return 0
+        val tm = ContextCompat.getSystemService(context, TelephonyManager::class.java) ?: return 0
+        return runCatching {
+            val ss = tm.signalStrength ?: return 0
+            val first = ss.cellSignalStrengths.firstOrNull { it.dbm < 0 } as CellSignalStrength?
+            first?.dbm ?: 0
+        }.getOrElse { 0 }
+    }
+
+    private fun wifiRssiDbm(context: Context): Int = runCatching {
+        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return 0
+        val rssi = wm.connectionInfo?.rssi ?: return 0
+        if (rssi < 0) rssi else 0
+    }.getOrElse { 0 }
+
+    private fun freeDiskBytes(): Long = runCatching {
+        StatFs(Environment.getDataDirectory().path).availableBytes
+    }.getOrElse { 0L }
+
+    private fun txBytesCumulative(context: Context): Long = runCatching {
+        val bytes = TrafficStats.getUidTxBytes(context.applicationInfo.uid)
+        if (bytes == TrafficStats.UNSUPPORTED.toLong()) 0L else bytes
+    }.getOrElse { 0L }
+
+    private fun networkType(context: Context): String {
+        val cm = ContextCompat.getSystemService(context, ConnectivityManager::class.java)
+            ?: return "unspecified"
+        val active = cm.activeNetwork ?: return "none"
+        val caps = cm.getNetworkCapabilities(active) ?: return "none"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            else -> "unspecified"
+        }
+    }
+
+    private fun thermalState(context: Context): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "unspecified"
+        val pm = ContextCompat.getSystemService(context, PowerManager::class.java) ?: return "unspecified"
+        return when (pm.currentThermalStatus) {
+            PowerManager.THERMAL_STATUS_NONE -> "nominal"
+            PowerManager.THERMAL_STATUS_LIGHT -> "light"
+            PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+            PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+            PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
+            PowerManager.THERMAL_STATUS_EMERGENCY -> "emergency"
+            else -> "unspecified"
+        }
+    }
+
+    private fun deviceType(): String = listOf(Build.MANUFACTURER, Build.MODEL)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .joinToString(" ")
+}

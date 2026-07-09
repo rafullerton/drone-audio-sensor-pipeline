@@ -1,0 +1,230 @@
+package com.stillhouse.sensor
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import com.stillhouse.sensor.audio.RingBuffer
+import com.stillhouse.sensor.audio.RingCapture
+import com.stillhouse.sensor.detect.DetectionResult
+import com.stillhouse.sensor.detect.DetectorHarness
+import com.stillhouse.sensor.detect.SpecterDetector
+import com.stillhouse.sensor.event.Distiller
+import com.stillhouse.sensor.event.EventAudioPump
+import com.stillhouse.sensor.admin.WipeHandler
+import com.stillhouse.sensor.health.CrashReporter
+import com.stillhouse.sensor.health.SohUploader
+import com.stillhouse.sensor.health.DeviceHealthSnapshot
+import com.stillhouse.sensor.identity.ConfigPoller
+import com.stillhouse.sensor.identity.EnrollmentProvisioner
+import com.stillhouse.sensor.identity.KeyRotator
+import com.stillhouse.sensor.location.LocationProvider
+import com.stillhouse.sensor.net.EventUploadQueue
+import com.stillhouse.sensor.time.TimeSync
+import com.stillhouse.sensor.update.OtaUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The always-on edge sensor. Wires the full Stillhouse chain:
+ *
+ *   RingCapture ─▶ RingBuffer ─▶ DetectorHarness(Specter) ─▶ Distiller
+ *                                                              │
+ *              EventAudioPump ◀── audio range requests ────────┤
+ *                    │                                          │
+ *              EventUploadQueue ◀── detection messages (priority)┘
+ *                    │
+ *              /v1/detections (msgs, priority) · /v1/bursts (event audio, spooled)
+ *
+ * Alongside it runs the SHARED management plane copied from Bonded — enrollment,
+ * key rotation, SoH, signed config polling — so a Stillhouse device enrolls,
+ * adopts its codeword id, rotates keys and reports SoH exactly like a phone.
+ *
+ * Everything is serialized onto one dispatcher where it must be (the Distiller is
+ * single-threaded): detector results and the housekeeping tick both post through
+ * [onDetectorResult] / the tick loop on the same scope.
+ */
+class StillhouseService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var timeSync: TimeSync
+    private lateinit var location: LocationProvider
+    private lateinit var ring: RingBuffer
+    private lateinit var capture: RingCapture
+    private lateinit var detector: SpecterDetector
+    private lateinit var harness: DetectorHarness
+    private lateinit var distiller: Distiller
+    private lateinit var pump: EventAudioPump
+    private lateinit var queue: EventUploadQueue
+    private lateinit var sohUploader: SohUploader
+    private lateinit var configPoller: ConfigPoller
+    private lateinit var keyRotator: KeyRotator
+    private lateinit var enroll: EnrollmentProvisioner
+
+    private val latest = AtomicReference(DetectionResult(false, 0f, 0f, 0f, 0, 0))
+    private var pumpJob: Job? = null
+    private var tickJob: Job? = null
+    private var mgmtJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        startForeground(NOTIF_ID, buildNotification("Stillhouse — arming"))
+
+        timeSync = TimeSync(this)
+        location = LocationProvider(this).also { it.start() }
+        ring = RingBuffer(StillhouseConfig.SAMPLE_RATE_HZ, StillhouseConfig.RING_SECONDS) { timeSync.nowMs() }
+        capture = RingCapture(this, ring) { timeSync.nowMs() }
+
+        detector = SpecterDetector.create(this)
+        queue = EventUploadQueue(this, filesDir, StillhouseConfig.SPOOL_MAX_BYTES, location)
+        pump = EventAudioPump(this, ring, queue, location)
+        distiller = Distiller(pump) { timeSync.nowMs() }
+        harness = DetectorHarness(ring, detector, ::onDetectorResult)
+
+        // Shared management plane (self-driving, ported from Bonded). Callbacks
+        // route capture-gate / OTA / remote-command / deprovision into Stillhouse.
+        sohUploader = SohUploader(this)
+        enroll = EnrollmentProvisioner(this)
+        keyRotator = KeyRotator(this, onDeprovisioned = { enroll.resetAndReenroll() })
+        configPoller = ConfigPoller(
+            this,
+            onConfig = { enabled -> setCaptureEnabled(enabled) },
+            onOta = { desired -> OtaUpdater(this) { /* SoH carries appVersion; no twin report */ }.onDesired(desired) },
+            onCommand = { action -> onRemoteCommand(action) },
+        )
+
+        timeSync.start()
+        queue.start()
+        capture.start()
+        harness.start()
+        startPump()
+        startTick()
+        enroll.startRetryLoop()
+        keyRotator.start()
+        configPoller.start()
+        startSoh()
+        Log.i(TAG, "Stillhouse service up")
+    }
+
+    /** Cloud is the authority for capture on/off (Device-Owner kiosk). Off = keep
+     *  the mic/ring running but pause the DETECTOR (so no events fire). */
+    @Volatile private var captureEnabled = true
+    private fun setCaptureEnabled(enabled: Boolean) {
+        captureEnabled = enabled
+        if (enabled) harness.start() else harness.stop()
+        Log.i(TAG, "capture_enabled=$enabled")
+    }
+
+    /** Detector verdicts feed the event engine; keep the latest for the UI. */
+    private fun onDetectorResult(r: DetectionResult) {
+        latest.set(r)
+        distiller.onResult(r)
+    }
+
+    /** Extract + enqueue newly-available event audio on a short timer. */
+    private fun startPump() {
+        pumpJob = scope.launch {
+            while (isActive) { runCatching { pump.pump() }; delay(1_000) }
+        }
+    }
+
+    /** Distiller housekeeping — still-active heartbeats + event close — on the detector cadence. */
+    private fun startTick() {
+        tickJob = scope.launch {
+            while (isActive) { runCatching { distiller.tick() }; delay(StillhouseConfig.HOP_MS) }
+        }
+    }
+
+    /** Signed SoH heartbeat every 60 s (management plane). Uses the ported
+     *  DeviceHealthSnapshot.reportedSoh + SohUploader — same schema Bonded reports,
+     *  so a Stillhouse device shows on the admin Sensors page identically. */
+    private fun startSoh() {
+        mgmtJob = scope.launch {
+            while (isActive) {
+                runCatching {
+                    val loc = location.state.value
+                    val soh = DeviceHealthSnapshot.reportedSoh(this@StillhouseService, loc, CrashReporter.take(this@StillhouseService))
+                        .toMutableMap().apply {
+                            // Stillhouse-specific SoH: event phase + spool depth so the
+                            // operator can see the edge detector is alive + draining.
+                            put("edgePhase", distiller.phase.name)
+                            put("spoolBytes", queue.spoolBytes())
+                            put("pendingMsgs", queue.pendingMessages())
+                            put("captureEnabled", captureEnabled)
+                        }
+                    sohUploader.post(soh, timeSync.nowMs(), loc)
+                }
+                updateNotification()
+                delay(60_000)
+            }
+        }
+    }
+
+    private fun updateNotification() {
+        val r = latest.get()
+        val phase = distiller.phase
+        val spool = queue.spoolBytes() / 1024
+        val txt = "$phase · corr=${"%.2f".format(r.correlation)} · spool=${spool}KB · pend=${queue.pendingMessages()}"
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+            .notify(NOTIF_ID, buildNotification(txt))
+    }
+
+    /** Signed remote command (wipe/reboot), the C2D replacement. */
+    private fun onRemoteCommand(action: String) {
+        when (action.lowercase()) {
+            "wipe" -> WipeHandler(this).execute("remote-wipe-command")
+            "reboot" -> runCatching {
+                val dpm = getSystemService(DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                    dpm.reboot(android.content.ComponentName(this, com.stillhouse.sensor.admin.DeviceOwnerReceiver::class.java))
+            }.onFailure { Log.w(TAG, "reboot failed: ${it.message}") }
+            else -> Log.w(TAG, "unknown remote command: $action")
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        harness.stop(); capture.stop(); queue.stop()
+        pumpJob?.cancel(); tickJob?.cancel(); mgmtJob?.cancel()
+        enroll.stopRetryLoop(); keyRotator.stop(); configPoller.stop(); timeSync.stop()
+        detector.close(); location.stop(); scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun buildNotification(text: String): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(CHANNEL, "Stillhouse sensor", NotificationManager.IMPORTANCE_LOW)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+        }
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle("Stillhouse")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "StillhouseService"
+        private const val CHANNEL = "stillhouse"
+        private const val NOTIF_ID = 42
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, StillhouseService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+    }
+}

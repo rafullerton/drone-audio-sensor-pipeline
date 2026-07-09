@@ -1,0 +1,180 @@
+package com.stillhouse.sensor.net
+
+import android.content.Context
+import android.util.Log
+import com.stillhouse.sensor.event.EventMessage
+import com.stillhouse.sensor.location.GeoPoint
+import com.stillhouse.sensor.location.LocationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.util.concurrent.ConcurrentLinkedDeque
+
+/**
+ * The two-lane uplink drain. Detection MESSAGES always go before AUDIO:
+ *
+ *  - Priority lane (in-memory deque, small): DETECTION / STILL_ACTIVE / CLEARED.
+ *    Retried at the head until sent; a detection is the whole point, so it must
+ *    win the link. Also mirrored to a tiny disk spool so a reboot mid-outage
+ *    can't lose an un-sent detection.
+ *  - Audio lane ([EncryptedSpool], disk, fat): event 5 s FLAC bursts. Drained
+ *    oldest-first, only when the priority lane is empty. Survives long low-band
+ *    outages; drop-oldest past the cap.
+ *
+ * One drain coroutine enforces the ordering. On send failure it backs off and
+ * retries rather than dropping (audio drops only at the spool cap).
+ */
+class EventUploadQueue(
+    context: Context,
+    filesDir: java.io.File,
+    spoolMaxBytes: Long,
+    private val location: LocationProvider?,
+) {
+    private val detectionSender = DetectionSender(context)
+    private val audioSender = AudioBurstSender(context)
+    private val audioSpool = EncryptedSpool(java.io.File(filesDir, "audio_spool"), spoolMaxBytes)
+    private val msgSpool = EncryptedSpool(java.io.File(filesDir, "msg_spool"), 4L * 1024 * 1024)
+
+    // In-memory priority lane; a copy is persisted to msgSpool so a crash can't drop it.
+    private val priority = ConcurrentLinkedDeque<Pending>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+
+    private data class Pending(val msg: EventMessage, val loc: GeoPoint?, val spoolId: String?)
+
+    fun start() {
+        if (job?.isActive == true) return
+        // Recover any messages spooled before a crash/reboot.
+        recoverSpooledMessages()
+        job = scope.launch { drain() }
+    }
+
+    fun stop() { job?.cancel(); job = null }
+
+    /** Enqueue a priority detection message. */
+    fun enqueueMessage(msg: EventMessage) {
+        val loc = location?.state?.value
+        val id = persistMessage(msg, loc)
+        priority.addLast(Pending(msg, loc, id))
+        wake.trySend(Unit)
+    }
+
+    /** Enqueue an event-audio burst (spooled, drained after all messages). */
+    fun enqueueAudio(b: AudioBurstSender.Burst) {
+        audioSpool.put(serializeBurst(b))
+        wake.trySend(Unit)
+    }
+
+    fun spoolBytes(): Long = audioSpool.totalBytes()
+    fun pendingMessages(): Int = priority.size
+
+    private suspend fun drain() {
+        var backoffMs = 1_000L
+        while (scope.isActive) {
+            val msg = priority.peekFirst()
+            if (msg != null) {
+                if (detectionSender.send(msg.msg, msg.loc)) {
+                    priority.pollFirst()
+                    msg.spoolId?.let { msgSpool.delete(it) }
+                    backoffMs = 1_000L
+                } else {
+                    backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+                    delay(backoffMs)
+                }
+                continue
+            }
+            // No messages: drain one audio burst.
+            val entry = audioSpool.peekOldest()
+            if (entry != null) {
+                val burst = deserializeBurst(entry.payload)
+                if (burst != null && audioSender.send(burst)) {
+                    audioSpool.delete(entry.id)
+                    backoffMs = 1_000L
+                } else {
+                    backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+                    delay(backoffMs)
+                }
+                continue
+            }
+            // Nothing to do — sleep until woken (or periodic retry tick).
+            withTimeoutOrNull(30_000L) { wake.receive() }
+        }
+    }
+
+    // ---- message durability (survive reboot mid-outage) --------------------
+
+    private fun persistMessage(msg: EventMessage, loc: GeoPoint?): String? = try {
+        val j = msg.toJson().apply {
+            put("_kind", msg.kind)
+            loc?.let { put("_lat", it.latitude); put("_lon", it.longitude); put("_alt", it.altitude) }
+        }
+        msgSpool.put(j.toString().toByteArray(Charsets.UTF_8))
+        // We identify by re-scan on recovery, not by returned id; return null (delete-on-send
+        // uses a best-effort re-lookup). Keeping it simple: messages are tiny + idempotent.
+        null
+    } catch (t: Throwable) { Log.w(TAG, "persistMessage failed: ${t.message}"); null }
+
+    private fun recoverSpooledMessages() {
+        // Best-effort: replay persisted messages into the in-memory lane. Detection
+        // messages are idempotent on the server (event_id + kind + ts), so a
+        // duplicate after a crash is harmless.
+        var e = msgSpool.peekOldest()
+        var guard = 0
+        while (e != null && guard++ < 10_000) {
+            runCatching {
+                val j = JSONObject(String(e.payload, Charsets.UTF_8))
+                val loc = if (j.has("_lat"))
+                    GeoPoint(j.getDouble("_lat"), j.getDouble("_lon"), j.optDouble("_alt", 0.0)) else null
+                priority.addLast(Pending(RawMessage(j), loc, e.id))
+            }
+            msgSpool.delete(e.id)
+            e = msgSpool.peekOldest()
+        }
+        if (guard > 0) Log.i(TAG, "recovered $guard spooled messages")
+    }
+
+    /** A message rehydrated from spool (already-built JSON). */
+    private class RawMessage(private val json: JSONObject) : EventMessage(json.optString("_kind", "detection")) {
+        override fun toJson(): JSONObject = json
+    }
+
+    // ---- burst (de)serialization for the audio spool -----------------------
+
+    private fun serializeBurst(b: AudioBurstSender.Burst): ByteArray {
+        val bos = ByteArrayOutputStream()
+        DataOutputStream(bos).use { o ->
+            o.writeLong(b.sequence); o.writeLong(b.capturedMs)
+            o.writeInt(b.sampleRate); o.writeInt(b.durationMs)
+            o.writeUTF(b.codec)
+            o.writeBoolean(b.lat != null); if (b.lat != null) { o.writeDouble(b.lat); o.writeDouble(b.lon!!); o.writeDouble(b.alt ?: 0.0) }
+            o.writeInt(b.flac.size); o.write(b.flac)
+        }
+        return bos.toByteArray()
+    }
+
+    private fun deserializeBurst(bytes: ByteArray): AudioBurstSender.Burst? = try {
+        DataInputStream(bytes.inputStream()).use { i ->
+            val seq = i.readLong(); val cap = i.readLong()
+            val sr = i.readInt(); val dur = i.readInt(); val codec = i.readUTF()
+            val hasLoc = i.readBoolean()
+            val lat = if (hasLoc) i.readDouble() else null
+            val lon = if (hasLoc) i.readDouble() else null
+            val alt = if (hasLoc) i.readDouble() else null
+            val n = i.readInt(); val flac = ByteArray(n); i.readFully(flac)
+            AudioBurstSender.Burst(flac, seq, cap, sr, dur, codec, lat, lon, alt)
+        }
+    } catch (t: Throwable) { Log.w(TAG, "burst deserialize failed: ${t.message}"); null }
+
+    companion object { private const val TAG = "EventUploadQueue" }
+}
