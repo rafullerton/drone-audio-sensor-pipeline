@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}Map · Drone Sensor Admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block content %}
+<section class="mapbar">
+  <label for="site-select">Site</label>
+  <select id="site-select">
+    <option value="">All sites</option>
+    {% for s in sites %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+  </select>
+  <span id="map-count" class="muted"></span>
+  <span class="map-legend">
+    <span class="lg"><i class="dot" style="background:#22c55e"></i>online</span>
+    <span class="lg"><i class="dot" style="background:#f59e0b"></i>stale</span>
+    <span class="lg"><i class="dot" style="background:#ef4444"></i>offline</span>
+    <span class="lg"><i class="ring"></i>live detection</span>
+  </span>
+</section>
+
+<div id="map"></div>
+
+<style>
+  .mapbar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 10px; }
+  .mapbar label { color:var(--muted); font-size:13px; }
+  .mapbar select { background:var(--bg); color:var(--text); border:1px solid var(--line);
+    border-radius:6px; padding:4px 8px; font-size:13px; }
+  #map-count { font-size:12px; }
+  .map-legend { display:flex; gap:14px; margin-left:auto; flex-wrap:wrap; }
+  .map-legend .lg { display:inline-flex; align-items:center; gap:5px; color:var(--muted); font-size:12px; }
+  .map-legend .dot { width:11px; height:11px; border-radius:50%; display:inline-block;
+    border:1.5px solid #0b0f14; }
+  .map-legend .ring { width:13px; height:13px; border-radius:50%; display:inline-block;
+    border:2px solid #ff2e63; background:rgba(255,46,99,.28); }
+  #map { height:72vh; min-height:460px; border-radius:8px; background:#0d1117; }
+  /* dark popups to match the console */
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
+  .leaflet-popup-content { font-size:12.5px; }
+</style>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+(function () {
+  "use strict";
+  var MC    = {{ map_cfg | tojson }};
+  var SITES = {{ sites | tojson }};
+  var INIT  = {{ sensors | tojson }};        // [{dev, site, lat, lon, status}]
+  var POLL_MS = {{ poll_ms }};
+
+  var STATUS = { online:"#22c55e", stale:"#f59e0b", offline:"#ef4444" };
+  var RING   = "#ff2e63";
+  var HOLD_MS = 10000, DECAY_MS = 60000;     // hold wide 10s w/o a new detection, then fade 60s
+  var MAXR = 55, MINR = 9, MAXFILL = 0.30, MAXSTROKE = 0.9;
+
+  var map = L.map("map", { preferCanvas:true, worldCopyJump:true })
+              .setView([MC.lat, MC.lon], MC.zoom);
+  L.tileLayer(MC.tile_url, { attribution:MC.attribution, maxZoom:19 }).addTo(map);
+  var sensorLayer = L.layerGroup().addTo(map);
+  var ringLayer   = L.layerGroup().addTo(map);
+
+  var markers = {};    // dev -> circleMarker
+  var byDev   = {};    // dev -> latest sensor record
+  var rings   = {};    // dev -> { marker, last (client ms) }
+  var site    = "";    // "" = all sites
+  var lastNow = 0;     // server ms of the last poll (detection cursor)
+
+  function colorFor(s) { return STATUS[s] || "#8b98a5"; }
+  function inSite(rec) { return site === "" || (rec && rec.site === site); }
+  function hasLoc(s)   { return typeof s.lat === "number" && typeof s.lon === "number"; }
+
+  function applyVisibility(dev) {
+    var m = markers[dev]; if (!m) return;
+    if (inSite(byDev[dev])) { if (!sensorLayer.hasLayer(m)) sensorLayer.addLayer(m); }
+    else if (sensorLayer.hasLayer(m)) sensorLayer.removeLayer(m);
+  }
+
+  function upsertSensors(list) {
+    var seen = {};
+    list.forEach(function (s) {
+      if (!hasLoc(s)) return;
+      seen[s.dev] = 1; byDev[s.dev] = s;
+      var col = colorFor(s.status), m = markers[s.dev];
+      if (!m) {
+        m = L.circleMarker([s.lat, s.lon],
+              { radius:7, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:0.95 });
+        markers[s.dev] = m;
+        m.bindTooltip(s.dev, { direction:"top" });
+        m.bindPopup("");
+      } else {
+        m.setLatLng([s.lat, s.lon]);
+        m.setStyle({ fillColor:col });
+      }
+      m.setPopupContent("<strong>" + s.dev + "</strong><br>" +
+                        (s.site || "—") + "<br>status: " + (s.status || "?"));
+      applyVisibility(s.dev);
+    });
+    // drop sensors that left the fleet
+    Object.keys(markers).forEach(function (dev) {
+      if (!seen[dev]) { sensorLayer.removeLayer(markers[dev]); delete markers[dev]; delete byDev[dev]; }
+    });
+    updateCount();
+  }
+
+  function updateCount() {
+    var located = 0, total = 0;
+    Object.keys(byDev).forEach(function (dev) {
+      if (!inSite(byDev[dev])) return;
+      total++; if (hasLoc(byDev[dev])) located++;
+    });
+    var el = document.getElementById("map-count");
+    el.textContent = located + " located" + (total > located ? " · " + (total - located) + " no fix" : "");
+  }
+
+  /* A detection at a device: pop its ring back to full (wide + bright) and stamp
+     it. The animation loop shrinks + dims it only after HOLD_MS with no refresh. */
+  function trigger(det) {
+    var lat = (typeof det.lat === "number") ? det.lat : null;
+    var lon = (typeof det.lon === "number") ? det.lon : null;
+    var s = byDev[det.dev];
+    if (lat === null || lon === null) { if (s) { lat = s.lat; lon = s.lon; } }
+    if (lat === null || lon === null) return;          // no location — can't place it
+    if (site !== "" && s && s.site !== site) return;   // filtered out by the site selector
+    var r = rings[det.dev];
+    if (!r) {
+      var mk = L.circleMarker([lat, lon], { radius:MAXR, color:RING, weight:2, opacity:MAXSTROKE,
+                 fillColor:RING, fillOpacity:MAXFILL, interactive:false });
+      ringLayer.addLayer(mk);
+      rings[det.dev] = { marker:mk, last:Date.now() };
+    } else {
+      r.marker.setLatLng([lat, lon]);
+      r.last = Date.now();
+    }
+  }
+
+  function animateRings() {
+    var now = Date.now();
+    Object.keys(rings).forEach(function (dev) {
+      var r = rings[dev], e = now - r.last;
+      if (e < HOLD_MS) {                                // active — hold wide, gentle pulse
+        r.marker.setRadius(MAXR * (1 + 0.06 * Math.sin(now / 180)));
+        r.marker.setStyle({ fillOpacity:MAXFILL, opacity:MAXSTROKE });
+      } else {
+        var t = (e - HOLD_MS) / DECAY_MS;               // 0 -> 1 over 60s
+        if (t >= 1) { ringLayer.removeLayer(r.marker); delete rings[dev]; return; }
+        r.marker.setRadius(MAXR - (MAXR - MINR) * t);   // shrink
+        r.marker.setStyle({ fillOpacity:MAXFILL * (1 - t), opacity:MAXSTROKE * (1 - t) }); // dim
+      }
+    });
+  }
+  setInterval(animateRings, 100);
+
+  /* Zoom to encompass exactly the visible (selected-site) sensors — capped so a
+     handful of close sensors don't blow up to street level or a lone sensor to
+     the whole state. */
+  function fitVisible() {
+    var pts = [];
+    Object.keys(markers).forEach(function (dev) {
+      var s = byDev[dev];
+      if (s && inSite(s) && hasLoc(s)) pts.push([s.lat, s.lon]);
+    });
+    if (!pts.length) return;
+    map.fitBounds(L.latLngBounds(pts), { padding:[45,45], maxZoom:16 });
+  }
+
+  var sel = document.getElementById("site-select");
+  sel.addEventListener("change", function () {
+    site = sel.value;
+    Object.keys(markers).forEach(applyVisibility);
+    Object.keys(rings).forEach(function (dev) {          // drop rings outside the selected site
+      var s = byDev[dev];
+      if (site !== "" && s && s.site !== site) { ringLayer.removeLayer(rings[dev].marker); delete rings[dev]; }
+    });
+    updateCount();
+    fitVisible();
+  });
+
+  // first paint (server-rendered snapshot) then fit
+  upsertSensors(INIT);
+  // if a single site exists, start focused on it
+  if (SITES.length === 1) { sel.value = SITES[0]; sel.dispatchEvent(new Event("change")); }
+  else fitVisible();
+  // Leaflet can init before the container has laid out — nudge size, then re-fit.
+  setTimeout(function () { map.invalidateSize(); fitVisible(); }, 0);
+
+  async function poll() {
+    try {
+      var res = await fetch("/api/map/state" + (lastNow ? ("?since=" + lastNow) : ""),
+                            { credentials:"same-origin", cache:"no-store" });
+      if (res.redirected) { location.reload(); return; }   // session expired
+      if (!res.ok) return;
+      var j = await res.json();
+      lastNow = j.now || lastNow;
+      upsertSensors(j.sensors || []);
+      (j.detections || []).forEach(trigger);
+    } catch (e) { /* transient — retry next tick */ }
+  }
+  setInterval(poll, POLL_MS);
+  poll();   // immediate: picks up sensor status + any detection in the last 60s
+})();
+</script>
+{% endblock %}

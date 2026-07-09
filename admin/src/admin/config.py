@@ -138,6 +138,9 @@ class Config:
     map_default_lat: float = field(default_factory=lambda: float(_env("MAP_DEFAULT_LAT", "39.5")))
     map_default_lon: float = field(default_factory=lambda: float(_env("MAP_DEFAULT_LON", "-98.35")))
     map_default_zoom: float = field(default_factory=lambda: float(_env("MAP_DEFAULT_ZOOM", "4")))
+    # Live Map page poll cadence (sensor status + new detections). Kept < the 10 s
+    # detection-ring hold so an ongoing detection refreshes before the ring decays.
+    map_poll_seconds: int = field(default_factory=lambda: _env_int("MAP_POLL_SECONDS", 5))
     replay_blob_container: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONTAINER", "audio"))
     replay_blob_account_url: str = field(default_factory=lambda: _env("REPLAY_BLOB_ACCOUNT_URL", ""))
     replay_blob_connection_string: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONNECTION_STRING", ""))

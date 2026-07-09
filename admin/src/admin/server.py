@@ -544,6 +544,74 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "points": points,
         })
 
+    async def _map_sensors(p):
+        """Minimal per-sensor data for the live Map — Redis only (list_sensors +
+        signed-SoH lat/lon), no Cosmos twin fallback, so it's cheap to poll live.
+        Returns [{dev, site, lat, lon, status}]; lat/lon None when unknown."""
+        rows = filter_by_site(await sensors.list_sensors(), p)
+        try:
+            soh = await sensors.read_soh()   # Redis sensors:soh — better lat/lon for phones
+        except Exception as e:  # pragma: no cover
+            log.warning("map SoH read failed: %s", e)
+            soh = {}
+        out = []
+        for s in rows:
+            d = soh.get(s["device_id"]) or {}
+            lat = d.get("lat") if d.get("lat") is not None else s.get("lat")
+            lon = d.get("lon") if d.get("lon") is not None else s.get("lon")
+            out.append({
+                "dev": s["device_id"], "site": s.get("site"),
+                "lat": lat if isinstance(lat, (int, float)) else None,
+                "lon": lon if isinstance(lon, (int, float)) else None,
+                "status": s.get("online"),
+            })
+        return out
+
+    def _map_cfg():
+        return {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
+                "lat": cfg.map_default_lat, "lon": cfg.map_default_lon, "zoom": cfg.map_default_zoom}
+
+    @app.get("/map", response_class=HTMLResponse)
+    async def map_page(request: Request):
+        p = await require(request)
+        smap = await _map_sensors(p)
+        sites = sorted({s["site"] for s in smap if s.get("site")})
+        # no_auto_refresh: the map manages its own live state via /api/map/state.
+        return templates.TemplateResponse(request, "map.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "map_cfg": _map_cfg(), "sites": sites, "sensors": smap,
+            "poll_ms": max(1000, int(cfg.map_poll_seconds) * 1000),
+            "detections_source": detections.source, "devices_source": devices.source,
+        })
+
+    @app.get("/api/map/state", response_class=JSONResponse)
+    async def map_state(request: Request, since: float = 0):
+        """Live map poll: current sensor status + detections newer than `since`
+        (server ms; pass back the returned `now`). First call (since<=0) returns
+        the last 60 s of detections so an in-progress alert shows on load."""
+        p = await require(request)
+        now_ms = int(time.time() * 1000)
+        smap = await _map_sensors(p)
+        floor = since if since > 0 else (now_ms - 60_000)
+        lookback_s = 60 if since <= 0 else int(max(5, min(300, (now_ms - since) / 1000 + 5)))
+        try:
+            dets_all = filter_by_site(await detections.recent(lookback_s), p)
+        except Exception as e:  # pragma: no cover
+            log.warning("map detections read failed: %s", e)
+            dets_all = []
+        dets = []
+        for x in dets_all:
+            t = x.get("confirmed_ms") or x.get("captured_ms") or 0
+            if not t or t <= floor:
+                continue
+            lat, lon = x.get("lat"), x.get("lon")
+            dets.append({
+                "dev": x.get("device_id"), "site": x.get("site"),
+                "lat": lat if isinstance(lat, (int, float)) else None,
+                "lon": lon if isinstance(lon, (int, float)) else None, "t": t,
+            })
+        return JSONResponse({"now": now_ms, "sensors": smap, "detections": dets})
+
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
         p = await require(request)
