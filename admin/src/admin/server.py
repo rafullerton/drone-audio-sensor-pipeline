@@ -85,14 +85,17 @@ def _fmt_bytes(v) -> str:
 def _validator_label(v) -> str:
     """Friendly validator name for the Detections view: the 8 kHz GANON pipeline
     (stored as `ganon-v6p`/`ganon-*`) shows as **Phantom**; the 16 kHz branch
-    (`specter`) as **Specter**. Anything else passes through. Covers historical
-    docs regardless of the GANON version stamped in storage."""
+    (`specter`) as **Specter**; on-device edge detections (Stillhouse, stored as
+    `cask`) as **Cask**. Anything else passes through. Covers historical docs
+    regardless of the GANON version stamped in storage."""
     s = str(v or "").strip()
     if not s:
         return "—"
     low = s.lower()
     if "specter" in low:
         return "Specter"
+    if "cask" in low:
+        return "Cask"
     if low.startswith("ganon") or low == "phantom":
         return "Phantom"
     return s
