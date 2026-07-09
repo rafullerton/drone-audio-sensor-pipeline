@@ -94,18 +94,44 @@ def recent_detections(window_min: int) -> dict:
     return out
 
 
-def recent_bursts(window_min: int) -> dict:
-    """{device_id: [captured_ms...]} from the live audio_bursts tail."""
+# The flood/clock checks need ONLY (device_id, captured_ms), but XREVRANGE
+# returns whole entries — audio bodies included — so the sample size IS the
+# Redis memory/bandwidth cost (client output buffer counts in used_memory).
+# count=8000 read the whole 10k ring (~220 MB every scan once the ring ran at
+# full depth, 2026-07-09 incident: periodic ~28% memory spikes on the C1).
+# A flood by definition dominates the newest tail, so a small sample loses no
+# detection power; it only shortens the effective window (~600 entries ≈ the
+# last several minutes of fleet flow — comfortably more than one 5-min scan).
+BURST_SAMPLE = int(os.environ.get("QUARANTINE_BURST_SAMPLE", "600"))
+
+_rds = None  # reuse the connection across --interval scans (was reconnect+key-fetch per scan)
+
+
+def _redis_conn():
+    global _rds
+    if _rds is not None:
+        return _rds
     import redis
     if REDIS_URL:                                # service path — injected secret URL
-        rds = redis.Redis.from_url(REDIS_URL, decode_responses=False, socket_timeout=20)
+        _rds = redis.Redis.from_url(REDIS_URL, decode_responses=False, socket_timeout=20)
     else:                                        # operator-CLI path — az-fetched key
         key = az("redis", "list-keys", "-g", RG, "-n", REDIS_NAME, "--query", "primaryKey", "-o", "tsv")
-        rds = redis.Redis(host=REDIS_HOST, port=6380, password=key, ssl=True,
-                          decode_responses=False, socket_timeout=20)
+        _rds = redis.Redis(host=REDIS_HOST, port=6380, password=key, ssl=True,
+                           decode_responses=False, socket_timeout=20)
+    return _rds
+
+
+def recent_bursts(window_min: int) -> dict:
+    """{device_id: [captured_ms...]} from a COUNT-capped audio_bursts tail sample."""
+    global _rds
     lo = int((time.time() - window_min * 60) * 1000)
     out: dict[str, list] = {}
-    for _id, f in rds.xrevrange("audio_bursts", count=8000):
+    try:
+        entries = _redis_conn().xrevrange("audio_bursts", count=BURST_SAMPLE)
+    except Exception:
+        _rds = None  # drop the cached conn (server closed it); retry fresh once
+        entries = _redis_conn().xrevrange("audio_bursts", count=BURST_SAMPLE)
+    for _id, f in entries:
         dev = f.get(b"device_id", b"").decode(errors="replace")
         cap = int(f.get(b"captured_ms", b"0") or 0)
         if dev and cap >= lo:
@@ -167,7 +193,8 @@ def evaluate(window_min, fp_max, max_kmh, burst_factor):
 
 
 def run_once(args):
-    print(f"quarantine scan (window {args.window}m, fp_max {args.fp_max}, max_kmh {args.max_kmh})"
+    print(f"quarantine scan (window {args.window}m, fp_max {args.fp_max}, max_kmh {args.max_kmh}, "
+          f"burst_sample {BURST_SAMPLE})"
           + ("  [ENFORCE]" if args.enforce else "  [alert-only]"))
     flagged = evaluate(args.window, args.fp_max, args.max_kmh, args.burst_factor)
     if not flagged:
