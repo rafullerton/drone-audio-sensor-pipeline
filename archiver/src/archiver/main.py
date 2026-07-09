@@ -103,12 +103,17 @@ class Archiver:
         for bucket in buckets:
             if not bucket.bursts:
                 continue
-            await self._apply_voice_verdicts(bucket)
-            stripped = await asyncio.to_thread(self._strip_voice, bucket)
+            # Pre-vetted segment buckets (edge-detection event audio) skip ALL
+            # voice logic — it is already-detected drone audio, never a PII
+            # candidate, so it's archived verbatim and acked to the segments ring.
+            stripped = 0
+            if not bucket.bypass_voice:
+                await self._apply_voice_verdicts(bucket)
+                stripped = await asyncio.to_thread(self._strip_voice, bucket)
             if not bucket.bursts:
                 # Whole bucket was voice with no detection — nothing to archive,
                 # but still ack so the (stripped) entries don't redeliver.
-                await self._consumer.ack(bucket.msg_ids)
+                await self._consumer.ack(bucket.msg_ids, segments=bucket.bypass_voice)
                 log.info("flushed %s %s: 0 kept, %d voice stripped (acked %d)",
                          bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
                          stripped, len(bucket.msg_ids))
@@ -139,7 +144,7 @@ class Archiver:
                 self._catalog.enroll_token_device,
                 bucket.device_id, bucket.origin, bucket.site,
             )
-            await self._consumer.ack(bucket.msg_ids)
+            await self._consumer.ack(bucket.msg_ids, segments=bucket.bypass_voice)
             log.info(
                 "flushed %s %s: %d bursts (%d voice stripped) -> %d B (acked %d)",
                 bucket.origin,
@@ -167,18 +172,25 @@ class Archiver:
         how long a bucket can legitimately hold a burst (window + grace), or it
         re-delivers a live bucket's own still-pending bursts and re-archives them.
         Best-effort: a reclaim error must never take the archiver down."""
-        try:
-            pairs, scanned = await self._consumer.reclaim_orphans(min_idle_ms=min_idle_ms)
-        except Exception as e:  # pragma: no cover
-            log.warning("reclaim failed (continuing): %s", e)
-            return
-        if not scanned:
-            return
-        skipped = self._intake(pairs, skip)
-        if skipped:
-            await self._consumer.ack(skipped)
-        log.info("reclaimed orphaned pending: scanned=%d archived=%d dropped=%d",
-                 scanned, len(pairs) - len(skipped), len(skipped))
+        # Sweep the main burst ring, and the segments ring too when enabled — a
+        # segment-bucket crash would otherwise leak the segments group's PEL
+        # (the exact failure that once grew to ~423k on audio_bursts).
+        seg = getattr(self._cfg.redis, "segments_stream_key", "") or ""
+        rings = [(None, False)] + ([(seg, True)] if seg else [])
+        for stream_key, is_seg in rings:
+            try:
+                pairs, scanned = await self._consumer.reclaim_orphans(
+                    min_idle_ms=min_idle_ms, stream_key=stream_key, bypass=is_seg)
+            except Exception as e:  # pragma: no cover
+                log.warning("reclaim failed on %s (continuing): %s", stream_key or "main", e)
+                continue
+            if not scanned:
+                continue
+            skipped = self._intake(pairs, skip)
+            if skipped:
+                await self._consumer.ack(skipped, segments=is_seg)
+            log.info("reclaimed orphaned pending (%s): scanned=%d archived=%d dropped=%d",
+                     stream_key or "main", scanned, len(pairs) - len(skipped), len(skipped))
 
     async def run(self, stop: asyncio.Event) -> None:
         last_flush_check = 0.0

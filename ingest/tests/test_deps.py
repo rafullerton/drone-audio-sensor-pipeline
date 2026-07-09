@@ -47,9 +47,10 @@ def test_load_signing_key_rejects_non_ec():
 
 def test_default_config_is_inert():
     cfg = Config()
-    resolver, enrollment, soh_history = build_all(cfg)
-    # nothing configured => inert
-    assert resolver is None and enrollment is None and soh_history is None
+    resolver, enrollment, soh_history, detections = build_all(cfg)
+    # nothing configured => inert (incl. the edge-detection Cosmos mirror)
+    assert resolver is None and enrollment is None
+    assert soh_history is None and detections is None
 
 
 def test_resolver_requires_verify_flag():

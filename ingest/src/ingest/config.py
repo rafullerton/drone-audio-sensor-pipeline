@@ -38,6 +38,26 @@ class Config:
     owa_sites_raw: str = field(default_factory=lambda: _env("OWA_SITES", ""))
     owa_sites: frozenset = field(default_factory=frozenset)
 
+    # ---- Edge-detection plane (Stillhouse) — bypasses the cascade -----------
+    # `/v1/detections` accepts a signed edge detection message (the phone already
+    # decided): written to the `detections` stream (→ tak_publisher → TAK) and
+    # mirrored to Cosmos (→ admin), with NO detector/validator/voice. `/v1/segments`
+    # accepts pre-vetted audio segments (the event audio behind a detection):
+    # XADDed to `audio_segments`, a ring NOTHING but the archiver consumes — so it
+    # is bypass-by-construction (no detector, Specter, resampler, or voice gate
+    # reads it). Both default ON but harmless until a device posts to them.
+    detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
+    detections_maxlen: int = field(default_factory=lambda: _env_int("DETECTIONS_MAXLEN", 10000))
+    segments_stream_key: str = field(default_factory=lambda: _env("SEGMENTS_STREAM", "audio_segments"))
+    segments_maxlen: int = field(default_factory=lambda: _env_int("SEGMENTS_MAXLEN", 2000))
+    # Label edge detections carry into the `detections` schema (distinct from the
+    # cloud validators Phantom/Specter so admin/TAK can tell it came from the phone).
+    edge_validator_name: str = field(default_factory=lambda: _env("EDGE_VALIDATOR_NAME", "Cask"))
+    edge_detection_model: str = field(default_factory=lambda: _env("EDGE_DETECTION_MODEL", "stillhouse-specter"))
+    # Cosmos `detections` container for the admin mirror (same db as the registry).
+    cosmos_detections_container: str = field(default_factory=lambda: _env("COSMOS_DETECTIONS_CONTAINER", "detections"))
+    edge_detection_ttl_s: int = field(default_factory=lambda: _env_int("EDGE_DETECTION_TTL_S", 31_536_000))
+
     # Auth — PER-DEVICE bearer tokens.
     #   INGEST_AUTH_TOKENS = JSON map {token: owner}. A phone's token authorizes
     #     ONLY POSTs whose x-device-id == owner (a leaked phone token can't
