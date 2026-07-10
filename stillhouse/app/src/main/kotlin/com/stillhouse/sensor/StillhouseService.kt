@@ -144,6 +144,7 @@ class StillhouseService : Service() {
     private fun onDetectorResult(r: DetectionResult) {
         latest.set(r)
         distiller.onResult(r)
+        publishStatus()
     }
 
     /** Extract + enqueue newly-available event audio on a short timer. */
@@ -192,6 +193,22 @@ class StillhouseService : Service() {
         val txt = "$phase · corr=${"%.2f".format(r.correlation)} · spool=${spool}KB · pend=${queue.pendingMessages()}"
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(NOTIF_ID, buildNotification(txt))
+        publishStatus()
+    }
+
+    /** Lightweight status snapshot for the MainActivity screen (no backend detail).
+     *  Cheap — refreshed on every detector tick so the screen is live. */
+    private fun publishStatus() {
+        val r = latest.get()
+        status = Status(
+            edgePhase = distiller.phase.name,
+            correlation = r.correlation,
+            spoolKb = queue.spoolBytes() / 1024,
+            pendingMsgs = queue.pendingMessages(),
+            captureEnabled = captureEnabled,
+            lastWindowMs = r.windowEndMs,
+            atMs = System.currentTimeMillis(),
+        )
     }
 
     /** Signed remote command (wipe/reboot), the C2D replacement. */
@@ -231,10 +248,24 @@ class StillhouseService : Service() {
             .build()
     }
 
+    /** Live edge-detector status for the status screen (no destination/backend). */
+    data class Status(
+        val edgePhase: String,
+        val correlation: Float,
+        val spoolKb: Long,
+        val pendingMsgs: Int,
+        val captureEnabled: Boolean,
+        val lastWindowMs: Long,
+        val atMs: Long,
+    )
+
     companion object {
         private const val TAG = "StillhouseService"
         private const val CHANNEL = "stillhouse"
         private const val NOTIF_ID = 42
+
+        /** Latest detector status snapshot, read by [MainActivity]. */
+        @Volatile var status: Status? = null
 
         fun start(ctx: Context) {
             val i = Intent(ctx, StillhouseService::class.java)

@@ -102,6 +102,44 @@ class SensorsRepo:
                 "bursts": bursts,
                 "last_audio_ms": recv_ms,
                 "online": online,
+                "edge": False,
+                **kf,
+            })
+
+        # Edge sensors (Stillhouse): they run the detector on-device and deliver
+        # NO continuous audio — only signed SoH heartbeats (/v1/soh) + detections.
+        # So they never appear in sensors:audio. Add a row for any SoH device not
+        # already listed, with liveness taken from the SoH clock instead of audio.
+        try:
+            soh_all = await self._r.hgetall("sensors:soh")
+        except Exception:
+            soh_all = {}
+        for dev, blob in soh_all.items():
+            if dev in meta:
+                continue  # already an audio row; read_soh overlays its SoH fields
+            try:
+                d = json.loads(blob)
+            except (TypeError, ValueError):
+                continue
+            soh_at_ms = int(d.get("at") or 0) * 1000  # set_soh stamps `at` in seconds
+            origin = "device"
+            online = _online(soh_at_ms, self._cfg.stale_warning_seconds,
+                             self._cfg.stale_offline_seconds)
+            kf = _key_fields(keystates.get(dev, ""))
+            out.append({
+                "device_id": dev,
+                "site": normalize_site("", dev, origin),
+                "origin": origin,
+                "routing": classify_routing(origin, dev),
+                "sample_rate": "",
+                "lat": _float_or_none(d.get("latitude")),
+                "lon": _float_or_none(d.get("longitude")),
+                "altitude": _float_or_none(d.get("altitude")),
+                "bursts": 0,               # edge: no audio bursts by design
+                "last_audio_ms": 0,
+                "last_soh_ms": soh_at_ms,
+                "online": online,          # liveness from the SoH heartbeat
+                "edge": True,              # on-device detector — no audio expected
                 **kf,
             })
         return sorted(out, key=lambda d: d["device_id"])

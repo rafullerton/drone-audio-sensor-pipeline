@@ -219,6 +219,11 @@ def create_app(
         soh["captured_ms"] = vb.payload.get("captured_ms")
         soh["signature_verified"] = True
         await sink.set_soh(vb.device_id, soh)
+        # Stamp the Barrel Proof stoplight green from the SoH path too. Edge sensors
+        # (Stillhouse) sign SoH but stream no bursts/detections, so without this they
+        # show yellow ("unsigned") despite being fully signed. Same call the burst +
+        # detection paths make.
+        await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
         # History time series (Cosmos soh_history, 90-day TTL) — best-effort and
         # off the event loop (sync SDK); a Cosmos hiccup never fails the 202.
         if soh_history is not None:
