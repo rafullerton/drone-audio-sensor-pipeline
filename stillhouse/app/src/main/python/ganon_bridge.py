@@ -24,6 +24,26 @@ _PKG = os.path.join(_HERE, "ganon_pkg")
 _det = None
 
 
+def _numpy_pickle_compat():
+    """Load numpy-2.x-pickled arrays under the device's numpy 1.x.
+
+    The template bank .npz stores object arrays (`names`, `arrays`) pickled on a
+    desktop numpy 2.x, whose pickles reference the module `numpy._core`. Chaquopy
+    ships numpy 1.x, where that module is `numpy.core`. Alias the 2.x names to the
+    1.x modules so np.load(allow_pickle=True) resolves them. No-op on numpy 2.x."""
+    import sys as _sys
+    import numpy
+    if hasattr(numpy, "_core"):
+        return
+    import numpy.core as _core
+    _sys.modules.setdefault("numpy._core", _core)
+    for sub in ("multiarray", "numeric", "umath", "_multiarray_umath",
+                "overrides", "_exceptions", "fromnumeric"):
+        mod = getattr(_core, sub, None)
+        if mod is not None:
+            _sys.modules.setdefault("numpy._core." + sub, mod)
+
+
 def _install_numpy_gate():
     """Swap GANON's sklearn TP/FP gate for the pure-numpy evaluator.
 
@@ -64,6 +84,7 @@ def init(detection_config="drone_8.2WAV.json",
         return "already-initialized"
     if _PKG not in sys.path:
         sys.path.insert(0, _PKG)
+    _numpy_pickle_compat()
     _install_numpy_gate()
     from ganon_cli_v4 import GanonDetector  # noqa: E402 — path set above
     _det = GanonDetector(

@@ -18,6 +18,7 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "SH 1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Provisioning baked at build time (gradle -P). Only the ingest URL is
         // needed; site + device id are assigned server-side at enrollment. See
@@ -91,7 +92,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    sourceSets { getByName("main") { java.srcDirs("src/main/kotlin") } }
+    sourceSets {
+        getByName("main") { java.srcDirs("src/main/kotlin") }
+        getByName("androidTest") { java.srcDirs("src/androidTest/kotlin") }
+    }
     packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES") } }
 }
 
@@ -145,4 +149,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     testImplementation("org.json:json:20240303")
+
+    // On-device instrumentation (GanonOnDeviceTest): real GANON on an emulator.
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test:runner:1.5.2")
 }
