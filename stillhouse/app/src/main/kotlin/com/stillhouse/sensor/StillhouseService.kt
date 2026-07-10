@@ -123,6 +123,7 @@ class StillhouseService : Service() {
     /** Cloud is the authority for capture on/off (Device-Owner kiosk). Off = keep
      *  the mic/ring running but pause the DETECTOR (so no events fire). */
     @Volatile private var captureEnabled = true
+    @Volatile private var lastSohOkMs = 0L   // last successful SoH heartbeat
     private fun setCaptureEnabled(enabled: Boolean) {
         captureEnabled = enabled
         if (enabled) harness.start() else harness.stop()
@@ -178,7 +179,8 @@ class StillhouseService : Service() {
                             put("pendingMsgs", queue.pendingMessages())
                             put("captureEnabled", captureEnabled)
                         }
-                    sohUploader.post(soh, timeSync.nowMs(), loc)
+                    if (sohUploader.post(soh, timeSync.nowMs(), loc))
+                        lastSohOkMs = System.currentTimeMillis()   // "connected" + last-upload clock
                 }
                 updateNotification()
                 delay(60_000)
@@ -206,7 +208,10 @@ class StillhouseService : Service() {
             spoolKb = queue.spoolBytes() / 1024,
             pendingMsgs = queue.pendingMessages(),
             captureEnabled = captureEnabled,
-            lastWindowMs = r.windowEndMs,
+            sentCount = queue.sentCount(),
+            // Last upload = most recent of an event item OR a SoH heartbeat, so a
+            // quiet-but-healthy edge device reads "Xs ago", not "never".
+            lastUploadMs = maxOf(queue.lastUploadMs(), lastSohOkMs),
             atMs = System.currentTimeMillis(),
         )
     }
@@ -255,7 +260,8 @@ class StillhouseService : Service() {
         val spoolKb: Long,
         val pendingMsgs: Int,
         val captureEnabled: Boolean,
-        val lastWindowMs: Long,
+        val sentCount: Int,
+        val lastUploadMs: Long,
         val atMs: Long,
     )
 

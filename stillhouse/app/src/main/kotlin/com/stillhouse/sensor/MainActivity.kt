@@ -1,87 +1,113 @@
 package com.stillhouse.sensor
 
 import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.graphics.Typeface
-import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.graphics.Typeface
 import android.widget.TextView
+import com.stillhouse.sensor.config.AppConfig
+import com.stillhouse.sensor.health.DeviceHealthSnapshot
 import com.stillhouse.sensor.identity.DeviceIdentity
+import com.stillhouse.sensor.identity.EnrollmentProvisioner
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Edge-sensor status screen. Shows the ADOPTED device name + live edge status,
- * re-read on every [onResume] and refreshed every few seconds while visible — so
- * a device that adopted its codeword AFTER the screen first opened shows the new
- * name (the previous version read it once in onCreate and went stale).
+ * Edge-sensor status screen — the same field set as Bonded (streaming state,
+ * device name, data sent, last upload, up-since, uptime, version, battery/temp,
+ * enrollment), adapted to the edge data flow. Re-read live on [onResume] +
+ * every second while visible, so an adopted codeword shows immediately.
  *
- * Destination stays concealed: it deliberately never shows the ingest URL /
- * backend (same rule as Bonded). This is operational status only.
+ * Destination stays concealed: never shows the ingest URL / backend.
  */
 class MainActivity : Activity() {
 
     private lateinit var tv: TextView
     private val handler = Handler(Looper.getMainLooper())
+    private val upSinceFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
     private val ticker = object : Runnable {
-        override fun run() { render(); handler.postDelayed(this, 3_000) }
+        override fun run() { render(); handler.postDelayed(this, 1_000) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tv = TextView(this).apply {
-            textSize = 16f
+            textSize = 15f
             setPadding(48, 96, 48, 48)
             typeface = Typeface.MONOSPACE
         }
         setContentView(tv)
-        // Belt-and-suspenders with the Application start.
         StillhouseService.start(this)
     }
 
-    override fun onResume() {
-        super.onResume()
-        handler.post(ticker)            // render now, then every 3 s while visible
-    }
-
-    override fun onPause() {
-        super.onPause()
-        handler.removeCallbacks(ticker)
-    }
+    override fun onResume() { super.onResume(); handler.post(ticker) }
+    override fun onPause() { super.onPause(); handler.removeCallbacks(ticker) }
 
     private fun render() {
         val id = DeviceIdentity.get(this).deviceId
-        val enrolled = !id.startsWith("DRONE-SENSOR")   // codeword adopted => active
         val st = StillhouseService.status
+        val now = System.currentTimeMillis()
+        val lastUp = st?.lastUploadMs ?: 0L
+        val lastUpAge = if (lastUp > 0) (now - lastUp) / 1000 else -1L
+        val elapsed = SystemClock.elapsedRealtime()
+        val (pct, tempC) = DeviceHealthSnapshot.batteryForUi(this)
+
         tv.text = buildString {
-            appendLine("Acoustic Monitor · ${BuildConfig.VERSION_NAME}")
+            appendLine(headerState(st, lastUpAge))
             appendLine()
-            appendLine("Device : $id")
-            appendLine("Status : " + if (enrolled) "Enrolled — active" else "Provisioning — pending approval")
-            appendLine()
-            if (st != null) {
-                appendLine("Detector : ${st.edgePhase}${if (st.captureEnabled) "" else "  (paused)"}")
-                appendLine("Last score : corr ${"%.2f".format(st.correlation)}")
-                appendLine("Uplink : ${st.pendingMsgs} queued · spool ${st.spoolKb} KB")
-                appendLine("Updated : ${(System.currentTimeMillis() - st.atMs).coerceAtLeast(0) / 1000}s ago")
-            } else {
-                appendLine("Detector : starting…")
-            }
-            appendLine()
-            appendLine(batteryLine())
+            appendLine("Device       : $id")
+            appendLine("Detector     : ${st?.edgePhase ?: "starting…"}" +
+                if (st?.captureEnabled == false) "  (paused)" else "")
+            appendLine("Data sent    : ${st?.sentCount ?: 0} events" +
+                (st?.spoolKb?.let { if (it > 0) " · spool ${it} KB" else "" } ?: "") +
+                (st?.pendingMsgs?.let { if (it > 0) " · $it queued" else "" } ?: ""))
+            appendLine("Last upload  : " + if (lastUpAge >= 0) "${lastUpAge}s ago" else "never")
+            appendLine("Up since     : ${upSinceFmt.format(Date(now - elapsed))}")
+            appendLine("Total uptime : ${formatUptime(elapsed)}")
+            appendLine("Version      : ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Battery/Temp : " +
+                if (pct >= 0) String.format(Locale.US, "%d%%  ·  %.1f°C", pct, tempC) else "—")
+            appendLine("Enrollment   : ${enrollment(id)}")
         }
     }
 
-    private fun batteryLine(): String {
-        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        val batt = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val s = batt?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val charging = s == BatteryManager.BATTERY_STATUS_CHARGING || s == BatteryManager.BATTERY_STATUS_FULL
-        val tempDeci = batt?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
-        val temp = if (tempDeci > 0) " · ${"%.1f".format(tempDeci / 10.0)}°C" else ""
-        return "Battery : ${if (pct in 0..100) "$pct%" else "?"}${if (charging) " ⚡" else ""}$temp"
+    /** Streaming/Connecting analog for an edge sensor. */
+    private fun headerState(st: StillhouseService.Status?, lastUpAge: Long): String = when {
+        st == null || lastUpAge < 0 -> "◒ Connecting…"
+        st.edgePhase == "EVENT" -> "● Detecting — uploading"
+        lastUpAge <= 150 -> "● Online — armed"
+        else -> "○ Offline — no uplink ${lastUpAge}s"
+    }
+
+    /** Enrollment state + the kid-derived readback the admin matches on the
+     *  Pending Phones page before approving (same scheme as Bonded). */
+    private fun enrollment(id: String): String {
+        val readback = runCatching {
+            val kid = DeviceIdentity.get(this).kid()
+            val hex = MessageDigest.getInstance("SHA-256")
+                .digest(kid.toByteArray(Charsets.UTF_8))
+                .joinToString("") { String.format(Locale.US, "%02x", it) }
+                .take(8).uppercase(Locale.US)
+            "${hex.take(4)}-${hex.drop(4)}"
+        }.getOrElse { "—" }
+        return when (AppConfig.get(this).lastConsumedOtp) {
+            "" -> "Not enrolled · readback $readback"
+            EnrollmentProvisioner.PENDING_SENTINEL -> "Pending approval · readback $readback"
+            else -> "Active ($id) · readback $readback"
+        }
+    }
+
+    private fun formatUptime(ms: Long): String {
+        val s = ms / 1000
+        val d = s / 86_400; val h = (s % 86_400) / 3600; val m = (s % 3600) / 60; val sec = s % 60
+        return when {
+            d > 0 -> String.format(Locale.US, "%dd %dh %dm %ds", d, h, m, sec)
+            h > 0 -> String.format(Locale.US, "%dh %dm %ds", h, m, sec)
+            else -> String.format(Locale.US, "%dm %ds", m, sec)
+        }
     }
 }
