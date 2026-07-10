@@ -264,15 +264,7 @@
     try { sessionStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch (e) {}
   }
 
-  async function draw(panelEl, dev, hours, view) {
-    const st = openState();
-    st[dev] = { hours: hours, view: view };
-    saveState(st);
-    const body = render(panelEl, dev, hours, view);
-    note(body, "loading…");
-    let res;
-    try { res = await load(dev, hours); }
-    catch (e) { note(body, "history unavailable (" + e.message + ")"); return; }
+  function paint(body, panelEl, res, view) {
     const pts = res.points;
     if (!pts.length) { note(body, "no SoH history in this window yet"); return; }
     body.innerHTML = "";
@@ -284,6 +276,37 @@
     }
     if (view === "table") drawTable(body, pts);
     else drawCharts(body, panelEl, pts);
+  }
+
+  async function draw(panelEl, dev, hours, view) {
+    const st = openState();
+    st[dev] = { hours: hours, view: view };
+    saveState(st);
+    const body = render(panelEl, dev, hours, view);
+    note(body, "loading…");
+    let res;
+    try { res = await load(dev, hours); }
+    catch (e) { note(body, "history unavailable (" + e.message + ")"); return; }
+    paint(body, panelEl, res, view);
+  }
+
+  /* Quiet live refresh for an OPEN panel: fetch first, repaint only when the
+     fresh data is in hand (no "loading…" flash — the old chart stays up until
+     then), and never while the pointer is over the panel (don't yank a
+     tooltip/crosshair mid-inspection). Called on each rows-poll tick, which
+     also clears the fetch cache, so load() here always refetches. */
+  async function refreshPanel(row) {
+    const panelEl = row.querySelector(".soh-panel");
+    if (!panelEl || panelEl.matches(":hover")) return;
+    const dev = panelEl.dataset.dev;
+    const s = openState()[dev];
+    if (!s) return;
+    let res;
+    try { res = await load(dev, s.hours || 24); }
+    catch (e) { return; }                       // keep the current chart on failure
+    if (panelEl.matches(":hover")) return;      // hover began during the fetch
+    const body = render(panelEl, dev, s.hours || 24, s.view || "chart");
+    paint(body, panelEl, res, s.view || "chart");
   }
 
   /* Bind history toggles idempotently — safe to call after rows change; only
@@ -392,6 +415,9 @@
     for (const k in cache) delete cache[k];        // freshen SoH history for the next open
     bindToggles();                                 // wire any newly-rendered toggle buttons
     updateSummary();
+    // open history panels refresh in place too — they used to freeze at their
+    // open-time snapshot once the full-page reload went away
+    document.querySelectorAll(".soh-row:not([hidden])").forEach(refreshPanel);
   }
 
   bindToggles();
