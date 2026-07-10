@@ -1,6 +1,11 @@
 """The output artifact: a fused Track — one inferred path per moving object,
-plus its class (car/OWA/uncertain), confidence, and kinematics. Serialises to a
-GeoJSON Feature (LineString) for live map rendering."""
+plus its class (car/OWA/uncertain), confidence, and kinematics.
+
+Acoustic hits only place the object within a km-scale ball of each sensor, so
+the honest geometry is NOT a line between sensor positions: it is a wide,
+roughly ELLIPTICAL uncertainty corridor elongated along the motion direction.
+Serialises to a GeoJSON Feature whose geometry is that corridor Polygon; the
+fitted centerline (best guess) rides along in properties."""
 
 from __future__ import annotations
 
@@ -34,6 +39,7 @@ class Track:
     heading_deg: float
     velocity_enu: tuple[float, float]     # (east, north) m/s
     members: list[str]                    # contributing detection / sensor ids
+    corridor: list                        # [(lat, lon), ...] closed ellipse ring
     fences_crossed: int
     n_sensors: int
     features: dict                        # classifier features (auditability)
@@ -45,12 +51,16 @@ class Track:
         return self.path[-1] if self.path else None
 
     def to_geojson(self) -> dict:
-        """A GeoJSON Feature (LineString, [lon,lat] order) with track properties."""
+        """A GeoJSON Feature: geometry = the elliptical uncertainty corridor
+        (Polygon, [lon,lat] order); the fitted centerline is a property."""
+        ring = [[lon2, lat2] for (lat2, lon2) in self.corridor]
+        if ring and ring[0] != ring[-1]:
+            ring.append(ring[0])
         return {
             "type": "Feature",
             "geometry": {
-                "type": "LineString",
-                "coordinates": [[v.lon, v.lat] for v in self.path],
+                "type": "Polygon",
+                "coordinates": [ring],
             },
             "properties": {
                 "track_id": self.track_id,
@@ -65,6 +75,7 @@ class Track:
                 "updated_ms": self.updated_ms,
                 "members": self.members,
                 "features": self.features,
+                "centerline": [[v.lon, v.lat] for v in self.path],
                 "head": ([self.head.lon, self.head.lat] if self.head else None),
                 "uncertainty_m": [round(v.uncertainty_m, 0) for v in self.path],
             },

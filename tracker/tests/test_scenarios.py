@@ -69,15 +69,18 @@ def test_teleport_false_positives_do_not_confirm():
 
 
 def test_stray_hit_inside_a_real_track_is_dropped():
-    # Real straight inbound + one off-line stray at a plausible-ish time. The
-    # engine must still yield one OWA track with the stray excluded.
+    # Real straight inbound + one off-line stray at a plausible-ish time. With a
+    # TIGHT fit margin the engine must still yield one OWA track with the stray
+    # excluded. (At the km-scale DEFAULT margin the same stray is absorbed — a
+    # hit 1.2 km off the line is consistent with acoustic range.)
     dets = [
         det("OUT-E", 2000, 0, 0.0),
         det("MID-E", 1250, 0, 20.0),
         det("IN-E", 500, 0, 40.0),
         det("STRAY", 1400, 1200, 25.0),   # far off the line
     ]
-    tracks = fuse(dets, topo=_owa_topology(), site="TestBase")
+    cfg = TrackerConfig(fit_inlier_margin_m=200.0)
+    tracks = fuse(dets, topo=_owa_topology(), cfg=cfg, site="TestBase")
     assert len(tracks) == 1
     t = tracks[0]
     assert t.cls == "owa"

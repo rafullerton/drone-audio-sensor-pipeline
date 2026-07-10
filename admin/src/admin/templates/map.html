@@ -14,7 +14,7 @@
     <span class="lg"><i class="dot" style="background:#f59e0b"></i>stale</span>
     <span class="lg"><i class="dot" style="background:#ef4444"></i>offline</span>
     <span class="lg"><i class="ring"></i>live detection</span>
-    <span class="lg"><i class="trk"></i>track (red OWA · amber car · grey unsure)</span>
+    <span class="lg"><i class="trk"></i>track corridor (red OWA · amber car · grey unsure)</span>
   </span>
 </section>
 
@@ -32,7 +32,8 @@
     border:1.5px solid #0b0f14; }
   .map-legend .ring { width:13px; height:13px; border-radius:50%; display:inline-block;
     border:2px solid #ff2e63; background:rgba(255,46,99,.28); }
-  .map-legend .trk { width:18px; height:0; display:inline-block; border-top:3px solid #ff2e63; }
+  .map-legend .trk { width:20px; height:11px; display:inline-block; border-radius:50%;
+    border:1.5px dashed #ff2e63; background:rgba(255,46,99,.14); }
   #map { height:72vh; min-height:460px; border-radius:8px; background:#0d1117; }
   /* dark popups to match the console */
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
@@ -153,9 +154,11 @@
   }
   setInterval(animateRings, 100);
 
-  /* Fused tracks from the tracker service: one polyline + head marker per
-     track, keyed by track_id, class-coloured. The server owns the artifact
-     lifecycle (tracks age out of tracks:live) — we just mirror the list. */
+  /* Fused tracks from the tracker service: one uncertainty ELLIPSE + head
+     marker per track, keyed by track_id, class-coloured. Acoustic hits only
+     place the object within km of each sensor, so the artifact is a wide
+     corridor polygon — never a line between sensor positions. The server owns
+     the lifecycle (tracks age out of tracks:live) — we just mirror the list. */
   function trackVisible(tr) { return site === "" || tr.site === site; }
 
   function upsertTracks(features) {
@@ -163,10 +166,14 @@
     (features || []).forEach(function (f) {
       var pr = f.properties || {};
       var id = pr.track_id; if (!id) return;
-      var coords = (f.geometry || {}).coordinates || [];
-      if (coords.length < 2) return;
+      var ring = ((f.geometry || {}).coordinates || [])[0] || [];   // Polygon ring
+      var center = pr.centerline || [];
+      if (ring.length < 3) return;
       seen[id] = 1;
-      var latlngs = coords.map(function (c) { return [c[1], c[0]]; });  // [lon,lat] -> [lat,lon]
+      var latlngs = ring.map(function (c) { return [c[1], c[0]]; });   // [lon,lat] -> [lat,lon]
+      var headPt = pr.head ? [pr.head[1], pr.head[0]]
+                           : (center.length ? [center[center.length-1][1], center[center.length-1][0]]
+                                            : latlngs[0]);
       var col = TRKCOL[pr["class"]] || TRKCOL.uncertain;
       var label = "<strong>" + (pr["class"] || "?").toUpperCase() + "</strong> " +
                   Math.round((pr.confidence || 0) * 100) + "%<br>" +
@@ -177,15 +184,16 @@
       if (!tr) {
         tr = tracks[id] = {
           site: pr.site || "",
-          line: L.polyline(latlngs, { color:col, weight:3, opacity:0.85, dashArray:"1 6" }),
-          head: L.circleMarker(latlngs[latlngs.length - 1],
+          line: L.polygon(latlngs, { color:col, weight:2, opacity:0.7, dashArray:"4 6",
+                                     fillColor:col, fillOpacity:0.14 }),
+          head: L.circleMarker(headPt,
                   { radius:6, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:1 }),
         };
         tr.line.bindPopup(label); tr.head.bindPopup(label);
       } else {
         tr.site = pr.site || "";
-        tr.line.setLatLngs(latlngs); tr.line.setStyle({ color:col });
-        tr.head.setLatLng(latlngs[latlngs.length - 1]); tr.head.setStyle({ fillColor:col });
+        tr.line.setLatLngs(latlngs); tr.line.setStyle({ color:col, fillColor:col });
+        tr.head.setLatLng(headPt); tr.head.setStyle({ fillColor:col });
         tr.line.setPopupContent(label); tr.head.setPopupContent(label);
       }
       var show = trackVisible(tr);

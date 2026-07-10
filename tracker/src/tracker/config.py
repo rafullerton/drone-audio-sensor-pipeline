@@ -31,7 +31,10 @@ class TrackerConfig:
     # (peak-SNR time ~ closest approach).
     event_merge_gap_s: float = _f("TRACKER_EVENT_MERGE_GAP_S", 8.0)
     # Acoustic range fallback when a sensor has no per-node radius in topology.
-    default_detect_radius_m: float = _f("TRACKER_DETECT_RADIUS_M", 400.0)
+    # Loud OWA airframes are audible from KILOMETRES away — a hit only places the
+    # object inside a km-scale ball, so this drives the corridor width and the
+    # fit tolerance below.
+    default_detect_radius_m: float = _f("TRACKER_DETECT_RADIUS_M", 2000.0)
 
     # ── Association gating ───────────────────────────────────────────────────
     # A link between two sensor events is allowed only if the implied ground
@@ -63,5 +66,7 @@ class TrackerConfig:
     # ── Robust path fit ──────────────────────────────────────────────────────
     # Greedy outlier removal: drop the worst-fitting event beyond this residual
     # (a stray FP inside a real track) until the fit is clean or we hit
-    # min_sensors. "Best guess even with errors."
-    fit_inlier_margin_m: float = _f("TRACKER_FIT_MARGIN_M", 200.0)
+    # min_sensors. "Best guess even with errors." Must be of the same order as
+    # the acoustic radius — a hit 1-2 km off the fitted line is CONSISTENT with
+    # a real pass (the sensor heard it from that far), not an outlier.
+    fit_inlier_margin_m: float = _f("TRACKER_FIT_MARGIN_M", 2000.0)
