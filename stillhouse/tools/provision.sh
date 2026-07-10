@@ -52,35 +52,49 @@ done
 
 command -v adb >/dev/null || { echo "adb not on PATH" >&2; exit 1; }
 
-# --- locate the APK: arg, else newest *.apk beside this script or in ../kit* ---
-if [ -z "$APK" ]; then
-  APK="$(ls -t "$HERE"/*.apk "$HERE"/../kit/*.apk "$HERE"/../kit_knox/*.apk 2>/dev/null | head -1 || true)"
-fi
-[ -n "$APK" ] && [ -f "$APK" ] || { echo "no APK found (pass a path, or build with tools/build_apks.sh)" >&2; exit 1; }
-
-# --- derive package: aapt if present, else from the APK filename, else $PKG ----
-if [ -z "${PKG:-}" ]; then
-  AAPT="$(ls "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/build-tools/*/aapt 2>/dev/null | tail -1 || true)"
-  if [ -n "$AAPT" ]; then
-    PKG="$("$AAPT" dump badging "$APK" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-  fi
-  if [ -z "${PKG:-}" ]; then
-    case "$(basename "$APK")" in
-      *connectivity-agent*|*knox*) PKG="com.connectivity.agent" ;;
-      *) PKG="com.stillhouse.sensor" ;;
-    esac
-  fi
-fi
-OWNER="$PKG/$OWNER_CLASS"
-
-echo "==> APK: $(basename "$APK")"
-echo "==> package: $PKG   (Device Owner: $OWNER)"
-
+# --- device must be connected (needed for both wipe and provision) ----------
 echo "==> waiting for an authorized device…"
 adb wait-for-device
 [ "$(adb get-state 2>/dev/null || echo unknown)" = "device" ] || {
   echo "device not ready — unlock it and tap Allow on the USB-debugging prompt, then re-run." >&2; exit 1; }
 adb devices -l | sed -n '2p'
+
+# --- factory wipe: device-agnostic, needs no APK/package --------------------
+if [ "$WIPE" = 1 ]; then
+  cat <<'EOF'
+
+==> FACTORY WIPE via recovery
+The device reboots into Android Recovery. On the device:
+  1) Volume Down to  Wipe data/factory reset   -> Power
+  2)  Factory data reset  (or Yes)             -> Power
+  3)  Reboot system now                        -> Power
+Then: skip Google sign-in, connect Wi-Fi, re-enable USB debugging (Build number
+x7 -> Developer options -> USB debugging), and run ./provision.sh again.
+EOF
+  printf "Reboot to recovery and wipe now? [y/N] "; read -r ans
+  case "$ans" in y|Y|yes|YES) adb reboot recovery; echo "rebooting to recovery…";; *) echo "aborted."; exit 1;; esac
+  exit 0
+fi
+
+# --- locate the APK: arg, else newest in THIS dir, else sibling kit dirs -----
+if [ -z "$APK" ]; then
+  APK="$(ls -t "$HERE"/*.apk 2>/dev/null | head -1 || true)"
+  [ -n "$APK" ] || APK="$(ls -t "$HERE"/../kit/*.apk "$HERE"/../kit_knox/*.apk 2>/dev/null | head -1 || true)"
+fi
+[ -n "$APK" ] && [ -f "$APK" ] || { echo "no APK found (pass a path, or build with tools/build_apks.sh)" >&2; exit 1; }
+
+# --- flavor/package: $PKG override, else deterministic from the APK filename -
+# build_apks.sh names them dronesensor-<N>-usb.apk / connectivity-agent-<N>.apk.
+# (No aapt: it's absent/broken in new build-tools and would abort under set -e.)
+if [ -z "${PKG:-}" ]; then
+  case "$(basename "$APK")" in
+    *connectivity-agent*|*knox*) PKG="com.connectivity.agent" ;;
+    *) PKG="com.stillhouse.sensor" ;;
+  esac
+fi
+OWNER="$PKG/$OWNER_CLASS"
+echo "==> APK: $(basename "$APK")"
+echo "==> package: $PKG   (Device Owner: $OWNER)"
 
 is_device_owner() { adb shell dumpsys device_policy 2>/dev/null | grep -q "package=$PKG"; }
 app_installed()   { adb shell pm list packages 2>/dev/null | tr -d '\r' | grep -qx "package:$PKG"; }
@@ -143,23 +157,6 @@ launch_and_watch() {
   return 1
 }
 
-# --- factory wipe (reload path) --------------------------------------------
-if [ "$WIPE" = 1 ]; then
-  cat <<'EOF'
-
-==> FACTORY WIPE via recovery
-The device reboots into Android Recovery. On the device:
-  1) Volume Down to  Wipe data/factory reset   -> Power
-  2)  Factory data reset  (or Yes)             -> Power
-  3)  Reboot system now                        -> Power
-Then: skip Google sign-in, connect Wi-Fi, re-enable USB debugging (Build number
-x7 -> Developer options -> USB debugging), and run ./provision.sh again.
-EOF
-  printf "Reboot to recovery and wipe now? [y/N] "; read -r ans
-  case "$ans" in y|Y|yes|YES) adb reboot recovery; echo "rebooting to recovery…";; *) echo "aborted."; exit 1;; esac
-  exit 0
-fi
-
 # --- update path: keep Device Owner + identity, just push the new build --------
 if [ "$UPDATE" = 1 ]; then
   is_device_owner || { echo "not provisioned as Device Owner — run without --update for a clean install." >&2; exit 2; }
@@ -186,7 +183,7 @@ fi
 # Android allows exactly one Device Owner, so converting a phone that runs the
 # old software to Stillhouse REQUIRES a factory wipe first — set-device-owner
 # would otherwise fail with a misleading error. Detect it and direct to --wipe.
-OTHER_OWNER="$(current_owner_pkg)"
+OTHER_OWNER="$(current_owner_pkg || true)"
 if [ -n "$OTHER_OWNER" ] && [ "$OTHER_OWNER" != "$PKG" ]; then
   cat <<EOF >&2
 
