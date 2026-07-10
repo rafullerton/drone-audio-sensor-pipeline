@@ -84,6 +84,11 @@ adb devices -l | sed -n '2p'
 
 is_device_owner() { adb shell dumpsys device_policy 2>/dev/null | grep -q "package=$PKG"; }
 app_installed()   { adb shell pm list packages 2>/dev/null | tr -d '\r' | grep -qx "package:$PKG"; }
+# The package that currently owns the device (ANY app — e.g. Bonded), or empty.
+current_owner_pkg() {
+  adb shell dumpsys device_policy 2>/dev/null | tr -d '\r' \
+    | grep -A5 "Device Owner" | grep -oE "package=[a-zA-Z0-9_.]+" | head -1 | cut -d= -f2
+}
 
 grant() { adb shell pm grant "$PKG" "$1" >/dev/null 2>&1 || true; }
 grant_runtime_perms() {
@@ -164,7 +169,7 @@ if [ "$UPDATE" = 1 ]; then
   launch_and_watch; exit $?
 fi
 
-# --- reload guard: already a Device Owner ----------------------------------
+# --- reload guard: THIS app already owns the device ------------------------
 if is_device_owner; then
   cat <<EOF >&2
 
@@ -173,6 +178,23 @@ if is_device_owner; then
    persists and it will NOT re-register. Choose:
        ./provision.sh --update   # push a new build, keep identity (no wipe)
        ./provision.sh --wipe     # factory reset for a genuinely fresh device
+EOF
+  exit 2
+fi
+
+# --- cross-owner guard: a DIFFERENT app owns the device (e.g. Bonded) -------
+# Android allows exactly one Device Owner, so converting a phone that runs the
+# old software to Stillhouse REQUIRES a factory wipe first — set-device-owner
+# would otherwise fail with a misleading error. Detect it and direct to --wipe.
+OTHER_OWNER="$(current_owner_pkg)"
+if [ -n "$OTHER_OWNER" ] && [ "$OTHER_OWNER" != "$PKG" ]; then
+  cat <<EOF >&2
+
+!! This device is Device Owner'd by a DIFFERENT app: $OTHER_OWNER
+   $( [ "$OTHER_OWNER" = "com.dronesensor.app" ] && echo "(that's Bonded — the old phone software)." )
+   Android permits only ONE Device Owner, so Stillhouse can't take over without a
+   factory reset. Wipe first, then re-run:
+       ./provision.sh --wipe
 EOF
   exit 2
 fi
