@@ -1,0 +1,5 @@
+# Offline fusion engine — numpy only. (Live service / Cosmos / Redis deps are
+# added when the P2 service lands.)
+numpy>=1.24
+# dev/test
+pytest>=7.4
