@@ -80,6 +80,13 @@ class EventUploadQueue(
     fun spoolBytes(): Long = audioSpool.totalBytes()
     fun pendingMessages(): Int = priority.size
 
+    // Uplink counters for the status screen: total items successfully POSTed
+    // (detection messages + event-audio bursts) and when the last one landed.
+    @Volatile private var sentItems = 0
+    @Volatile private var lastUploadMs = 0L
+    fun sentCount(): Int = sentItems
+    fun lastUploadMs(): Long = lastUploadMs
+
     private suspend fun drain() {
         var backoffMs = 1_000L
         while (scope.isActive) {
@@ -88,6 +95,7 @@ class EventUploadQueue(
                 if (detectionSender.send(msg.msg, msg.loc)) {
                     priority.pollFirst()
                     msg.spoolId?.let { msgSpool.delete(it) }
+                    sentItems++; lastUploadMs = System.currentTimeMillis()
                     backoffMs = 1_000L
                 } else {
                     backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
@@ -101,6 +109,7 @@ class EventUploadQueue(
                 val burst = deserializeBurst(entry.payload)
                 if (burst != null && audioSender.send(burst)) {
                     audioSpool.delete(entry.id)
+                    sentItems++; lastUploadMs = System.currentTimeMillis()
                     backoffMs = 1_000L
                 } else {
                     backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
