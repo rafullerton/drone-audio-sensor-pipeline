@@ -13,8 +13,9 @@ separate codeword. It never overwrites or OTAs over Bonded.
  mic ─48k→16k antialias─▶ RingBuffer (10 min RAM, PCM16, never on disk)
                               │
                               ├─▶ DetectorHarness: score newest 8.2 s every 4.1 s
-                              │      (Specter = on-device GANON v6p, native matcher
-                              │       + ONNX TP/FP gate)
+                              │      (REAL GANON v6p via embedded CPython/Chaquopy —
+                              │       the actual ganon-v4 detect(), numerically
+                              │       identical to the cloud validator)
                               ▼
                           Distiller (event state machine)
                               │  on fire:  DETECTION message (priority) + request
@@ -41,7 +42,7 @@ is the encrypted uplink spool during a low-bandwidth outage.
 | Same connection/identity logic as Bonded | Barrel Proof signing, enrollment→pending→adopt codeword, KeyRotator, ConfigPoller, SohUploader — **ported** (see below) |
 | Audio in a phone ring buffer | [`audio/RingBuffer.kt`](app/src/main/kotlin/com/stillhouse/sensor/audio/RingBuffer.kt) — 10 min RAM, time-addressed, pre-roll always resident |
 | Regular SoH heartbeats | service SoH loop (60 s), same schema as Bonded + `edgePhase`/`spoolBytes` |
-| GANON + Specter on phone | [`detect/`](app/src/main/kotlin/com/stillhouse/sensor/detect) — native matcher (`cpp/`) + ONNX gate ([`TpFpGate`](app/src/main/kotlin/com/stillhouse/sensor/detect/TpFpGate.kt)) |
+| GANON on phone | [`detect/GanonChaquopyDetector.kt`](app/src/main/kotlin/com/stillhouse/sensor/detect/GanonChaquopyDetector.kt) + [`ganon_bridge.py`](app/src/main/python/ganon_bridge.py) — the REAL ganon-v4 via embedded CPython (native `cpp/` placeholder is the fallback) |
 | Sliding window = ½ Specter's window | `WINDOW_MS=8200`, `HOP_MS=4100` ([`StillhouseConfig`](app/src/main/kotlin/com/stillhouse/sensor/StillhouseConfig.kt)) |
 | Detection → message | [`event/EventMessage.kt`](app/src/main/kotlin/com/stillhouse/sensor/event/EventMessage.kt) + [`net/DetectionSender.kt`](app/src/main/kotlin/com/stillhouse/sensor/net/DetectionSender.kt) |
 | Audio window −60 s … +60 s after last | [`event/Distiller.kt`](app/src/main/kotlin/com/stillhouse/sensor/event/Distiller.kt) + [`EventAudioPump`](app/src/main/kotlin/com/stillhouse/sensor/event/EventAudioPump.kt) |
@@ -92,44 +93,67 @@ below).
   **`tools/port_shared.sh`** — a one-way namespace copy, NOT a hand-retype, so
   fixes to Bonded's shared code flow here by re-running it. **Run it before the
   first build.**
-- **Stubbed pending Phase 1:** `cpp/specter_matcher.cpp` ships a placeholder
-  (harmonic-autocorrelation proxy) so the whole chain runs end to end; the real
-  GANON STFT+template port + the ONNX gate export are the first work item and
-  must reproduce the frozen fixtures before field use (see below).
+- **The detector is REAL GANON (Chaquopy).** `detect/GanonChaquopyDetector.kt` +
+  `app/src/main/python/ganon_bridge.py` run the actual `jwehlen-cell/ganon-v4`
+  package + the real joblib TP/FP models in embedded CPython — the same
+  `GanonDetector(...).detect(pcm16, sr)` the cloud validator runs, so a phone
+  decision equals a cloud decision. Verified on desktop (returns
+  `{fired, correlation, prob_tp, …}`; models load under sklearn 1.8.0). The native
+  `cpp/` matcher is a **fallback placeholder** (`DETECTOR_BACKEND="native"`);
+  GANON is the default.
 
-## Build
+### On-device GANON (Chaquopy)
+The ganon-v4 package + models are **staged, not committed** (proprietary, like
+`validator/ganon_v4_pkg`) by `tools/stage_ganon.sh` into
+`app/src/main/python/ganon_pkg/` (gitignored). Chaquopy (`com.chaquo.python`)
+embeds CPython and pip-installs numpy/scipy/scikit-image/**scikit-learn==1.8.0**/
+joblib for arm64/armv7/x86_64. sklearn is hard-pinned to 1.8.0 because the
+`.joblib` gate models are pickled with it — the **same** pin the cloud carries.
+
+> ⚠ **Build-machine risk:** if Chaquopy's Android wheel repo lacks a pinned
+> version (esp. `scikit-learn==1.8.0`), the pip step fails. Fallbacks: bump to the
+> nearest Chaquopy-available version and **re-validate against the frozen
+> fixtures** (`data/examples/{shaw_known_positives,quiet_room_patrick}`) — parity
+> is the ship gate — or export the sklearn gate to ONNX (version-independent) and
+> run only the matcher in Python. `ganon_cli_v4.py` imports cleanly on Android
+> (numpy + scipy only at module top; matplotlib/Qt/obspy are lazy).
+
+## Build — both APKs (USB + Knox)
+
+One script stages everything and assembles both distributions. Run on a machine
+with the **Android SDK (platform 34) + NDK** and a **build Python 3.11** on PATH
+(Chaquopy needs all three):
 
 ```bash
 cd stillhouse
-tools/port_shared.sh                       # copy Bonded's shared infra into the namespace
-./gradlew :app:assembleStandardRelease -PdebugSign \
-  -PingestUrl="https://…/v1/bursts"        # same interim debug-signing as kit_rel
+tools/build_apks.sh "https://<ingest-fqdn>/v1/bursts"
+#  -> kit/dronesensor-sh<N>-usb.apk           (standard flavor, USB/ADB provisioning)
+#  -> kit_knox/connectivity-agent-sh<N>.apk   (knox flavor, Knox Mobile Enrollment)
 ```
 
-> **Not compiled in this environment** (no Android SDK/native toolchain here),
-> exactly like Bonded's own port — expect a first-compile shakeout. Bonded's
-> `setup/` WiFi-recovery files are **deliberately NOT ported yet** (they pull in
-> the `iot/` package and are Activity-driven); field WiFi recovery is a Phase-2
-> item that ports `setup/*` + `iot/ConnectionStatus` and wires them into the
-> service/activity.
+It runs `port_shared.sh` (Bonded infra) + `stage_ganon.sh` (real GANON) then
+`assembleStandardRelease` + `assembleKnoxRelease` (`-PdebugSign` = shared debug
+key, interim; provide `keystore.properties` for a real release key). The two
+flavors mirror phone/: **standard** = the USB kit; **knox** = separate
+`applicationId` (`com.connectivity.agent`) + innocuous label for Knox MDM.
 
-## Detector assets (bake before shipping)
+> **Not compiled in this environment** (no NDK / device here). The Kotlin +
+> Python pieces are verified as far as possible without a device: the crypto
+> spine is byte-identical to Bonded (shares the server test vectors), the GANON
+> bridge is proven against the real package on desktop, and imports resolve. The
+> `assemble` + Chaquopy wheel resolution happen on the build machine. Bonded's
+> `setup/` WiFi-recovery is a Phase-2 port (pulls the `iot/` package).
 
-Place under `app/src/main/assets/specter/`:
-- `templates_shaw_drones_2temps.bin` — the Specter template bank, flattened from
-  the `.npz` the cloud uses (`validator/ganon_v4_pkg/templates_shaw_drones_2temps.npz`).
-- `ganon_tp_fp_gate.onnx` — the TP/FP model exported via skl2onnx/onnxmltools
-  (`zipmap=False`). This is the "named pack" idea from the GANON-merge plan,
-  delivered on-device; Phase 4 makes it updatable via signed config.
+## G8 feasibility (acknowledged; new fleet is the target)
 
-## G8 feasibility (acknowledged, designed for)
-
-The 2017 Galaxy S8 can run this **only because the matcher is native** — the
-`DetectorHarness` always scores the *latest* window and never backlogs, so a slow
-`score()` under thermal throttle degrades to a longer effective hop instead of
-falling behind. Heavy continuous power draw on old hardware is accepted (field
-devices are new). Phase 1's first task is a G8 bench of `score()` latency +
-thermal to confirm the native path holds the 4.1 s budget.
+Real GANON via Chaquopy is **Python numerics on a 2017 SoC** — heavier than a
+native port, so the G8 is the pessimistic case. The `DetectorHarness` always
+scores the *latest* window and never backlogs, so a slow `detect()` under thermal
+throttle degrades to a longer effective hop rather than falling behind. Heavy
+continuous power draw on old hardware is accepted (field devices are new, where
+this is comfortable). **The bench to run:** `detect()` latency + thermal on a G8;
+if it can't hold ~4.1 s, either lengthen `HOP_MS` on the G8 fleet or fall back to
+`DETECTOR_BACKEND="native"` there while the new fleet runs full GANON.
 
 ## Server side (BUILT — additive, never breaks the Gen 3 fleet)
 
@@ -145,16 +169,22 @@ The cloud paths Stillhouse needs are implemented in `ingest/` + `archiver/`:
    reads it as a second stream and archives it with voice logic disabled
    (`SEGMENTS_STREAM` env, off by default so the new image is a no-op until
    enabled). (`ingest` `/v1/segments`, `archiver/consumer.py` + `main.py`.)
-3. **Still TODO:** admin/TAK `Cask` label (the `_validator_label` filter exists —
-   add `Cask`), and a Stillhouse site-codeword prefix in
-   `INGEST_ENFORCE_SIGNED_PREFIXES` (same as adding any site).
+3. **Cask label — DONE** (admin `_validator_label` maps `cask` → **Cask**,
+   deployed). **Still TODO:** a Stillhouse site-codeword prefix in
+   `INGEST_ENFORCE_SIGNED_PREFIXES` when the fleet gets its own site (a test unit
+   enrolled at R&D/BENCH is already covered by `BENCH-`).
 
-## Phases
+The cloud paths are **deployed**: ingest `edge-detections-v1` (`/v1/detections` +
+`/v1/segments` live) + archiver `segments-v1` (`ARCHIVER_SEGMENTS_STREAM=audio_segments`).
 
-1. **G8 detector spike** — real native GANON/Specter `score()`, bench + thermal,
-   ONNX gate export, **fixture parity** against
-   `data/examples/{shaw_known_positives_2026-06-19,quiet_room_patrick_2026-06-12}`.
-2. **Field hardening** — wire the ported WiFi-recovery/kiosk into the service +
-   activity; on-device end-to-end (enroll → detect → message → event audio).
-3. **Cloud** — the `/v1/detections` endpoint + admin/TAK `Cask` label.
-4. **Pack delivery** — template/gate updates via signed `/v1/device-config`.
+## Phases / what's left
+
+1. **Build + bench** — assemble both APKs on a toolchain machine
+   (`tools/build_apks.sh`); resolve the Chaquopy wheel pins (esp. sklearn 1.8.0);
+   bench GANON `detect()` latency + thermal on the target hardware; confirm
+   on-device parity against the frozen fixtures.
+2. **On-device end-to-end** — enroll → detect (real GANON) → detection message
+   (TAK + admin `Cask`) → event audio (`/v1/segments` → archive).
+3. **Field hardening** — port Bonded's `setup/` WiFi-recovery/kiosk into the
+   service + activity.
+4. **Pack delivery** — swap the template bank / gate via signed `/v1/device-config`.

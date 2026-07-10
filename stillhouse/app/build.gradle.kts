@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")   // embeds CPython to run the REAL GANON on-device
 }
 
 android {
@@ -34,14 +35,47 @@ android {
         buildConfigField("String", "DEFAULT_DPS_SYMMETRIC_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_IOT_HUB_CONNECTION_STRING", "\"\"")
 
-        // Native detector: build for the G8 (arm64/armv7) fleet + x86_64 emulator.
+        // arm64/armv7 for the fleet + x86_64 for the emulator. Chaquopy ships
+        // prebuilt CPython + wheels for exactly these ABIs.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { cppFlags += "-std=c++17"; arguments += "-DANDROID_STL=c++_shared" } }
+
+        // ---- Chaquopy: the REAL GANON v6p runs in embedded CPython ----
+        // The ganon-v4 package + joblib models are staged into src/main/python by
+        // tools/stage_ganon.sh (gitignored, proprietary). sklearn is PINNED to
+        // 1.8.0 because the .joblib TP/FP models are pickled with it (same hard
+        // pin as the cloud validator); numpy/scipy/scikit-image are current.
+        // NOTE (build machine): if Chaquopy's Android repo lacks a pinned wheel,
+        // bump to the nearest available version and RE-VALIDATE against the frozen
+        // fixtures in data/examples/ — parity is the ship gate.
+        python {
+            buildPython("python3.11")
+            pip {
+                install("numpy")
+                install("scipy")
+                install("scikit-image")
+                install("scikit-learn==1.8.0")
+                install("joblib")
+            }
+        }
     }
 
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
     buildFeatures { buildConfig = true; viewBinding = true }
+
+    // Two distributions (mirror phone/): USB/ADB provisioning vs Knox MDM.
+    //   standard -> assembleStandardRelease  (USB kit; debug-signable with -PdebugSign)
+    //   knox     -> assembleKnoxRelease       (Knox Mobile Enrollment; separate
+    //               applicationId + innocuous "Connectivity Agent" label)
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") { dimension = "distribution" }
+        create("knox") {
+            dimension = "distribution"
+            applicationId = "com.connectivity.agent"
+        }
+    }
 
     signingConfigs {
         val propsFile = rootProject.file("keystore.properties")

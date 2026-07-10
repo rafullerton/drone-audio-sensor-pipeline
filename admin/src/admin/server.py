@@ -613,7 +613,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "lat": lat if isinstance(lat, (int, float)) else None,
                 "lon": lon if isinstance(lon, (int, float)) else None, "t": t,
             })
-        return JSONResponse({"now": now_ms, "sensors": smap, "detections": dets})
+        # Fused tracks from the tracker service (Bloodhound) — GeoJSON features,
+        # same site-RBAC as everything else on the map.
+        tracks = [
+            f for f in await sensors.read_tracks()
+            if p.sees_all or p.can_see(normalize_site(
+                (f.get("properties") or {}).get("site"), None, None))
+        ]
+        return JSONResponse({"now": now_ms, "sensors": smap, "detections": dets,
+                             "tracks": tracks})
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):

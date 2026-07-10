@@ -3,7 +3,6 @@ package com.stillhouse.sensor.detect
 import android.content.Context
 import android.util.Log
 import com.stillhouse.sensor.StillhouseConfig
-import java.io.Closeable
 
 /** One detector decision over one window. */
 data class DetectionResult(
@@ -32,9 +31,9 @@ data class DetectionResult(
  */
 class SpecterDetector private constructor(
     private val gate: TpFpGate?,
-) : Closeable {
+) : EdgeDetector {
 
-    fun score(pcm: ShortArray, sampleRate: Int, windowStartMs: Long): DetectionResult {
+    override fun score(pcm: ShortArray, sampleRate: Int, windowStartMs: Long): DetectionResult {
         val out = SpecterNative.nativeScore(pcm, sampleRate)
         val peakFound = out[0] >= 0.5f
         val correlation = out[1]

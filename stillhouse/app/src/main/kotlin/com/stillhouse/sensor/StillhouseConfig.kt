@@ -22,13 +22,19 @@ object StillhouseConfig {
     // windows and uplink lag. 10 min @ 16 kHz PCM16 = ~19.2 MB.
     const val RING_SECONDS = 600
 
-    // ---- Detector (Specter / GANON v6p on-device) ----
+    // ---- Detector (GANON v6p on-device) ----
     // GANON's science window is 8.2 s; "sliding window of half the window Specter
     // expects for cycle time" => hop = window / 2 = 4.1 s.
     const val WINDOW_MS = 8_200L
     const val HOP_MS = 4_100L
-    // Confirm gate on the TP/FP model probability (mirrors cloud RF threshold).
+    // Confirm gate on the TP/FP model probability — only used by the native
+    // placeholder path; the real GANON applies its own gate internally.
     const val PROB_TP_THRESHOLD = 0.60f
+    // Backend: "ganon" = the REAL GANON v6p via embedded Python (Chaquopy;
+    // numerically identical to the cloud) — DEFAULT. "native" = the C++ placeholder
+    // matcher (lighter, not drone-accurate) as a fallback. Overridable via the
+    // signed /v1/device-config (ConfigPoller) if we ever want to switch remotely.
+    const val DETECTOR_BACKEND = "ganon"
 
     // ---- Event engine (Distiller) ----
     const val PREROLL_S = 60                     // upload starts 60 s BEFORE first detection

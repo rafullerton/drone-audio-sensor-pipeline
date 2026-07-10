@@ -150,6 +150,23 @@ class SensorsRepo:
             }
         return out
 
+    async def read_tracks(self) -> list[dict]:
+        """Live fused tracks from the tracker service (Redis `tracks:live`, a
+        GeoJSON FeatureCollection written with a TTL — absent key = no tracks).
+        Lives here because this repo owns the admin's Redis client; the map
+        route filters the features by site RBAC before returning them."""
+        if self._r is None:
+            return []
+        try:
+            raw = await self._r.get("tracks:live")
+            if not raw:
+                return []
+            fc = json.loads(raw)
+            feats = fc.get("features") or []
+            return feats if isinstance(feats, list) else []
+        except Exception:
+            return []
+
     async def close(self) -> None:
         if self._r is not None:
             await self._r.aclose()

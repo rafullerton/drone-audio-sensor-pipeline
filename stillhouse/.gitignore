@@ -12,4 +12,8 @@ keystore/
 .cxx/
 # Detector assets are baked per-build, not committed (large / operational).
 app/src/main/assets/specter/
+# The REAL GANON package + models are proprietary (jwehlen-cell/ganon-v4) and
+# staged at build by tools/stage_ganon.sh — NEVER committed (same as
+# validator/ganon_v4_pkg). A fresh clone runs the stage script before building.
+app/src/main/python/ganon_pkg/
 .DS_Store
