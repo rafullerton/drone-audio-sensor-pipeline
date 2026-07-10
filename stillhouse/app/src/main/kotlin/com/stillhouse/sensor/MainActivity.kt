@@ -1,13 +1,15 @@
 package com.stillhouse.sensor
 
-import android.app.Activity
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.graphics.Typeface
-import android.widget.TextView
+import android.view.WindowManager
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import com.stillhouse.sensor.config.AppConfig
+import com.stillhouse.sensor.databinding.ActivityMainBinding
 import com.stillhouse.sensor.health.DeviceHealthSnapshot
 import com.stillhouse.sensor.identity.DeviceIdentity
 import com.stillhouse.sensor.identity.EnrollmentProvisioner
@@ -17,16 +19,14 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Edge-sensor status screen — the same field set as Bonded (streaming state,
- * device name, data sent, last upload, up-since, uptime, version, battery/temp,
- * enrollment), adapted to the edge data flow. Re-read live on [onResume] +
- * every second while visible, so an adopted codeword shows immediately.
- *
- * Destination stays concealed: never shows the ingest URL / backend.
+ * Edge-sensor status screen — a styled dark Material layout (cards, colored
+ * status header, telemetry rows), same field set as Bonded adapted to the edge
+ * flow. Live: re-read on [onResume] + every second while visible, so an adopted
+ * codeword shows immediately. Destination stays concealed (no ingest URL).
  */
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
-    private lateinit var tv: TextView
+    private lateinit var b: ActivityMainBinding
     private val handler = Handler(Looper.getMainLooper())
     private val upSinceFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
     private val ticker = object : Runnable {
@@ -35,12 +35,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        tv = TextView(this).apply {
-            textSize = 15f
-            setPadding(48, 96, 48, 48)
-            typeface = Typeface.MONOSPACE
-        }
-        setContentView(tv)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)  // attended kiosk
+        b = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(b.root)
         StillhouseService.start(this)
     }
 
@@ -56,35 +53,37 @@ class MainActivity : Activity() {
         val elapsed = SystemClock.elapsedRealtime()
         val (pct, tempC) = DeviceHealthSnapshot.batteryForUi(this)
 
-        tv.text = buildString {
-            appendLine(headerState(st, lastUpAge))
-            appendLine()
-            appendLine("Device       : $id")
-            appendLine("Detector     : ${st?.edgePhase ?: "starting…"}" +
-                if (st?.captureEnabled == false) "  (paused)" else "")
-            appendLine("Data sent    : ${st?.sentCount ?: 0} events" +
-                (st?.spoolKb?.let { if (it > 0) " · spool ${it} KB" else "" } ?: "") +
-                (st?.pendingMsgs?.let { if (it > 0) " · $it queued" else "" } ?: ""))
-            appendLine("Last upload  : " + if (lastUpAge >= 0) "${lastUpAge}s ago" else "never")
-            appendLine("Up since     : ${upSinceFmt.format(Date(now - elapsed))}")
-            appendLine("Total uptime : ${formatUptime(elapsed)}")
-            appendLine("Version      : ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-            appendLine("Battery/Temp : " +
-                if (pct >= 0) String.format(Locale.US, "%d%%  ·  %.1f°C", pct, tempC) else "—")
-            appendLine("Enrollment   : ${enrollment(id)}")
-        }
+        b.valueDevice.text = id
+        val (label, colorRes) = headerState(st, lastUpAge)
+        val color = ContextCompat.getColor(this, colorRes)
+        b.headerStatus.text = label
+        b.headerStatus.setTextColor(color)
+        b.statusDot.backgroundTintList = ColorStateList.valueOf(color)
+
+        b.valueDetector.text = (st?.edgePhase ?: "starting…") +
+            if (st?.captureEnabled == false) "  (paused)" else ""
+        b.valueDataSent.text = "${st?.sentCount ?: 0} events" +
+            (st?.spoolKb?.let { if (it > 0) " · spool ${it} KB" else "" } ?: "") +
+            (st?.pendingMsgs?.let { if (it > 0) " · $it queued" else "" } ?: "")
+        b.valueLastUpload.text = if (lastUpAge >= 0) "${lastUpAge}s ago" else "never"
+        b.valueUpSince.text = upSinceFmt.format(Date(now - elapsed))
+        b.valueUptime.text = formatUptime(elapsed)
+        b.valueBattery.text =
+            if (pct >= 0) String.format(Locale.US, "%d%%  ·  %.1f°C", pct, tempC) else "—"
+        b.valueVersion.text = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        b.valueEnrollment.text = enrollment(id)
     }
 
-    /** Streaming/Connecting analog for an edge sensor. */
-    private fun headerState(st: StillhouseService.Status?, lastUpAge: Long): String = when {
-        st == null || lastUpAge < 0 -> "◒ Connecting…"
-        st.edgePhase == "EVENT" -> "● Detecting — uploading"
-        lastUpAge <= 150 -> "● Online — armed"
-        else -> "○ Offline — no uplink ${lastUpAge}s"
+    /** Streaming/Connecting analog for an edge sensor -> (label, colorRes). */
+    private fun headerState(st: StillhouseService.Status?, lastUpAge: Long): Pair<String, Int> = when {
+        st == null || lastUpAge < 0 -> "Connecting…" to R.color.status_gray
+        st.edgePhase == "EVENT" -> "Detecting — uploading" to R.color.status_green
+        lastUpAge <= 150 -> "Online — armed" to R.color.status_green
+        else -> "Offline — no uplink" to R.color.status_red
     }
 
-    /** Enrollment state + the kid-derived readback the admin matches on the
-     *  Pending Phones page before approving (same scheme as Bonded). */
+    /** Enrollment state + the kid-derived readback the admin matches on Pending
+     *  Phones before approving (same scheme as Bonded). */
     private fun enrollment(id: String): String {
         val readback = runCatching {
             val kid = DeviceIdentity.get(this).kid()

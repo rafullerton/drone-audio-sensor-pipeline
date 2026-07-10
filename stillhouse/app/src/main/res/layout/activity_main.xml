@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <!-- ── Status + identity ─────────────────────────────────────────── -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/surface"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/surface_line"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="22dp">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+                    <View
+                        android:id="@+id/statusDot"
+                        android:layout_width="15dp"
+                        android:layout_height="15dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/status_dot"
+                        android:backgroundTint="@color/status_gray" />
+                    <TextView
+                        android:id="@+id/headerStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/status_gray"
+                        android:textSize="17sp"
+                        android:textStyle="bold"
+                        tools:text="Online — armed" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/valueDevice"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/text_primary"
+                    android:textSize="26sp"
+                    android:textStyle="bold"
+                    tools:text="GRANITE-005" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Acoustic Monitor"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- ── Telemetry ─────────────────────────────────────────────────── -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            app:cardBackgroundColor="@color/surface"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/surface_line"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="20dp"
+                android:paddingVertical="8dp">
+
+                <LinearLayout style="@style/KvRow">
+                    <TextView style="@style/KvKey" android:text="Detector" />
+                    <TextView android:id="@+id/valueDetector" style="@style/KvVal" tools:text="ARMED" />
+                </LinearLayout>
+                <LinearLayout style="@style/KvRow">
+                    <TextView style="@style/KvKey" android:text="Data sent" />
+                    <TextView android:id="@+id/valueDataSent" style="@style/KvVal" tools:text="0 events" />
+                </LinearLayout>
+                <LinearLayout style="@style/KvRow">
+                    <TextView style="@style/KvKey" android:text="Last upload" />
+                    <TextView android:id="@+id/valueLastUpload" style="@style/KvVal" tools:text="12s ago" />
+                </LinearLayout>
+                <LinearLayout style="@style/KvRow">
+                    <TextView style="@style/KvKey" android:text="Up since" />
+                    <TextView android:id="@+id/valueUpSince" style="@style/KvVal" tools:text="2026-07-09 21:24:11" />
+                </LinearLayout>
+                <LinearLayout style="@style/KvRow">
+                    <TextView style="@style/KvKey" android:text="Total uptime" />
+                    <TextView android:id="@+id/valueUptime" style="@style/KvVal" tools:text="2h 14m 6s" />
+                </LinearLayout>
+                <LinearLayout style="@style/KvRow">
+                    <TextView style="@style/KvKey" android:text="Battery / Temp" />
+                    <TextView android:id="@+id/valueBattery" style="@style/KvVal" tools:text="100%  ·  31.4°C" />
+                </LinearLayout>
+                <LinearLayout style="@style/KvRow">
+                    <TextView style="@style/KvKey" android:text="Version" />
+                    <TextView android:id="@+id/valueVersion" style="@style/KvVal" tools:text="SH 1.0 (1)" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- ── Enrollment ────────────────────────────────────────────────── -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            app:cardBackgroundColor="@color/surface"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/surface_line"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="20dp">
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Enrollment"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/valueEnrollment"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    tools:text="Active · readback 3F2A-91C7" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+</ScrollView>
