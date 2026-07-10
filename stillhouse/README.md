@@ -133,8 +133,9 @@ numpy/scipy/scikit-image.
 ## Build — both APKs (USB + Knox)
 
 One script stages everything and assembles both distributions. Run on a machine
-with the **Android SDK (platform 34) + NDK** and a **build Python 3.11** on PATH
-(Chaquopy needs all three):
+with the **Android SDK (platform 34) + NDK** and **`python3.10`** on PATH
+(Chaquopy's buildPython; 3.10 is the version its numpy/scipy/scikit-image wheels
+cover for arm64/x86_64):
 
 ```bash
 cd stillhouse
@@ -149,12 +150,32 @@ key, interim; provide `keystore.properties` for a real release key). The two
 flavors mirror phone/: **standard** = the USB kit; **knox** = separate
 `applicationId` (`com.connectivity.agent`) + innocuous label for Knox MDM.
 
-> **Not compiled in this environment** (no NDK / device here). The Kotlin +
-> Python pieces are verified as far as possible without a device: the crypto
-> spine is byte-identical to Bonded (shares the server test vectors), the GANON
-> bridge is proven against the real package on desktop, and imports resolve. The
-> `assemble` + Chaquopy wheel resolution happen on the build machine. Bonded's
-> `setup/` WiFi-recovery is a Phase-2 port (pulls the `iot/` package).
+> **Verified on real hardware.** Both APKs build, and `GanonOnDeviceTest`
+> (`connectedAndroidTest`) runs the real GANON stack on a physical Galaxy S8
+> (Android 9): a known Shaw positive fires at `prob_tp=0.8967` — **identical to the
+> cloud** — and silence stays quiet. So the older on-device numpy/scipy/skimage
+> reproduce the cloud decision exactly. Bonded's `setup/` WiFi-recovery is a
+> Phase-2 port (pulls the `iot/` package).
+
+## Provision a device (USB)
+
+`tools/provision.sh` (copied beside each APK by the build) is a one-command
+USB/ADB provisioner — auto-detects the flavor from the APK, installs it, sets
+**Device Owner** (`<applicationId>/com.stillhouse.sensor.admin.DeviceOwnerReceiver`
+— the class is the code namespace for *both* flavors), grants mic+location, and
+watches logcat until it enrolls.
+
+```bash
+cd stillhouse/kit        # or kit_knox
+./provision.sh           # clean install on a FACTORY-FRESH device (no Google acct)
+./provision.sh --update  # push a new build, keep Device Owner + identity (no wipe)
+./provision.sh --wipe    # guided factory reset (required to reload a Device Owner)
+```
+
+On **PENDING**, approve the device in admin → *Pending Phones* (pick a site; it
+adopts `<CODEWORD>-NNN` in ~90 s). A Knox-OTP device auto-accepts and logs
+**ENROLLED**. App label on the device is "Acoustic Monitor". Device Owner can't be
+adb-removed, so reloading a provisioned device needs `--wipe`.
 
 ## G8 feasibility (acknowledged; new fleet is the target)
 
