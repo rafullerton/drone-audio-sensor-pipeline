@@ -35,31 +35,10 @@ android {
         buildConfigField("String", "DEFAULT_DPS_SYMMETRIC_KEY", "\"\"")
         buildConfigField("String", "DEFAULT_IOT_HUB_CONNECTION_STRING", "\"\"")
 
-        // arm64/armv7 for the fleet + x86_64 for the emulator. Chaquopy ships
-        // prebuilt CPython + wheels for exactly these ABIs.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        // arm64 for the fleet (S8/new) + x86_64 for the emulator. These are the
+        // ABIs Chaquopy has cp310 wheels for across numpy/scipy/scikit-image.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { cppFlags += "-std=c++17"; arguments += "-DANDROID_STL=c++_shared" } }
-
-        // ---- Chaquopy: the REAL GANON v6p matcher runs in embedded CPython ----
-        // The ganon-v4 package is staged into src/main/python by tools/stage_ganon.sh
-        // (gitignored, proprietary). Only the MATCHER needs Python — numpy/scipy/
-        // scikit-image (match_template). We DELIBERATELY do NOT install scikit-learn
-        // or joblib: Chaquopy has neither the sklearn 1.8.0 the .joblib gate is
-        // pickled with (it caps at 1.3.2) nor onnxruntime. Instead the gate ships as
-        // a pure-numpy RandomForest evaluator (ganon_gate_np.py + gate_rf.npz),
-        // proven bit-identical to sklearn end-to-end (max |dP(TP)|=0 over the Shaw
-        // fixtures). Versions unpinned so Chaquopy resolves its inter-compatible set.
-        // FINAL BUILD-TIME GATE: re-run the fixture matcher parity on Chaquopy's
-        // numpy/scipy/skimage (older than desktop) — match_template + spectrogram are
-        // stable APIs so low risk, but confirm before field use.
-        python {
-            buildPython("python3.11")
-            pip {
-                install("numpy")
-                install("scipy")
-                install("scikit-image")
-            }
-        }
     }
 
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
@@ -114,6 +93,38 @@ android {
     kotlinOptions { jvmTarget = "17" }
     sourceSets { getByName("main") { java.srcDirs("src/main/kotlin") } }
     packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES") } }
+}
+
+// ---- Chaquopy: the REAL GANON v6p matcher runs in embedded CPython ----
+// The ganon-v4 package is staged into src/main/python by tools/stage_ganon.sh
+// (gitignored, proprietary). Only the MATCHER needs Python — numpy/scipy/
+// scikit-image (scipy.signal.spectrogram, skimage.feature.match_template). We
+// DELIBERATELY do NOT install scikit-learn or joblib: Chaquopy has neither the
+// sklearn 1.8.0 the .joblib gate is pickled with (it caps at 1.3.2) nor
+// onnxruntime. The gate ships as a pure-numpy RandomForest evaluator
+// (ganon_gate_np.py + gate_rf.npz), bit-identical to sklearn end-to-end
+// (max |dP(TP)|=0 over the Shaw fixtures).
+//
+// Python 3.10: the only version Chaquopy has scipy 1.8.1 + scikit-image 0.18.3 +
+// numpy for across arm64/x86_64, AND new enough for ganon-v4's `X | None`
+// annotations. Versions unpinned so Chaquopy resolves its inter-compatible set
+// (scipy 1.8.1 pins numpy<1.25 -> numpy 1.23.3).
+// FINAL BUILD-TIME GATE: re-run the fixture matcher parity on this older stack —
+// match_template + spectrogram are stable APIs so low risk, but confirm.
+chaquopy {
+    defaultConfig {
+        version = "3.10"
+        buildPython("python3.10")
+        pip {
+            // Pin the mutually-consistent cp310 set Chaquopy has: scipy 1.8.1
+            // requires numpy<1.25, so pin numpy 1.23.3 (else the resolver pulls
+            // numpy 1.26.2 and warns of an ABI mismatch). scikit-image 0.18.3 is
+            // the ceiling and is happy with numpy 1.23.
+            install("numpy==1.23.3")
+            install("scipy==1.8.1")
+            install("scikit-image==0.18.3")
+        }
+    }
 }
 
 dependencies {

@@ -5,6 +5,7 @@ import android.util.Log
 import com.stillhouse.sensor.event.EventMessage
 import com.stillhouse.sensor.location.GeoPoint
 import com.stillhouse.sensor.location.LocationProvider
+import com.stillhouse.sensor.location.LocationStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -129,19 +130,25 @@ class EventUploadQueue(
         // Best-effort: replay persisted messages into the in-memory lane. Detection
         // messages are idempotent on the server (event_id + kind + ts), so a
         // duplicate after a crash is harmless.
-        var e = msgSpool.peekOldest()
         var guard = 0
-        while (e != null && guard++ < 10_000) {
+        while (guard++ < 10_000) {
+            val entry = msgSpool.peekOldest() ?: break   // stable binding for the closure
             runCatching {
-                val j = JSONObject(String(e.payload, Charsets.UTF_8))
-                val loc = if (j.has("_lat"))
-                    GeoPoint(j.getDouble("_lat"), j.getDouble("_lon"), j.optDouble("_alt", 0.0)) else null
-                priority.addLast(Pending(RawMessage(j), loc, e.id))
+                val j = JSONObject(String(entry.payload, Charsets.UTF_8))
+                val loc = if (j.has("_lat")) GeoPoint(
+                    latitude = j.getDouble("_lat"),
+                    longitude = j.getDouble("_lon"),
+                    altitude = if (j.isNull("_alt")) null else j.optDouble("_alt", 0.0),
+                    accuracyM = null,
+                    provider = "spool",
+                    timestampMs = j.optLong("_ts", 0L),
+                    status = LocationStatus.LAST_KNOWN,
+                ) else null
+                priority.addLast(Pending(RawMessage(j), loc, entry.id))
             }
-            msgSpool.delete(e.id)
-            e = msgSpool.peekOldest()
+            msgSpool.delete(entry.id)
         }
-        if (guard > 0) Log.i(TAG, "recovered $guard spooled messages")
+        if (guard > 1) Log.i(TAG, "recovered ${guard - 1} spooled messages")
     }
 
     /** A message rehydrated from spool (already-built JSON). */
