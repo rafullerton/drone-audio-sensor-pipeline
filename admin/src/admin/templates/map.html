@@ -14,6 +14,7 @@
     <span class="lg"><i class="dot" style="background:#f59e0b"></i>stale</span>
     <span class="lg"><i class="dot" style="background:#ef4444"></i>offline</span>
     <span class="lg"><i class="ring"></i>live detection</span>
+    <span class="lg"><i class="trk"></i>track (red OWA · amber car · grey unsure)</span>
   </span>
 </section>
 
@@ -31,6 +32,7 @@
     border:1.5px solid #0b0f14; }
   .map-legend .ring { width:13px; height:13px; border-radius:50%; display:inline-block;
     border:2px solid #ff2e63; background:rgba(255,46,99,.28); }
+  .map-legend .trk { width:18px; height:0; display:inline-block; border-top:3px solid #ff2e63; }
   #map { height:72vh; min-height:460px; border-radius:8px; background:#0d1117; }
   /* dark popups to match the console */
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
@@ -56,10 +58,13 @@
   L.tileLayer(MC.tile_url, { attribution:MC.attribution, maxZoom:19 }).addTo(map);
   var sensorLayer = L.layerGroup().addTo(map);
   var ringLayer   = L.layerGroup().addTo(map);
+  var trackLayer  = L.layerGroup().addTo(map);
 
   var markers = {};    // dev -> circleMarker
   var byDev   = {};    // dev -> latest sensor record
   var rings   = {};    // dev -> { marker, last (client ms) }
+  var tracks  = {};    // track_id -> { line, head, site }
+  var TRKCOL  = { owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
   var site    = "";    // "" = all sites
   var lastNow = 0;     // server ms of the last poll (detection cursor)
 
@@ -148,6 +153,56 @@
   }
   setInterval(animateRings, 100);
 
+  /* Fused tracks from the tracker service: one polyline + head marker per
+     track, keyed by track_id, class-coloured. The server owns the artifact
+     lifecycle (tracks age out of tracks:live) — we just mirror the list. */
+  function trackVisible(tr) { return site === "" || tr.site === site; }
+
+  function upsertTracks(features) {
+    var seen = {};
+    (features || []).forEach(function (f) {
+      var pr = f.properties || {};
+      var id = pr.track_id; if (!id) return;
+      var coords = (f.geometry || {}).coordinates || [];
+      if (coords.length < 2) return;
+      seen[id] = 1;
+      var latlngs = coords.map(function (c) { return [c[1], c[0]]; });  // [lon,lat] -> [lat,lon]
+      var col = TRKCOL[pr["class"]] || TRKCOL.uncertain;
+      var label = "<strong>" + (pr["class"] || "?").toUpperCase() + "</strong> " +
+                  Math.round((pr.confidence || 0) * 100) + "%<br>" +
+                  (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s · " : "") +
+                  (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°<br>" : "") +
+                  pr.n_sensors + " sensors · " + (pr.fences_crossed || 0) + " fences";
+      var tr = tracks[id];
+      if (!tr) {
+        tr = tracks[id] = {
+          site: pr.site || "",
+          line: L.polyline(latlngs, { color:col, weight:3, opacity:0.85, dashArray:"1 6" }),
+          head: L.circleMarker(latlngs[latlngs.length - 1],
+                  { radius:6, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:1 }),
+        };
+        tr.line.bindPopup(label); tr.head.bindPopup(label);
+      } else {
+        tr.site = pr.site || "";
+        tr.line.setLatLngs(latlngs); tr.line.setStyle({ color:col });
+        tr.head.setLatLng(latlngs[latlngs.length - 1]); tr.head.setStyle({ fillColor:col });
+        tr.line.setPopupContent(label); tr.head.setPopupContent(label);
+      }
+      var show = trackVisible(tr);
+      [tr.line, tr.head].forEach(function (ly) {
+        if (show) { if (!trackLayer.hasLayer(ly)) trackLayer.addLayer(ly); }
+        else if (trackLayer.hasLayer(ly)) trackLayer.removeLayer(ly);
+      });
+    });
+    Object.keys(tracks).forEach(function (id) {
+      if (!seen[id]) {
+        trackLayer.removeLayer(tracks[id].line);
+        trackLayer.removeLayer(tracks[id].head);
+        delete tracks[id];
+      }
+    });
+  }
+
   /* Zoom to encompass exactly the visible (selected-site) sensors — capped so a
      handful of close sensors don't blow up to street level or a lone sensor to
      the whole state. */
@@ -168,6 +223,13 @@
     Object.keys(rings).forEach(function (dev) {          // drop rings outside the selected site
       var s = byDev[dev];
       if (site !== "" && s && s.site !== site) { ringLayer.removeLayer(rings[dev].marker); delete rings[dev]; }
+    });
+    Object.keys(tracks).forEach(function (id) {          // re-apply track visibility
+      var tr = tracks[id], show = trackVisible(tr);
+      [tr.line, tr.head].forEach(function (ly) {
+        if (show) { if (!trackLayer.hasLayer(ly)) trackLayer.addLayer(ly); }
+        else if (trackLayer.hasLayer(ly)) trackLayer.removeLayer(ly);
+      });
     });
     updateCount();
     fitVisible();
@@ -191,6 +253,7 @@
       lastNow = j.now || lastNow;
       upsertSensors(j.sensors || []);
       (j.detections || []).forEach(trigger);
+      upsertTracks(j.tracks || []);
     } catch (e) { /* transient — retry next tick */ }
   }
   setInterval(poll, POLL_MS);

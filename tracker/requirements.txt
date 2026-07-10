@@ -1,5 +1,5 @@
-# Offline fusion engine — numpy only. (Live service / Cosmos / Redis deps are
-# added when the P2 service lands.)
+# Fusion engine (numpy) + live service (redis stream consumer).
 numpy>=1.24
+redis>=5.0
 # dev/test
 pytest>=7.4

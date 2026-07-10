@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
  */
 class DetectorHarness(
     private val ring: RingBuffer,
-    private val detector: SpecterDetector,
+    private val detector: EdgeDetector,
     private val onResult: (DetectionResult) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

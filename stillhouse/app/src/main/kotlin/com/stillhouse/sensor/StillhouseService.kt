@@ -13,6 +13,8 @@ import com.stillhouse.sensor.audio.RingBuffer
 import com.stillhouse.sensor.audio.RingCapture
 import com.stillhouse.sensor.detect.DetectionResult
 import com.stillhouse.sensor.detect.DetectorHarness
+import com.stillhouse.sensor.detect.EdgeDetector
+import com.stillhouse.sensor.detect.GanonChaquopyDetector
 import com.stillhouse.sensor.detect.SpecterDetector
 import com.stillhouse.sensor.event.Distiller
 import com.stillhouse.sensor.event.EventAudioPump
@@ -62,7 +64,7 @@ class StillhouseService : Service() {
     private lateinit var location: LocationProvider
     private lateinit var ring: RingBuffer
     private lateinit var capture: RingCapture
-    private lateinit var detector: SpecterDetector
+    private lateinit var detector: EdgeDetector
     private lateinit var harness: DetectorHarness
     private lateinit var distiller: Distiller
     private lateinit var pump: EventAudioPump
@@ -86,7 +88,7 @@ class StillhouseService : Service() {
         ring = RingBuffer(StillhouseConfig.SAMPLE_RATE_HZ, StillhouseConfig.RING_SECONDS) { timeSync.nowMs() }
         capture = RingCapture(this, ring) { timeSync.nowMs() }
 
-        detector = SpecterDetector.create(this)
+        detector = createDetector()
         queue = EventUploadQueue(this, filesDir, StillhouseConfig.SPOOL_MAX_BYTES, location)
         pump = EventAudioPump(this, ring, queue, location)
         distiller = Distiller(pump) { timeSync.nowMs() }
@@ -124,6 +126,17 @@ class StillhouseService : Service() {
         captureEnabled = enabled
         if (enabled) harness.start() else harness.stop()
         Log.i(TAG, "capture_enabled=$enabled")
+    }
+
+    /** Build the configured detector backend. GANON (real, via Chaquopy) is the
+     *  default; if it can't start (Chaquopy/GANON pkg missing) fall back to the
+     *  native placeholder so the sensor still runs rather than crash-looping. */
+    private fun createDetector(): EdgeDetector {
+        if (StillhouseConfig.DETECTOR_BACKEND == "ganon") {
+            runCatching { return GanonChaquopyDetector.create(this) }
+                .onFailure { Log.e(TAG, "GANON backend failed to start; falling back to native: ${it.message}") }
+        }
+        return SpecterDetector.create(this)
     }
 
     /** Detector verdicts feed the event engine; keep the latest for the UI. */
