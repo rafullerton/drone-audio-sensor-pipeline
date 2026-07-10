@@ -145,7 +145,14 @@ object DeviceHealthSnapshot {
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val percent = if (level >= 0 && scale > 0) (level * 100) / scale else -1
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+        // "On external power" = a charger is physically connected (AC/USB/wireless),
+        // NOT just BATTERY_STATUS_CHARGING. Devices with a battery-protection cap
+        // (e.g. Samsung "Protect battery" ~80%) sit plugged-in reporting
+        // NOT_CHARGING; keying only on CHARGING/FULL mislabels them as "on battery"
+        // when the charger is right there. EXTRA_PLUGGED is the authoritative signal.
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val charging = plugged != 0 ||
+                status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
         val tempDeciC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
         val voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)

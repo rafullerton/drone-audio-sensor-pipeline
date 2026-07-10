@@ -1,6 +1,9 @@
 package com.stillhouse.sensor
 
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
+import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -68,8 +71,13 @@ class MainActivity : AppCompatActivity() {
         b.valueLastUpload.text = if (lastUpAge >= 0) "${lastUpAge}s ago" else "never"
         b.valueUpSince.text = upSinceFmt.format(Date(now - elapsed))
         b.valueUptime.text = formatUptime(elapsed)
+        // On-power = a charger is plugged in (⚡), even if a battery-protection cap
+        // (~80%) has the OS reporting NOT_CHARGING — matches the SoH `charging` field.
+        val plugged = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         b.valueBattery.text =
-            if (pct >= 0) String.format(Locale.US, "%d%%  ·  %.1f°C", pct, tempC) else "—"
+            (if (pct >= 0) String.format(Locale.US, "%d%%  ·  %.1f°C", pct, tempC) else "—") +
+            (if (plugged != 0) "  ⚡ charging" else "  · on battery")
         b.valueVersion.text = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
         b.valueEnrollment.text = enrollment(id)
     }
