@@ -120,7 +120,12 @@ async def run() -> None:
 
     if not REDIS_URL:
         raise SystemExit("REDIS_URL is required")
-    r = aioredis.from_url(REDIS_URL, decode_responses=False)
+    # socket_timeout must exceed the XREADGROUP block interval: newer redis-py
+    # applies it to blocking reads, and the default tripped mid-block (observed
+    # with redis 8.x against Azure gov Redis).
+    r = aioredis.from_url(REDIS_URL, decode_responses=False,
+                          socket_timeout=REFUSE_INTERVAL_S + 15,
+                          socket_connect_timeout=10, health_check_interval=30)
     await r.ping()
     try:
         await r.xgroup_create(STREAM, GROUP, id="$", mkstream=True)
@@ -167,6 +172,8 @@ async def run() -> None:
                 last_fuse, dirty = now, False
         except asyncio.CancelledError:
             break
+        except aioredis.TimeoutError:
+            continue  # blocked read with no traffic — an idle tick, not an error
         except Exception:
             log.exception("tracker loop error; retrying in 5s")
             await asyncio.sleep(5)
