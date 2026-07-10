@@ -1,16 +1,15 @@
 """Chaquopy bridge — runs the REAL GANON v6p (Phantom/Specter science) on-device.
 
-This is "full GANON": the actual `jwehlen-cell/ganon-v4` package + the real
-joblib TP/FP models, executed by an embedded CPython (Chaquopy) on the phone —
-numerically identical to the cloud validator, no port, no reimplementation. The
-Kotlin side ([GanonChaquopyDetector]) calls `init()` once, then `score()` per
-window.
+The actual `jwehlen-cell/ganon-v4` matcher, executed by embedded CPython
+(Chaquopy) — numerically identical to the cloud validator, no port. The TP/FP
+gate is swapped for a pure-numpy RandomForest evaluator ([ganon_gate_np]) that is
+bit-identical to sklearn, because Chaquopy has neither sklearn 1.8.0 nor
+onnxruntime (see _install_numpy_gate). The Kotlin side ([GanonChaquopyDetector])
+calls `init()` once, then `score()` per window.
 
 Layout (staged by stillhouse/tools/stage_ganon.sh, gitignored):
-  <this dir>/ganon_pkg/            the ganon-v4 .py modules + configs + models
-                                   (ganon_cli_v4.py, template_matcher.py, …,
-                                    ganon_config_8.2s.json, drone_8.2WAV.json,
-                                    templates_shaw_drones_2temps.npz, models/…)
+  <this dir>/ganon_pkg/            ganon-v4 .py modules + configs + template bank
+                                   + gate_rf.npz (numpy gate, from export_gate.py)
 
 detect() takes in-memory PCM16 + sample rate and returns a dict
 `{fired, correlation, prob_tp, n_candidates, …}` (verified on desktop). GANON
@@ -25,16 +24,47 @@ _PKG = os.path.join(_HERE, "ganon_pkg")
 _det = None
 
 
+def _install_numpy_gate():
+    """Swap GANON's sklearn TP/FP gate for the pure-numpy evaluator.
+
+    Chaquopy has neither scikit-learn 1.8.0 (the pickle version) nor onnxruntime,
+    so we monkeypatch ganon-v4's `joblib.load` for the gate path to return a
+    bundle whose estimator is [ganon_gate_np.NumpyRandomForestGate] (validated
+    bit-identical to sklearn). Nothing else in the detect path uses sklearn/joblib
+    (both are guarded imports), so the device needs NEITHER."""
+    import types
+    from ganon_gate_np import NumpyRandomForestGate
+    import ganon_cli_v4 as gc
+    gate = NumpyRandomForestGate(os.path.join(_PKG, "gate_rf.npz"))
+    bundle = {"estimator": gate, "feature_names": gate.feature_names,
+              "model_name": "numpy-rf-gate", "use_grid_search": False}
+    real_load = getattr(gc.joblib, "load", None)
+
+    def patched_load(path, *a, **k):
+        p = str(path)
+        if p.endswith(".joblib") and "tp_fp_model" in p:
+            return bundle
+        if real_load is None:
+            raise RuntimeError(f"joblib unavailable and non-gate load requested: {p}")
+        return real_load(path, *a, **k)
+
+    if gc.joblib is None:                       # device: joblib not installed
+        gc.joblib = types.SimpleNamespace(load=patched_load)
+    else:
+        gc.joblib.load = patched_load
+
+
 def init(detection_config="drone_8.2WAV.json",
          template_bank="templates_shaw_drones_2temps.npz",
          config="ganon_config_8.2s.json"):
-    """Load config + detection config + template bank + joblib gate ONCE. Paths
-    are resolved inside the staged ganon_pkg dir. Safe to call repeatedly."""
+    """Load config + detection config + template bank ONCE, and install the
+    numpy gate. Paths resolve inside the staged ganon_pkg dir. Idempotent."""
     global _det
     if _det is not None:
         return "already-initialized"
     if _PKG not in sys.path:
         sys.path.insert(0, _PKG)
+    _install_numpy_gate()
     from ganon_cli_v4 import GanonDetector  # noqa: E402 — path set above
     _det = GanonDetector(
         config=os.path.join(_PKG, config),

@@ -40,22 +40,24 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild { cmake { cppFlags += "-std=c++17"; arguments += "-DANDROID_STL=c++_shared" } }
 
-        // ---- Chaquopy: the REAL GANON v6p runs in embedded CPython ----
-        // The ganon-v4 package + joblib models are staged into src/main/python by
-        // tools/stage_ganon.sh (gitignored, proprietary). sklearn is PINNED to
-        // 1.8.0 because the .joblib TP/FP models are pickled with it (same hard
-        // pin as the cloud validator); numpy/scipy/scikit-image are current.
-        // NOTE (build machine): if Chaquopy's Android repo lacks a pinned wheel,
-        // bump to the nearest available version and RE-VALIDATE against the frozen
-        // fixtures in data/examples/ — parity is the ship gate.
+        // ---- Chaquopy: the REAL GANON v6p matcher runs in embedded CPython ----
+        // The ganon-v4 package is staged into src/main/python by tools/stage_ganon.sh
+        // (gitignored, proprietary). Only the MATCHER needs Python — numpy/scipy/
+        // scikit-image (match_template). We DELIBERATELY do NOT install scikit-learn
+        // or joblib: Chaquopy has neither the sklearn 1.8.0 the .joblib gate is
+        // pickled with (it caps at 1.3.2) nor onnxruntime. Instead the gate ships as
+        // a pure-numpy RandomForest evaluator (ganon_gate_np.py + gate_rf.npz),
+        // proven bit-identical to sklearn end-to-end (max |dP(TP)|=0 over the Shaw
+        // fixtures). Versions unpinned so Chaquopy resolves its inter-compatible set.
+        // FINAL BUILD-TIME GATE: re-run the fixture matcher parity on Chaquopy's
+        // numpy/scipy/skimage (older than desktop) — match_template + spectrogram are
+        // stable APIs so low risk, but confirm before field use.
         python {
             buildPython("python3.11")
             pip {
                 install("numpy")
                 install("scipy")
                 install("scikit-image")
-                install("scikit-learn==1.8.0")
-                install("joblib")
             }
         }
     }
