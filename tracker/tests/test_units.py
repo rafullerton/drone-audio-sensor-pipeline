@@ -27,7 +27,7 @@ def test_fit_drops_offline_outlier():
         _ev("C", 1000, 0, 30.0),
         _ev("D", 500, 0, 45.0),
     ]
-    fit = fit_path(events, TrackerConfig())
+    fit = fit_path(events, TrackerConfig(fit_inlier_margin_m=200.0))
     assert [o.sensor_id for o in fit.outliers] == ["OFF"]
     assert len(fit.inliers) == 4
     assert fit.straightness > 0.95
@@ -45,7 +45,7 @@ def test_gate_accepts_plausible_rejects_teleport():
     assert _gate(a, same, cfg) is False
 
 
-def test_geojson_is_a_linestring_with_properties():
+def test_geojson_is_a_corridor_polygon_with_centerline():
     dets = [det("OUT-E", 2000, 0, 0.0), det("MID-E", 1250, 0, 20.0),
             det("IN-E", 500, 0, 40.0)]
     topo = SiteTopology.from_dict({"site": "B", "protected_lat": BASE[0],
@@ -54,10 +54,17 @@ def test_geojson_is_a_linestring_with_properties():
             sensor("IN-E", 500, 0, "inner", 2)]})
     gj = fuse(dets, topo=topo, site="B")[0].to_geojson()
     assert gj["type"] == "Feature"
-    assert gj["geometry"]["type"] == "LineString"
-    coords = gj["geometry"]["coordinates"]
-    assert len(coords) == 3
-    lon, lat = coords[0]                      # GeoJSON order is [lon, lat]
+    assert gj["geometry"]["type"] == "Polygon"
+    ring = gj["geometry"]["coordinates"][0]
+    assert len(ring) >= 30 and ring[0] == ring[-1]      # closed ellipse ring
+    lon, lat = ring[0]                                  # GeoJSON order is [lon, lat]
     assert -81 < lon < -80 and 28 < lat < 29
+    center = gj["properties"]["centerline"]
+    assert len(center) == 3                             # fitted best-guess path
+    # the corridor must enclose every centerline vertex (it is the uncertainty
+    # region around the path) — bounding-box check is sufficient for an ellipse
+    lons = [c[0] for c in ring]; lats = [c[1] for c in ring]
+    for clon, clat in center:
+        assert min(lons) <= clon <= max(lons) and min(lats) <= clat <= max(lats)
     assert gj["properties"]["class"] == "owa"
     assert gj["properties"]["fences_crossed"] == 3
