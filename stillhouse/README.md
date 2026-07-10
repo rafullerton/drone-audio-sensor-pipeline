@@ -95,28 +95,40 @@ below).
   first build.**
 - **The detector is REAL GANON (Chaquopy).** `detect/GanonChaquopyDetector.kt` +
   `app/src/main/python/ganon_bridge.py` run the actual `jwehlen-cell/ganon-v4`
-  package + the real joblib TP/FP models in embedded CPython — the same
-  `GanonDetector(...).detect(pcm16, sr)` the cloud validator runs, so a phone
-  decision equals a cloud decision. Verified on desktop (returns
-  `{fired, correlation, prob_tp, …}`; models load under sklearn 1.8.0). The native
+  `GanonDetector(...).detect(pcm16, sr)` in embedded CPython — the same matcher the
+  cloud validator runs, so a phone decision equals a cloud decision. The native
   `cpp/` matcher is a **fallback placeholder** (`DETECTOR_BACKEND="native"`);
   GANON is the default.
 
-### On-device GANON (Chaquopy)
-The ganon-v4 package + models are **staged, not committed** (proprietary, like
+### On-device GANON — matcher in Python, gate in numpy
+The ganon-v4 package is **staged, not committed** (proprietary, like
 `validator/ganon_v4_pkg`) by `tools/stage_ganon.sh` into
-`app/src/main/python/ganon_pkg/` (gitignored). Chaquopy (`com.chaquo.python`)
-embeds CPython and pip-installs numpy/scipy/scikit-image/**scikit-learn==1.8.0**/
-joblib for arm64/armv7/x86_64. sklearn is hard-pinned to 1.8.0 because the
-`.joblib` gate models are pickled with it — the **same** pin the cloud carries.
+`app/src/main/python/ganon_pkg/` (gitignored). Chaquopy (`com.chaquo.python` 16.1)
+embeds CPython and pip-installs only **numpy / scipy / scikit-image** for
+arm64/armv7/x86_64 — the packages GANON's **matcher** needs
+(`scipy.signal.spectrogram`, `skimage.feature.match_template`).
 
-> ⚠ **Build-machine risk:** if Chaquopy's Android wheel repo lacks a pinned
-> version (esp. `scikit-learn==1.8.0`), the pip step fails. Fallbacks: bump to the
-> nearest Chaquopy-available version and **re-validate against the frozen
-> fixtures** (`data/examples/{shaw_known_positives,quiet_room_patrick}`) — parity
-> is the ship gate — or export the sklearn gate to ONNX (version-independent) and
-> run only the matcher in Python. `ganon_cli_v4.py` imports cleanly on Android
-> (numpy + scipy only at module top; matplotlib/Qt/obspy are lazy).
+The **TP/FP gate does NOT use scikit-learn on-device.** Chaquopy caps sklearn at
+1.3.2 (can't load the gate's 1.8.0 joblib pickle) and has no onnxruntime wheel. So
+we ship the gate's *structure*: `tools/export_gate.py` (run where sklearn 1.8.0
+exists) flattens the `SimpleImputer → RandomForest(300)` into `gate_rf.npz`, and
+[`ganon_gate_np.py`](app/src/main/python/ganon_gate_np.py) evaluates it in **pure
+numpy**, monkeypatched into GANON's gate seam (`ganon_bridge._install_numpy_gate`)
+so `detect()` is otherwise unchanged.
+
+**Validated bit-exact:** `export_gate.py` refuses to emit a gate whose numpy
+`predict_proba` differs from sklearn's (max |ΔP(TP)| < 1e-9 over 2000 rows incl.
+NaN); and end-to-end on the Shaw known-positive fixtures the numpy gate reproduces
+`detect()`'s `fired` + `prob_tp` with **max |ΔP(TP)| = 0** (e.g. 0.803/0.897/0.837,
+identical to sklearn). The device needs **no sklearn, no joblib, no onnx** — only
+numpy/scipy/scikit-image.
+
+> ⚠ **Remaining build-time gate:** Chaquopy's numpy/scipy/scikit-image are older
+> than desktop (1.26/1.8/0.18 vs 2.x/1.18/0.26). The gate is version-independent
+> (our numpy code + exported trees), but re-run the **matcher** fixture parity on
+> the Chaquopy stack before field use — `match_template`/`spectrogram` are stable
+> APIs so the risk is low, but confirm. `ganon_cli_v4.py` imports cleanly on
+> Android (numpy + scipy at module top; sklearn/joblib guarded, Qt/obspy lazy).
 
 ## Build — both APKs (USB + Knox)
 
