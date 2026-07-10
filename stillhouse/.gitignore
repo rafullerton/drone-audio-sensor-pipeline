@@ -16,4 +16,8 @@ app/src/main/assets/specter/
 # staged at build by tools/stage_ganon.sh — NEVER committed (same as
 # validator/ganon_v4_pkg). A fresh clone runs the stage script before building.
 app/src/main/python/ganon_pkg/
+# Kit dirs are build output: the APK + a copy of tools/provision.sh (the canonical
+# source), placed there by build_apks.sh so a kit is self-contained.
+kit/
+kit_knox/
 .DS_Store

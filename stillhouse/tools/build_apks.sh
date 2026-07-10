@@ -41,10 +41,13 @@ VC="$(grep -E 'versionCode *=' app/build.gradle.kts | grep -oE '[0-9]+' | head -
 mkdir -p kit kit_knox
 cp app/build/outputs/apk/standard/release/app-standard-release.apk "kit/dronesensor-sh${VC}-usb.apk"
 cp app/build/outputs/apk/knox/release/app-knox-release.apk       "kit_knox/connectivity-agent-sh${VC}.apk"
+# Ship the provisioner beside each APK so a kit is self-contained (cd kit && ./provision.sh).
+cp tools/provision.sh kit/provision.sh
+cp tools/provision.sh kit_knox/provision.sh
 
 echo "==> 4/4  done"
-echo "  USB : kit/dronesensor-sh${VC}-usb.apk"
-echo "  Knox: kit_knox/connectivity-agent-sh${VC}.apk"
+echo "  USB : kit/dronesensor-sh${VC}-usb.apk        (cd kit && ./provision.sh)"
+echo "  Knox: kit_knox/connectivity-agent-sh${VC}.apk (cd kit_knox && ./provision.sh)"
 echo
 echo "De-obfuscation maps (keep per build for field crash traces):"
 echo "  app/build/outputs/mapping/standardRelease/mapping.txt"
