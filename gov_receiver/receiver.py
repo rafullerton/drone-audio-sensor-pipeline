@@ -29,10 +29,12 @@ Env:
 """
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import json as jsonlib
 import logging
 import os
+import signal
 import threading
 import time
 import uuid
@@ -53,6 +55,15 @@ from geo_site import locate
 
 log = logging.getLogger("gov_receiver")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+# The azure-storage-blob SDK logs every HTTP request/response at INFO, which
+# drowns the receiver's OWN logs — during the 2026-07-11 surge the log ring held
+# only seconds and incident triage was blind. Silence the SDK's HTTP chatter.
+for _noisy in ("azure.core.pipeline.policies.http_logging_policy", "azure.storage"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+# Set on SIGTERM so the poller finishes its in-flight batch (blobs it already
+# downloaded) before the container exits, instead of leaving a swap gap.
+_stop_poll = threading.Event()
 
 REDIS_URL = os.environ["RECV_REDIS_URL"]
 ACCOUNT = os.environ.get("RECV_ACCOUNT", "govinboundmchmr")
@@ -61,6 +72,11 @@ ACCOUNT_KEY = os.environ.get("RECV_ACCOUNT_KEY", "")
 SAS = os.environ.get("RECV_SAS", "")           # sender's one secret + HTTP bearer
 HTTP_PORT = int(os.environ.get("RECV_HTTP_PORT", "8099"))
 POLL_S = float(os.environ.get("RECV_POLL_S", "3"))
+# Process this many zips concurrently per poll pass. The old serial loop couldn't
+# keep up under the 2026-07-11 OCONUS surge (~7x baseline) and — worse — processed
+# blobs in the SDK's lexicographic order, so a burst of GE.* zips starved SH.* at
+# the head of the queue (Shaw archival fell to ~1% for a couple hours).
+POLL_CONCURRENCY = int(os.environ.get("RECV_POLL_CONCURRENCY", "8"))
 # SAS/blob listener gate. RECV_POLL_ENABLED=0 leaves the DIRECT HTTP path serving
 # but does NOT start the blob poller — so uploaded *.zip blobs ACCUMULATE in the
 # container (not consumed/deleted) and can be inspected before we trust ingest.
@@ -128,8 +144,10 @@ def _site_ring_for(group, lat=None, lon=None) -> tuple[str, str]:
         # GROUP_US wins when set; else geolocate (don't silently default to OWA).
         us = GROUP_US[g.upper()] if g.upper() in GROUP_US else locate(lat, lon)["us"]
     elif g:
-        site = g
-        us = locate(lat, lon)["us"]
+        # Unmapped group: geolocate rather than leaking the raw code as the site
+        # label. The group is still preserved in the device_id (GOV-<GROUP>-<hash>).
+        info = locate(lat, lon)
+        site, us = info["site"], info["us"]
     else:
         info = locate(lat, lon)
         site, us = info["site"], info["us"]
@@ -287,36 +305,63 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
 
 
 # ---- SAS path: poll the gov blob, download, process, delete -----------------
+def _process_zip(cc, name: str, up_ms: int) -> None:
+    """Download → handle → (park under failed/ on error) → delete. Runs in a worker
+    thread; handle()/Redis/soundfile are all thread-safe. NEVER destroys a packet a
+    bug couldn't process (the 2026-07-08 lesson: delete-in-finally ate 19 packets)."""
+    try:
+        data = cc.download_blob(name).readall()
+    except Exception as e:  # noqa: BLE001 — list/download race; just retry next pass
+        log.warning("download %s failed: %s — retry next pass", name, e)
+        return
+    try:
+        handle(data, "SAS", "gov", "gov-sas", up_ms)
+    except Exception as e:  # noqa: BLE001 — failure → park bytes under failed/ THEN
+        try:                # consume, so data survives + the queue can't wedge on a
+            cc.upload_blob("failed/" + name, data, overwrite=True)  # poison zip.
+            log.error("SAS zip %s FAILED (%s) — parked under failed/, not ingested", name, e)
+            _stat(mapping={"last_fail_ms": int(time.time() * 1000),
+                           "last_fail_blob": name}, incr={"zips_failed": 1})
+        except Exception:  # noqa: BLE001 — even quarantine failed: leave original for retry
+            log.error("SAS zip %s failed AND quarantine failed — left in place", name)
+            return
+    try:
+        cc.delete_blob(name)  # consume
+    except Exception as e:  # noqa: BLE001
+        log.warning("delete %s failed: %s", name, e)
+
+
 def poll_blob() -> None:
     cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
-    log.info("SAS path: polling %s/%s every %.0fs", ACCOUNT, CONTAINER, POLL_S)
-    while True:
-        _stat(mapping={"last_poll_ms": int(time.time() * 1000)})  # poller liveness
-        try:
-            for b in cc.list_blobs():
-                # Skip non-zips AND our own quarantine prefix (failed/*.zip would
-                # otherwise be re-listed and reprocessed forever).
-                if not b.name.lower().endswith(".zip") or b.name.startswith("failed/"):
-                    continue
-                up_ms = int(b.last_modified.timestamp() * 1000) if b.last_modified else int(time.time() * 1000)
-                data = cc.download_blob(b.name).readall()
-                # NEVER destroy a packet a bug couldn't process (the 2026-07-08
-                # lesson: delete-in-finally ate 19 packets). Success → consume;
-                # failure → park the bytes under failed/ THEN consume, so the
-                # data survives for reprocessing and the queue can't wedge on a
-                # poison zip. If even the quarantine copy fails, the outer except
-                # leaves the original in place for retry next cycle.
-                try:
-                    handle(data, "SAS", "gov", "gov-sas", up_ms)
-                except Exception as e:  # noqa: BLE001
-                    cc.upload_blob("failed/" + b.name, data, overwrite=True)
-                    log.error("SAS zip %s FAILED (%s) — parked under failed/, not ingested", b.name, e)
-                    _stat(mapping={"last_fail_ms": int(time.time() * 1000),
-                                   "last_fail_blob": b.name}, incr={"zips_failed": 1})
-                cc.delete_blob(b.name)  # consume
-        except Exception as e:  # noqa: BLE001
-            log.warning("SAS poll error: %s", e)
-        time.sleep(POLL_S)
+    log.info("SAS path: polling %s/%s every %.0fs (concurrency=%d)",
+             ACCOUNT, CONTAINER, POLL_S, POLL_CONCURRENCY)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=POLL_CONCURRENCY) as pool:
+        while not _stop_poll.is_set():
+            _stat(mapping={"last_poll_ms": int(time.time() * 1000)})  # poller liveness
+            try:
+                # Skip non-zips AND our quarantine prefix (failed/*.zip would re-list
+                # forever). FAIR ORDER: process OLDEST-uploaded first across ALL
+                # stations, not the SDK's lexicographic name order — else a surge from
+                # an early-sorting site (GE.*) starves later ones (SH.*) at the head of
+                # the queue. Concurrency drains the whole listed batch in parallel so
+                # no station backs up behind another.
+                blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
+                         if b.name.lower().endswith(".zip") and not b.name.startswith("failed/")]
+                blobs.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
+                if blobs:
+                    futs = []
+                    for name, lm in blobs:
+                        if _stop_poll.is_set():
+                            break  # graceful: stop taking new work, let in-flight finish
+                        up_ms = int(lm.timestamp() * 1000) if lm else int(time.time() * 1000)
+                        futs.append(pool.submit(_process_zip, cc, name, up_ms))
+                    concurrent.futures.wait(futs)
+                    if not _stop_poll.is_set():
+                        continue  # drain hard: re-list immediately instead of sleeping
+            except Exception as e:  # noqa: BLE001
+                log.warning("SAS poll error: %s", e)
+            _stop_poll.wait(POLL_S)  # interruptible sleep — wakes immediately on SIGTERM
+    log.info("SAS poller stopped (SIGTERM) — in-flight batch drained")
 
 
 # ---- DIRECT path: HTTP endpoint the sender POSTs the zip to ------------------
@@ -346,19 +391,35 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(202); self.end_headers(); self.wfile.write(b'{"ok":true}')
 
 
+_httpd: ThreadingHTTPServer | None = None
+
+
 def serve_http() -> None:
-    srv = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), Handler)
+    global _httpd
+    _httpd = ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), Handler)
     log.info("DIRECT path: POST :%d/gov/upload (Bearer <SAS>)", HTTP_PORT)
-    srv.serve_forever()
+    _httpd.serve_forever()
+
+
+def _on_sigterm(signum, frame):  # noqa: ARG001
+    log.info("SIGTERM — draining poller, stopping HTTP")
+    _stop_poll.set()
+    if _httpd is not None:  # shutdown() must run OFF the serve_forever thread
+        threading.Thread(target=_httpd.shutdown, daemon=True).start()
 
 
 if __name__ == "__main__":
     _r.ping()
+    signal.signal(signal.SIGTERM, _on_sigterm)  # graceful drain on revision swap
     log.info("gov dual-receiver up — quad=%s owa=%s", QUAD_STREAM, OWA_STREAM)
+    poll_thread = None
     if POLL_ENABLED:
-        threading.Thread(target=poll_blob, daemon=True).start()
+        poll_thread = threading.Thread(target=poll_blob, daemon=True)
+        poll_thread.start()
     else:
         log.warning("SAS/blob poller DISABLED (RECV_POLL_ENABLED=0) — *.zip blobs "
                     "will accumulate in %s/%s for inspection; DIRECT path still serves",
                     ACCOUNT, CONTAINER)
-    serve_http()
+    serve_http()                       # blocks until SIGTERM shuts it down
+    if poll_thread is not None:
+        poll_thread.join(timeout=25)   # let the poller finish its in-flight batch
