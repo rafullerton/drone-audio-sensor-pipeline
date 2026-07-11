@@ -254,6 +254,28 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
               duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
               lat=lat, lon=lon, alt=alt)
         n += 1
+    # Audio-delivery liveness for the admin Sensors page. The AST voice gate
+    # stamps sensors:audio for the QUAD ring only (it's a sidecar on audio_bursts);
+    # OWA-ring (OCONUS → Thrifty) stations have NO other stamper, so they never
+    # appear despite ingesting + detecting fine. Stamp it here for OWA devices —
+    # same schema the AST gate writes, so list_sensors renders them identically.
+    if stream == OWA_STREAM and n > 0:
+        try:
+            hb = jsonlib.dumps({
+                "last_ms": captured_ms,
+                "recv_ms": int(time.time() * 1000),
+                "site": site, "origin": origin, "sample_rate": str(sr),
+                "lat": "" if lat is None else str(lat),
+                "lon": "" if lon is None else str(lon),
+                "alt": "" if alt is None else str(alt),
+                "ring": "owa",  # lets the admin badge OCONUS/OWA routing later
+            })
+            p = _r.pipeline(transaction=False)
+            p.hset(b"sensors:audio", device_id.encode(), hb.encode())
+            p.hincrby(b"sensors:audio_count", device_id.encode(), n)
+            p.execute()
+        except Exception:  # noqa: BLE001 — liveness stamp is best-effort, never blocks ingest
+            pass
     ingress_lat = int(time.time() * 1000) - ingress_ms
     log.info("[%s] %s: %d bursts, cap=%s ingress->xadd %dms, decode+enc %.0fms (site=%s, ring=%s, loc=%s)",
              path_tag, device_id, n, captured_ms, ingress_lat,
