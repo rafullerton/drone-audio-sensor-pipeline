@@ -158,4 +158,19 @@ def fuse(detections: list[dict], topo: SiteTopology | None = None,
             tr.state = TrackState.TENTATIVE
             tr.confidence = round(tr.confidence * cfg.hint_confidence_scale, 3)
         tracks.append(tr)
+
+    # Greedy chaining can leave a 2-sensor FRAGMENT of an object that already
+    # confirmed (leftover events seed a second chain). A hint that overlaps a
+    # confirmed track in time is almost certainly that same object — drop it;
+    # the analyst's eye is already on the confirmed corridor.
+    spans = [(t.path[0].t_ms, t.path[-1].t_ms) for t in tracks
+             if t.state is TrackState.CONFIRMED and t.path]
+    if spans:
+        margin = 300_000
+        def _overlaps(t):
+            lo, hi = t.path[0].t_ms, t.path[-1].t_ms
+            return any(lo <= s_hi + margin and hi >= s_lo - margin
+                       for s_lo, s_hi in spans)
+        tracks = [t for t in tracks
+                  if t.state is TrackState.CONFIRMED or not _overlaps(t)]
     return tracks
