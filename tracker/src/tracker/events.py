@@ -26,6 +26,7 @@ class SensorEvent:
     n_hits: int
     validator: str
     det_ids: list[str]
+    ring: str = "quad"   # "quad" | "owa" — drives default acoustic radius
 
 
 def _time_of(det: dict, cfg: TrackerConfig) -> int | None:
@@ -48,12 +49,16 @@ def eventize(detections: list[dict], cfg: TrackerConfig) -> list[SensorEvent]:
         lat, lon, t = _num(d.get("lat")), _num(d.get("lon")), _time_of(d, cfg)
         if lat is None or lon is None or t is None:
             continue
+        v = (d.get("validator") or d.get("model_name") or "").lower()
+        ring = "owa" if (d.get("ring") == "owa"
+                         or "thrifty" in v or "owa" in v) else "quad"
         rows.append({
             "sensor_id": d.get("device_id") or d.get("sensor_id") or "?",
             "lat": lat, "lon": lon, "t": t,
             "score": _num(d.get("ae_peak")) or _num(d.get("score")) or 0.0,
             "validator": d.get("validator") or d.get("model_name") or "",
             "det_id": d.get("id") or "",
+            "ring": ring,
         })
     rows.sort(key=lambda r: (r["sensor_id"], r["t"]))
 
@@ -68,12 +73,14 @@ def eventize(detections: list[dict], cfg: TrackerConfig) -> list[SensorEvent]:
             cluster.append(rows[j])
             j += 1
         peak = max(cluster, key=lambda r: r["score"])
+        ring = "owa" if any(r["ring"] == "owa" for r in cluster) else "quad"
         events.append(SensorEvent(
             sensor_id=peak["sensor_id"], lat=peak["lat"], lon=peak["lon"],
             t_peak=peak["t"], t_start=cluster[0]["t"], t_end=cluster[-1]["t"],
             peak_score=peak["score"], n_hits=len(cluster),
             validator=peak["validator"],
             det_ids=[r["det_id"] for r in cluster if r["det_id"]],
+            ring=ring,
         ))
         i = j
     events.sort(key=lambda e: e.t_peak)

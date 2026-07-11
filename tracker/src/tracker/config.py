@@ -28,12 +28,20 @@ class TrackerConfig:
 
     # ── Eventization ─────────────────────────────────────────────────────────
     # Collapse repeated hits from the SAME sensor within this gap into one event
-    # (peak-SNR time ~ closest approach).
-    event_merge_gap_s: float = _f("TRACKER_EVENT_MERGE_GAP_S", 8.0)
-    # Acoustic range fallback when a sensor has no per-node radius in topology.
-    # Loud OWA airframes are audible from KILOMETRES away — a hit only places the
-    # object inside a km-scale ball, so this drives the corridor width and the
-    # fit tolerance below.
+    # (peak-SNR time ~ closest approach). Must exceed the detector's per-device
+    # suppression window (30 s as of 2026-07-11) or every re-fire during one
+    # pass becomes its own event at the same position and seeds duplicate
+    # chains. 45 s = suppression + margin; separate passes stay distinct.
+    event_merge_gap_s: float = _f("TRACKER_EVENT_MERGE_GAP_S", 45.0)
+    # Acoustic range by detection ring — drives corridor width and the fit
+    # tolerance.  Per-sensor topology overrides these defaults.
+    # Quad (commercial DJI-class): sensors hear them at ~300 m.
+    # OWA (Shahed / fixed-wing): large airframe, audible at ~10 km (was 5 km;
+    # raised 2026-07-11).
+    quad_detect_radius_m: float = _f("TRACKER_QUAD_RADIUS_M", 300.0)
+    owa_detect_radius_m:  float = _f("TRACKER_OWA_RADIUS_M",  10000.0)
+    # Legacy single-value fallback; keep for topology.radius_for() callers that
+    # don't have ring info and for the fit inlier margin.
     default_detect_radius_m: float = _f("TRACKER_DETECT_RADIUS_M", 2000.0)
 
     # ── Association gating ───────────────────────────────────────────────────
@@ -43,6 +51,9 @@ class TrackerConfig:
     speed_min_mps: float = _f("TRACKER_SPEED_MIN_MPS", 2.0)
     speed_max_mps: float = _f("TRACKER_SPEED_MAX_MPS", 70.0)
     max_link_gap_s: float = _f("TRACKER_MAX_LINK_GAP_S", 120.0)
+    # OWA sensors sit 10-25 km apart; a legitimate pass between two of them
+    # takes minutes. Links where EITHER end is an owa-ring event use this gap.
+    max_link_gap_owa_s: float = _f("TRACKER_MAX_LINK_GAP_OWA_S", 600.0)
 
     # ── Confirmation (the false-positive kill) ───────────────────────────────
     # A track is only "real" once it crosses enough distinct sensors and (when a
@@ -62,6 +73,11 @@ class TrackerConfig:
     straight_owa: float = _f("TRACKER_STRAIGHT_OWA", 0.85)
     # segment-speed coefficient of variation above this reads as road-like
     speed_cv_car: float = _f("TRACKER_SPEED_CV_CAR", 0.5)
+
+    # ── Corridor ─────────────────────────────────────────────────────────────
+    # Minimum corridor half-width. The drawn corridor narrows as constraints
+    # accumulate (dwell time, multi-sensor intersection) but never below this.
+    corridor_floor_m: float = _f("TRACKER_CORRIDOR_FLOOR_M", 500.0)
 
     # ── Robust path fit ──────────────────────────────────────────────────────
     # Greedy outlier removal: drop the worst-fitting event beyond this residual

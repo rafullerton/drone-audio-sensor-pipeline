@@ -31,11 +31,14 @@ def _inbound(fit: PathFit, topo: SiteTopology) -> bool | None:
 
 
 def _corridor(path: list[Vertex], ref: tuple[float, float],
-              velocity_enu: tuple[float, float], n_points: int = 36) -> list:
+              velocity_enu: tuple[float, float], floor_m: float = 500.0,
+              n_points: int = 36) -> list:
     """The track's uncertainty region: an ellipse elongated along the motion
-    direction that encloses every vertex plus its acoustic uncertainty. A hit
-    only places the object within ~radius of the sensor, so the honest artifact
-    is this wide corridor — never a line between sensor positions."""
+    direction. Each hit constrains the object to within ~uncertainty of that
+    sensor, and for a near-straight track the constraints must ALL hold, so the
+    cross-track width is the INTERSECTION of the per-sensor bands — not the
+    union. (The union drew a corridor that swallowed sensors which never fired;
+    silence there already ruled that space out.) More sensors → narrower."""
     pts = [to_enu(v.lat, v.lon, *ref) for v in path]
     us = [v.uncertainty_m for v in path]
     vx, vy = velocity_enu
@@ -50,9 +53,21 @@ def _corridor(path: list[Vertex], ref: tuple[float, float],
     lo = min(a - u for a, u in zip(alongs, us))
     hi = max(a + u for a, u in zip(alongs, us))
     a_semi = max((hi - lo) / 2.0, max(us))
-    b_semi = max(abs(c) + u for c, u in zip(crosses, us))
     mid = (hi + lo) / 2.0
-    cx, cy = mid * ux, mid * uy               # ellipse centre in ENU
+    # Cross-track: a straight track at offset δ from the fitted line satisfies
+    # sensor i iff |c_i - δ| <= u_i  →  δ ∈ ∩[c_i - u_i, c_i + u_i].
+    c_lo = max(c - u for c, u in zip(crosses, us))
+    c_hi = min(c + u for c, u in zip(crosses, us))
+    if c_lo > c_hi:
+        # inconsistent bands (curved path / stale event) — fall back to the
+        # spread of the sensor offsets themselves
+        c_mid = sum(crosses) / len(crosses)
+        half = max(abs(c - c_mid) for c in crosses)
+        c_lo, c_hi = c_mid - half, c_mid + half
+    b_semi = max((c_hi - c_lo) / 2.0, floor_m)
+    c_off = (c_hi + c_lo) / 2.0                # band centre, off the fit line
+    cx = mid * ux - c_off * uy
+    cy = mid * uy + c_off * ux
     ring = []
     for k in range(n_points):
         th = 2.0 * math.pi * k / n_points
@@ -71,15 +86,31 @@ def _track_from(chain, fit: PathFit, topo: SiteTopology, cfg: TrackerConfig,
     inbound = _inbound(fit, topo)
     cls, conf, feats = classify(fit, inbound, fences, cfg)
 
+    def _radius(e) -> float:
+        default = (cfg.owa_detect_radius_m if e.ring == "owa"
+                   else cfg.quad_detect_radius_m)
+        return topo.radius_for(e.sensor_id, default) if topo else default
+
+    def _uncertainty(e) -> float:
+        """Dwell narrows a hit's uncertainty: hearing the object for time T at
+        speed v means a chord of ~T*v through the sensor's radius-r circle, so
+        the closest approach was <= sqrt(r² - (Tv/2)²). A long dwell means it
+        passed near the sensor; a single fire means it clipped the edge (still
+        ~r). Slop covers the 30 s fire-cadence quantisation of the dwell."""
+        r = _radius(e)
+        speed = max(fit.speed_mps, 0.0)
+        half_chord = 0.5 * max(0.0, (e.t_end - e.t_start) / 1000.0) * speed
+        d_ca_max = math.sqrt(max(0.0, r * r - half_chord * half_chord))
+        slop = 15.0 * speed + 250.0
+        return min(r, max(cfg.corridor_floor_m, d_ca_max + slop))
+
     path = [
-        Vertex(lat=e.lat, lon=e.lon, t_ms=e.t_peak,
-               uncertainty_m=(topo.radius_for(e.sensor_id, cfg.default_detect_radius_m)
-                              if topo else cfg.default_detect_radius_m))
+        Vertex(lat=e.lat, lon=e.lon, t_ms=e.t_peak, uncertainty_m=_uncertainty(e))
         for e in fit.inliers
     ]
     members = [d for e in fit.inliers for d in (e.det_ids or [e.sensor_id])]
     updated = max((e.t_peak for e in fit.inliers), default=0)
-    corridor = _corridor(path, fit.ref, fit.velocity_enu)
+    corridor = _corridor(path, fit.ref, fit.velocity_enu, cfg.corridor_floor_m)
 
     return Track(
         track_id=tid, site=site, cls=cls, confidence=conf, path=path,
