@@ -47,6 +47,16 @@ class EventAudioPump(
     @Volatile var pumpedBursts = 0L; private set
     @Volatile var gapsSkipped = 0L; private set
     @Volatile var lastPumpMs = 0L; private set
+    @Volatile var armedCount = 0L; private set
+    @Volatile var pumpErrors = 0L; private set
+    @Volatile var lastPumpError = ""; private set
+
+    /** One-line internal state for SoH — lets the pump be debugged remotely. */
+    fun debugState(): String = synchronized(lock) {
+        "evt=${if (eventId.isEmpty()) "-" else eventId} cur=$cursorMs tgt=$targetThroughMs " +
+        "newest=${ring.newestMs()} pumped=$pumpedBursts gaps=$gapsSkipped armed=$armedCount " +
+        "errs=$pumpErrors${if (lastPumpError.isNotEmpty()) " last=" + lastPumpError else ""}"
+    }
 
     // Messages are forwarded straight to the priority lane.
     override fun onMessage(msg: EventMessage) = queue.enqueueMessage(msg)
@@ -56,6 +66,7 @@ class EventAudioPump(
             if (eventId != this.eventId) {
                 this.eventId = eventId
                 cursorMs = fromMs
+                armedCount++
                 Log.i(TAG, "audio pump armed for $eventId from ${fromMs}")
             }
             if (toMs > targetThroughMs) targetThroughMs = toMs
@@ -84,18 +95,30 @@ class EventAudioPump(
             if (slice.startCapturedMs > from + 50) {
                 Log.w(TAG, "audio gap: wanted $from, got ${slice.startCapturedMs}")
             }
-            val pcmBytes = shortsToBytesLe(slice.pcm)
-            val (payload, codec) = flac.encode(pcmBytes)
-            queue.enqueueAudio(
-                AudioBurstSender.Burst(
-                    flac = payload, sequence = seq++,
-                    capturedMs = slice.startCapturedMs,
-                    sampleRate = slice.sampleRate,
-                    durationMs = ((slice.pcm.size * 1000L) / slice.sampleRate).toInt(),
-                    codec = if (codec.isBlank()) "pcm16" else codec,
-                    lat = loc?.latitude, lon = loc?.longitude, alt = loc?.altitude,
+            // A failure on ONE burst must never wedge the pump at that cursor
+            // forever (it did — encode/enqueue threw, the service retried the
+            // same burst every second, and event audio silently stopped). Record
+            // the error for SoH, advance past the burst, keep going.
+            try {
+                val pcmBytes = shortsToBytesLe(slice.pcm)
+                val (payload, codec) = flac.encode(pcmBytes)
+                queue.enqueueAudio(
+                    AudioBurstSender.Burst(
+                        flac = payload, sequence = seq++,
+                        capturedMs = slice.startCapturedMs,
+                        sampleRate = slice.sampleRate,
+                        durationMs = ((slice.pcm.size * 1000L) / slice.sampleRate).toInt(),
+                        codec = if (codec.isBlank()) "pcm16" else codec,
+                        lat = loc?.latitude, lon = loc?.longitude, alt = loc?.altitude,
+                    )
                 )
-            )
+            } catch (t: Throwable) {
+                pumpErrors++
+                lastPumpError = t.toString().take(140)
+                Log.e(TAG, "burst [$from,$to] failed; skipping past it", t)
+                synchronized(lock) { cursorMs += burstMs }
+                continue
+            }
             synchronized(lock) { cursorMs += burstMs }
             pumpedBursts++
             lastPumpMs = System.currentTimeMillis()

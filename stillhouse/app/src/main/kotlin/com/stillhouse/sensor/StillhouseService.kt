@@ -194,10 +194,14 @@ class StillhouseService : Service() {
                             // invisible (detections flowed, audio silently didn't).
                             put("captureRunning", capture.running)
                             put("captureRestarts", capture.restarts)
-                            put("ringAgeS", ((timeSync.nowMs() - ring.newestMs()) / 1000L).coerceAtLeast(0))
+                            put("ringAgeS", if (ring.newestMs() == 0L) -1
+                                else ((timeSync.nowMs() - ring.newestMs()) / 1000L).coerceAtLeast(0))
                             put("pumpedBursts", pump.pumpedBursts)
                             put("audioSent", queue.audioSentCount())
                             put("audioFailed", queue.audioFailedCount())
+                            put("pumpState", pump.debugState())
+                            put("spoolFailures", queue.spoolFailureCount())
+                            put("audioMemQueued", queue.memQueued())
                         }
                     if (sohUploader.post(soh, timeSync.nowMs(), loc))
                         lastSohOkMs = System.currentTimeMillis()   // "connected" + last-upload clock

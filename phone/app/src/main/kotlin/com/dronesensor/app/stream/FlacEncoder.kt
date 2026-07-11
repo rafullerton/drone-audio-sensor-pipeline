@@ -41,7 +41,9 @@ class FlacEncoder(private val sampleRateHz: Int) {
         if (!supported) return pcm16 to ""
         return try {
             encodeViaMediaCodec(pcm16) to CODEC_FLAC
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable, not Exception: codec glue can surface Errors, and ANY
+            // encode failure must degrade to raw PCM16 rather than propagate.
             Log.w(TAG, "FLAC encode failed; falling back to raw PCM16: $e")
             pcm16 to ""
         }
