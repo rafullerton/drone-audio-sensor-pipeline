@@ -133,6 +133,14 @@ class Config:
                     break
         if info is not None:
             return info.get("site", x_site or ""), info.get("origin", x_origin or "device")
+        # Codeword-derived site: phone ids are <CODEWORD>-<NNN> and never carry a
+        # site label — derive it server-side so bursts/segments/edge detections
+        # from an unmapped phone are still stamped (GRANITE-005 segments were
+        # landing with site="").
+        from .codewords import SITE_CODEWORDS
+        for site_name, cw in SITE_CODEWORDS.items():
+            if device_id.startswith(cw + "-"):
+                return site_name, (x_origin or "device")
         return x_site or "", x_origin or "device"
 
     # Reject absurd payloads early. A 5s 16kHz FLAC burst is ~80-160 KB; cap
