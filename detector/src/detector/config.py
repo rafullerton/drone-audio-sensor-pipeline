@@ -49,7 +49,10 @@ class RedisConfig:
     # AE candidates (audio + evidence) go here for the Kilo validator to pick
     # up. Low volume — only bursts that pass the AE gate land here.
     candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
-    candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 5000))
+    # 2000 (was 5000): candidates are TRANSIENT — the validator consumes them in
+    # seconds, so a shallow ring is plenty. 5000 × ~40KB = ~200MB EACH was the bulk
+    # of the Redis memory that drove the 2026-07-11 eviction; 2000 keeps ~80MB.
+    candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 2000))
     # Output stage. "candidates" (default) = quad cascade: publish candidates
     # for the GANON validator. "detections" = OWA/Thrifty pipeline: publish a
     # confirmed detections-schema record DIRECT to `detections` (no validator).
