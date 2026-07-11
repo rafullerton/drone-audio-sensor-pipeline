@@ -56,12 +56,18 @@ def fit_path(events: list[SensorEvent], cfg: TrackerConfig) -> PathFit:
     ref = (evs[0].lat, evs[0].lon)
     dropped: list[SensorEvent] = []
 
+    def _margin(e) -> float:
+        # A residual within the event's acoustic radius is CONSISTENT with a
+        # real pass (the sensor heard it from that far) — never an outlier.
+        r = cfg.owa_detect_radius_m if e.ring == "owa" else cfg.quad_detect_radius_m
+        return max(cfg.fit_inlier_margin_m, r)
+
     while True:
         xy = np.array([to_enu(e.lat, e.lon, *ref) for e in evs])
         t_s = np.array([e.t_peak for e in evs], dtype=float) / 1000.0
         vel, resid = _fit_cv(xy, t_s)
         worst = int(resid.argmax())
-        if resid[worst] > cfg.fit_inlier_margin_m and len(evs) > cfg.min_sensors:
+        if resid[worst] > _margin(evs[worst]) and len(evs) > cfg.min_sensors:
             dropped.append(evs.pop(worst))
             continue
         break

@@ -30,14 +30,29 @@ def _speed_mps(a: SensorEvent, b: SensorEvent) -> float:
     return haversine(a.lat, a.lon, b.lat, b.lon) / dt
 
 
+def _radius(e: SensorEvent, cfg: TrackerConfig) -> float:
+    return cfg.owa_detect_radius_m if e.ring == "owa" else cfg.quad_detect_radius_m
+
+
 def _gate(a: SensorEvent, b: SensorEvent, cfg: TrackerConfig) -> bool:
+    """An event only places the object SOMEWHERE within the sensor's acoustic
+    radius, so the plausible-speed test must use the radius-adjusted bounds:
+    the object may have travelled as little as d - rA - rB or as much as
+    d + rA + rB between the two hits. Raw sensor-to-sensor speed rejects every
+    legitimate OWA link (10 km radii, 10-25 km sensor spacing -> apparent
+    'teleports')."""
     if b.sensor_id == a.sensor_id:
         return False
     dt = (b.t_peak - a.t_peak) / 1000.0
-    if dt <= 0 or dt > cfg.max_link_gap_s:
+    max_gap = (cfg.max_link_gap_owa_s if (a.ring == "owa" or b.ring == "owa")
+               else cfg.max_link_gap_s)
+    if dt <= 0 or dt > max_gap:
         return False
-    v = _speed_mps(a, b)
-    return cfg.speed_min_mps <= v <= cfg.speed_max_mps
+    d = haversine(a.lat, a.lon, b.lat, b.lon)
+    slack = _radius(a, cfg) + _radius(b, cfg)
+    v_min = max(0.0, d - slack) / dt
+    v_max = (d + slack) / dt
+    return v_min <= cfg.speed_max_mps and v_max >= cfg.speed_min_mps
 
 
 def _chain_mean_speed(chain: list[SensorEvent]) -> float | None:

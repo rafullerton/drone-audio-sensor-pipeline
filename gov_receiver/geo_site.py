@@ -35,6 +35,7 @@ _COUNTRIES = {
     "HU": "Hungary", "BG": "Bulgaria", "MD": "Moldova", "GE": "Georgia",
     "TW": "Taiwan", "TH": "Thailand", "VN": "Vietnam", "MY": "Malaysia",
     "SG": "Singapore", "ID": "Indonesia", "IN": "India", "PK": "Pakistan",
+    "PS": "Palestinian Territories",
     "EG": "Egypt", "JO": "Jordan", "PA": "Panama", "CO": "Colombia",
     "BR": "Brazil", "CL": "Chile", "PE": "Peru", "AR": "Argentina",
     "GU": "Guam", "PR": "Puerto Rico", "VI": "US Virgin Islands",

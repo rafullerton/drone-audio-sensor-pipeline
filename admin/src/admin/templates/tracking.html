@@ -1,0 +1,291 @@
+{% extends "base.html" %}
+{% block title %}Tracking · Drone Sensor Admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block content %}
+<div class="trk-bar">
+  <label for="trk-site">Site</label>
+  <select id="trk-site">
+    <option value="">All sites</option>
+    {% for s in sites %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+  </select>
+  <label for="trk-cls">Class</label>
+  <select id="trk-cls">
+    <option value="">All</option>
+    <option value="owa">OWA</option>
+    <option value="car">Car</option>
+    <option value="uncertain">Uncertain</option>
+  </select>
+  <span id="trk-count" class="muted"></span>
+</div>
+
+<div class="trk-layout">
+  <!-- Track table -->
+  <div class="trk-panel">
+    <table class="trk-table">
+      <thead>
+        <tr>
+          <th>Class</th>
+          <th>Site</th>
+          <th>Speed</th>
+          <th>Hdg</th>
+          <th>Sensors</th>
+          <th>Conf</th>
+          <th>Age</th>
+        </tr>
+      </thead>
+      <tbody id="trk-tbody">
+        <tr><td colspan="7" class="muted" style="text-align:center;padding:18px">No tracks</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Map -->
+  <div id="trk-map"></div>
+</div>
+
+<style>
+  main { max-width:none; padding:12px 18px; }
+  .trk-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:0 0 10px; }
+  .trk-bar label { color:var(--muted); font-size:13px; }
+  .trk-bar select { background:var(--bg); color:var(--text); border:1px solid var(--line);
+    border-radius:6px; padding:4px 8px; font-size:13px; }
+  #trk-count { font-size:12px; margin-left:4px; }
+  .trk-layout { display:flex; gap:14px; height:calc(100vh - 170px); min-height:480px; }
+  .trk-panel { width:380px; flex-shrink:0; overflow-y:auto; border:1px solid var(--line);
+    border-radius:8px; background:var(--card); }
+  .trk-table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  .trk-table thead th { position:sticky; top:0; background:var(--card);
+    padding:8px 10px; text-align:left; border-bottom:1px solid var(--line);
+    color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; }
+  .trk-table tbody tr { cursor:pointer; transition:background .12s; }
+  .trk-table tbody tr:hover { background:var(--hover, rgba(255,255,255,.05)); }
+  .trk-table tbody tr.active { background:rgba(255,255,255,.08); }
+  .trk-table td { padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  .trk-table tr:last-child td { border-bottom:none; }
+  .cls-pill { display:inline-block; padding:2px 7px; border-radius:4px; font-size:11px;
+    font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
+  .cls-owa { background:rgba(255,46,99,.18); color:#ff2e63; }
+  .cls-car { background:rgba(245,158,11,.18); color:#f59e0b; }
+  .cls-uncertain { background:rgba(139,152,165,.18); color:#8b98a5; }
+  #trk-map { flex:1; border-radius:8px; background:#0d1117; min-height:480px; }
+  .leaflet-control-layers { background:#161b22; color:var(--text); border:1px solid var(--line); }
+  .leaflet-control-layers label { color:var(--text); }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
+  .leaflet-popup-content { font-size:12.5px; }
+</style>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+(function () {
+  "use strict";
+  var MC      = {{ map_cfg | tojson }};
+  var POLL_MS = {{ poll_ms }};
+  var TRKCOL  = { owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+
+  var RADIUS_M = { quad: 300, owa: 10000 };
+  var INIT_SENSORS = {{ sensors | tojson }};
+
+  var SAT_URL  = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  var SAT_ATTR = "Tiles &copy; Esri &mdash; Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, GIS User Community";
+
+  var map = L.map("trk-map", { preferCanvas:true, worldCopyJump:true })
+              .setView([MC.lat, MC.lon], MC.zoom);
+  var baseMap = L.tileLayer(MC.tile_url, { attribution:MC.attribution, maxZoom:19 }).addTo(map);
+  var baseSat = L.tileLayer(SAT_URL, { attribution:SAT_ATTR, maxZoom:19 });
+  var radiusLayer    = L.layerGroup().addTo(map);
+  var corridorLayer  = L.layerGroup().addTo(map);
+  var centerLayer    = L.layerGroup().addTo(map);
+  L.control.layers(
+    { "Map": baseMap, "Satellite": baseSat },
+    {
+      "Detection radii": radiusLayer,
+      "Corridors": corridorLayer,
+      "Centerlines": centerLayer,
+    },
+    { collapsed:false, position:"topright" }
+  ).addTo(map);
+
+  var radiusCircles = {};  // dev -> L.circle
+  function upsertRadii(list) {
+    var seen = {};
+    (list || []).forEach(function (s) {
+      if (typeof s.lat !== "number" || typeof s.lon !== "number") return;
+      seen[s.dev] = 1;
+      var r_m = RADIUS_M[s.ring] || RADIUS_M.quad;
+      if (!radiusCircles[s.dev]) {
+        radiusCircles[s.dev] = L.circle([s.lat, s.lon], {
+          radius: r_m, color:"#8b98a5", weight:1, opacity:0.35,
+          fillOpacity:0.04, interactive:false,
+        }).addTo(radiusLayer);
+      } else {
+        radiusCircles[s.dev].setLatLng([s.lat, s.lon]);
+        radiusCircles[s.dev].setRadius(r_m);
+      }
+    });
+    Object.keys(radiusCircles).forEach(function (dev) {
+      if (!seen[dev]) { radiusLayer.removeLayer(radiusCircles[dev]); delete radiusCircles[dev]; }
+    });
+  }
+  upsertRadii(INIT_SENSORS);
+
+  var liveFeatures = [];   // last full track feature list from server
+  var trkMap = {};         // track_id -> {line, head, ctr, props}
+  var siteSel  = "";
+  var clsSel   = "";
+  var activeId = null;
+  var lastNow  = 0;
+
+  function col(cls) { return TRKCOL[cls] || TRKCOL.uncertain; }
+  function ageFmt(ms) {
+    var s = Math.round((Date.now() - ms) / 1000);
+    return s < 60 ? s + "s" : Math.round(s / 60) + "m";
+  }
+  function visible(pr) {
+    if (siteSel && pr.site !== siteSel) return false;
+    if (clsSel  && pr["class"] !== clsSel) return false;
+    return true;
+  }
+
+  function upsertTracks(features) {
+    liveFeatures = features || [];
+    var seen = {};
+    liveFeatures.forEach(function (f) {
+      var pr = f.properties || {};
+      var id = pr.track_id; if (!id) return;
+      var ring  = ((f.geometry || {}).coordinates || [])[0] || [];
+      var center = pr.centerline || [];
+      if (ring.length < 3) return;
+      seen[id] = 1;
+      var latlngs = ring.map(function (c) { return [c[1], c[0]]; });
+      var ctr = center.map(function (c) { return [c[1], c[0]]; });
+      var headPt = pr.head ? [pr.head[1], pr.head[0]]
+                           : (ctr.length ? ctr[ctr.length - 1] : latlngs[0]);
+      var c = col(pr["class"]);
+      var popup = "<strong>" + (pr["class"] || "?").toUpperCase() + "</strong> " +
+                  Math.round((pr.confidence || 0) * 100) + "% · " + (pr.site || "—") + "<br>" +
+                  (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s  " : "") +
+                  (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°<br>" : "") +
+                  pr.n_sensors + " sensors · " + (pr.fences_crossed || 0) + " fences";
+      var tr = trkMap[id];
+      if (!tr) {
+        tr = trkMap[id] = {
+          props: pr,
+          line: L.polygon(latlngs, { color:c, weight:2, opacity:0.75, dashArray:"4 6",
+                                      fillColor:c, fillOpacity:0.15 }),
+          head: L.circleMarker(headPt, { radius:7, color:"#0b0f14", weight:1.5,
+                                          fillColor:c, fillOpacity:1 }),
+          ctr: L.polyline(ctr, { color:c, weight:2, opacity:0.65, dashArray:"1 6" }),
+        };
+        tr.line.bindPopup(popup); tr.head.bindPopup(popup); tr.ctr.bindPopup(popup);
+        tr.line.on("click", function () { selectTrack(id); });
+        tr.head.on("click", function () { selectTrack(id); });
+      } else {
+        tr.props = pr;
+        tr.line.setLatLngs(latlngs); tr.line.setStyle({ color:c, fillColor:c });
+        tr.head.setLatLng(headPt); tr.head.setStyle({ fillColor:c });
+        tr.ctr.setLatLngs(ctr); tr.ctr.setStyle({ color:c });
+        tr.line.setPopupContent(popup); tr.head.setPopupContent(popup); tr.ctr.setPopupContent(popup);
+      }
+      applyMapViz(id, tr);
+    });
+    Object.keys(trkMap).forEach(function (id) {
+      if (!seen[id]) {
+        corridorLayer.removeLayer(trkMap[id].line);
+        corridorLayer.removeLayer(trkMap[id].head);
+        centerLayer.removeLayer(trkMap[id].ctr);
+        delete trkMap[id];
+        if (activeId === id) activeId = null;
+      }
+    });
+    renderTable();
+  }
+
+  function applyMapViz(id, tr) {
+    var show = visible(tr.props || {});
+    [tr.line, tr.head].forEach(function (ly) {
+      if (show) { if (!corridorLayer.hasLayer(ly)) corridorLayer.addLayer(ly); }
+      else if (corridorLayer.hasLayer(ly)) corridorLayer.removeLayer(ly);
+    });
+    if (show) { if (!centerLayer.hasLayer(tr.ctr)) centerLayer.addLayer(tr.ctr); }
+    else if (centerLayer.hasLayer(tr.ctr)) centerLayer.removeLayer(tr.ctr);
+  }
+
+  function renderTable() {
+    var tbody = document.getElementById("trk-tbody");
+    var shown = liveFeatures.filter(function (f) {
+      return visible(f.properties || {});
+    });
+    document.getElementById("trk-count").textContent =
+      shown.length ? shown.length + " track" + (shown.length > 1 ? "s" : "") : "No tracks";
+    if (!shown.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:18px">No tracks</td></tr>';
+      return;
+    }
+    // sort: OWA first, then by confidence desc
+    shown.sort(function (a, b) {
+      var ap = a.properties || {}, bp = b.properties || {};
+      var order = { owa:0, uncertain:1, car:2 };
+      var od = (order[ap["class"]] || 1) - (order[bp["class"]] || 1);
+      if (od !== 0) return od;
+      return (bp.confidence || 0) - (ap.confidence || 0);
+    });
+    tbody.innerHTML = shown.map(function (f) {
+      var pr = f.properties || {};
+      var id = pr.track_id || "";
+      var c = pr["class"] || "uncertain";
+      var active = (id === activeId) ? " class=\"active\"" : "";
+      var updated = pr.updated_ms ? ageFmt(pr.updated_ms) : "—";
+      return '<tr data-id="' + id + '"' + active + '>' +
+        '<td><span class="cls-pill cls-' + c + '">' + c + '</span></td>' +
+        '<td>' + (pr.site || "—") + '</td>' +
+        '<td>' + (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s" : "—") + '</td>' +
+        '<td>' + (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°" : "—") + '</td>' +
+        '<td>' + (pr.n_sensors || "—") + '</td>' +
+        '<td>' + Math.round((pr.confidence || 0) * 100) + '%</td>' +
+        '<td>' + updated + '</td>' +
+        '</tr>';
+    }).join("");
+    tbody.querySelectorAll("tr[data-id]").forEach(function (row) {
+      row.addEventListener("click", function () { selectTrack(row.dataset.id); });
+    });
+  }
+
+  function selectTrack(id) {
+    activeId = id;
+    var tr = trkMap[id]; if (!tr) return;
+    var bounds = tr.line.getBounds();
+    if (bounds.isValid()) map.fitBounds(bounds, { padding:[40, 40], maxZoom:14 });
+    renderTable();
+  }
+
+  // Filters
+  document.getElementById("trk-site").addEventListener("change", function () {
+    siteSel = this.value;
+    Object.keys(trkMap).forEach(function (id) { applyMapViz(id, trkMap[id]); });
+    renderTable();
+  });
+  document.getElementById("trk-cls").addEventListener("change", function () {
+    clsSel = this.value;
+    Object.keys(trkMap).forEach(function (id) { applyMapViz(id, trkMap[id]); });
+    renderTable();
+  });
+
+  setTimeout(function () { map.invalidateSize(); }, 0);
+
+  async function poll() {
+    try {
+      var res = await fetch("/api/map/state" + (lastNow ? "?since=" + lastNow : ""),
+                            { credentials:"same-origin", cache:"no-store" });
+      if (res.redirected) { location.reload(); return; }
+      if (!res.ok) return;
+      var j = await res.json();
+      lastNow = j.now || lastNow;
+      upsertRadii(j.sensors || []);
+      upsertTracks(j.tracks || []);
+    } catch (e) { /* transient */ }
+  }
+  setInterval(poll, POLL_MS);
+  poll();
+})();
+</script>
+{% endblock %}

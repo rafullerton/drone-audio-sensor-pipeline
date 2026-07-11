@@ -67,13 +67,17 @@ def to_record(fields: dict) -> dict | None:
     lat, lon = _num(f.get("lat")), _num(f.get("lon"))
     if lat is None or lon is None:
         return None
+    validator = f.get("validator") or f.get("model_name") or ""
+    v_low = validator.lower()
+    ring = f.get("ring") or ("owa" if ("thrifty" in v_low or "owa" in v_low) else "quad")
     rec = {
         "id": f.get("detection_id") or "",
         "device_id": f.get("device_id") or "?",
         "site": f.get("site") or "",
         "lat": lat, "lon": lon,
         "ae_peak": _num(f.get("ae_peak")) or 0.0,
-        "validator": f.get("validator") or f.get("model_name") or "",
+        "validator": validator,
+        "ring": ring,
     }
     for t in ("captured_ms", "received_ms", "confirmed_ms"):
         v = _num(f.get(t))

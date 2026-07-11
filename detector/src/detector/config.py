@@ -81,7 +81,9 @@ class GateConfig:
     min_seconds_over: float = field(default_factory=lambda: _env_float("MIN_SECONDS_OVER", 5.0))
     score_buffer_size: int = field(default_factory=lambda: _env_int("SCORE_BUFFER_SIZE", 6))
     suppression_window_seconds: int = field(
-        default_factory=lambda: _env_int("SUPPRESSION_WINDOW_SECONDS", 60)
+        # 30 s (was 60, changed 2026-07-11): denser re-fires while a drone stays
+        # in range gives the tracker more vertices per pass.
+        default_factory=lambda: _env_int("SUPPRESSION_WINDOW_SECONDS", 30)
     )
     state_ttl_seconds: int = field(default_factory=lambda: _env_int("STATE_TTL_SECONDS", 300))
     # Pre-scoring loudness floor (dBFS). DROPPED by default (2026-06-21): -120 is
