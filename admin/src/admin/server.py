@@ -510,6 +510,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def sensors_page(request: Request):
         p = await require(request)
         sensor_list, counts = await _sensors_with_soh(p)
+        sites = sorted({s.get("site") for s in sensor_list if s.get("site")})
         # no_auto_refresh: this page updates its table in place via /sensors/rows
         # (JS poll), so it opts out of base.html's whole-page meta refresh.
         return templates.TemplateResponse(
@@ -517,6 +518,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "sensors.html",
             {
                 "sensors": sensor_list, "counts": counts, "total": len(sensor_list),
+                "sites": sites,
                 "cfg": cfg, "principal": p, "no_auto_refresh": True,
                 "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
                 "detections_source": detections.source, "devices_source": devices.source,

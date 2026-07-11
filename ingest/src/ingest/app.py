@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
@@ -70,9 +71,53 @@ def create_app(
             format="%(asctime)s %(levelname)s %(name)s %(message)s",
         )
         await sink.connect()
+        # Gov stations get their SoH into sensors:soh from the blob receiver (they
+        # have no signed /v1/soh), so nothing wrote their HISTORY docs and the
+        # admin's history panels were empty for the whole OCONUS fleet. Sweep the
+        # hash and upsert advanced heartbeats — ingest owns soh_history, so gov
+        # history lives beside the phone docs with the same schema/idempotent ids.
+        if soh_history is not None:
+            app.state.gov_soh_task = asyncio.create_task(_gov_soh_sweep())
+
+    async def _gov_soh_sweep() -> None:
+        import redis.asyncio as aioredis
+
+        last: dict[str, int] = {}
+        client = aioredis.from_url(cfg.redis_url, decode_responses=True)
+        log = logging.getLogger("ingest.gov_soh")
+        log.info("gov SoH history sweeper up (60s cadence)")
+        while True:
+            try:
+                # One sweeper across scaled replicas (docs are idempotent by id,
+                # the lock just avoids duplicate Cosmos writes).
+                if await client.set("gov:soh_sweep_lock", "1", nx=True, ex=55):
+                    raw = await client.hgetall("sensors:soh")
+                    wrote = 0
+                    for dev, blob in raw.items():
+                        try:
+                            d = json.loads(blob)
+                        except (TypeError, ValueError):
+                            continue
+                        if d.get("deviceType") != "ENSCO station":
+                            continue  # phones write history via signed /v1/soh
+                        ts = d.get("sohReportedAtMs")
+                        if not isinstance(ts, (int, float)) or last.get(dev) == int(ts):
+                            continue
+                        d.setdefault("captured_ms", int(ts))
+                        await asyncio.to_thread(soh_history.write, dev, d)
+                        last[dev] = int(ts)
+                        wrote += 1
+                    if wrote:
+                        log.info("gov SoH history: %d station heartbeats", wrote)
+            except Exception as exc:  # noqa: BLE001 — sweeper must never die
+                log.warning("gov SoH sweep failed: %s", exc)
+            await asyncio.sleep(60)
 
     @app.on_event("shutdown")
     async def _shutdown() -> None:
+        task = getattr(app.state, "gov_soh_task", None)
+        if task is not None:
+            task.cancel()
         await sink.close()
 
     @app.get("/healthz")
