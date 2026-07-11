@@ -48,11 +48,16 @@ class EventUploadQueue(
 
     // In-memory priority lane; a copy is persisted to msgSpool so a crash can't drop it.
     private val priority = ConcurrentLinkedDeque<Pending>()
+    // RAM fallback for event audio when the ENCRYPTED DISK spool fails (Keystore
+    // trouble on some devices). RAM-only is Bonded's normal audio posture, so a
+    // bounded in-memory queue is an acceptable degraded mode — cap + drop-oldest.
+    private val audioMem = ConcurrentLinkedDeque<AudioBurstSender.Burst>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
 
     private data class Pending(val msg: EventMessage, val loc: GeoPoint?, val spoolId: String?)
+
 
     fun start() {
         if (job?.isActive == true) return
@@ -71,11 +76,24 @@ class EventUploadQueue(
         wake.trySend(Unit)
     }
 
-    /** Enqueue an event-audio burst (spooled, drained after all messages). */
+    /** Enqueue an event-audio burst (spooled, drained after all messages).
+     *  If the encrypted disk spool fails, fall back to a bounded RAM queue so
+     *  one broken Keystore never silences event audio. */
     fun enqueueAudio(b: AudioBurstSender.Burst) {
-        audioSpool.put(serializeBurst(b))
+        try {
+            audioSpool.put(serializeBurst(b))
+        } catch (t: Throwable) {
+            spoolFailures++
+            if (spoolFailures % 10 == 1) Log.e(TAG, "audio spool put failed (#$spoolFailures); using RAM fallback", t)
+            audioMem.addLast(b)
+            while (audioMem.size > MEM_CAP) audioMem.pollFirst()   // drop-oldest
+        }
         wake.trySend(Unit)
     }
+
+    @Volatile private var spoolFailures = 0
+    fun spoolFailureCount(): Int = spoolFailures
+    fun memQueued(): Int = audioMem.size
 
     fun spoolBytes(): Long = audioSpool.totalBytes()
     fun pendingMessages(): Int = priority.size
@@ -107,7 +125,21 @@ class EventUploadQueue(
                 }
                 continue
             }
-            // No messages: drain one audio burst.
+            // No messages: RAM-fallback bursts first (they don't survive a crash,
+            // so ship them soonest), then the disk spool.
+            val memBurst = audioMem.peekFirst()
+            if (memBurst != null) {
+                if (audioSender.send(memBurst)) {
+                    audioMem.pollFirst()
+                    sentItems++; audioSent++; lastUploadMs = System.currentTimeMillis()
+                    backoffMs = 1_000L
+                } else {
+                    audioFailed++
+                    backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+                    delay(backoffMs)
+                }
+                continue
+            }
             val entry = audioSpool.peekOldest()
             if (entry != null) {
                 val burst = deserializeBurst(entry.payload)
@@ -198,5 +230,5 @@ class EventUploadQueue(
         }
     } catch (t: Throwable) { Log.w(TAG, "burst deserialize failed: ${t.message}"); null }
 
-    companion object { private const val TAG = "EventUploadQueue" }
+    companion object { private const val TAG = "EventUploadQueue"; private const val MEM_CAP = 64 }
 }
