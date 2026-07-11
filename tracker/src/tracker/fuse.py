@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from .associate import build_chains, confirm
+from .associate import build_chains, confirm, refuted_by_silence
 from .classify import classify
 from .config import TrackerConfig
 from .events import eventize
@@ -123,22 +123,39 @@ def _track_from(chain, fit: PathFit, topo: SiteTopology, cfg: TrackerConfig,
 
 
 def fuse(detections: list[dict], topo: SiteTopology | None = None,
-         cfg: TrackerConfig | None = None, site: str = "") -> list[Track]:
-    """Fuse a batch of detections into confirmed Tracks. Isolated / incoherent
-    detections produce no track (that's the false-positive suppression)."""
+         cfg: TrackerConfig | None = None, site: str = "",
+         field: list[dict] | None = None) -> list[Track]:
+    """Fuse a batch of detections into Tracks. >= min_sensors distinct sensors
+    -> CONFIRMED. A 2-sensor chain publishes as TENTATIVE (an analyst hint, not
+    truth) unless refuted by negative evidence — its path crossing a healthy
+    silent sensor in `field`. Isolated / incoherent detections produce no
+    track."""
     cfg = cfg or TrackerConfig()
     topo = topo if topo is not None else EMPTY
     site = site or topo.site
 
+    def _status(evs) -> TrackState | None:
+        if confirm(evs, topo, cfg):
+            return TrackState.CONFIRMED
+        if (len({e.sensor_id for e in evs}) >= cfg.min_sensors_hint
+                and not refuted_by_silence(evs, field, cfg)):
+            return TrackState.TENTATIVE
+        return None
+
     events = eventize(detections, cfg)
     tracks: list[Track] = []
     for idx, chain in enumerate(build_chains(events, cfg)):
-        if not confirm(chain, topo, cfg):
+        if _status(chain) is None:
             continue
         fit = fit_path(chain, cfg)
-        # a chain can lose sensors to outlier removal — re-check confirmation
-        if not confirm(fit.inliers, topo, cfg):
+        # a chain can lose sensors to outlier removal — re-check on the inliers
+        state = _status(fit.inliers)
+        if state is None:
             continue
         tid = f"trk-{site or 'x'}-{chain[0].t_peak}-{idx}"
-        tracks.append(_track_from(chain, fit, topo, cfg, site, tid))
+        tr = _track_from(chain, fit, topo, cfg, site, tid)
+        if state is TrackState.TENTATIVE:
+            tr.state = TrackState.TENTATIVE
+            tr.confidence = round(tr.confidence * cfg.hint_confidence_scale, 3)
+        tracks.append(tr)
     return tracks

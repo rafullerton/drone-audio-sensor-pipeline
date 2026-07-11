@@ -17,6 +17,8 @@ touches >= min_sensors distinct sensors and (when fences are defined)
 
 from __future__ import annotations
 
+import math
+
 from .config import TrackerConfig
 from .events import SensorEvent
 from .geo import haversine
@@ -43,16 +45,17 @@ def _gate(a: SensorEvent, b: SensorEvent, cfg: TrackerConfig) -> bool:
     'teleports')."""
     if b.sensor_id == a.sensor_id:
         return False
+    owa = a.ring == "owa" or b.ring == "owa"
     dt = (b.t_peak - a.t_peak) / 1000.0
-    max_gap = (cfg.max_link_gap_owa_s if (a.ring == "owa" or b.ring == "owa")
-               else cfg.max_link_gap_s)
+    max_gap = cfg.max_link_gap_owa_s if owa else cfg.max_link_gap_s
     if dt <= 0 or dt > max_gap:
         return False
     d = haversine(a.lat, a.lon, b.lat, b.lon)
     slack = _radius(a, cfg) + _radius(b, cfg)
     v_min = max(0.0, d - slack) / dt
     v_max = (d + slack) / dt
-    return v_min <= cfg.speed_max_mps and v_max >= cfg.speed_min_mps
+    speed_cap = cfg.speed_max_owa_mps if owa else cfg.speed_max_mps
+    return v_min <= speed_cap and v_max >= cfg.speed_min_mps
 
 
 def _chain_mean_speed(chain: list[SensorEvent]) -> float | None:
@@ -106,3 +109,44 @@ def confirm(chain: list[SensorEvent], topo: SiteTopology, cfg: TrackerConfig) ->
         if len(topo.fences_crossed(sensor_ids)) < cfg.min_fences:
             return False
     return True
+
+
+def _seg_dist_m(a: SensorEvent, b: SensorEvent, lat: float, lon: float) -> float:
+    """Distance (m) from point (lat, lon) to the segment a->b, equirect approx
+    centred on the point."""
+    cos_lat = math.cos(math.radians(lat))
+    ax = (a.lon - lon) * 111_000.0 * cos_lat
+    ay = (a.lat - lat) * 111_000.0
+    bx = (b.lon - lon) * 111_000.0 * cos_lat
+    by = (b.lat - lat) * 111_000.0
+    dx, dy = bx - ax, by - ay
+    l2 = dx * dx + dy * dy
+    if l2 <= 0:
+        return math.hypot(ax, ay)
+    t = max(0.0, min(1.0, -(ax * dx + ay * dy) / l2))
+    return math.hypot(ax + t * dx, ay + t * dy)
+
+
+def refuted_by_silence(chain: list[SensorEvent], field: list[dict] | None,
+                       cfg: TrackerConfig) -> bool:
+    """Negative evidence for sub-threshold chains: True if the chain's direct
+    path runs DEEP inside the acoustic radius of a healthy same-site sensor
+    that did NOT fire. A real object could not have skipped it, so the chain
+    is probably unrelated false positives. `field` = recently-alive sensors
+    [{device_id, lat, lon, ring}]; the caller applies the freshness filter.
+    (Sim sensor ids are TEST-<real id>; compare with the prefix stripped.)"""
+    if not field:
+        return False
+    heard = {e.sensor_id.removeprefix("TEST-") for e in chain}
+    evs = sorted(chain, key=lambda e: e.t_peak)
+    for s in field:
+        sid = (s.get("device_id") or "").removeprefix("TEST-")
+        if not sid or sid in heard:
+            continue
+        r = (cfg.owa_detect_radius_m if s.get("ring") == "owa"
+             else cfg.quad_detect_radius_m)
+        limit = r * cfg.neg_evidence_factor
+        for a, b in zip(evs, evs[1:]):
+            if _seg_dist_m(a, b, float(s["lat"]), float(s["lon"])) < limit:
+                return True
+    return False

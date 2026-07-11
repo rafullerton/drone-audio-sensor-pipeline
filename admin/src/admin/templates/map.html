@@ -79,7 +79,8 @@
       "Track corridors": trackLayer,
       "Track centerlines (best guess)": centerLayer,
     },
-    { collapsed:false, position:"topright" }
+    // Phone: collapse the layers key to an icon — expanded it covers the map.
+    { collapsed: window.innerWidth < 760, position:"topright" }
   ).addTo(map);
 
   var RADIUS_M = { quad: 300, owa: 10000 };
@@ -219,12 +220,15 @@
                   (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°<br>" : "") +
                   pr.n_sensors + " sensors · " + (pr.fences_crossed || 0) + " fences";
       var ctr = center.map(function (c) { return [c[1], c[0]]; });
+      var tent = pr.state === "tentative";   // 2-sensor hint — draw lighter
       var tr = tracks[id];
       if (!tr) {
         tr = tracks[id] = {
           site: pr.site || "",
-          line: L.polygon(latlngs, { color:col, weight:2, opacity:0.7, dashArray:"4 6",
-                                     fillColor:col, fillOpacity:0.14 }),
+          line: L.polygon(latlngs, { color:col, weight:tent ? 1.5 : 2,
+                                     opacity:tent ? 0.45 : 0.7,
+                                     dashArray:tent ? "2 8" : "4 6",
+                                     fillColor:col, fillOpacity:tent ? 0.07 : 0.14 }),
           head: L.circleMarker(headPt,
                   { radius:6, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:1 }),
           ctr: L.polyline(ctr, { color:col, weight:2, opacity:0.6, dashArray:"1 6" }),

@@ -618,15 +618,28 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "devices_source": devices.source,
         })
 
-    # Shahed preset (Jordan): ingress ~10 km north of the anchor, run south to
-    # the turn point, then cut northwest to the fixed impact point (Joe's
-    # coordinates, 2026-07-11). Anchors are LIVE sensor positions at start time.
+    # Shahed preset (Jordan): ingress ~10 km north of the anchor, run south past
+    # the turn point, bank southwest through the via sensor's detection radius,
+    # then north to the fixed impact point (Joe's coordinates, 2026-07-11).
+    # Corners are rounded by generate_route (~4 km bank turns). Anchors are
+    # LIVE sensor positions at start time.
     SHAHED_JORDAN = {
         "site": "Jordan",
         "anchor": "EJ0E1",        # start = 10 km north of this sensor
-        "turn": "EJ0E0",          # southern turn point
+        "turn": "EJ0E0",          # southern turn entry
+        "via": "EJ0EF",           # smooth turn sweeps through this radius
         "impact": {"lat": 31.8308198, "lon": 36.7936680},
         "speed_mps": 50.0,        # Shahed-136 cruise ≈ 180 km/h
+        "detect_radius_m": 10000.0,
+        "ring": "owa",
+    }
+    # Shahed-238 (jet variant): same ingress point, STRAIGHT line to the same
+    # impact — no turn. ~37 km at 165 m/s ≈ a 3.7-minute flight.
+    SHAHED238_JORDAN = {
+        "site": "Jordan",
+        "anchor": "EJ0E1",
+        "impact": {"lat": 31.8308198, "lon": 36.7936680},
+        "speed_mps": 165.0,       # jet cruise ≈ 600 km/h
         "detect_radius_m": 10000.0,
         "ring": "owa",
     }
@@ -641,8 +654,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         body = await request.json()
         profile = body.get("profile", "quad")
         site = body.get("site", "Shaw")
-        if profile == "shahed":
+        if profile in ("shahed", "shahed238"):
             site = SHAHED_JORDAN["site"]
+        # Fast replay for video capture: wall-clock accelerated, detection
+        # timestamps stay on the synthetic timeline so fusion is identical.
+        time_scale = max(1.0, min(float(body.get("time_scale", 1)), 120.0))
+        # Real-time countdown before the drone moves (recording setup time).
+        start_delay_s = max(0.0, min(float(body.get("start_delay_s", 0)), 60.0))
         # Sensor list for the requested site
         all_sensors = await sensors.list_sensors()
         site_sensors = [
@@ -655,20 +673,30 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=f"no located sensors for site {site!r}")
         by_id = {s["device_id"]: s for s in site_sensors}
 
-        if profile == "shahed":
-            p = SHAHED_JORDAN
-            anchor, turn = by_id.get(p["anchor"]), by_id.get(p["turn"])
-            if anchor is None or turn is None:
+        if profile in ("shahed", "shahed238"):
+            p = SHAHED_JORDAN if profile == "shahed" else SHAHED238_JORDAN
+            anchor = by_id.get(p["anchor"])
+            if anchor is None:
                 raise HTTPException(status_code=400,
                     detail="shahed preset anchors missing from live sensor list")
             start = {"lat": anchor["lat"] + 10_000 / 111_000.0, "lon": anchor["lon"]}
-            waypoints = [start, {"lat": turn["lat"], "lon": turn["lon"]},
-                         dict(p["impact"])]
+            waypoints = [start]
+            if p.get("turn"):
+                turn = by_id.get(p["turn"])
+                if turn is None:
+                    raise HTTPException(status_code=400,
+                        detail="shahed preset anchors missing from live sensor list")
+                waypoints.append({"lat": turn["lat"], "lon": turn["lon"]})
+            via = by_id.get(p.get("via") or "")
+            if via is not None:
+                waypoints.append({"lat": via["lat"], "lon": via["lon"]})
+            waypoints.append(dict(p["impact"]))
             track_sim.start_route(
                 site=site, sensors=site_sensors, waypoints=waypoints,
                 speed_mps=float(body.get("speed_mps", p["speed_mps"])),
                 detect_radius_m=float(body.get("detect_radius_m", p["detect_radius_m"])),
-                ring=p["ring"],
+                ring=p["ring"], time_scale=time_scale,
+                start_delay_s=start_delay_s,
             )
             return JSONResponse({"ok": True, "profile": profile,
                                  "waypoints": waypoints, "sensors": len(site_sensors)})
@@ -685,10 +713,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             center_lat=center_lat, center_lon=center_lon,
             radius_m=radius_m, speed_mps=speed_mps,
             n_laps=n_laps, detect_radius_m=detect_radius_m,
+            time_scale=time_scale, start_delay_s=start_delay_s,
         )
         return JSONResponse({"ok": True, "profile": profile,
                              "center": {"lat": center_lat, "lon": center_lon},
                              "sensors": len(site_sensors)})
+
+    @app.post("/api/test/track/clear")
+    async def test_track_clear(request: Request):
+        """Forget the last finished run (state + path) so the sim page loads
+        clean — e.g. before recording a fresh take."""
+        await require(request, admin=True)
+        if track_sim.running:
+            return JSONResponse({"ok": False, "reason": "sim is running"})
+        if track_sim._r is not None:
+            await track_sim._r.delete("test:track:state", "test:track:path")
+        return JSONResponse({"ok": True})
 
     @app.post("/api/test/track/stop")
     async def test_track_stop(request: Request):
@@ -768,6 +808,33 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         ]
         return JSONResponse({"now": now_ms, "sensors": smap, "detections": dets,
                              "tracks": tracks})
+
+    @app.post("/api/tracks/clear")
+    async def tracks_clear(request: Request):
+        """Admin reset between test runs: wipe live + history track keys and
+        signal the tracker (tracks:reset) to drop its in-memory fusion window,
+        so old detections can't re-publish the track."""
+        p = await require(request, admin=True)
+        if sensors._r is None:
+            raise HTTPException(status_code=503, detail="Redis not connected")
+        await sensors._r.delete("tracks:live", "tracks:history", "tracks:history:index")
+        await sensors._r.set("tracks:reset", int(time.time() * 1000), ex=3600)
+        log.info("user=%s cleared tracks (live+history+window reset)", p.email)
+        await auth.audit.record(actor=p.email, action="tracks_clear", ip=client_ip(request))
+        return JSONResponse({"ok": True})
+
+    @app.get("/api/tracks/history", response_class=JSONResponse)
+    async def tracks_history(request: Request, hours: float = 48):
+        """Recent confirmed tracks (live + already-ended), newest first — the
+        Tracking page's list. Same site-RBAC as the live map tracks."""
+        p = await require(request)
+        hours = max(0.5, min(hours, 96.0))
+        feats = [
+            f for f in await sensors.read_track_history(hours)
+            if p.sees_all or p.can_see(normalize_site(
+                (f.get("properties") or {}).get("site"), None, None))
+        ]
+        return JSONResponse({"tracks": feats})
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):

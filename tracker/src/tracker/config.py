@@ -50,6 +50,9 @@ class TrackerConfig:
     # a max time gap. This is what rejects "teleport" false positives.
     speed_min_mps: float = _f("TRACKER_SPEED_MIN_MPS", 2.0)
     speed_max_mps: float = _f("TRACKER_SPEED_MAX_MPS", 70.0)
+    # OWA links allow jet-powered variants (Shahed-238 ≈ 125-165 m/s); anything
+    # this fast is airborne, so the higher ceiling costs no car/drone confusion.
+    speed_max_owa_mps: float = _f("TRACKER_SPEED_MAX_OWA_MPS", 200.0)
     max_link_gap_s: float = _f("TRACKER_MAX_LINK_GAP_S", 120.0)
     # OWA sensors sit 10-25 km apart; a legitimate pass between two of them
     # takes minutes. Links where EITHER end is an owa-ring event use this gap.
@@ -61,12 +64,30 @@ class TrackerConfig:
     min_sensors: int = _i("TRACKER_MIN_SENSORS", 3)
     min_fences: int = _i("TRACKER_MIN_FENCES", 2)
 
+    # ── 2-sensor "possible" tracks (analyst hints, not truth) ────────────────
+    # Sparse fields often give only two sensor hits for a real pass. A 2-sensor
+    # chain publishes as a TENTATIVE track UNLESS its direct path runs deep
+    # through the radius of a HEALTHY sensor that stayed silent — an
+    # impossible/improbable skip, i.e. probably two unrelated false positives.
+    min_sensors_hint: int = _i("TRACKER_MIN_SENSORS_HINT", 2)
+    # Fraction of a silent sensor's radius the path must penetrate to refute.
+    # 0.5 = the direct path went half-way into coverage and nothing fired.
+    neg_evidence_factor: float = _f("TRACKER_NEG_FACTOR", 0.5)
+    # Only sensors heard from this recently can refute (a dead sensor proves
+    # nothing by its silence).
+    field_stale_s: float = _f("TRACKER_FIELD_STALE_S", 1800.0)
+    # Confidence multiplier applied to tentative (hint) tracks.
+    hint_confidence_scale: float = _f("TRACKER_HINT_CONF_SCALE", 0.6)
+
     # ── Classification (car vs OWA) — speed bands, m/s ───────────────────────
     # Bands overlap on purpose: speed alone can't separate them, so geometry
     # (straightness / off-road / inbound) and speed steadiness decide. Road
     # prior is a later phase; v1 is speed + shape only.
     drone_speed_lo: float = _f("TRACKER_DRONE_SPEED_LO", 15.0)
-    drone_speed_hi: float = _f("TRACKER_DRONE_SPEED_HI", 60.0)
+    # Hi covers jet OWA variants (Shahed-238 ≈ 165 m/s). Cars can't reach the
+    # upper band, and the car prior additionally requires a non-straight path,
+    # so the wide band costs no car/drone separation.
+    drone_speed_hi: float = _f("TRACKER_DRONE_SPEED_HI", 200.0)
     car_speed_lo: float = _f("TRACKER_CAR_SPEED_LO", 5.0)
     car_speed_hi: float = _f("TRACKER_CAR_SPEED_HI", 40.0)
     # straightness (endpoint / path length) at/above this reads as drone-like
