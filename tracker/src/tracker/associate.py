@@ -45,16 +45,17 @@ def _gate(a: SensorEvent, b: SensorEvent, cfg: TrackerConfig) -> bool:
     'teleports')."""
     if b.sensor_id == a.sensor_id:
         return False
+    owa = a.ring == "owa" or b.ring == "owa"
     dt = (b.t_peak - a.t_peak) / 1000.0
-    max_gap = (cfg.max_link_gap_owa_s if (a.ring == "owa" or b.ring == "owa")
-               else cfg.max_link_gap_s)
+    max_gap = cfg.max_link_gap_owa_s if owa else cfg.max_link_gap_s
     if dt <= 0 or dt > max_gap:
         return False
     d = haversine(a.lat, a.lon, b.lat, b.lon)
     slack = _radius(a, cfg) + _radius(b, cfg)
     v_min = max(0.0, d - slack) / dt
     v_max = (d + slack) / dt
-    return v_min <= cfg.speed_max_mps and v_max >= cfg.speed_min_mps
+    speed_cap = cfg.speed_max_owa_mps if owa else cfg.speed_max_mps
+    return v_min <= speed_cap and v_max >= cfg.speed_min_mps
 
 
 def _chain_mean_speed(chain: list[SensorEvent]) -> float | None:

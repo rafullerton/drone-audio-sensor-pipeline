@@ -631,6 +631,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         "detect_radius_m": 10000.0,
         "ring": "owa",
     }
+    # Shahed-238 (jet variant): same ingress point, STRAIGHT line to the same
+    # impact — no turn. ~37 km at 165 m/s ≈ a 3.7-minute flight.
+    SHAHED238_JORDAN = {
+        "site": "Jordan",
+        "anchor": "EJ0E1",
+        "impact": {"lat": 31.8308198, "lon": 36.7936680},
+        "speed_mps": 165.0,       # jet cruise ≈ 600 km/h
+        "detect_radius_m": 10000.0,
+        "ring": "owa",
+    }
 
     @app.post("/api/test/track/start")
     async def test_track_start(request: Request):
@@ -642,13 +652,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         body = await request.json()
         profile = body.get("profile", "quad")
         site = body.get("site", "Shaw")
+        if profile in ("shahed", "shahed238"):
+            site = SHAHED_JORDAN["site"]
         # Fast replay for video capture: wall-clock accelerated, detection
         # timestamps stay on the synthetic timeline so fusion is identical.
         time_scale = max(1.0, min(float(body.get("time_scale", 1)), 120.0))
         # Real-time countdown before the drone moves (recording setup time).
         start_delay_s = max(0.0, min(float(body.get("start_delay_s", 0)), 60.0))
-        if profile == "shahed":
-            site = SHAHED_JORDAN["site"]
         # Sensor list for the requested site
         all_sensors = await sensors.list_sensors()
         site_sensors = [
@@ -661,14 +671,20 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=f"no located sensors for site {site!r}")
         by_id = {s["device_id"]: s for s in site_sensors}
 
-        if profile == "shahed":
-            p = SHAHED_JORDAN
-            anchor, turn = by_id.get(p["anchor"]), by_id.get(p["turn"])
-            if anchor is None or turn is None:
+        if profile in ("shahed", "shahed238"):
+            p = SHAHED_JORDAN if profile == "shahed" else SHAHED238_JORDAN
+            anchor = by_id.get(p["anchor"])
+            if anchor is None:
                 raise HTTPException(status_code=400,
                     detail="shahed preset anchors missing from live sensor list")
             start = {"lat": anchor["lat"] + 10_000 / 111_000.0, "lon": anchor["lon"]}
-            waypoints = [start, {"lat": turn["lat"], "lon": turn["lon"]}]
+            waypoints = [start]
+            if p.get("turn"):
+                turn = by_id.get(p["turn"])
+                if turn is None:
+                    raise HTTPException(status_code=400,
+                        detail="shahed preset anchors missing from live sensor list")
+                waypoints.append({"lat": turn["lat"], "lon": turn["lon"]})
             via = by_id.get(p.get("via") or "")
             if via is not None:
                 waypoints.append({"lat": via["lat"], "lon": via["lon"]})

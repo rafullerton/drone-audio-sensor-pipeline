@@ -7,7 +7,8 @@
   <label>Profile</label>
   <select id="sim-profile">
     <option value="quad" selected>Quad orbit</option>
-    <option value="shahed">Shahed route (Jordan)</option>
+    <option value="shahed">Shahed-136 route (Jordan)</option>
+    <option value="shahed238">Shahed-238 jet (Jordan, straight)</option>
   </select>
 
   <label>Site</label>
@@ -28,6 +29,9 @@
   </span>
   <span id="ctl-shahed" style="display:none" class="muted">
     10 km N of EJ0E1 → S past EJ0E0 → banked turn via EJ0EF → N to impact · 50 m/s · 10 km detect
+  </span>
+  <span id="ctl-shahed238" style="display:none" class="muted">
+    10 km N of EJ0E1 → STRAIGHT to impact · 165 m/s jet · ~3.7 min flight
   </span>
 
   <label>Clock</label>
@@ -218,13 +222,16 @@
   siteSel.addEventListener("change", function () { switchSite(this.value); });
 
   profSel.addEventListener("change", function () {
-    var shahed = this.value === "shahed";
-    document.getElementById("ctl-orbit").style.display  = shahed ? "none" : "inline-flex";
-    document.getElementById("ctl-shahed").style.display = shahed ? "inline" : "none";
-    siteSel.disabled = shahed;                       // route preset is Jordan-only
-    if (shahed) {
+    var jordanRoute = this.value === "shahed" || this.value === "shahed238";
+    document.getElementById("ctl-orbit").style.display  = jordanRoute ? "none" : "inline-flex";
+    document.getElementById("ctl-shahed").style.display =
+      this.value === "shahed" ? "inline" : "none";
+    document.getElementById("ctl-shahed238").style.display =
+      this.value === "shahed238" ? "inline" : "none";
+    siteSel.disabled = jordanRoute;                  // route presets are Jordan-only
+    if (jordanRoute) {
       siteSel.value = "Jordan";
-      switchSite("Jordan", 9);                       // ~85 km route needs a wide view
+      switchSite("Jordan", 9);                       // long routes need a wide view
     } else {
       switchSite(siteSel.value);
     }
@@ -257,8 +264,8 @@
   async function startSim() {
     var scale = parseFloat(document.getElementById("sim-scale").value) || 1;
     var delay = parseFloat(document.getElementById("sim-delay").value) || 0;
-    var body = (profSel.value === "shahed")
-      ? { profile: "shahed", time_scale: scale, start_delay_s: delay }
+    var body = (profSel.value === "shahed" || profSel.value === "shahed238")
+      ? { profile: profSel.value, time_scale: scale, start_delay_s: delay }
       : {
           profile: "quad",
           site: curSite,
