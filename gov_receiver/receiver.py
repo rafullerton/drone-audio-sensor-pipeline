@@ -348,6 +348,10 @@ def poll_blob() -> None:
                 blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
                          if b.name.lower().endswith(".zip") and not b.name.startswith("failed/")]
                 blobs.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
+                # Publish the queue depth so the admin pipeline page can show "poller
+                # behind" (the head-of-line-blocking signal) without listing the blob
+                # container itself. Cheap: one hset folded into the liveness stat.
+                _stat(mapping={"inbound_backlog": len(blobs)})
                 if blobs:
                     futs = []
                     for name, lm in blobs:
