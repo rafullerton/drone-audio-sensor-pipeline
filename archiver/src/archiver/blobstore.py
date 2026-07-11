@@ -21,9 +21,11 @@ account URL + DefaultAzureCredential (managed identity in Azure).
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 
+from azure.core.exceptions import ResourceNotFoundError
 from azure.storage.blob import BlobServiceClient, StandardBlobTier
 
 log = logging.getLogger("archiver.blobstore")
@@ -114,6 +116,30 @@ class BlobStore:
             manifest_tier.value if manifest_tier else "default",
         )
         return f"{self._cfg.container}/{base}.flac"
+
+    def read_hour(
+        self, *, origin: str, device_id: str, hour_key: str
+    ) -> tuple[bytes, dict] | None:
+        """Return the (flac, manifest) already archived for this (origin, device,
+        hour), or None if none exists. Used by _flush to MERGE a re-flush (late
+        bursts / backfill / restart) into the existing hour instead of clobbering
+        it with overwrite=True — the flush-overwrite data-loss bug."""
+        assert self._svc is not None, "connect() first"
+        base = f"{self.prefix_for(origin)}/{device_id}/{hour_key}"
+        container = self._svc.get_container_client(self._cfg.container)
+        try:
+            flac = container.download_blob(f"{base}.flac").readall()
+        except ResourceNotFoundError:
+            return None
+        manifest: dict = {}
+        try:
+            mbytes = container.download_blob(
+                f"{self._cfg.manifest_prefix}/{base}.manifest.json"
+            ).readall()
+            manifest = json.loads(mbytes)
+        except Exception:  # flac exists but manifest missing/corrupt — merge audio anyway
+            log.warning("manifest unreadable for %s — merging audio without it", base)
+        return flac, manifest
 
     def close(self) -> None:
         if self._svc is not None:

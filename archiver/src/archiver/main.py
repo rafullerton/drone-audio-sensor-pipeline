@@ -24,7 +24,7 @@ from .blobstore import BlobStore
 from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
-from .packager import HourBucket, package
+from .packager import HourBucket, merge_hourly, package
 
 log = logging.getLogger("archiver")
 
@@ -119,6 +119,22 @@ class Archiver:
                          stripped, len(bucket.msg_ids))
                 continue
             flac, manifest = await asyncio.to_thread(package, bucket)
+            # MERGE-not-overwrite: if this (device, hour) was already archived (late
+            # bursts after the window closed, a device backfilling, or a restart
+            # reopening the hour), fold the new bursts into the EXISTING FLAC instead
+            # of clobbering it with overwrite=True — the flush-overwrite data-loss bug.
+            existing = await asyncio.to_thread(
+                self._blob.read_hour, origin=bucket.origin,
+                device_id=bucket.device_id, hour_key=bucket.hour_key,
+            )
+            if existing is not None:
+                ex_flac, ex_manifest = existing
+                flac, manifest = await asyncio.to_thread(
+                    merge_hourly, ex_flac, ex_manifest, flac, manifest, bucket.sample_rate,
+                )
+                log.info("merged re-flush %s %s -> flush #%s, %s bursts total",
+                         bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
+                         manifest.get("flush_count"), manifest.get("burst_count"))
             manifest_bytes = json.dumps(manifest, indent=2).encode()
             blob_path = await asyncio.to_thread(
                 self._blob.write_hour,

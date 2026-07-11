@@ -156,3 +156,46 @@ def package(bucket: HourBucket) -> tuple[bytes, dict]:
         "bursts": entries,
     }
     return flac_bytes, manifest
+
+
+def merge_hourly(
+    existing_flac: bytes, existing_manifest: dict,
+    new_flac: bytes, new_manifest: dict, sample_rate: int,
+) -> tuple[bytes, dict]:
+    """MERGE a re-flush into an existing hour instead of overwriting it.
+
+    The same (device, hour) is flushed more than once when late bursts arrive after
+    the bucket's window closed — stragglers, a device backfilling, or a restart
+    that reopens the hour. The old code wrote the new bursts with `overwrite=True`,
+    silently CLOBBERING everything already archived for that hour. Here we decode
+    both hourly FLACs, concatenate the PCM (existing first — the earlier flush; a
+    straggler that is out of order gives a harmless discontinuity, never loss),
+    re-encode, and union the manifests. Sequential per (device,hour), so no race."""
+    sr = sample_rate or existing_manifest.get("sample_rate") or 16000
+    pcm_a = _decode(existing_flac, "flac", sr)
+    pcm_b = _decode(new_flac, "flac", sr)
+    merged = np.concatenate([pcm_a, pcm_b]) if len(pcm_a) or len(pcm_b) else np.zeros(0, dtype=np.int16)
+    buf = io.BytesIO()
+    sf.write(buf, merged, sr, format="FLAC", subtype="PCM_16")
+    flac_bytes = buf.getvalue()
+
+    def _cap(a, b, fn):
+        vals = [v for v in (a, b) if isinstance(v, (int, float))]
+        return fn(vals) if vals else None
+
+    bursts = (existing_manifest.get("bursts") or []) + (new_manifest.get("bursts") or [])
+    manifest = {
+        **existing_manifest,
+        "burst_count": len(bursts),
+        "total_samples": int(len(merged)),
+        "duration_s": round(len(merged) / sr, 2),
+        "first_captured_ms": _cap(existing_manifest.get("first_captured_ms"),
+                                  new_manifest.get("first_captured_ms"), min),
+        "last_captured_ms": _cap(existing_manifest.get("last_captured_ms"),
+                                 new_manifest.get("last_captured_ms"), max),
+        "hourly_flac_bytes": len(flac_bytes),
+        "bursts": bursts,
+        "merged": True,
+        "flush_count": int(existing_manifest.get("flush_count", 1)) + 1,
+    }
+    return flac_bytes, manifest
