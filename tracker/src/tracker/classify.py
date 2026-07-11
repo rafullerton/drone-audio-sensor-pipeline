@@ -31,26 +31,45 @@ def classify(fit: PathFit, inbound: bool | None, fences_crossed: int,
     steady = fit.speed_cv <= cfg.speed_cv_car
 
     owa, car = 0.0, 0.0
-    # geometry: straight -> OWA, winding -> car
-    if straight:
-        owa += 1.0
+    if n < 3:
+        # Two events make shape degenerate: any 2 points are perfectly
+        # "straight" with zero speed variance, so geometry tells are
+        # meaningless — classify on speed alone. Above the car ceiling is
+        # unambiguously airborne; inside the car/quad overlap stays honest
+        # ("uncertain" — the analyst sees a hint at road speed).
+        if speed > cfg.car_speed_hi:
+            owa += 1.2
+        elif speed < cfg.drone_speed_lo:
+            car += 0.3
+            owa += 0.3
+        else:
+            car += 0.3
+            owa += 0.3
+        if inbound is True:
+            owa += 0.7
+        elif inbound is False:
+            car += 0.3
     else:
-        car += 1.0
-    # inbound toward the base (only when topology gives us a protected point)
-    if inbound is True:
-        owa += 0.7
-    elif inbound is False:
-        car += 0.3
-    # speed steadiness
-    if steady:
-        owa += 0.3
-    else:
-        car += 0.4
-    # speed band priors
-    if in_drone_band:
-        owa += 0.5
-    if in_car_band and not straight:
-        car += 0.5
+        # geometry: straight -> OWA, winding -> car
+        if straight:
+            owa += 1.0
+        else:
+            car += 1.0
+        # inbound toward the base (only when topology gives us a protected point)
+        if inbound is True:
+            owa += 0.7
+        elif inbound is False:
+            car += 0.3
+        # speed steadiness
+        if steady:
+            owa += 0.3
+        else:
+            car += 0.4
+        # speed band priors
+        if in_drone_band:
+            owa += 0.5
+        if in_car_band and not straight:
+            car += 0.5
 
     margin = 0.6
     if owa - car >= margin:

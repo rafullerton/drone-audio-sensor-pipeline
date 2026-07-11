@@ -211,8 +211,11 @@ class TrackSim:
         ring: str = "owa",
         time_scale: float = 1.0,
         start_delay_s: float = 0.0,
+        turn_radius_m: float = 4000.0,
+        jitter_m: float = 120.0,
     ) -> None:
-        path = generate_route(waypoints, speed_mps=speed_mps, seed=int(time.time()))
+        path = generate_route(waypoints, speed_mps=speed_mps, seed=int(time.time()),
+                              turn_radius_m=turn_radius_m, jitter_m=jitter_m)
         self._launch(site, sensors, path, detect_radius_m, ring, time_scale,
                      start_delay_s)
 

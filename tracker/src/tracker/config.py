@@ -55,8 +55,10 @@ class TrackerConfig:
     speed_max_owa_mps: float = _f("TRACKER_SPEED_MAX_OWA_MPS", 200.0)
     max_link_gap_s: float = _f("TRACKER_MAX_LINK_GAP_S", 120.0)
     # OWA sensors sit 10-25 km apart; a legitimate pass between two of them
-    # takes minutes. Links where EITHER end is an owa-ring event use this gap.
-    max_link_gap_owa_s: float = _f("TRACKER_MAX_LINK_GAP_OWA_S", 600.0)
+    # takes minutes — and a GROUND mover (car at 25 m/s over 17 km) up to
+    # ~20 min. Links where EITHER end is an owa-ring event use this gap; the
+    # FP burden sits with confirmation + negative evidence, not this window.
+    max_link_gap_owa_s: float = _f("TRACKER_MAX_LINK_GAP_OWA_S", 1200.0)
 
     # ── Confirmation (the false-positive kill) ───────────────────────────────
     # A track is only "real" once it crosses enough distinct sensors and (when a

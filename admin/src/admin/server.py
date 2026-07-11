@@ -643,6 +643,31 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         "detect_radius_m": 10000.0,
         "ring": "owa",
     }
+    # Ground vehicle on the ACTUAL roads between the same endpoints (Hwy 10 →
+    # Azraq → south; geometry from OSRM, 47.3 km): the classifier-discrimination
+    # counterpart to the 238's straight line. Fires the same two sensors
+    # (EJ0E1, EJ0DE) but at road speed — 25 m/s ≈ 90 km/h, ~31 min drive.
+    # ring stays "owa" (that's the SENSORS' hearing radius, not the target).
+    CAR_JORDAN = {
+        "site": "Jordan",
+        "road": [
+            [32.1198, 36.97184], [32.1138, 36.97523], [32.11265, 36.97778],
+            [32.10863, 36.9783], [32.10217, 36.99967], [32.09589, 37.02367],
+            [32.07594, 37.00836], [32.05226, 36.98985], [32.03052, 36.97443],
+            [31.97887, 36.92601], [31.94986, 36.89679], [31.93761, 36.87889],
+            [31.93098, 36.87034], [31.91332, 36.8367], [31.90744, 36.835],
+            [31.89311, 36.83553], [31.88589, 36.83513], [31.88062, 36.83046],
+            [31.87909, 36.82681], [31.87639, 36.82546], [31.87332, 36.82533],
+            [31.86762, 36.82282], [31.85594, 36.8201], [31.84407, 36.81732],
+            [31.83738, 36.81371], [31.84172, 36.80488], [31.84366, 36.79454],
+            [31.83646, 36.79394], [31.83168, 36.7936],
+        ],
+        "speed_mps": 25.0,        # highway ≈ 90 km/h
+        "detect_radius_m": 10000.0,
+        "ring": "owa",
+        "turn_radius_m": 200.0,   # cars corner tightly
+        "jitter_m": 8.0,          # lane-level wobble
+    }
 
     @app.post("/api/test/track/start")
     async def test_track_start(request: Request):
@@ -654,7 +679,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         body = await request.json()
         profile = body.get("profile", "quad")
         site = body.get("site", "Shaw")
-        if profile in ("shahed", "shahed238"):
+        if profile in ("shahed", "shahed238", "car"):
             site = SHAHED_JORDAN["site"]
         # Fast replay for video capture: wall-clock accelerated, detection
         # timestamps stay on the synthetic timeline so fusion is identical.
@@ -672,6 +697,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not site_sensors:
             raise HTTPException(status_code=400, detail=f"no located sensors for site {site!r}")
         by_id = {s["device_id"]: s for s in site_sensors}
+
+        if profile == "car":
+            p = CAR_JORDAN
+            waypoints = [{"lat": la, "lon": lo} for la, lo in p["road"]]
+            track_sim.start_route(
+                site=site, sensors=site_sensors, waypoints=waypoints,
+                speed_mps=float(body.get("speed_mps", p["speed_mps"])),
+                detect_radius_m=float(body.get("detect_radius_m", p["detect_radius_m"])),
+                ring=p["ring"], time_scale=time_scale, start_delay_s=start_delay_s,
+                turn_radius_m=p["turn_radius_m"], jitter_m=p["jitter_m"],
+            )
+            return JSONResponse({"ok": True, "profile": profile,
+                                 "waypoints": len(waypoints), "sensors": len(site_sensors)})
 
         if profile in ("shahed", "shahed238"):
             p = SHAHED_JORDAN if profile == "shahed" else SHAHED238_JORDAN
