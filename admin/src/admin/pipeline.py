@@ -54,6 +54,9 @@ REPORTS_KEEP = 10
 GOV_STATS_KEY = "gov:stats"
 GOV_POLL_STALE_MS = 60_000
 GOV_ACTIVE_MS = 15 * 60_000
+# Inbound zips queued (published by gov_receiver each poll). Above this the serial
+# feed is behind the sender — the head-of-line-blocking / station-starvation risk.
+GOV_BACKLOG_WARN = 150
 
 # Live running-replica counts are derived from Redis, NOT the Azure management
 # plane: the admin has no Container Apps read role (this RG has no
@@ -280,6 +283,42 @@ class PipelineStatus:
             })
         return rows
 
+    async def redis_health(self) -> dict:
+        """Redis INSTANCE memory + evictions — the eviction wall a human should see.
+        The per-stream backlogs above are consumer lag; THIS is the whole cache.
+        The 2026-07-11 crisis (97% memory, allkeys-lru dropping ring data) was
+        invisible on this page — nothing surfaced used_memory/evicted_keys. Azure's
+        alerting metric tracks RSS vs maxmemory, which hits the wall ~15pts before
+        raw used%, so we warn on rss% and hard-alarm on evicted_keys."""
+        r = await self._redis()
+        try:
+            mem = await r.info("memory")
+            stats = await r.info("stats")
+        except Exception:
+            return {"level": "hint", "status": "unavailable"}
+        used = int(mem.get("used_memory") or 0)
+        rss = int(mem.get("used_memory_rss") or 0)
+        maxm = int(mem.get("maxmemory") or 0)
+        evicted = int(stats.get("evicted_keys") or 0)
+        used_pct = round(100 * used / maxm, 1) if maxm else None
+        rss_pct = round(100 * rss / maxm, 1) if maxm else None
+        out = {
+            "used_mb": round(used / 1e6), "rss_mb": round(rss / 1e6),
+            "max_gb": round(maxm / 1e9, 2) if maxm else None,
+            "used_pct": used_pct, "rss_pct": rss_pct,
+            "evicted": evicted, "policy": mem.get("maxmemory_policy") or "?",
+        }
+        wall = rss_pct if rss_pct is not None else used_pct
+        if evicted > 0:
+            out["status"], out["level"] = f"EVICTING — {evicted} keys dropped (DATA LOSS)", "bad"
+        elif wall is not None and wall >= 85:
+            out["status"], out["level"] = "memory critical — eviction imminent", "bad"
+        elif wall is not None and wall >= 70:
+            out["status"], out["level"] = "memory high", "warn"
+        else:
+            out["status"], out["level"] = "healthy", "good"
+        return out
+
     async def gov_feed(self) -> dict | None:
         """Gov blob-ingress health, Redis-only: the receiver's `gov:stats` hash
         (poller liveness, zip counters, last packet/failure — written by
@@ -331,6 +370,7 @@ class PipelineStatus:
             "poll_age_s": age(last_poll), "zip_age_s": age(last_zip), "fail_age_s": age(last_fail),
             "zips_ok": _i("zips_ok"), "zips_failed": _i("zips_failed"),
             "bursts_total": _i("bursts_total"),
+            "backlog": _i("inbound_backlog"),  # queued zips the poller hasn't consumed
             "last_device": stats.get("last_device") or "—",
             "last_site": stats.get("last_site") or "—",
             "last_ring": stats.get("last_ring") or "—",
@@ -341,6 +381,10 @@ class PipelineStatus:
             out["status"], out["level"] = "POLLER STALE", "bad"
         elif last_fail and (now_ms - last_fail) <= GOV_ACTIVE_MS:
             out["status"], out["level"] = "FAILURES — zips quarantined under failed/", "warn"
+        elif out["backlog"] >= GOV_BACKLOG_WARN:
+            # Poller behind the sender — the head-of-line-blocking / station-
+            # starvation risk (2026-07-11 Shaw starved behind an OCONUS surge).
+            out["status"], out["level"] = f"POLLER BEHIND — {out['backlog']} zips queued", "warn"
         elif last_zip and (now_ms - last_zip) <= GOV_ACTIVE_MS:
             out["status"], out["level"] = "RECEIVING", "good"
         elif last_poll:

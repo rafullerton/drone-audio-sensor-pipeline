@@ -11,6 +11,13 @@
     <span class="hint"> · live, recomputed each load</span>
   </div>
 
+  <h2>Redis <span class="hint">— cache memory + evictions (live)</span></h2>
+  <div class="note {% if redis.level == 'bad' %}err{% elif redis.level == 'warn' %}warn{% elif redis.level == 'good' %}ok{% endif %}" style="margin-bottom:10px;">
+    <strong>{{ redis.status }}</strong>
+    {% if redis.used_mb is defined %} · used {{ redis.used_mb }} MB{% if redis.max_gb %} / {{ redis.max_gb }} GB{% endif %}{% if redis.used_pct is not none %} ({{ redis.used_pct }}%){% endif %}{% if redis.rss_pct is not none %} · rss {{ redis.rss_pct }}%{% endif %} · evicted <span class="{% if redis.evicted > 0 %}bad{% else %}good{% endif %}">{{ redis.evicted }}</span> · policy {{ redis.policy }}{% endif %}
+  </div>
+  <p class="hint">Memory of the whole cache instance — distinct from the per-stream backlogs below (those are consumer lag). Azure evicts near the RSS wall (~15pts below raw used%); <code>evicted</code> &gt; 0 means <code>allkeys-lru</code> is dropping ring data NOW (data loss). Bump the tier (C→P) or cut stream <code>MAXLEN</code> before then — see docs/STRESS_TEST_1K.md.</p>
+
   <h2>Backlogs (live)</h2>
   <table>
     <thead><tr><th>Stream</th><th>Depth</th><th>Group lag</th><th>Consumers (pending)</th></tr></thead>
@@ -34,6 +41,7 @@
     {% if gov.zip_age_s is not none %} · last packet {{ gov.zip_age_s | dur }} ago
       — {{ gov.last_device }} ({{ gov.last_site }}, {{ gov.last_ring }} ring){% endif %}
     {% if gov.poll_age_s is not none %} · poller heartbeat {{ gov.poll_age_s | dur }} ago{% endif %}
+    {% if gov.backlog is defined %} · backlog <span class="{% if gov.backlog >= 150 %}warn{% elif gov.backlog >= 400 %}bad{% else %}good{% endif %}">{{ gov.backlog }}</span> zips queued{% endif %}
   </div>
   <table>
     <thead><tr><th>Packets processed</th><th>Quarantined (failed/)</th><th>Bursts ingested</th><th>Last failure</th></tr></thead>
