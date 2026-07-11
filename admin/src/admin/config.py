@@ -126,6 +126,10 @@ class Config:
     # Availability "Live" stage: the live audio stream + how many recent bursts to
     # scan (bounded — each burst carries ~100 KB of FLAC, so this caps page-load I/O).
     live_stream: str = field(default_factory=lambda: _env("LIVE_STREAM", "audio_bursts"))
+    # Edge-detection event audio (Stillhouse /v1/segments) lives on its own ring
+    # that bypasses the cascade — the Live availability tier must scan it too or
+    # edge audio is invisible until the hourly archive flush. "" disables.
+    live_segments_stream: str = field(default_factory=lambda: _env("LIVE_SEGMENTS_STREAM", "audio_segments"))
     live_scan: int = field(default_factory=lambda: _env_int("LIVE_SCAN", 500))
     # TAK tab: the Redis stream the tak_receiver XADDs parsed CoT events to.
     cot_stream: str = field(default_factory=lambda: _env("COT_STREAM", "cot_received"))
