@@ -44,3 +44,6 @@ phone/keystore.properties
 
 # Local-only working docs (e.g. in-progress design plans, not for the shared repo)
 *.local.md
+
+# Local LLM per-chat session state (per-machine, never committed)
+LOCAL_SESSION_*.md
