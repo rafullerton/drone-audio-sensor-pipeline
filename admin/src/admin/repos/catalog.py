@@ -86,9 +86,11 @@ class CatalogRepo:
 async def live_coverage(cfg) -> dict:
     """The 'Live' availability stage: audio buffered in Redis right now —
     memory-only, MAXLEN-bounded, not yet archived to Blob. Scans the tail of the
-    live stream (most-recent ``live_scan`` bursts), groups by device. Returns
-    ``{devices: {dev: {hours, bytes, first, last, site}}}`` shaped like the
-    catalog tiers — here ``hours`` is the buffered-burst count. Binary read
+    live stream (most-recent ``live_scan`` bursts) PLUS the edge-detection
+    segments ring (Stillhouse event audio, which bypasses the cascade and would
+    otherwise be invisible here until the hourly archive), groups by device.
+    Returns ``{devices: {dev: {hours, bytes, first, last, site}}}`` shaped like
+    the catalog tiers — here ``hours`` is the buffered-burst count. Binary read
     (``decode_responses=False``) because burst entries carry raw FLAC bytes.
     """
     import datetime
@@ -98,20 +100,29 @@ async def live_coverage(cfg) -> dict:
     try:
         await client.ping()
         devices: dict[str, dict] = {}
-        for _id, f in await client.xrevrange(cfg.live_stream, count=cfg.live_scan):
-            audio = f.get(b"audio")
-            if not audio:
+        streams = [cfg.live_stream]
+        seg = getattr(cfg, "live_segments_stream", "") or ""
+        if seg:
+            streams.append(seg)
+        for stream in streams:
+            try:
+                entries = await client.xrevrange(stream, count=cfg.live_scan)
+            except Exception:  # segments ring may not exist yet — bursts still shown
                 continue
-            dev = (f.get(b"device_id") or b"").decode("utf-8", "ignore") or "?"
-            cap = int(f.get(b"captured_ms", b"0") or 0)
-            site = (f.get(b"site") or b"").decode("utf-8", "ignore")
-            dv = devices.setdefault(dev, {"hours": 0, "bytes": 0, "site": site,
-                                          "_first": cap, "_last": cap})
-            dv["hours"] += 1
-            dv["bytes"] += len(audio)
-            if cap:
-                dv["_first"] = min(dv["_first"] or cap, cap)
-                dv["_last"] = max(dv["_last"], cap)
+            for _id, f in entries:
+                audio = f.get(b"audio")
+                if not audio:
+                    continue
+                dev = (f.get(b"device_id") or b"").decode("utf-8", "ignore") or "?"
+                cap = int(f.get(b"captured_ms", b"0") or 0)
+                site = (f.get(b"site") or b"").decode("utf-8", "ignore")
+                dv = devices.setdefault(dev, {"hours": 0, "bytes": 0, "site": site,
+                                              "_first": cap, "_last": cap})
+                dv["hours"] += 1
+                dv["bytes"] += len(audio)
+                if cap:
+                    dv["_first"] = min(dv["_first"] or cap, cap)
+                    dv["_last"] = max(dv["_last"], cap)
 
         def _iso(ms):
             return (datetime.datetime.utcfromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M:%SZ")
