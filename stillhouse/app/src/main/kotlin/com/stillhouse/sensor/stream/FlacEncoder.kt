@@ -51,6 +51,17 @@ class FlacEncoder(private val sampleRateHz: Int) {
 
     private fun encodeViaMediaCodec(pcm16: ByteArray): ByteArray {
         val codec = MediaCodec.createEncoderByType(MIME_FLAC)
+        try {
+            return encodeLoop(codec, pcm16)
+        } finally {
+            // Always tear the codec down, even on the deadline path — a leaked
+            // MediaCodec eventually exhausts codec instances device-wide.
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+        }
+    }
+
+    private fun encodeLoop(codec: MediaCodec, pcm16: ByteArray): ByteArray {
         val format = MediaFormat.createAudioFormat(MIME_FLAC, sampleRateHz, 1)
         format.setInteger(MediaFormat.KEY_FLAC_COMPRESSION_LEVEL, 5)
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -61,8 +72,18 @@ class FlacEncoder(private val sampleRateHz: Int) {
         var inputOffset = 0
         var sawEndOfInput = false
         var sawEndOfOutput = false
+        // HARD DEADLINE: some OEM codecs never deliver the EOS output flag, which
+        // used to spin this loop forever — and a hung encode wedges the caller's
+        // (single) upload coroutine permanently and silently. Overrunning the
+        // deadline throws; encode() catches and falls back to raw PCM16, so the
+        // burst still ships.
+        val deadline = System.currentTimeMillis() + ENCODE_DEADLINE_MS
 
         while (!sawEndOfOutput) {
+            if (System.currentTimeMillis() > deadline) {
+                throw IllegalStateException(
+                    "FLAC encode exceeded ${ENCODE_DEADLINE_MS}ms (codec never signalled EOS)")
+            }
             if (!sawEndOfInput) {
                 val inputIndex = codec.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
                 if (inputIndex >= 0) {
@@ -101,8 +122,6 @@ class FlacEncoder(private val sampleRateHz: Int) {
                 }
             }
         }
-        codec.stop()
-        codec.release()
         return output.toByteArray()
     }
 
@@ -115,6 +134,7 @@ class FlacEncoder(private val sampleRateHz: Int) {
         private const val TAG = "FlacEncoder"
         private const val MIME_FLAC = "audio/flac"
         private const val DEQUEUE_TIMEOUT_US = 10_000L
+        private const val ENCODE_DEADLINE_MS = 3_000L   // 5 s burst encodes in ~100 ms; 3 s = hard fault
         private const val CODEC_FLAC = "flac"
     }
 }

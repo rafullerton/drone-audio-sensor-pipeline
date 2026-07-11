@@ -39,6 +39,9 @@ class RingCapture(
     private var record: AudioRecord? = null
     @Volatile var running = false; private set
 
+    /** Count of capture-session restarts (a healthy device stays at 0) — for SoH. */
+    @Volatile var restarts = 0; private set
+
     @SuppressLint("MissingPermission")
     fun start() {
         if (job?.isActive == true) return
@@ -46,43 +49,68 @@ class RingCapture(
             != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "RECORD_AUDIO not granted; cannot capture"); return
         }
-        var captureRate =
-            if (NATIVE % sampleRateHz == 0) NATIVE else sampleRateHz
+        // Supervisor: each capture SESSION runs until it fails (bad read, mic
+        // grabbed, HAL hiccup), then the loop reopens the mic and re-anchors the
+        // ring. Capture death used to be PERMANENT and silent — the detector kept
+        // scoring a frozen ring and event audio stopped — so a session ending is
+        // a retry here, never an exit.
+        job = scope.launch {
+            var backoffMs = 2_000L
+            while (isActive) {
+                val clean = runOneSession()
+                if (!isActive) break
+                restarts++
+                Log.w(TAG, "capture session ended (clean=$clean); reopening in ${backoffMs}ms (restart #$restarts)")
+                kotlinx.coroutines.delay(backoffMs)
+                backoffMs = if (clean) 2_000L else (backoffMs * 2).coerceAtMost(60_000L)
+            }
+        }
+    }
+
+    /** One mic session: open → read/decimate/append until failure or cancel.
+     *  Returns true for a clean read-loop end (retry fast), false for an error. */
+    @SuppressLint("MissingPermission")
+    private suspend fun runOneSession(): Boolean {
+        var captureRate = if (NATIVE % sampleRateHz == 0) NATIVE else sampleRateHz
         var rec = open(captureRate)
         if (rec == null && captureRate != sampleRateHz) {
             captureRate = sampleRateHz; rec = open(captureRate)
         }
-        if (rec == null) { Log.e(TAG, "AudioRecord init failed"); return }
+        if (rec == null) { Log.e(TAG, "AudioRecord init failed"); return false }
         val decim = captureRate / sampleRateHz
         val decimator = if (decim > 1)
             AntiAliasDecimator(captureRate, decim, StillhouseConfig.ANTIALIAS_CUTOFF_HZ) else null
         Log.i(TAG, "capture=${captureRate}Hz /$decim -> ${sampleRateHz}Hz antialias=${decimator != null}")
 
         record = rec
-        rec.startRecording()
-        running = true
-        ring.reanchor(clock())
-        job = scope.launch {
-            val nativeChunk = ShortArray(maxOf(captureRate / 4, 1024))
-            val readBytes = ByteArray(nativeChunk.size * 2)
-            val decBuf = ShortArray(decimator?.maxOutputs(nativeChunk.size) ?: nativeChunk.size)
-            try {
-                while (isActive) {
-                    val bytes = rec.read(readBytes, 0, readBytes.size)
-                    if (bytes <= 0) { Log.w(TAG, "read=$bytes; stopping"); break }
-                    val n = bytes / 2
-                    var i = 0; var b = 0
-                    while (i < n) {
-                        nativeChunk[i] = ((readBytes[b].toInt() and 0xFF) or (readBytes[b + 1].toInt() shl 8)).toShort()
-                        i++; b += 2
-                    }
-                    val m = if (decimator != null) decimator.process(nativeChunk, n, decBuf, 0)
-                            else { System.arraycopy(nativeChunk, 0, decBuf, 0, n); n }
-                    ring.append(decBuf, m)
+        val nativeChunk = ShortArray(maxOf(captureRate / 4, 1024))
+        val readBytes = ByteArray(nativeChunk.size * 2)
+        val decBuf = ShortArray(decimator?.maxOutputs(nativeChunk.size) ?: nativeChunk.size)
+        return try {
+            rec.startRecording()
+            running = true
+            ring.reanchor(clock())
+            while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                val bytes = rec.read(readBytes, 0, readBytes.size)
+                if (bytes <= 0) { Log.w(TAG, "read=$bytes; ending session"); return true }
+                val n = bytes / 2
+                var i = 0; var b = 0
+                while (i < n) {
+                    nativeChunk[i] = ((readBytes[b].toInt() and 0xFF) or (readBytes[b + 1].toInt() shl 8)).toShort()
+                    i++; b += 2
                 }
-            } catch (t: Throwable) {
-                Log.e(TAG, "capture loop error", t)
-            } finally { running = false }
+                val m = if (decimator != null) decimator.process(nativeChunk, n, decBuf, 0)
+                        else { System.arraycopy(nativeChunk, 0, decBuf, 0, n); n }
+                ring.append(decBuf, m)
+            }
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "capture loop error", t)
+            false
+        } finally {
+            running = false
+            runCatching { if (rec.state == AudioRecord.STATE_INITIALIZED) rec.stop(); rec.release() }
+            if (record === rec) record = null
         }
     }
 

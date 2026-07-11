@@ -41,6 +41,13 @@ class EventAudioPump(
     private var targetThroughMs = 0L
     private var seq = 0L
 
+    // Liveness counters for SoH — the audio path used to fail with zero
+    // externally-visible signal; these make "is event audio flowing" remotely
+    // observable on the Sensors page.
+    @Volatile var pumpedBursts = 0L; private set
+    @Volatile var gapsSkipped = 0L; private set
+    @Volatile var lastPumpMs = 0L; private set
+
     // Messages are forwarded straight to the priority lane.
     override fun onMessage(msg: EventMessage) = queue.enqueueMessage(msg)
 
@@ -69,6 +76,7 @@ class EventAudioPump(
             if (slice == null) {
                 // Requested range fully scrolled out — skip it forward.
                 synchronized(lock) { cursorMs += burstMs }
+                gapsSkipped++
                 Log.w(TAG, "audio gap: [$from,$to] not resident, skipping")
                 continue
             }
@@ -89,6 +97,9 @@ class EventAudioPump(
                 )
             )
             synchronized(lock) { cursorMs += burstMs }
+            pumpedBursts++
+            lastPumpMs = System.currentTimeMillis()
+            if (pumpedBursts % 12 == 1L) Log.i(TAG, "event audio flowing: $pumpedBursts bursts enqueued")
         }
     }
 
