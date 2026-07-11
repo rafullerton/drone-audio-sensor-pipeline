@@ -1,0 +1,460 @@
+{% extends "base.html" %}
+{% block title %}Track Sim · Drone Sensor Admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block content %}
+
+<div class="sim-bar">
+  <label>Profile</label>
+  <select id="sim-profile">
+    <option value="quad" selected>Quad orbit</option>
+    <option value="shahed">Shahed route (Jordan)</option>
+  </select>
+
+  <label>Site</label>
+  <select id="sim-site">
+    {% for site in site_sensors.keys() | sort %}
+    <option value="{{ site }}"{% if site == "Shaw" %} selected{% endif %}>{{ site }}</option>
+    {% endfor %}
+  </select>
+
+  <span id="ctl-orbit">
+    <label>Radius</label>
+    <input type="range" id="sim-radius" min="500" max="5000" step="100" value="1500">
+    <span id="sim-radius-val" class="muted">1500 m</span>
+
+    <label>Laps</label>
+    <input type="range" id="sim-laps" min="1" max="5" step="0.5" value="2">
+    <span id="sim-laps-val" class="muted">2</span>
+  </span>
+  <span id="ctl-shahed" style="display:none" class="muted">
+    10 km N of EJ0E1 → S past EJ0E0 → NW to impact · 50 m/s · 10 km detect
+  </span>
+
+  <button id="sim-start" class="btn-primary">▶ Start</button>
+  <button id="sim-stop"  class="btn-danger" disabled>■ Stop</button>
+
+  <span id="sim-status" class="muted">idle</span>
+</div>
+
+<div class="sim-layout">
+  <!-- Stats sidebar -->
+  <div class="sim-panel">
+    <div class="sim-prog-wrap">
+      <div class="sim-prog-label">
+        <span id="prog-pct">0%</span>
+        <span id="prog-step" class="muted"></span>
+      </div>
+      <div class="sim-progbar"><div id="sim-progbar-fill"></div></div>
+    </div>
+
+    <div class="sim-stat-grid">
+      <div class="sim-stat"><span id="stat-dets">0</span><small>Detections fired</small></div>
+      <div class="sim-stat"><span id="stat-path">0</span><small>Path points</small></div>
+    </div>
+
+    <h4 class="sim-section-hdr">Detection events</h4>
+    <table class="sim-det-table">
+      <thead><tr><th>Sensor</th><th>Dist</th><th>Time</th></tr></thead>
+      <tbody id="sim-det-tbody">
+        <tr><td colspan="3" class="muted" style="text-align:center;padding:12px">None yet</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Map -->
+  <div id="sim-map"></div>
+</div>
+
+<style>
+  main { max-width:none; padding:12px 18px; }
+
+  .sim-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 10px; }
+  #ctl-orbit { display:inline-flex; align-items:center; gap:10px; }
+  #ctl-shahed { font-size:12px; }
+  .sim-bar label { color:var(--muted); font-size:13px; white-space:nowrap; }
+  .sim-bar select, .sim-bar input[type=range] { background:var(--bg); color:var(--text);
+    border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:13px; }
+  .sim-bar input[type=range] { width:90px; padding:2px 0; border:none; }
+  #sim-status { font-size:12px; margin-left:4px; }
+  .btn-primary { background:#2563eb; color:#fff; border:none; border-radius:6px;
+    padding:6px 14px; font-size:13px; cursor:pointer; }
+  .btn-primary:hover { background:#1d4ed8; }
+  .btn-danger  { background:#dc2626; color:#fff; border:none; border-radius:6px;
+    padding:6px 14px; font-size:13px; cursor:pointer; }
+  .btn-danger:hover  { background:#b91c1c; }
+  button:disabled { opacity:0.4; cursor:default; }
+
+  .sim-layout { display:flex; gap:14px; height:calc(100vh - 175px); min-height:480px; }
+  .sim-panel { width:300px; flex-shrink:0; overflow-y:auto; border:1px solid var(--line);
+    border-radius:8px; background:var(--card); padding:12px; display:flex;
+    flex-direction:column; gap:10px; }
+
+  .sim-prog-wrap { display:flex; flex-direction:column; gap:4px; }
+  .sim-prog-label { display:flex; justify-content:space-between; font-size:12px; }
+  .sim-progbar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; }
+  #sim-progbar-fill { height:100%; width:0%; background:#2563eb; border-radius:3px;
+    transition:width .4s; }
+
+  .sim-stat-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .sim-stat { background:var(--bg); border:1px solid var(--line); border-radius:6px;
+    padding:8px; text-align:center; }
+  .sim-stat span { display:block; font-size:22px; font-weight:700; }
+  .sim-stat small { color:var(--muted); font-size:11px; }
+
+  .sim-section-hdr { font-size:11px; text-transform:uppercase; color:var(--muted);
+    letter-spacing:.05em; margin:4px 0 0; }
+  .sim-det-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .sim-det-table th { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line);
+    color:var(--muted); font-size:10px; text-transform:uppercase; }
+  .sim-det-table td { padding:5px 6px; border-bottom:1px solid var(--line); }
+  .sim-det-table tr:last-child td { border-bottom:none; }
+
+  #sim-map { flex:1; border-radius:8px; background:#0d1117; }
+  .leaflet-control-layers { background:#161b22; color:var(--text); border:1px solid var(--line); }
+  .leaflet-control-layers label { color:var(--text); }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
+  .leaflet-popup-content { font-size:12.5px; }
+</style>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+(function () {
+  "use strict";
+  var SAT_URL  = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  var SAT_ATTR = "Tiles &copy; Esri &mdash; Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, GIS User Community";
+
+  var MC           = {{ map_cfg | tojson }};
+  var SITE_SENSORS = {{ site_sensors | tojson }};
+  var SITE_CENTERS = {{ site_centers | tojson }};
+  var RADIUS_M     = { quad: 300, owa: 10000 };
+  var QUAD_DEFAULT = 300;
+
+  // ── Map setup ────────────────────────────────────────────────────────────
+  var map = L.map("sim-map", { preferCanvas:true, worldCopyJump:true })
+              .setView([MC.lat, MC.lon], MC.zoom);
+  var baseMap = L.tileLayer(MC.tile_url, { attribution:MC.attribution, maxZoom:19 }).addTo(map);
+  var baseSat = L.tileLayer(SAT_URL, { attribution:SAT_ATTR, maxZoom:19 });
+  var sensorLayer = L.layerGroup().addTo(map);
+  var pathLayer   = L.layerGroup().addTo(map);
+  var droneLayer  = L.layerGroup().addTo(map);
+  var detLayer    = L.layerGroup().addTo(map);
+  var ringLayer   = L.layerGroup().addTo(map);   // live detection pulses (as on Map page)
+  var trackLayer  = L.layerGroup().addTo(map);   // fused track corridors (Bloodhound)
+  var centerLayer = L.layerGroup().addTo(map);   // centerlines ON here — comparing the
+                                                 // fitted line vs true path is the test
+  L.control.layers(
+    { "Map": baseMap, "Satellite": baseSat },
+    { "Sensors & radii": sensorLayer, "True drone path": pathLayer,
+      "Drone position": droneLayer, "Injection points": detLayer,
+      "Live detections": ringLayer, "Track corridors": trackLayer,
+      "Track centerlines (best guess)": centerLayer },
+    { collapsed:false, position:"topright" }
+  ).addTo(map);
+
+  // ── State ─────────────────────────────────────────────────────────────────
+  var curSite = document.getElementById("sim-site").value;
+  var pathLine   = null;
+  var droneMark  = null;
+  var detMarkers = [];
+  var polling    = false;
+  var pollTimer  = null;
+
+  // Live pipeline state (same source as the Map page: /api/map/state)
+  var RING = "#ff2e63";
+  var HOLD_MS = 10000, DECAY_MS = 60000;
+  var MAXR = 55, MINR = 9, MAXFILL = 0.30, MAXSTROKE = 0.9;
+  var TRKCOL = { owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+  var rings   = {};    // dev -> { marker, last (client ms) }
+  var tracks  = {};    // track_id -> { line, head, ctr, site }
+  var lastNow = 0;     // server ms cursor for /api/map/state
+
+  // ── Controls ──────────────────────────────────────────────────────────────
+  var radSlider   = document.getElementById("sim-radius");
+  var radVal      = document.getElementById("sim-radius-val");
+  var lapsSlider  = document.getElementById("sim-laps");
+  var lapsVal     = document.getElementById("sim-laps-val");
+  radSlider.addEventListener("input", function () { radVal.textContent = radSlider.value + " m"; });
+  lapsSlider.addEventListener("input", function () { lapsVal.textContent = lapsSlider.value; });
+
+  function switchSite(site, zoom) {
+    curSite = site;
+    renderSensors(curSite);
+    // drop live overlays from the previous site; the poll repopulates
+    Object.keys(rings).forEach(function (dev) {
+      ringLayer.removeLayer(rings[dev].marker); delete rings[dev];
+    });
+    Object.keys(tracks).forEach(function (id) { applyTrackVisibility(tracks[id]); });
+    var c = SITE_CENTERS[curSite];
+    if (c) map.setView([c.lat, c.lon], zoom || 13);
+  }
+
+  var siteSel = document.getElementById("sim-site");
+  var profSel = document.getElementById("sim-profile");
+  siteSel.addEventListener("change", function () { switchSite(this.value); });
+
+  profSel.addEventListener("change", function () {
+    var shahed = this.value === "shahed";
+    document.getElementById("ctl-orbit").style.display  = shahed ? "none" : "inline-flex";
+    document.getElementById("ctl-shahed").style.display = shahed ? "inline" : "none";
+    siteSel.disabled = shahed;                       // route preset is Jordan-only
+    if (shahed) {
+      siteSel.value = "Jordan";
+      switchSite("Jordan", 9);                       // ~85 km route needs a wide view
+    } else {
+      switchSite(siteSel.value);
+    }
+  });
+
+  document.getElementById("sim-start").addEventListener("click", startSim);
+  document.getElementById("sim-stop").addEventListener("click",  stopSim);
+
+  // ── Sensor circles ────────────────────────────────────────────────────────
+  function renderSensors(site) {
+    sensorLayer.clearLayers();
+    (SITE_SENSORS[site] || []).forEach(function (s) {
+      if (s.lat == null || s.lon == null) return;
+      var r_m = RADIUS_M[s.ring] || RADIUS_M.quad;
+      L.circleMarker([s.lat, s.lon], {
+        radius:6, color:"#0b0f14", weight:1.5, fillColor:"#8b98a5", fillOpacity:0.85
+      }).bindTooltip(s.device_id, { direction:"top" }).addTo(sensorLayer);
+      L.circle([s.lat, s.lon], {
+        radius:r_m, color:"#8b98a5", weight:1, opacity:0.4,
+        fillOpacity:0.04, interactive:false
+      }).addTo(sensorLayer);
+    });
+  }
+  renderSensors(curSite);
+  var c0 = SITE_CENTERS[curSite];
+  if (c0) map.setView([c0.lat, c0.lon], 13);
+  setTimeout(function () { map.invalidateSize(); }, 0);
+
+  // ── Sim start/stop ────────────────────────────────────────────────────────
+  async function startSim() {
+    var body = (profSel.value === "shahed")
+      ? { profile: "shahed" }                       // server owns the route preset
+      : {
+          profile: "quad",
+          site: curSite,
+          radius_m: parseFloat(radSlider.value),
+          speed_mps: 10,
+          n_laps: parseFloat(lapsSlider.value),
+          detect_radius_m: QUAD_DEFAULT,
+        };
+    try {
+      var res = await fetch("/api/test/track/start", {
+        method:"POST", credentials:"same-origin",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify(body),
+      });
+      var j = await res.json();
+      if (!j.ok) { alert("Could not start: " + (j.reason || "?")); return; }
+    } catch (e) { alert("Start failed: " + e); return; }
+    setRunning(true);
+    pathLayer.clearLayers(); droneLayer.clearLayers(); detLayer.clearLayers();
+    pathLine = null; droneMark = null; detMarkers = [];
+    startPolling();
+  }
+
+  async function stopSim() {
+    await fetch("/api/test/track/stop", { method:"POST", credentials:"same-origin" });
+    setRunning(false);
+  }
+
+  function setRunning(on) {
+    document.getElementById("sim-start").disabled = on;
+    document.getElementById("sim-stop").disabled  = !on;
+  }
+
+  // ── Polling ───────────────────────────────────────────────────────────────
+  function startPolling() {
+    if (polling) return;
+    polling = true;
+    (async function tick() {
+      if (!polling) return;
+      try {
+        var res = await fetch("/api/test/track/state", { credentials:"same-origin" });
+        var j = await res.json();
+        updateUI(j);
+        if (!j.running && j.status !== "running") { stopPolling(); setRunning(false); }
+      } catch (e) { /* transient */ }
+      if (polling) pollTimer = setTimeout(tick, 1000);
+    })();
+  }
+  function stopPolling() { polling = false; clearTimeout(pollTimer); }
+
+  // ── UI update from state ──────────────────────────────────────────────────
+  function updateUI(j) {
+    var status = j.status || "idle";
+    var pct    = j.progress || 0;
+    document.getElementById("sim-status").textContent = status;
+    document.getElementById("prog-pct").textContent   = pct + "%";
+    document.getElementById("prog-step").textContent  =
+      j.step != null ? "step " + j.step + " / " + (j.total || "?") : "";
+    document.getElementById("sim-progbar-fill").style.width = pct + "%";
+    document.getElementById("stat-dets").textContent  = j.n_detections || 0;
+    document.getElementById("stat-path").textContent  = (j.path || []).length;
+
+    // Grow path polyline
+    var pts = (j.path || []).map(function (p) { return [p.lat, p.lon]; });
+    if (pts.length > 1) {
+      if (!pathLine) {
+        pathLine = L.polyline(pts, { color:"#60a5fa", weight:2, opacity:0.8 }).addTo(pathLayer);
+      } else {
+        pathLine.setLatLngs(pts);
+      }
+    }
+
+    // Drone position marker
+    if (j.drone) {
+      if (!droneMark) {
+        droneMark = L.circleMarker([j.drone.lat, j.drone.lon], {
+          radius:8, color:"#fff", weight:2, fillColor:"#2563eb", fillOpacity:1,
+        }).bindTooltip("Drone", { permanent:false }).addTo(droneLayer);
+      } else {
+        droneMark.setLatLng([j.drone.lat, j.drone.lon]);
+      }
+    }
+
+    // Detection event markers
+    var events = j.det_events || [];
+    if (events.length > detMarkers.length) {
+      for (var i = detMarkers.length; i < events.length; i++) {
+        var ev = events[i];
+        var m = L.circleMarker([ev.lat, ev.lon], {
+          radius:10, color:"#ff2e63", weight:2.5, fillColor:"#ff2e63", fillOpacity:0.25,
+        }).bindTooltip("TEST det: " + ev.sensor_id + " @ " + ev.dist_m + "m",
+                       { direction:"top" }).addTo(detLayer);
+        detMarkers.push(m);
+      }
+    }
+
+    // Detection table (newest first)
+    var tbody = document.getElementById("sim-det-tbody");
+    if (!events.length) {
+      tbody.innerHTML = '<tr><td colspan="3" class="muted" style="text-align:center;padding:12px">None yet</td></tr>';
+    } else {
+      var rows = events.slice().reverse().slice(0, 40).map(function (ev) {
+        var t = ev.t_ms ? new Date(ev.t_ms).toISOString().slice(11, 19) + "Z" : "—";
+        return "<tr><td>" + ev.sensor_id + "</td><td>" + ev.dist_m + " m</td><td>" + t + "</td></tr>";
+      });
+      tbody.innerHTML = rows.join("");
+    }
+  }
+
+  // ── Live pipeline overlays (same data the Map page shows) ─────────────────
+  // Polls /api/map/state continuously — independent of the sim run — so the
+  // page shows what the REAL pipeline sees: detection pulses at sensors and
+  // Bloodhound track corridors/centerlines, next to the true simulated path.
+
+  function trigger(det) {
+    if (det.site && det.site !== curSite) return;
+    var lat = (typeof det.lat === "number") ? det.lat : null;
+    var lon = (typeof det.lon === "number") ? det.lon : null;
+    if (lat === null || lon === null) return;
+    var r = rings[det.dev];
+    if (!r) {
+      var mk = L.circleMarker([lat, lon], { radius:MAXR, color:RING, weight:2, opacity:MAXSTROKE,
+                 fillColor:RING, fillOpacity:MAXFILL, interactive:false });
+      ringLayer.addLayer(mk);
+      rings[det.dev] = { marker:mk, last:Date.now() };
+    } else {
+      r.marker.setLatLng([lat, lon]);
+      r.last = Date.now();
+    }
+  }
+
+  function animateRings() {
+    var now = Date.now();
+    Object.keys(rings).forEach(function (dev) {
+      var r = rings[dev], e = now - r.last;
+      if (e < HOLD_MS) {
+        r.marker.setRadius(MAXR * (1 + 0.06 * Math.sin(now / 180)));
+        r.marker.setStyle({ fillOpacity:MAXFILL, opacity:MAXSTROKE });
+      } else {
+        var t = (e - HOLD_MS) / DECAY_MS;
+        if (t >= 1) { ringLayer.removeLayer(r.marker); delete rings[dev]; return; }
+        r.marker.setRadius(MAXR - (MAXR - MINR) * t);
+        r.marker.setStyle({ fillOpacity:MAXFILL * (1 - t), opacity:MAXSTROKE * (1 - t) });
+      }
+    });
+  }
+  setInterval(animateRings, 100);
+
+  function applyTrackVisibility(tr) {
+    var show = tr.site === curSite || !tr.site;
+    [tr.line, tr.head].forEach(function (ly) {
+      if (show) { if (!trackLayer.hasLayer(ly)) trackLayer.addLayer(ly); }
+      else if (trackLayer.hasLayer(ly)) trackLayer.removeLayer(ly);
+    });
+    if (show) { if (!centerLayer.hasLayer(tr.ctr)) centerLayer.addLayer(tr.ctr); }
+    else if (centerLayer.hasLayer(tr.ctr)) centerLayer.removeLayer(tr.ctr);
+  }
+
+  function upsertTracks(features) {
+    var seen = {};
+    (features || []).forEach(function (f) {
+      var pr = f.properties || {};
+      var id = pr.track_id; if (!id) return;
+      var ring = ((f.geometry || {}).coordinates || [])[0] || [];
+      var center = pr.centerline || [];
+      if (ring.length < 3) return;
+      seen[id] = 1;
+      var latlngs = ring.map(function (c) { return [c[1], c[0]]; });
+      var headPt = pr.head ? [pr.head[1], pr.head[0]]
+                           : (center.length ? [center[center.length-1][1], center[center.length-1][0]]
+                                            : latlngs[0]);
+      var col = TRKCOL[pr["class"]] || TRKCOL.uncertain;
+      var label = "<strong>" + (pr["class"] || "?").toUpperCase() + "</strong> " +
+                  Math.round((pr.confidence || 0) * 100) + "%<br>" +
+                  (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s · " : "") +
+                  (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°<br>" : "") +
+                  pr.n_sensors + " sensors · " + (pr.fences_crossed || 0) + " fences";
+      var ctr = center.map(function (c) { return [c[1], c[0]]; });
+      var tr = tracks[id];
+      if (!tr) {
+        tr = tracks[id] = {
+          site: pr.site || "",
+          line: L.polygon(latlngs, { color:col, weight:2, opacity:0.7, dashArray:"4 6",
+                                     fillColor:col, fillOpacity:0.14 }),
+          head: L.circleMarker(headPt,
+                  { radius:6, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:1 }),
+          ctr: L.polyline(ctr, { color:col, weight:2, opacity:0.75, dashArray:"1 6" }),
+        };
+        tr.line.bindPopup(label); tr.head.bindPopup(label); tr.ctr.bindPopup(label);
+      } else {
+        tr.site = pr.site || "";
+        tr.line.setLatLngs(latlngs); tr.line.setStyle({ color:col, fillColor:col });
+        tr.head.setLatLng(headPt); tr.head.setStyle({ fillColor:col });
+        tr.ctr.setLatLngs(ctr); tr.ctr.setStyle({ color:col });
+        tr.line.setPopupContent(label); tr.head.setPopupContent(label);
+        tr.ctr.setPopupContent(label);
+      }
+      applyTrackVisibility(tr);
+    });
+    Object.keys(tracks).forEach(function (id) {
+      if (!seen[id]) {
+        trackLayer.removeLayer(tracks[id].line);
+        trackLayer.removeLayer(tracks[id].head);
+        centerLayer.removeLayer(tracks[id].ctr);
+        delete tracks[id];
+      }
+    });
+  }
+
+  async function pollMapState() {
+    try {
+      var res = await fetch("/api/map/state" + (lastNow ? ("?since=" + lastNow) : ""),
+                            { credentials:"same-origin", cache:"no-store" });
+      if (res.redirected) { location.reload(); return; }   // session expired
+      if (!res.ok) return;
+      var j = await res.json();
+      lastNow = j.now || lastNow;
+      (j.detections || []).forEach(trigger);
+      upsertTracks(j.tracks || []);
+    } catch (e) { /* transient — retry next tick */ }
+  }
+  setInterval(pollMapState, 2000);
+  pollMapState();
+})();
+</script>
+{% endblock %}

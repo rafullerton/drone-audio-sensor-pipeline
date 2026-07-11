@@ -60,21 +60,32 @@
   var HOLD_MS = 10000, DECAY_MS = 60000;     // hold wide 10s w/o a new detection, then fade 60s
   var MAXR = 55, MINR = 9, MAXFILL = 0.30, MAXSTROKE = 0.9;
 
+  var SAT_URL  = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  var SAT_ATTR = "Tiles &copy; Esri &mdash; Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, GIS User Community";
+
   var map = L.map("map", { preferCanvas:true, worldCopyJump:true })
               .setView([MC.lat, MC.lon], MC.zoom);
-  L.tileLayer(MC.tile_url, { attribution:MC.attribution, maxZoom:19 }).addTo(map);
+  var baseMap = L.tileLayer(MC.tile_url, { attribution:MC.attribution, maxZoom:19 }).addTo(map);
+  var baseSat = L.tileLayer(SAT_URL, { attribution:SAT_ATTR, maxZoom:19 });
   var sensorLayer = L.layerGroup().addTo(map);
   var ringLayer   = L.layerGroup().addTo(map);
   var trackLayer  = L.layerGroup().addTo(map);
   var centerLayer = L.layerGroup();               // fitted centerlines — off by default
-  L.control.layers(null, {
-    "Sensors": sensorLayer,
-    "Live detections": ringLayer,
-    "Track corridors": trackLayer,
-    "Track centerlines (best guess)": centerLayer,
-  }, { collapsed:false, position:"topright" }).addTo(map);
+  L.control.layers(
+    { "Map": baseMap, "Satellite": baseSat },
+    {
+      "Sensors": sensorLayer,
+      "Live detections": ringLayer,
+      "Track corridors": trackLayer,
+      "Track centerlines (best guess)": centerLayer,
+    },
+    { collapsed:false, position:"topright" }
+  ).addTo(map);
+
+  var RADIUS_M = { quad: 300, owa: 10000 };
 
   var markers = {};    // dev -> circleMarker
+  var radii   = {};    // dev -> L.circle (detection radius)
   var byDev   = {};    // dev -> latest sensor record
   var rings   = {};    // dev -> { marker, last (client ms) }
   var tracks  = {};    // track_id -> { line, head, site }
@@ -88,8 +99,12 @@
 
   function applyVisibility(dev) {
     var m = markers[dev]; if (!m) return;
-    if (inSite(byDev[dev])) { if (!sensorLayer.hasLayer(m)) sensorLayer.addLayer(m); }
+    var show = inSite(byDev[dev]);
+    if (show) { if (!sensorLayer.hasLayer(m)) sensorLayer.addLayer(m); }
     else if (sensorLayer.hasLayer(m)) sensorLayer.removeLayer(m);
+    var rc = radii[dev]; if (!rc) return;
+    if (show) { if (!sensorLayer.hasLayer(rc)) sensorLayer.addLayer(rc); }
+    else if (sensorLayer.hasLayer(rc)) sensorLayer.removeLayer(rc);
   }
 
   function upsertSensors(list) {
@@ -98,23 +113,33 @@
       if (!hasLoc(s)) return;
       seen[s.dev] = 1; byDev[s.dev] = s;
       var col = colorFor(s.status), m = markers[s.dev];
+      var r_m = RADIUS_M[s.ring] || RADIUS_M.quad;
       if (!m) {
         m = L.circleMarker([s.lat, s.lon],
               { radius:7, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:0.95 });
         markers[s.dev] = m;
         m.bindTooltip(s.dev, { direction:"top" });
         m.bindPopup("");
+        var rc = L.circle([s.lat, s.lon], { radius:r_m, color:"#8b98a5", weight:1,
+                  opacity:0.35, fillOpacity:0.04, interactive:false });
+        radii[s.dev] = rc;
       } else {
         m.setLatLng([s.lat, s.lon]);
         m.setStyle({ fillColor:col });
+        radii[s.dev].setLatLng([s.lat, s.lon]);
+        radii[s.dev].setRadius(r_m);
       }
       m.setPopupContent("<strong>" + s.dev + "</strong><br>" +
-                        (s.site || "—") + "<br>status: " + (s.status || "?"));
+                        (s.site || "—") + "<br>status: " + (s.status || "?") +
+                        "<br>detect radius: " + r_m + " m");
       applyVisibility(s.dev);
     });
     // drop sensors that left the fleet
     Object.keys(markers).forEach(function (dev) {
-      if (!seen[dev]) { sensorLayer.removeLayer(markers[dev]); delete markers[dev]; delete byDev[dev]; }
+      if (!seen[dev]) {
+        sensorLayer.removeLayer(markers[dev]); sensorLayer.removeLayer(radii[dev]);
+        delete markers[dev]; delete radii[dev]; delete byDev[dev];
+      }
     });
     updateCount();
   }

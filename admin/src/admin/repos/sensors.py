@@ -103,6 +103,7 @@ class SensorsRepo:
                 "last_audio_ms": recv_ms,
                 "online": online,
                 "edge": False,
+                "ring": m.get("ring") or m.get("last_ring") or "quad",
                 **kf,
             })
 

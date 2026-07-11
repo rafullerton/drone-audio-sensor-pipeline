@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -122,6 +123,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
     pipeline = PipelineStatus(cfg)
+    from .sim.track import TrackSim
+    track_sim = TrackSim(None)   # redis set on first sensors.connect
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
     templates.env.filters["dur"] = _fmt_dur
@@ -159,6 +162,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             format="%(asctime)s %(levelname)s %(name)s %(message)s",
         )
         await detections.connect()
+        # Track sim mirrors injected test detections into the same Cosmos
+        # container the admin reads (stream-only records are invisible to the
+        # Detections/Map/Tracking pages when ADMIN_DETECTIONS_SOURCE=cosmos).
+        track_sim._cosmos = getattr(detections, "_container", None)
         try:
             await devices.connect()
         except Exception as e:
@@ -172,6 +179,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await devices.connect()
         try:
             await sensors.connect()
+            track_sim._r = sensors._r   # share the same Redis connection
         except Exception as e:
             log.warning("sensors heartbeat repo unavailable: %s", e)
         try:
@@ -567,12 +575,148 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "lat": lat if isinstance(lat, (int, float)) else None,
                 "lon": lon if isinstance(lon, (int, float)) else None,
                 "status": s.get("online"),
+                "ring": s.get("ring", "quad"),
             })
         return out
 
     def _map_cfg():
         return {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
                 "lat": cfg.map_default_lat, "lon": cfg.map_default_lon, "zoom": cfg.map_default_zoom}
+
+    # ── Track simulation (admin-only test harness) ────────────────────────────
+
+    @app.get("/test/track", response_class=HTMLResponse)
+    async def test_track_page(request: Request):
+        p = await require(request, admin=True)
+        # Build sensor list per-site for the picker, with lat/lon for map init
+        site_sensors: dict[str, list[dict]] = {}
+        for s in await sensors.list_sensors():
+            site = s.get("site") or "—"
+            lat, lon = s.get("lat"), s.get("lon")
+            site_sensors.setdefault(site, []).append({
+                "device_id": s["device_id"],
+                "lat": lat, "lon": lon,
+                "ring": s.get("ring", "quad"),
+            })
+        # Compute centroid per site (for initial map focus)
+        site_centers: dict[str, dict] = {}
+        for site, ss in site_sensors.items():
+            located = [s for s in ss if s["lat"] is not None and s["lon"] is not None]
+            if located:
+                site_centers[site] = {
+                    "lat": sum(s["lat"] for s in located) / len(located),
+                    "lon": sum(s["lon"] for s in located) / len(located),
+                }
+        return templates.TemplateResponse(request, "test_track.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "map_cfg": _map_cfg(),
+            "site_sensors": site_sensors,
+            "site_centers": site_centers,
+            "detections_source": detections.source,
+            "devices_source": devices.source,
+        })
+
+    # Shahed preset (Jordan): ingress ~10 km north of the anchor, run south to
+    # the turn point, then cut northwest to the fixed impact point (Joe's
+    # coordinates, 2026-07-11). Anchors are LIVE sensor positions at start time.
+    SHAHED_JORDAN = {
+        "site": "Jordan",
+        "anchor": "EJ0E1",        # start = 10 km north of this sensor
+        "turn": "EJ0E0",          # southern turn point
+        "impact": {"lat": 31.8308198, "lon": 36.7936680},
+        "speed_mps": 50.0,        # Shahed-136 cruise ≈ 180 km/h
+        "detect_radius_m": 10000.0,
+        "ring": "owa",
+    }
+
+    @app.post("/api/test/track/start")
+    async def test_track_start(request: Request):
+        await require(request, admin=True)
+        if track_sim._r is None:
+            raise HTTPException(status_code=503, detail="Redis not connected")
+        if track_sim.running:
+            return JSONResponse({"ok": False, "reason": "already running"})
+        body = await request.json()
+        profile = body.get("profile", "quad")
+        site = body.get("site", "Shaw")
+        if profile == "shahed":
+            site = SHAHED_JORDAN["site"]
+        # Sensor list for the requested site
+        all_sensors = await sensors.list_sensors()
+        site_sensors = [
+            {"device_id": s["device_id"], "lat": s.get("lat"), "lon": s.get("lon")}
+            for s in all_sensors if s.get("site") == site
+                                 and s.get("lat") is not None
+                                 and s.get("lon") is not None
+        ]
+        if not site_sensors:
+            raise HTTPException(status_code=400, detail=f"no located sensors for site {site!r}")
+        by_id = {s["device_id"]: s for s in site_sensors}
+
+        if profile == "shahed":
+            p = SHAHED_JORDAN
+            anchor, turn = by_id.get(p["anchor"]), by_id.get(p["turn"])
+            if anchor is None or turn is None:
+                raise HTTPException(status_code=400,
+                    detail="shahed preset anchors missing from live sensor list")
+            start = {"lat": anchor["lat"] + 10_000 / 111_000.0, "lon": anchor["lon"]}
+            waypoints = [start, {"lat": turn["lat"], "lon": turn["lon"]},
+                         dict(p["impact"])]
+            track_sim.start_route(
+                site=site, sensors=site_sensors, waypoints=waypoints,
+                speed_mps=float(body.get("speed_mps", p["speed_mps"])),
+                detect_radius_m=float(body.get("detect_radius_m", p["detect_radius_m"])),
+                ring=p["ring"],
+            )
+            return JSONResponse({"ok": True, "profile": profile,
+                                 "waypoints": waypoints, "sensors": len(site_sensors)})
+
+        radius_m = float(body.get("radius_m", 1500))
+        speed_mps = float(body.get("speed_mps", 10))
+        n_laps = float(body.get("n_laps", 2))
+        detect_radius_m = float(body.get("detect_radius_m", 300))
+        # Centroid as sim center
+        center_lat = sum(s["lat"] for s in site_sensors) / len(site_sensors)
+        center_lon = sum(s["lon"] for s in site_sensors) / len(site_sensors)
+        track_sim.start_orbit(
+            site=site, sensors=site_sensors,
+            center_lat=center_lat, center_lon=center_lon,
+            radius_m=radius_m, speed_mps=speed_mps,
+            n_laps=n_laps, detect_radius_m=detect_radius_m,
+        )
+        return JSONResponse({"ok": True, "profile": profile,
+                             "center": {"lat": center_lat, "lon": center_lon},
+                             "sensors": len(site_sensors)})
+
+    @app.post("/api/test/track/stop")
+    async def test_track_stop(request: Request):
+        await require(request, admin=True)
+        track_sim.stop()
+        return JSONResponse({"ok": True})
+
+    @app.get("/api/test/track/state")
+    async def test_track_state(request: Request):
+        await require(request, admin=True)
+        if track_sim._r is None:
+            return JSONResponse({"status": "idle", "running": False})
+        state_raw = await track_sim._r.get("test:track:state")
+        path_raw  = await track_sim._r.get("test:track:path")
+        state = json.loads(state_raw) if state_raw else {"status": "idle"}
+        state["running"] = track_sim.running
+        state["path"] = json.loads(path_raw) if path_raw else []
+        return JSONResponse(state)
+
+    @app.get("/tracking", response_class=HTMLResponse)
+    async def tracking_page(request: Request):
+        p = await require(request)
+        smap = await _map_sensors(p)
+        sites = sorted({s["site"] for s in smap if s.get("site")})
+        return templates.TemplateResponse(request, "tracking.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "map_cfg": _map_cfg(), "sites": sites, "sensors": smap,
+            "poll_ms": max(1000, int(cfg.map_poll_seconds) * 1000),
+            "detections_source": detections.source, "devices_source": devices.source,
+        })
 
     @app.get("/map", response_class=HTMLResponse)
     async def map_page(request: Request):
