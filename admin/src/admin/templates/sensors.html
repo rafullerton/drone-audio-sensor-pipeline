@@ -2,6 +2,10 @@
 {% block title %}Sensors · Drone Sensor Admin{% endblock %}
 {% block content %}
 <section class="summary">
+    <select id="site-filter" title="show one site's sensors">
+        <option value="">All sites</option>
+        {% for st in sites %}<option value="{{ st }}">{{ st }}</option>{% endfor %}
+    </select>
     <div class="pill online">{{ counts.online }} delivering</div>
     <div class="pill stale">{{ counts.stale }} stale</div>
     <div class="pill offline">{{ counts.offline }} silent</div>
@@ -42,6 +46,8 @@
 .crash-badge { color: #e05c42; font-size: 0.85em; cursor: help; }
 .soh-detail { color: var(--muted, #8b98a5); font-size: 0.85em; }
 .soh-warn { color: #e05c42; }
+#site-filter { background: var(--bg); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 10px; font-size: 13px; }
 .soh-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
   color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; }
 .soh-toggle:hover { color: var(--text); }
@@ -347,9 +353,30 @@
     saveState(restored);
   }
 
-  /* Recompute the summary pills + sensor count from the current rows. */
+  /* Site filter (like the Map page): hides row pairs by data-site. Uses
+     style.display, NOT the hidden attr — the soh-row's hidden attr is owned by
+     the expand/collapse toggle and must not be fought over. */
+  let siteFilter = "";
+  function applySiteFilter() {
+    document.querySelectorAll("#sensor-rows tr[data-site]").forEach(r => {
+      const show = siteFilter === "" || r.dataset.site === siteFilter;
+      r.style.display = show ? "" : "none";
+      const soh = document.getElementById("soh-row-" + r.dataset.dev);
+      if (soh) soh.style.display = show ? "" : "none";
+    });
+  }
+  const siteSel = document.getElementById("site-filter");
+  if (siteSel) siteSel.addEventListener("change", () => {
+    siteFilter = siteSel.value;
+    applySiteFilter();
+    updateSummary();
+  });
+
+  /* Recompute the summary pills + sensor count from the current rows —
+     counting only rows visible under the site filter. */
   function updateSummary() {
-    const rows = document.querySelectorAll("#sensor-rows tr[data-online]");
+    const rows = Array.from(document.querySelectorAll("#sensor-rows tr[data-online]"))
+      .filter(r => r.style.display !== "none");
     let on = 0, st = 0, off = 0;
     rows.forEach(r => {
       const v = r.dataset.online;
@@ -390,6 +417,7 @@
         if (cur.innerHTML !== nr.innerHTML) {
           cur.innerHTML = nr.innerHTML;
           cur.dataset.online = nr.dataset.online;
+          cur.dataset.site = nr.dataset.site;
           const soh = document.getElementById("soh-row-" + dev);
           if (soh && !soh.hidden) {                // panel open — keep the label in sync
             const b = cur.querySelector(".soh-toggle");
@@ -414,6 +442,7 @@
     });
     for (const k in cache) delete cache[k];        // freshen SoH history for the next open
     bindToggles();                                 // wire any newly-rendered toggle buttons
+    applySiteFilter();                             // new/patched rows honour the site filter
     updateSummary();
     // open history panels refresh in place too — they used to freeze at their
     // open-time snapshot once the full-page reload went away
