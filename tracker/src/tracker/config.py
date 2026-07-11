@@ -61,6 +61,21 @@ class TrackerConfig:
     min_sensors: int = _i("TRACKER_MIN_SENSORS", 3)
     min_fences: int = _i("TRACKER_MIN_FENCES", 2)
 
+    # ── 2-sensor "possible" tracks (analyst hints, not truth) ────────────────
+    # Sparse fields often give only two sensor hits for a real pass. A 2-sensor
+    # chain publishes as a TENTATIVE track UNLESS its direct path runs deep
+    # through the radius of a HEALTHY sensor that stayed silent — an
+    # impossible/improbable skip, i.e. probably two unrelated false positives.
+    min_sensors_hint: int = _i("TRACKER_MIN_SENSORS_HINT", 2)
+    # Fraction of a silent sensor's radius the path must penetrate to refute.
+    # 0.5 = the direct path went half-way into coverage and nothing fired.
+    neg_evidence_factor: float = _f("TRACKER_NEG_FACTOR", 0.5)
+    # Only sensors heard from this recently can refute (a dead sensor proves
+    # nothing by its silence).
+    field_stale_s: float = _f("TRACKER_FIELD_STALE_S", 1800.0)
+    # Confidence multiplier applied to tentative (hint) tracks.
+    hint_confidence_scale: float = _f("TRACKER_HINT_CONF_SCALE", 0.6)
+
     # ── Classification (car vs OWA) — speed bands, m/s ───────────────────────
     # Bands overlap on purpose: speed alone can't separate them, so geometry
     # (straightness / off-road / inbound) and speed steadiness decide. Road

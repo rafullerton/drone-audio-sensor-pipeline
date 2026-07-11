@@ -47,6 +47,21 @@ TRACKS_KEY = os.environ.get("TRACKS_KEY", "tracks:live")
 WINDOW_S = float(os.environ.get("TRACKER_WINDOW_S", "900"))
 TRACK_TTL_S = int(os.environ.get("TRACKER_TRACK_TTL_S", "120"))
 REFUSE_INTERVAL_S = float(os.environ.get("TRACKER_REFUSE_INTERVAL_S", "5"))
+# Confirmed tracks are also mirrored to a history hash so a track that ages out
+# of the live window (or a completed test run) stays reviewable. Keyed by
+# track_id; pruned past HISTORY_TTL. tracks:live stays the ephemeral map key.
+HISTORY_KEY = os.environ.get("TRACKS_HISTORY_KEY", "tracks:history")
+HISTORY_INDEX_KEY = HISTORY_KEY + ":index"
+HISTORY_TTL_S = int(os.environ.get("TRACKER_HISTORY_TTL_S", str(48 * 3600)))
+# Admin "clear tracks": the dashboard stamps a ms timestamp here; a value newer
+# than our last-seen one means drop the in-memory fusion window (the admin has
+# already deleted tracks:live/history). Lets operators reset between test runs
+# without restarting the app.
+RESET_KEY = os.environ.get("TRACKS_RESET_KEY", "tracks:reset")
+# Sensor field (positions + ring + liveness) for negative-evidence checks on
+# 2-sensor chains: refreshed from the receiver-maintained heartbeat hash.
+SENSORS_HASH = os.environ.get("SENSORS_HASH", "sensors:audio")
+FIELD_REFRESH_S = float(os.environ.get("TRACKER_FIELD_REFRESH_S", "60"))
 
 
 def _dec(v) -> str:
@@ -101,7 +116,7 @@ class Fuser:
         while self.window and self.window[0][0] < cut:
             self.window.popleft()
 
-    def run(self) -> dict:
+    def run(self, field_by_site: dict[str, list[dict]] | None = None) -> dict:
         """Fuse the current window -> GeoJSON FeatureCollection dict."""
         self._evict()
         by_site: dict[str, list[dict]] = {}
@@ -110,7 +125,8 @@ class Fuser:
         feats = []
         for site, dets in by_site.items():
             try:
-                for t in fuse(dets, cfg=self.cfg, site=site):
+                fld = (field_by_site or {}).get(site) or []
+                for t in fuse(dets, cfg=self.cfg, site=site, field=fld):
                     feats.append(t.to_geojson())
             except Exception:  # a bad batch must not kill the loop
                 log.exception("fusion failed for site %r (%d dets)", site, len(dets))
@@ -147,10 +163,50 @@ async def run() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
+    async def load_field() -> dict[str, list[dict]]:
+        """sensors:audio -> {site: [{device_id, lat, lon, ring}]} for sensors
+        heard from within field_stale_s (silence from a dead sensor proves
+        nothing). Best-effort: an empty field just disables negative evidence."""
+        out: dict[str, list[dict]] = {}
+        try:
+            raw = await r.hgetall(SENSORS_HASH)
+            now_ms = time.time() * 1000
+            for dev, blob in raw.items():
+                try:
+                    m = json.loads(_dec(blob))
+                    seen = float(m.get("recv_ms") or m.get("last_ms") or 0)
+                    if now_ms - seen > cfg.field_stale_s * 1000:
+                        continue
+                    lat, lon = float(m["lat"]), float(m["lon"])
+                except (TypeError, ValueError, KeyError):
+                    continue
+                if not (lat or lon):
+                    continue   # no GPS fix — can't place its silence
+                out.setdefault(m.get("site") or "", []).append({
+                    "device_id": _dec(dev), "lat": lat, "lon": lon,
+                    "ring": m.get("ring") or "quad",
+                })
+        except Exception:
+            log.exception("sensor field load failed; negative evidence disabled")
+        return out
+
     last_fuse = 0.0
     dirty = False
+    last_reset = int(time.time() * 1000)   # ignore reset signals from before boot
+    field_by_site = await load_field()
+    last_field = time.time()
     while not stop.is_set():
         try:
+            if time.time() - last_field >= FIELD_REFRESH_S:
+                field_by_site = await load_field()
+                last_field = time.time()
+            rst = await r.get(RESET_KEY)
+            if rst and int(rst) > last_reset:
+                n = len(fuser.window)
+                fuser.window.clear()
+                last_reset = int(rst)
+                dirty = True   # republish (now empty) tracks:live promptly
+                log.info("tracks reset requested — dropped %d windowed detections", n)
             resp = await r.xreadgroup(GROUP, CONSUMER, {STREAM: ">"},
                                       count=200, block=int(REFUSE_INTERVAL_S * 1000))
             if resp:
@@ -168,11 +224,27 @@ async def run() -> None:
             now = time.time()
             if (dirty or now - last_fuse >= max(REFUSE_INTERVAL_S * 4, 20)) \
                     and now - last_fuse >= REFUSE_INTERVAL_S:
-                fc = fuser.run()
+                fc = fuser.run(field_by_site)
                 await r.set(TRACKS_KEY, json.dumps(fc), ex=TRACK_TTL_S)
                 if fc["features"]:
                     log.info("published %d track(s) (%d dets in window)",
                              len(fc["features"]), fc["window_detections"])
+                    # Mirror to history so ended runs stay reviewable.
+                    now_ms = int(now * 1000)
+                    pipe = r.pipeline()
+                    for feat in fc["features"]:
+                        tid = (feat.get("properties") or {}).get("track_id")
+                        if not tid:
+                            continue
+                        feat["properties"]["last_seen_ms"] = now_ms
+                        pipe.hset(HISTORY_KEY, tid, json.dumps(feat))
+                        pipe.zadd(HISTORY_INDEX_KEY, {tid: now_ms})
+                    cutoff = now_ms - HISTORY_TTL_S * 1000
+                    stale = await r.zrangebyscore(HISTORY_INDEX_KEY, 0, cutoff)
+                    if stale:
+                        pipe.hdel(HISTORY_KEY, *stale)
+                        pipe.zremrangebyscore(HISTORY_INDEX_KEY, 0, cutoff)
+                    await pipe.execute()
                 last_fuse, dirty = now, False
         except asyncio.CancelledError:
             break
