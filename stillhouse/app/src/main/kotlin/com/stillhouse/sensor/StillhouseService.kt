@@ -148,10 +148,22 @@ class StillhouseService : Service() {
         publishStatus()
     }
 
-    /** Extract + enqueue newly-available event audio on a short timer. */
+    /** Extract + enqueue newly-available event audio on a short timer.
+     *  Failures are LOGGED (rate-limited) — a bare runCatching here once hid a
+     *  permanently-broken audio path behind total silence. */
+    private var lastPumpErrMs = 0L
     private fun startPump() {
         pumpJob = scope.launch {
-            while (isActive) { runCatching { pump.pump() }; delay(1_000) }
+            while (isActive) {
+                try { pump.pump() } catch (t: Throwable) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastPumpErrMs > 30_000) {
+                        lastPumpErrMs = now
+                        Log.e(TAG, "event-audio pump failed (will keep retrying)", t)
+                    }
+                }
+                delay(1_000)
+            }
         }
     }
 
@@ -178,6 +190,14 @@ class StillhouseService : Service() {
                             put("spoolBytes", queue.spoolBytes())
                             put("pendingMsgs", queue.pendingMessages())
                             put("captureEnabled", captureEnabled)
+                            // Audio-path liveness: this failure mode used to be
+                            // invisible (detections flowed, audio silently didn't).
+                            put("captureRunning", capture.running)
+                            put("captureRestarts", capture.restarts)
+                            put("ringAgeS", ((timeSync.nowMs() - ring.newestMs()) / 1000L).coerceAtLeast(0))
+                            put("pumpedBursts", pump.pumpedBursts)
+                            put("audioSent", queue.audioSentCount())
+                            put("audioFailed", queue.audioFailedCount())
                         }
                     if (sohUploader.post(soh, timeSync.nowMs(), loc))
                         lastSohOkMs = System.currentTimeMillis()   // "connected" + last-upload clock

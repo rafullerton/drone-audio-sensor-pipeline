@@ -84,8 +84,12 @@ class EventUploadQueue(
     // (detection messages + event-audio bursts) and when the last one landed.
     @Volatile private var sentItems = 0
     @Volatile private var lastUploadMs = 0L
+    @Volatile private var audioSent = 0
+    @Volatile private var audioFailed = 0
     fun sentCount(): Int = sentItems
     fun lastUploadMs(): Long = lastUploadMs
+    fun audioSentCount(): Int = audioSent
+    fun audioFailedCount(): Int = audioFailed
 
     private suspend fun drain() {
         var backoffMs = 1_000L
@@ -109,9 +113,11 @@ class EventUploadQueue(
                 val burst = deserializeBurst(entry.payload)
                 if (burst != null && audioSender.send(burst)) {
                     audioSpool.delete(entry.id)
-                    sentItems++; lastUploadMs = System.currentTimeMillis()
+                    sentItems++; audioSent++; lastUploadMs = System.currentTimeMillis()
                     backoffMs = 1_000L
                 } else {
+                    audioFailed++
+                    if (audioFailed % 10 == 1) Log.w(TAG, "audio burst send failing (fail #$audioFailed, spool=${audioSpool.totalBytes()}B)")
                     backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
                     delay(backoffMs)
                 }
