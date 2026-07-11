@@ -28,22 +28,77 @@ import javax.crypto.spec.GCMParameterSpec
 class EncryptedSpool(dir: File, private val maxBytes: Long) {
 
     private val root = dir.apply { mkdirs() }
-    private val key: SecretKey = loadOrCreateKey()
+    // The key is MUTABLE and self-healing: some devices (observed on the S8,
+    // 503/503 failures) have a Keymaster that mints a key but then fails every
+    // Cipher op with it. On the first crypto failure we recreate the Keystore
+    // key once; if crypto STILL fails, we drop to an app-private file key
+    // (SecretKeySpec) — softer than hardware-backed, but the files remain
+    // AES-GCM at rest inside app-private storage, and a working spool beats a
+    // dead one (the RAM queue upstream only buffers ~5 min).
+    @Volatile private var key: SecretKey = try { loadOrCreateKey() } catch (t: Throwable) {
+        Log.e(TAG, "Keystore unavailable at init; using file key: $t"); fileKey()
+    }
+    @Volatile private var recoveryStage = 0   // 0=virgin keystore, 1=recreated, 2=file key
+    fun keyMode(): Int = recoveryStage
     private var seq: Long = (root.listFiles()?.mapNotNull { it.nameWithoutExtension.toLongOrNull() }?.maxOrNull() ?: -1L) + 1
     private val lock = Any()
 
     data class Entry(val id: String, val payload: ByteArray)
 
-    /** Encrypt + append [payload]. Enforces the byte cap by dropping oldest first. */
+    /** Encrypt + append [payload]. Enforces the byte cap by dropping oldest first.
+     *  On a crypto failure, heals the key (recreate Keystore key -> file key) and
+     *  retries, so one broken Keymaster can't kill the disk spool. */
     fun put(payload: ByteArray) {
         synchronized(lock) {
-            val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
-            val c = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv)) }
-            val ct = c.doFinal(payload)
-            val f = File(root, "%020d.spool".format(seq++))
-            f.outputStream().use { it.write(iv); it.write(ct) }
-            enforceCap()
+            var attempt = 0
+            while (true) {
+                try {
+                    val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+                    val c = Cipher.getInstance(TRANSFORM).apply { init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv)) }
+                    val ct = c.doFinal(payload)
+                    val f = File(root, "%020d.spool".format(seq++))
+                    f.outputStream().use { it.write(iv); it.write(ct) }
+                    enforceCap()
+                    return
+                } catch (t: Throwable) {
+                    if (attempt++ >= 2 || !healKey(t)) throw t
+                }
+            }
         }
+    }
+
+    /** Escalate through recovery stages. True if a new key was installed (retry). */
+    private fun healKey(cause: Throwable): Boolean {
+        return when (recoveryStage) {
+            0 -> {
+                Log.w(TAG, "spool crypto failed (${cause.message}); recreating Keystore key")
+                recoveryStage = 1
+                try {
+                    KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(ALIAS)
+                    key = loadOrCreateKey()
+                    true
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Keystore recreate failed; dropping to file key: $t")
+                    recoveryStage = 2; key = fileKey(); true
+                }
+            }
+            1 -> {
+                Log.e(TAG, "recreated Keystore key ALSO fails (${cause.message}); dropping to file key")
+                recoveryStage = 2; key = fileKey(); true
+            }
+            else -> false   // file key failing too — give up to the caller (RAM lane)
+        }
+    }
+
+    /** App-private random 256-bit key persisted beside the spool. NOTE: existing
+     *  spool files written with the OLD key become undecryptable after a key
+     *  switch — peekOldest() already drops unreadable files, so the spool
+     *  self-cleans rather than wedging. */
+    private fun fileKey(): SecretKey {
+        val f = File(root, ".spoolkey")
+        val bytes = if (f.exists() && f.length() == 32L) f.readBytes() else
+            ByteArray(32).also { java.security.SecureRandom().nextBytes(it); f.writeBytes(it) }
+        return javax.crypto.spec.SecretKeySpec(bytes, "AES")
     }
 
     /** Oldest entry decrypted, or null if empty. Does NOT remove — call [delete] after a successful send. */

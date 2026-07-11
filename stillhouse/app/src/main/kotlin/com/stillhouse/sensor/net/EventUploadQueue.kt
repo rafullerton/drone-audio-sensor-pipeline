@@ -94,6 +94,7 @@ class EventUploadQueue(
     @Volatile private var spoolFailures = 0
     fun spoolFailureCount(): Int = spoolFailures
     fun memQueued(): Int = audioMem.size
+    fun spoolKeyMode(): Int = audioSpool.keyMode()
 
     fun spoolBytes(): Long = audioSpool.totalBytes()
     fun pendingMessages(): Int = priority.size

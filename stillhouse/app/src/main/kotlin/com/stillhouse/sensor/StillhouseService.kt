@@ -133,12 +133,13 @@ class StillhouseService : Service() {
     /** Build the configured detector backend. GANON (real, via Chaquopy) is the
      *  default; if it can't start (Chaquopy/GANON pkg missing) fall back to the
      *  native placeholder so the sensor still runs rather than crash-looping. */
+    @Volatile private var detectorBackend = "?"   // which backend actually started (SoH)
     private fun createDetector(): EdgeDetector {
         if (StillhouseConfig.DETECTOR_BACKEND == "ganon") {
-            runCatching { return GanonChaquopyDetector.create(this) }
+            runCatching { return GanonChaquopyDetector.create(this).also { detectorBackend = "ganon" } }
                 .onFailure { Log.e(TAG, "GANON backend failed to start; falling back to native: ${it.message}") }
         }
-        return SpecterDetector.create(this)
+        return SpecterDetector.create(this).also { detectorBackend = "specter-native" }
     }
 
     /** Detector verdicts feed the event engine; keep the latest for the UI. */
@@ -202,6 +203,10 @@ class StillhouseService : Service() {
                             put("pumpState", pump.debugState())
                             put("spoolFailures", queue.spoolFailureCount())
                             put("audioMemQueued", queue.memQueued())
+                            // which detector actually started (GANON is retried each
+                            // boot and silently falls back — thresholds differ)
+                            put("detectorBackend", detectorBackend)
+                            put("spoolKeyMode", queue.spoolKeyMode())  // 0 keystore, 1 recreated, 2 file
                         }
                     if (sohUploader.post(soh, timeSync.nowMs(), loc))
                         lastSohOkMs = System.currentTimeMillis()   // "connected" + last-upload clock
