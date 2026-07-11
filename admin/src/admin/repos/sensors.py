@@ -206,6 +206,29 @@ class SensorsRepo:
         except Exception:
             return []
 
+    async def read_track_history(self, hours: float = 48.0) -> list[dict]:
+        """Recent confirmed tracks (Redis hash `tracks:history`, mirrored by the
+        tracker with a last_seen_ms stamp and 48 h pruning). Newest first. Lets
+        the Tracking page list tracks that already aged out of tracks:live."""
+        if self._r is None:
+            return []
+        try:
+            cutoff = int((time.time() - hours * 3600) * 1000)
+            raw = await self._r.hgetall("tracks:history")
+            feats = []
+            for v in raw.values():
+                try:
+                    f = json.loads(v)
+                except (TypeError, ValueError):
+                    continue
+                if (f.get("properties") or {}).get("last_seen_ms", 0) >= cutoff:
+                    feats.append(f)
+            feats.sort(key=lambda f: (f.get("properties") or {}).get("last_seen_ms", 0),
+                       reverse=True)
+            return feats
+        except Exception:
+            return []
+
     async def close(self) -> None:
         if self._r is not None:
             await self._r.aclose()

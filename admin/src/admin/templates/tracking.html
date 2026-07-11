@@ -16,6 +16,9 @@
     <option value="uncertain">Uncertain</option>
   </select>
   <span id="trk-count" class="muted"></span>
+  {% if principal is defined and principal.is_admin %}
+  <button id="trk-clear" class="btn-ghost" title="Wipe live + history tracks and reset the tracker window">Clear tracks</button>
+  {% endif %}
 </div>
 
 <div class="trk-layout">
@@ -24,17 +27,18 @@
     <table class="trk-table">
       <thead>
         <tr>
+          <th>Status</th>
           <th>Class</th>
           <th>Site</th>
           <th>Speed</th>
           <th>Hdg</th>
           <th>Sensors</th>
           <th>Conf</th>
-          <th>Age</th>
+          <th>Seen</th>
         </tr>
       </thead>
       <tbody id="trk-tbody">
-        <tr><td colspan="7" class="muted" style="text-align:center;padding:18px">No tracks</td></tr>
+        <tr><td colspan="8" class="muted" style="text-align:center;padding:18px">No tracks</td></tr>
       </tbody>
     </table>
   </div>
@@ -50,6 +54,9 @@
   .trk-bar select { background:var(--bg); color:var(--text); border:1px solid var(--line);
     border-radius:6px; padding:4px 8px; font-size:13px; }
   #trk-count { font-size:12px; margin-left:4px; }
+  .btn-ghost { background:transparent; color:var(--muted); border:1px solid var(--line);
+    border-radius:6px; padding:4px 12px; font-size:12.5px; cursor:pointer; margin-left:auto; }
+  .btn-ghost:hover { color:#ef4444; border-color:#ef4444; }
   .trk-layout { display:flex; gap:14px; height:calc(100vh - 170px); min-height:480px; }
   .trk-panel { width:380px; flex-shrink:0; overflow-y:auto; border:1px solid var(--line);
     border-radius:8px; background:var(--card); }
@@ -67,11 +74,24 @@
   .cls-owa { background:rgba(255,46,99,.18); color:#ff2e63; }
   .cls-car { background:rgba(245,158,11,.18); color:#f59e0b; }
   .cls-uncertain { background:rgba(139,152,165,.18); color:#8b98a5; }
+  .st-pill { display:inline-block; padding:2px 7px; border-radius:4px; font-size:10px;
+    font-weight:700; letter-spacing:.04em; }
+  .st-live  { background:rgba(34,197,94,.18); color:#22c55e; }
+  .st-ended { background:rgba(139,152,165,.14); color:#8b98a5; }
+  .st-poss  { background:rgba(96,165,250,.16); color:#60a5fa; }
+  tr.trk-ended td { opacity:.62; }
   #trk-map { flex:1; border-radius:8px; background:#0d1117; min-height:480px; }
   .leaflet-control-layers { background:#161b22; color:var(--text); border:1px solid var(--line); }
   .leaflet-control-layers label { color:var(--text); }
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
   .leaflet-popup-content { font-size:12.5px; }
+  /* Phone: stack the list above the map; the layers key collapses to an icon
+     (set in JS) so it doesn't cover the map. */
+  @media (max-width: 760px) {
+    .trk-layout { flex-direction:column; height:auto; }
+    .trk-panel { width:auto; max-height:36vh; }
+    #trk-map { height:52vh; min-height:300px; }
+  }
 </style>
 
 <script src="/static/vendor/leaflet/leaflet.js"></script>
@@ -95,14 +115,16 @@
   var radiusLayer    = L.layerGroup().addTo(map);
   var corridorLayer  = L.layerGroup().addTo(map);
   var centerLayer    = L.layerGroup().addTo(map);
+  var historyLayer   = L.layerGroup().addTo(map);   // selected ended-track corridor
   L.control.layers(
     { "Map": baseMap, "Satellite": baseSat },
     {
       "Detection radii": radiusLayer,
       "Corridors": corridorLayer,
       "Centerlines": centerLayer,
+      "Selected past track": historyLayer,
     },
-    { collapsed:false, position:"topright" }
+    { collapsed: window.innerWidth < 760, position:"topright" }
   ).addTo(map);
 
   var radiusCircles = {};  // dev -> L.circle
@@ -129,6 +151,7 @@
   upsertRadii(INIT_SENSORS);
 
   var liveFeatures = [];   // last full track feature list from server
+  var histFeatures = [];   // recent-history features (may overlap live by id)
   var trkMap = {};         // track_id -> {line, head, ctr, props}
   var siteSel  = "";
   var clsSel   = "";
@@ -138,7 +161,9 @@
   function col(cls) { return TRKCOL[cls] || TRKCOL.uncertain; }
   function ageFmt(ms) {
     var s = Math.round((Date.now() - ms) / 1000);
-    return s < 60 ? s + "s" : Math.round(s / 60) + "m";
+    if (s < 60) return s <= 0 ? "now" : s + "s";   // fast-replay stamps can lead the clock
+    if (s < 3600) return Math.round(s / 60) + "m";
+    return (s / 3600).toFixed(1) + "h";
   }
   function visible(pr) {
     if (siteSel && pr.site !== siteSel) return false;
@@ -166,15 +191,21 @@
                   (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s  " : "") +
                   (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°<br>" : "") +
                   pr.n_sensors + " sensors · " + (pr.fences_crossed || 0) + " fences";
+      // Tentative ("possible", 2-sensor hint) tracks draw lighter — the eye
+      // should notice them, then read them as lower confidence.
+      var tent = pr.state === "tentative";
+      var lineOp = tent ? 0.45 : 0.75, fillOp = tent ? 0.07 : 0.15;
       var tr = trkMap[id];
       if (!tr) {
         tr = trkMap[id] = {
           props: pr,
-          line: L.polygon(latlngs, { color:c, weight:2, opacity:0.75, dashArray:"4 6",
-                                      fillColor:c, fillOpacity:0.15 }),
+          line: L.polygon(latlngs, { color:c, weight:tent ? 1.5 : 2, opacity:lineOp,
+                                      dashArray:tent ? "2 8" : "4 6",
+                                      fillColor:c, fillOpacity:fillOp }),
           head: L.circleMarker(headPt, { radius:7, color:"#0b0f14", weight:1.5,
-                                          fillColor:c, fillOpacity:1 }),
-          ctr: L.polyline(ctr, { color:c, weight:2, opacity:0.65, dashArray:"1 6" }),
+                                          fillColor:c, fillOpacity:tent ? 0.55 : 1 }),
+          ctr: L.polyline(ctr, { color:c, weight:2, opacity:tent ? 0.4 : 0.65,
+                                 dashArray:"1 6" }),
         };
         tr.line.bindPopup(popup); tr.head.bindPopup(popup); tr.ctr.bindPopup(popup);
         tr.line.on("click", function () { selectTrack(id); });
@@ -212,37 +243,50 @@
 
   function renderTable() {
     var tbody = document.getElementById("trk-tbody");
-    var shown = liveFeatures.filter(function (f) {
-      return visible(f.properties || {});
-    });
+    var liveIds = {};
+    liveFeatures.forEach(function (f) { liveIds[(f.properties || {}).track_id] = 1; });
+    // live rows first, then history entries not currently live
+    var rows = liveFeatures.map(function (f) { return { f:f, live:true }; })
+      .concat(histFeatures
+        .filter(function (f) { return !liveIds[(f.properties || {}).track_id]; })
+        .map(function (f) { return { f:f, live:false }; }));
+    var shown = rows.filter(function (r) { return visible(r.f.properties || {}); });
     document.getElementById("trk-count").textContent =
       shown.length ? shown.length + " track" + (shown.length > 1 ? "s" : "") : "No tracks";
     if (!shown.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="muted" style="text-align:center;padding:18px">No tracks</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:18px">No tracks</td></tr>';
       return;
     }
-    // sort: OWA first, then by confidence desc
+    // live first; within each group OWA first, then confidence desc
     shown.sort(function (a, b) {
-      var ap = a.properties || {}, bp = b.properties || {};
+      if (a.live !== b.live) return a.live ? -1 : 1;
+      var ap = a.f.properties || {}, bp = b.f.properties || {};
+      if (!a.live) return (bp.last_seen_ms || 0) - (ap.last_seen_ms || 0);
       var order = { owa:0, uncertain:1, car:2 };
       var od = (order[ap["class"]] || 1) - (order[bp["class"]] || 1);
       if (od !== 0) return od;
       return (bp.confidence || 0) - (ap.confidence || 0);
     });
-    tbody.innerHTML = shown.map(function (f) {
-      var pr = f.properties || {};
+    tbody.innerHTML = shown.map(function (r) {
+      var pr = r.f.properties || {};
       var id = pr.track_id || "";
       var c = pr["class"] || "uncertain";
-      var active = (id === activeId) ? " class=\"active\"" : "";
-      var updated = pr.updated_ms ? ageFmt(pr.updated_ms) : "—";
-      return '<tr data-id="' + id + '"' + active + '>' +
+      var cls = (id === activeId ? "active " : "") + (r.live ? "" : "trk-ended");
+      var seen = r.live
+        ? (pr.updated_ms ? ageFmt(pr.updated_ms) : "now")
+        : (pr.last_seen_ms ? ageFmt(pr.last_seen_ms) + " ago" : "—");
+      var st = r.live ? '<span class="st-pill st-live">LIVE</span>'
+                      : '<span class="st-pill st-ended">ENDED</span>';
+      if (pr.state === "tentative") st += ' <span class="st-pill st-poss">POSSIBLE</span>';
+      return '<tr data-id="' + id + '" class="' + cls.trim() + '">' +
+        '<td>' + st + '</td>' +
         '<td><span class="cls-pill cls-' + c + '">' + c + '</span></td>' +
         '<td>' + (pr.site || "—") + '</td>' +
         '<td>' + (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s" : "—") + '</td>' +
         '<td>' + (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°" : "—") + '</td>' +
         '<td>' + (pr.n_sensors || "—") + '</td>' +
         '<td>' + Math.round((pr.confidence || 0) * 100) + '%</td>' +
-        '<td>' + updated + '</td>' +
+        '<td>' + seen + '</td>' +
         '</tr>';
     }).join("");
     tbody.querySelectorAll("tr[data-id]").forEach(function (row) {
@@ -250,11 +294,40 @@
     });
   }
 
+  function drawHistory(f) {
+    historyLayer.clearLayers();
+    var pr = f.properties || {};
+    var ring = ((f.geometry || {}).coordinates || [])[0] || [];
+    if (ring.length < 3) return null;
+    var latlngs = ring.map(function (c) { return [c[1], c[0]]; });
+    var ctr = (pr.centerline || []).map(function (c) { return [c[1], c[0]]; });
+    var c = col(pr["class"]);
+    var popup = "<strong>" + (pr["class"] || "?").toUpperCase() + "</strong> (ended " +
+                (pr.last_seen_ms ? ageFmt(pr.last_seen_ms) + " ago" : "—") + ")<br>" +
+                (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s · " : "") +
+                pr.n_sensors + " sensors";
+    var poly = L.polygon(latlngs, { color:c, weight:2, opacity:0.55, dashArray:"2 8",
+                                    fillColor:c, fillOpacity:0.08 }).bindPopup(popup);
+    historyLayer.addLayer(poly);
+    if (ctr.length) historyLayer.addLayer(
+      L.polyline(ctr, { color:c, weight:2, opacity:0.5, dashArray:"1 6" }));
+    return poly;
+  }
+
   function selectTrack(id) {
     activeId = id;
-    var tr = trkMap[id]; if (!tr) return;
-    var bounds = tr.line.getBounds();
-    if (bounds.isValid()) map.fitBounds(bounds, { padding:[40, 40], maxZoom:14 });
+    var bounds = null;
+    var tr = trkMap[id];
+    if (tr) {                       // live — corridor already on the map
+      historyLayer.clearLayers();
+      bounds = tr.line.getBounds();
+    } else {                        // ended — draw its stored corridor
+      var f = histFeatures.find(function (x) {
+        return (x.properties || {}).track_id === id;
+      });
+      if (f) { var poly = drawHistory(f); if (poly) bounds = poly.getBounds(); }
+    }
+    if (bounds && bounds.isValid()) map.fitBounds(bounds, { padding:[40, 40], maxZoom:14 });
     renderTable();
   }
 
@@ -284,8 +357,32 @@
       upsertTracks(j.tracks || []);
     } catch (e) { /* transient */ }
   }
+  async function pollHistory() {
+    try {
+      var res = await fetch("/api/tracks/history?hours=48",
+                            { credentials:"same-origin", cache:"no-store" });
+      if (!res.ok) return;
+      var j = await res.json();
+      histFeatures = j.tracks || [];
+      renderTable();
+    } catch (e) { /* transient */ }
+  }
+  var clearBtn = document.getElementById("trk-clear");
+  if (clearBtn) clearBtn.addEventListener("click", async function () {
+    if (!confirm("Clear ALL tracks (live + 48 h history) and reset the tracker window?")) return;
+    try {
+      var res = await fetch("/api/tracks/clear", { method:"POST", credentials:"same-origin" });
+      if (!res.ok) { alert("Clear failed (" + res.status + ")"); return; }
+    } catch (e) { alert("Clear failed: " + e); return; }
+    histFeatures = [];
+    historyLayer.clearLayers();
+    upsertTracks([]);          // removes live layers + re-renders the table
+  });
+
   setInterval(poll, POLL_MS);
+  setInterval(pollHistory, 15000);
   poll();
+  pollHistory();
 })();
 </script>
 {% endblock %}

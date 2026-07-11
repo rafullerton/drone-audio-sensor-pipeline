@@ -78,43 +78,86 @@ def generate_path(
     return waypoints
 
 
+def _smooth_centerline(
+    waypoints: list[dict], turn_radius_m: float = 4000.0, samples: int = 24,
+) -> list[tuple[float, float]]:
+    """Polyline through the waypoints with each interior corner replaced by a
+    quadratic arc (entry/exit cut back by ~turn_radius). A fixed-wing banks
+    through a km-scale turn — it never pivots on a point."""
+    pts = [(w["lat"], w["lon"]) for w in waypoints]
+    if len(pts) < 3:
+        return pts
+    out = [pts[0]]
+    for i in range(1, len(pts) - 1):
+        p0, p1, p2 = out[-1], pts[i], pts[i + 1]
+        cos_lat = math.cos(math.radians(p1[0]))
+
+        def to_m(a, b):
+            return ((b[1] - a[1]) * 111_000.0 * cos_lat, (b[0] - a[0]) * 111_000.0)
+
+        vin_x, vin_y = to_m(p0, p1)
+        vout_x, vout_y = to_m(p1, p2)
+        d_in = math.hypot(vin_x, vin_y) or 1.0
+        d_out = math.hypot(vout_x, vout_y) or 1.0
+        cut = min(turn_radius_m, d_in / 2, d_out / 2)
+        a = (p1[0] - (vin_y / d_in) * cut / 111_000.0,
+             p1[1] - (vin_x / d_in) * cut / (111_000.0 * cos_lat))
+        b = (p1[0] + (vout_y / d_out) * cut / 111_000.0,
+             p1[1] + (vout_x / d_out) * cut / (111_000.0 * cos_lat))
+        out.append(a)
+        for k in range(1, samples):
+            t = k / samples
+            out.append((
+                (1 - t) ** 2 * a[0] + 2 * (1 - t) * t * p1[0] + t ** 2 * b[0],
+                (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * p1[1] + t ** 2 * b[1],
+            ))
+        out.append(b)
+    out.append(pts[-1])
+    return out
+
+
 def generate_route(
     waypoints: list[dict],
     speed_mps: float = 50.0,
     jitter_m: float = 120.0,
     seed: int | None = None,
+    turn_radius_m: float = 4000.0,
 ) -> list[dict]:
-    """1-second steps along a piecewise-linear route (fixed-wing profile, e.g.
-    Shahed). A mean-reverting CROSS-TRACK wobble stands in for course-hold
-    error — a fixed-wing drone flies much straighter than a quad, but not
-    perfectly."""
+    """1-second steps along a corner-rounded route (fixed-wing profile, e.g.
+    Shahed). Interior waypoints become smooth banked turns; a mean-reverting
+    CROSS-TRACK wobble stands in for course-hold error — a fixed-wing drone
+    flies much straighter than a quad, but not perfectly."""
     rng = random.Random(seed)
+    line = _smooth_centerline(waypoints, turn_radius_m)
     out: list[dict] = []
     off = 0.0
     t = 0
-    for a, b in zip(waypoints, waypoints[1:]):
-        lat1, lon1, lat2, lon2 = a["lat"], a["lon"], b["lat"], b["lon"]
-        seg_m = _haversine_m(lat1, lon1, lat2, lon2)
-        steps = max(1, int(seg_m / speed_mps))
-        cos_lat = math.cos(math.radians((lat1 + lat2) / 2))
-        # along-track vector in metre-space and its left normal (for the wobble)
-        dx = (lon2 - lon1) * 111_000.0 * cos_lat
-        dy = (lat2 - lat1) * 111_000.0
-        norm = math.hypot(dx, dy) or 1.0
-        nx, ny = -dy / norm, dx / norm
-        for i in range(steps):
-            f = i / steps
-            off += rng.gauss(0, jitter_m * 0.12)
-            off += 0.05 * (0.0 - off)
-            off = max(-2 * jitter_m, min(2 * jitter_m, off))
-            out.append({
-                "lat": round(lat1 + (lat2 - lat1) * f + (ny * off) / 111_000.0, 7),
-                "lon": round(lon1 + (lon2 - lon1) * f + (nx * off) / (111_000.0 * cos_lat), 7),
-                "t_ms": t * 1000,
-            })
-            t += 1
-    last = waypoints[-1]
-    out.append({"lat": round(last["lat"], 7), "lon": round(last["lon"], 7), "t_ms": t * 1000})
+    i = 0
+    seg_pos = 0.0    # metres consumed within the current centerline segment
+    while i < len(line) - 1:
+        (la1, lo1), (la2, lo2) = line[i], line[i + 1]
+        cos_lat = math.cos(math.radians((la1 + la2) / 2))
+        dx = (lo2 - lo1) * 111_000.0 * cos_lat
+        dy = (la2 - la1) * 111_000.0
+        seg_len = math.hypot(dx, dy)
+        if seg_pos >= seg_len or seg_len == 0:
+            seg_pos -= seg_len
+            i += 1
+            continue
+        f = seg_pos / seg_len
+        nx, ny = -dy / seg_len, dx / seg_len      # left normal (for the wobble)
+        off += rng.gauss(0, jitter_m * 0.12)
+        off += 0.05 * (0.0 - off)
+        off = max(-2 * jitter_m, min(2 * jitter_m, off))
+        out.append({
+            "lat": round(la1 + (la2 - la1) * f + (ny * off) / 111_000.0, 7),
+            "lon": round(lo1 + (lo2 - lo1) * f + (nx * off) / (111_000.0 * cos_lat), 7),
+            "t_ms": t * 1000,
+        })
+        t += 1
+        seg_pos += speed_mps
+    last = line[-1]
+    out.append({"lat": round(last[0], 7), "lon": round(last[1], 7), "t_ms": t * 1000})
     return out
 
 
@@ -147,13 +190,16 @@ class TrackSim:
         n_laps: float = 2.0,
         detect_radius_m: float = 300.0,
         ring: str = "quad",
+        time_scale: float = 1.0,
+        start_delay_s: float = 0.0,
     ) -> None:
         path = generate_path(
             center_lat, center_lon,
             radius_m=radius_m, speed_mps=speed_mps, n_laps=n_laps,
             seed=int(time.time()),
         )
-        self._launch(site, sensors, path, detect_radius_m, ring)
+        self._launch(site, sensors, path, detect_radius_m, ring, time_scale,
+                     start_delay_s)
 
     def start_route(
         self,
@@ -163,16 +209,22 @@ class TrackSim:
         speed_mps: float = 50.0,
         detect_radius_m: float = 5000.0,
         ring: str = "owa",
+        time_scale: float = 1.0,
+        start_delay_s: float = 0.0,
     ) -> None:
         path = generate_route(waypoints, speed_mps=speed_mps, seed=int(time.time()))
-        self._launch(site, sensors, path, detect_radius_m, ring)
+        self._launch(site, sensors, path, detect_radius_m, ring, time_scale,
+                     start_delay_s)
 
-    def _launch(self, site, sensors, path, detect_radius_m, ring) -> None:
+    def _launch(self, site, sensors, path, detect_radius_m, ring,
+                time_scale=1.0, start_delay_s=0.0) -> None:
         if self.running:
             return
         self._stop.clear()
         self._task = asyncio.create_task(
-            self._run(site, sensors, path, detect_radius_m, ring)
+            self._run(site, sensors, path, detect_radius_m, ring,
+                      max(1.0, min(float(time_scale), 120.0)),
+                      max(0.0, min(float(start_delay_s), 60.0)))
         )
 
     def stop(self) -> None:
@@ -187,7 +239,14 @@ class TrackSim:
         path: list[dict],
         detect_radius_m: float,
         ring: str,
+        time_scale: float = 1.0,
+        start_delay_s: float = 0.0,
     ) -> None:
+        """time_scale > 1 = fast replay (video capture): wall-clock runs faster
+        but detection timestamps stay on the synthetic 1 s/waypoint timeline, so
+        the tracker fuses identically to a real-time run. State publishes are
+        thinned to ~4/s wall so Redis round-trips don't dominate the replay."""
+        publish_every = max(1, int(time_scale / 4))
         total = len(path)
         started_ms = int(time.time() * 1000)
         # sid -> t_ms of last injection. Mirrors the real detector gate: fire on
@@ -200,6 +259,18 @@ class TrackSim:
         await self._r.delete(STATE_KEY, PATH_KEY)
         log.info("track sim start: site=%s sensors=%d path=%d steps detect_r=%.0fm",
                  site, len(sensors), total, detect_radius_m)
+
+        # Pre-run countdown (always real-time, even in fast replay): time to
+        # arrange windows / start the screen recording before the drone moves.
+        for remaining in range(int(start_delay_s), 0, -1):
+            if self._stop.is_set():
+                break
+            await self._r.set(STATE_KEY, json.dumps({
+                "status": f"starting in {remaining}s", "progress": 0,
+                "step": 0, "total": total, "time_scale": time_scale,
+                "n_detections": 0, "det_events": [],
+            }), ex=STATE_TTL_S)
+            await asyncio.sleep(1.0)
 
         for i, wp in enumerate(path):
             if self._stop.is_set():
@@ -231,20 +302,22 @@ class TrackSim:
                 # its full 30 s wherever the drone is, so boundary wobble can't
                 # re-fire faster than the window.
 
-            state = {
-                "status": "running",
-                "progress": round(100 * i / total),
-                "step": i,
-                "total": total,
-                "drone": {"lat": wp["lat"], "lon": wp["lon"]},
-                "n_detections": len(det_events),
-                "det_events": det_events[-100:],
-            }
-            await self._r.set(STATE_KEY, json.dumps(state), ex=STATE_TTL_S)
-            # Store full path so far for map rendering
-            await self._r.set(PATH_KEY, json.dumps(visited), ex=STATE_TTL_S)
+            if i % publish_every == 0:
+                state = {
+                    "status": "running",
+                    "progress": round(100 * i / total),
+                    "step": i,
+                    "total": total,
+                    "time_scale": time_scale,
+                    "drone": {"lat": wp["lat"], "lon": wp["lon"]},
+                    "n_detections": len(det_events),
+                    "det_events": det_events[-100:],
+                }
+                await self._r.set(STATE_KEY, json.dumps(state), ex=STATE_TTL_S)
+                # Store full path so far for map rendering
+                await self._r.set(PATH_KEY, json.dumps(visited), ex=STATE_TTL_S)
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(1.0 / time_scale)
 
         final_status = "stopped" if self._stop.is_set() else "complete"
         state = {
@@ -252,6 +325,7 @@ class TrackSim:
             "progress": 100,
             "step": total,
             "total": total,
+            "time_scale": time_scale,   # rings keep fading at replay speed
             "drone": path[-1] if path else None,
             "n_detections": len(det_events),
             "det_events": det_events,

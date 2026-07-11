@@ -27,11 +27,25 @@
     <span id="sim-laps-val" class="muted">2</span>
   </span>
   <span id="ctl-shahed" style="display:none" class="muted">
-    10 km N of EJ0E1 → S past EJ0E0 → NW to impact · 50 m/s · 10 km detect
+    10 km N of EJ0E1 → S past EJ0E0 → banked turn via EJ0EF → N to impact · 50 m/s · 10 km detect
   </span>
+
+  <label>Clock</label>
+  <select id="sim-scale">
+    <option value="1" selected>Real time</option>
+    <option value="10">10× replay</option>
+    <option value="60">60× replay (~30 s)</option>
+  </select>
+
+  <label>Delay</label>
+  <select id="sim-delay">
+    <option value="0" selected>None</option>
+    <option value="10">10 s</option>
+  </select>
 
   <button id="sim-start" class="btn-primary">▶ Start</button>
   <button id="sim-stop"  class="btn-danger" disabled>■ Stop</button>
+  <button id="sim-clear" class="btn-ghost">Clear</button>
 
   <span id="sim-status" class="muted">idle</span>
 </div>
@@ -82,6 +96,9 @@
   .btn-danger  { background:#dc2626; color:#fff; border:none; border-radius:6px;
     padding:6px 14px; font-size:13px; cursor:pointer; }
   .btn-danger:hover  { background:#b91c1c; }
+  .btn-ghost { background:transparent; color:var(--muted); border:1px solid var(--line);
+    border-radius:6px; padding:6px 14px; font-size:13px; cursor:pointer; }
+  .btn-ghost:hover { color:var(--text); border-color:var(--text); }
   button:disabled { opacity:0.4; cursor:default; }
 
   .sim-layout { display:flex; gap:14px; height:calc(100vh - 175px); min-height:480px; }
@@ -110,6 +127,12 @@
   .sim-det-table tr:last-child td { border-bottom:none; }
 
   #sim-map { flex:1; border-radius:8px; background:#0d1117; }
+  /* Phone: stack stats above the map. */
+  @media (max-width: 760px) {
+    .sim-layout { flex-direction:column; height:auto; }
+    .sim-panel { width:auto; max-height:32vh; }
+    #sim-map { height:52vh; min-height:300px; }
+  }
   .leaflet-control-layers { background:#161b22; color:var(--text); border:1px solid var(--line); }
   .leaflet-control-layers label { color:var(--text); }
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
@@ -148,7 +171,8 @@
       "Drone position": droneLayer, "Injection points": detLayer,
       "Live detections": ringLayer, "Track corridors": trackLayer,
       "Track centerlines (best guess)": centerLayer },
-    { collapsed:false, position:"topright" }
+    // Phone: collapse the layers key to an icon — expanded it covers the map.
+    { collapsed: window.innerWidth < 760, position:"topright" }
   ).addTo(map);
 
   // ── State ─────────────────────────────────────────────────────────────────
@@ -162,6 +186,7 @@
   // Live pipeline state (same source as the Map page: /api/map/state)
   var RING = "#ff2e63";
   var HOLD_MS = 10000, DECAY_MS = 60000;
+  var curScale = 1;   // sim clock multiplier — rings expire at replay speed too
   var MAXR = 55, MINR = 9, MAXFILL = 0.30, MAXSTROKE = 0.9;
   var TRKCOL = { owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
   var rings   = {};    // dev -> { marker, last (client ms) }
@@ -230,8 +255,10 @@
 
   // ── Sim start/stop ────────────────────────────────────────────────────────
   async function startSim() {
+    var scale = parseFloat(document.getElementById("sim-scale").value) || 1;
+    var delay = parseFloat(document.getElementById("sim-delay").value) || 0;
     var body = (profSel.value === "shahed")
-      ? { profile: "shahed" }                       // server owns the route preset
+      ? { profile: "shahed", time_scale: scale, start_delay_s: delay }
       : {
           profile: "quad",
           site: curSite,
@@ -239,6 +266,8 @@
           speed_mps: 10,
           n_laps: parseFloat(lapsSlider.value),
           detect_radius_m: QUAD_DEFAULT,
+          time_scale: scale,
+          start_delay_s: delay,
         };
     try {
       var res = await fetch("/api/test/track/start", {
@@ -260,6 +289,42 @@
     setRunning(false);
   }
 
+  function clearDisplay() {
+    pathLayer.clearLayers(); droneLayer.clearLayers(); detLayer.clearLayers();
+    pathLine = null; droneMark = null; detMarkers = [];
+    Object.keys(rings).forEach(function (dev) {
+      ringLayer.removeLayer(rings[dev].marker); delete rings[dev];
+    });
+    Object.keys(tracks).forEach(function (id) {
+      trackLayer.removeLayer(tracks[id].line); trackLayer.removeLayer(tracks[id].head);
+      centerLayer.removeLayer(tracks[id].ctr); delete tracks[id];
+    });
+    document.getElementById("sim-status").textContent = "idle";
+    document.getElementById("prog-pct").textContent = "0%";
+    document.getElementById("prog-step").textContent = "";
+    document.getElementById("sim-progbar-fill").style.width = "0%";
+    document.getElementById("stat-dets").textContent = "0";
+    document.getElementById("stat-path").textContent = "0";
+    document.getElementById("sim-det-tbody").innerHTML =
+      '<tr><td colspan="3" class="muted" style="text-align:center;padding:12px">None yet</td></tr>';
+  }
+
+  document.getElementById("sim-clear").addEventListener("click", async function () {
+    // Server forgets the last run (refuses while one is live), then wipe the map.
+    try {
+      var res = await fetch("/api/test/track/clear",
+                            { method:"POST", credentials:"same-origin" });
+      var j = await res.json();
+      if (!j.ok) { alert("Cannot clear: " + (j.reason || "?")); return; }
+    } catch (e) { /* clear locally anyway */ }
+    // Also wipe the fused tracks the run produced: live + 48 h history + the
+    // tracker's in-memory window (same reset as the Tracking page's button).
+    try {
+      await fetch("/api/tracks/clear", { method:"POST", credentials:"same-origin" });
+    } catch (e) { /* tracks poll will catch up */ }
+    clearDisplay();
+  });
+
   function setRunning(on) {
     document.getElementById("sim-start").disabled = on;
     document.getElementById("sim-stop").disabled  = !on;
@@ -277,7 +342,7 @@
         updateUI(j);
         if (!j.running && j.status !== "running") { stopPolling(); setRunning(false); }
       } catch (e) { /* transient */ }
-      if (polling) pollTimer = setTimeout(tick, 1000);
+      if (polling) pollTimer = setTimeout(tick, 500);
     })();
   }
   function stopPolling() { polling = false; clearTimeout(pollTimer); }
@@ -286,6 +351,7 @@
   function updateUI(j) {
     var status = j.status || "idle";
     var pct    = j.progress || 0;
+    curScale   = j.time_scale || 1;
     document.getElementById("sim-status").textContent = status;
     document.getElementById("prog-pct").textContent   = pct + "%";
     document.getElementById("prog-step").textContent  =
@@ -365,13 +431,17 @@
 
   function animateRings() {
     var now = Date.now();
+    // In fast replay the rings age at sim speed (floored so a sensor that is
+    // still firing stays lit between 2 s polls).
+    var hold  = Math.max(HOLD_MS / curScale, 500);
+    var decay = Math.max(DECAY_MS / curScale, 2000);
     Object.keys(rings).forEach(function (dev) {
       var r = rings[dev], e = now - r.last;
-      if (e < HOLD_MS) {
+      if (e < hold) {
         r.marker.setRadius(MAXR * (1 + 0.06 * Math.sin(now / 180)));
         r.marker.setStyle({ fillOpacity:MAXFILL, opacity:MAXSTROKE });
       } else {
-        var t = (e - HOLD_MS) / DECAY_MS;
+        var t = (e - hold) / decay;
         if (t >= 1) { ringLayer.removeLayer(r.marker); delete rings[dev]; return; }
         r.marker.setRadius(MAXR - (MAXR - MINR) * t);
         r.marker.setStyle({ fillOpacity:MAXFILL * (1 - t), opacity:MAXSTROKE * (1 - t) });
@@ -410,12 +480,15 @@
                   (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°<br>" : "") +
                   pr.n_sensors + " sensors · " + (pr.fences_crossed || 0) + " fences";
       var ctr = center.map(function (c) { return [c[1], c[0]]; });
+      var tent = pr.state === "tentative";   // 2-sensor hint — draw lighter
       var tr = tracks[id];
       if (!tr) {
         tr = tracks[id] = {
           site: pr.site || "",
-          line: L.polygon(latlngs, { color:col, weight:2, opacity:0.7, dashArray:"4 6",
-                                     fillColor:col, fillOpacity:0.14 }),
+          line: L.polygon(latlngs, { color:col, weight:tent ? 1.5 : 2,
+                                     opacity:tent ? 0.45 : 0.7,
+                                     dashArray:tent ? "2 8" : "4 6",
+                                     fillColor:col, fillOpacity:tent ? 0.07 : 0.14 }),
           head: L.circleMarker(headPt,
                   { radius:6, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:1 }),
           ctr: L.polyline(ctr, { color:col, weight:2, opacity:0.75, dashArray:"1 6" }),
@@ -455,6 +528,17 @@
   }
   setInterval(pollMapState, 2000);
   pollMapState();
+
+  // Resume display if a sim is already running server-side (the run does not
+  // need this page open; it lives in the admin app + Redis).
+  (async function resume() {
+    try {
+      var res = await fetch("/api/test/track/state", { credentials:"same-origin" });
+      var j = await res.json();
+      if (j.status === "running" || j.running) { setRunning(true); startPolling(); }
+      else if (j.path && j.path.length) { updateUI(j); }   // show last finished run
+    } catch (e) { /* no prior run */ }
+  })();
 })();
 </script>
 {% endblock %}
