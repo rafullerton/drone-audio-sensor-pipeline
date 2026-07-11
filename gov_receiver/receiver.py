@@ -294,6 +294,33 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
             p.execute()
         except Exception:  # noqa: BLE001 — liveness stamp is best-effort, never blocks ingest
             pass
+    # SoH: newer ENSCO packets carry {"soh": {"battery_percent", "temperature_c"}}
+    # (first seen on the 2026-07 OCONUS wave — EJ/EE/EP/HM/GM stations). Stamp it
+    # into sensors:soh in the SAME camelCase schema the signed phone path writes,
+    # so the admin Sensors page renders battery/temp for gov stations with no
+    # admin change. Best-effort: SoH display must never block audio ingest.
+    soh = meta.get("soh")
+    if isinstance(soh, dict) and soh:
+        try:
+            batt = soh.get("battery_percent")
+            temp = soh.get("temperature_c")
+            rec = {
+                "sohReportedAtMs": captured_ms,
+                "deviceType": "ENSCO station",
+            }
+            if isinstance(batt, (int, float)):
+                rec["batteryPercent"] = int(batt)
+            if isinstance(temp, (int, float)):
+                rec["batteryTemperatureDeciC"] = int(temp * 10)
+            if isinstance(lat, (int, float)):
+                rec["latitude"] = lat
+            if isinstance(lon, (int, float)):
+                rec["longitude"] = lon
+            if isinstance(alt, (int, float)):
+                rec["altitude"] = alt
+            _r.hset(b"sensors:soh", device_id.encode(), jsonlib.dumps(rec).encode())
+        except Exception:  # noqa: BLE001
+            pass
     ingress_lat = int(time.time() * 1000) - ingress_ms
     log.info("[%s] %s: %d bursts, cap=%s ingress->xadd %dms, decode+enc %.0fms (site=%s, ring=%s, loc=%s)",
              path_tag, device_id, n, captured_ms, ingress_lat,
