@@ -167,6 +167,7 @@ class SensorsRepo:
                 "battery_percent": bp if isinstance(bp, (int, float)) and bp >= 0 else None,
                 "battery_temp_c": (temp_dc / 10.0) if isinstance(temp_dc, (int, float)) else None,
                 "charging": d.get("charging"),
+                "power_state": _power_state(d),
                 "cell_rssi_dbm": d.get("cellularRssiDbm"),
                 "wifi_rssi_dbm": d.get("wifiRssiDbm"),
                 "network_type": (d.get("networkType") or "").lower(),
@@ -239,6 +240,53 @@ class SensorsRepo:
 _BATTERY_HEALTH = {
     2: "good", 3: "overheat", 4: "dead", 5: "overvoltage", 6: "failure", 7: "cold",
 }
+
+# Battery temp (deci-°C) at/above which a plugged-but-idle phone is treated as a
+# thermal charge cut even if EXTRA_HEALTH hasn't flipped to overheat yet. Samsung
+# charge managers typically suspend charging around 45 °C.
+_CHARGE_CUT_TEMP_DECIC = 450
+
+
+def _power_state(d: dict):
+    """Coarse power state from whatever battery fields a sensor actually sends.
+
+    Newer phones (Bonded ≥3.39 / SH ≥1.6) send `batteryPlugged` (raw
+    EXTRA_PLUGGED) + `activelyCharging` (STATUS_CHARGING), which lets us separate
+    the three plugged-but-not-gaining states the old merged `charging` bool hid:
+      - charging      → controller is pushing current
+      - plugged_idle  → plugged, not charging (protection cap ~80% / topped off)
+      - plugged_hot   → plugged, charging suspended for heat (overheat / hot batt)
+      - battery       → unplugged
+    Older builds omit the two new keys, and gov/ENSCO stations send no battery
+    telemetry at all — degrade gracefully: fall back to the merged `charging`
+    bool (still surfacing overheat), and return None when there's nothing to tell.
+    """
+    health = _BATTERY_HEALTH.get(d.get("batteryHealth"))
+    temp_dc = d.get("batteryTemperatureDeciC")
+    plugged_raw = d.get("batteryPlugged")
+    actively = d.get("activelyCharging")
+
+    # Authoritative path: phone reports the raw plugged flag.
+    if isinstance(plugged_raw, int):
+        if plugged_raw == 0:
+            return "battery"
+        if actively is True:
+            return "charging"
+        hot = health == "overheat" or (
+            isinstance(temp_dc, (int, float)) and temp_dc >= _CHARGE_CUT_TEMP_DECIC
+        )
+        return "plugged_hot" if hot else "plugged_idle"
+
+    # Legacy path: only the merged `charging` bool (plugged || CHARGING || FULL).
+    # Can't distinguish actively-charging from capped, but a plugged phone flagged
+    # overheat is almost certainly a heat cut. Weight only the health flag here
+    # (raw temp alone would mislabel a hot-but-actively-charging phone).
+    charging = d.get("charging")
+    if charging is True:
+        return "plugged_hot" if health == "overheat" else "charging"
+    if charging is False:
+        return "battery"
+    return None
 
 
 def _float_or_none(value):

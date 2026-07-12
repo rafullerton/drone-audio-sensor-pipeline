@@ -41,8 +41,10 @@
 .soh-panel { --s-batt:#3987e5; --s-batt-chg:#e6b400; --s-temp:#199e70; --s-wifi:#c98500;
   --s-cell:#008300; --s-cpu-usage:#e05c42; --s-cpu-temp:#a855f7; --s-gpu-temp:#06b6d4;
   padding: 10px 6px; }
-.batt-chg { color: #e6b400; }   /* row battery readout while charging */
-.batt-dis { color: #3987e5; }   /* row battery readout on battery */
+.batt-chg { color: #e6b400; }   /* row battery readout while actively charging */
+.batt-dis { color: #3987e5; }   /* row battery readout on battery (unplugged) */
+.batt-plug { color: #27ae60; }  /* plugged in but idle (protection cap / topped off) */
+.batt-hot { color: #e05c42; font-weight: 600; } /* plugged but charge cut for heat */
 .crash-badge { color: #e05c42; font-size: 0.85em; cursor: help; }
 .soh-detail { color: var(--muted, #8b98a5); font-size: 0.85em; }
 .soh-warn { color: #e05c42; }
