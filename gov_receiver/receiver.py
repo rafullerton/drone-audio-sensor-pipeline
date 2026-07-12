@@ -26,9 +26,28 @@ Env:
   RECV_SAS            the container SAS token string (sender's one secret; also the HTTP bearer)
   RECV_HTTP_PORT      direct-path port (default 8099)
   RECV_POLL_S         blob poll interval seconds (default 3)
+  RECV_MODE           poll (default, legacy all-in-one) | dispatch | worker
+
+Queue architecture (RECV_MODE=dispatch + a fleet of RECV_MODE=worker replicas):
+OCONUS traffic is CONTINUOUS, not bursty, so the single fixed-interval
+poll-and-process replica is the wrong shape. Split it:
+
+  dispatch : ONE replica. Lists the container (cheap, ~ms) and enqueues each
+             new blob name onto a Storage Queue exactly once (Redis SETNX
+             marker). Keeps the DIRECT HTTP path. Does NOT download/process.
+  worker   : N replicas, KEDA-scaled on queue depth. Dequeue under a
+             visibility timeout (safe multi-replica, no double-processing),
+             download, process, delete blob, ack message. Poison messages
+             (dequeue_count > RECV_MAX_DEQUEUE) park the blob under failed/.
+
+Workers ALSO understand Event Grid BlobCreated JSON, so when the
+Microsoft.EventGrid provider gets registered on this subscription
+(blocked today: RG-scoped account cannot register providers), true push is
+just: create the subscription -> this queue, stop the dispatcher's listing.
 """
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 import io
 import json as jsonlib
@@ -45,6 +64,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import redis
 import soundfile as sf
+from azure.core.exceptions import ResourceNotFoundError
 from azure.storage.blob import ContainerClient
 
 # Module-level ON PURPOSE: a missing/broken geo_site must kill the container at
@@ -96,6 +116,24 @@ MAXLEN = int(os.environ.get("RECV_MAXLEN", "2000"))          # OWA ring (ours al
 QUAD_MAXLEN = int(os.environ.get("RECV_QUAD_MAXLEN", "10000"))
 BURST_S = float(os.environ.get("RECV_BURST_S", "5"))
 BLOB_HOST = f"https://{ACCOUNT}.blob.core.usgovcloudapi.net"
+# ---- queue architecture (RECV_MODE=dispatch|worker) --------------------------
+MODE = os.environ.get("RECV_MODE", "poll").strip().lower()   # poll|dispatch|worker
+QUEUE_NAME = os.environ.get("RECV_QUEUE", "gov-inbound-events")
+QUEUE_HOST = f"https://{ACCOUNT}.queue.core.usgovcloudapi.net"
+# Visibility timeout: a dequeued message is invisible to peers this long; a
+# crashed worker's message simply reappears. Must exceed worst-case
+# download+decode+xadd by a wide margin (observed ~2 s).
+VISIBILITY_S = int(os.environ.get("RECV_QUEUE_VISIBILITY_S", "180"))
+MAX_DEQUEUE = int(os.environ.get("RECV_MAX_DEQUEUE", "4"))
+WORKER_CONCURRENCY = int(os.environ.get("RECV_WORKER_CONCURRENCY", "4"))
+# Empty-queue idle tick. Storage queues have no server-side long-poll, so this
+# is the dequeue latency floor when traffic is sparse; each check is one cheap
+# HTTP call, so a sub-second tick costs ~nothing and keeps push-like latency.
+WORKER_IDLE_S = float(os.environ.get("RECV_WORKER_IDLE_S", "0.25"))
+# Enqueue-once marker TTL. If a message is still queued when this lapses the
+# dispatcher may enqueue a duplicate — harmless: the second worker finds the
+# blob already deleted and just acks.
+ENQ_MARK_TTL_S = int(os.environ.get("RECV_ENQ_MARK_TTL_S", "3600"))
 
 _r = redis.from_url(REDIS_URL, decode_responses=False)
 
@@ -395,6 +433,147 @@ def poll_blob() -> None:
     log.info("SAS poller stopped (SIGTERM) — in-flight batch drained")
 
 
+# ---- QUEUE path: dispatcher (list -> enqueue) + workers (dequeue -> process) --
+def _queue_client():
+    from azure.storage.queue import QueueClient
+    return QueueClient(QUEUE_HOST, queue_name=QUEUE_NAME, credential=ACCOUNT_KEY)
+
+
+def dispatch_loop() -> None:
+    """ONE replica: list the container, enqueue each new blob name exactly once.
+    No download, no processing — a list pass is milliseconds, so discovery
+    latency is ~POLL_S while the heavy work scales horizontally in workers."""
+    qc = _queue_client()
+    cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
+    log.info("dispatcher: %s/%s -> queue %r every %.0fs", ACCOUNT, CONTAINER, QUEUE_NAME, POLL_S)
+    while not _stop_poll.is_set():
+        _stat(mapping={"last_poll_ms": int(time.time() * 1000)})
+        try:
+            blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
+                     if b.name.lower().endswith(".zip") and not b.name.startswith("failed/")]
+            # Fair order (oldest upload first) so a surge from one station
+            # doesn't starve others at the head of the queue.
+            blobs.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
+            _stat(mapping={"inbound_backlog": len(blobs)})
+            enq = 0
+            for name, lm in blobs:
+                if _stop_poll.is_set():
+                    break
+                # SETNX marker = enqueue-once across passes AND restarts.
+                if _r.set(f"gov:enq:{name}".encode(), b"1", nx=True, ex=ENQ_MARK_TTL_S):
+                    up_ms = int(lm.timestamp() * 1000) if lm else int(time.time() * 1000)
+                    qc.send_message(jsonlib.dumps({"blob": name, "up_ms": up_ms}))
+                    enq += 1
+            if enq:
+                log.info("dispatcher: enqueued %d new blob(s)", enq)
+        except Exception as e:  # noqa: BLE001
+            log.warning("dispatch error: %s", e)
+        _stop_poll.wait(POLL_S)
+    log.info("dispatcher stopped (SIGTERM)")
+
+
+def _msg_blob(content) -> tuple[str, int]:
+    """Queue message -> (blob_name, upload_ms). Accepts our dispatcher JSON, a
+    bare blob name, or an Event Grid BlobCreated event (raw or base64) so a
+    future Event Grid subscription can feed the SAME queue unchanged."""
+    now_ms = int(time.time() * 1000)
+    if isinstance(content, bytes):
+        content = content.decode(errors="replace")
+    text = (content or "").strip()
+    j = None
+    for candidate in (text,):
+        try:
+            j = jsonlib.loads(candidate)
+            break
+        except ValueError:
+            try:
+                j = jsonlib.loads(base64.b64decode(candidate))
+                break
+            except Exception:  # noqa: BLE001
+                pass
+    if isinstance(j, dict):
+        if "blob" in j:  # dispatcher format
+            return str(j["blob"]), int(j.get("up_ms") or now_ms)
+        data = j.get("data") or {}
+        url = data.get("url") or ""
+        if url and f"/{CONTAINER}/" in url:  # Event Grid BlobCreated
+            return url.split(f"/{CONTAINER}/", 1)[1], now_ms
+    return text, now_ms
+
+
+def _work_one(qc, cc, msg) -> None:
+    """Process one queue message: download -> handle -> delete blob -> ack.
+    Retries ride the visibility timeout; repeated failures park the blob under
+    failed/ (never destroy a packet a bug couldn't process)."""
+    name, up_ms = _msg_blob(msg.content)
+    if not name or not name.lower().endswith(".zip") or name.startswith("failed/"):
+        qc.delete_message(msg)
+        return
+    if (msg.dequeue_count or 0) > MAX_DEQUEUE:
+        try:  # poison: park what's left, then drop the message
+            data = cc.download_blob(name).readall()
+            cc.upload_blob("failed/" + name, data, overwrite=True)
+            cc.delete_blob(name)
+            log.error("POISON %s after %d attempts — parked under failed/",
+                      name, msg.dequeue_count)
+            _stat(mapping={"last_fail_ms": int(time.time() * 1000),
+                           "last_fail_blob": name}, incr={"zips_failed": 1})
+        except Exception:  # noqa: BLE001 — blob already gone or unreachable
+            pass
+        qc.delete_message(msg)
+        return
+    try:
+        data = cc.download_blob(name).readall()
+    except ResourceNotFoundError:
+        qc.delete_message(msg)   # a peer already consumed it (duplicate message)
+        return
+    except Exception as e:  # noqa: BLE001 — transient: retry via visibility timeout
+        log.warning("download %s failed: %s — retry after visibility", name, e)
+        return
+    try:
+        handle(data, "QUE", "gov", "gov-queue", up_ms)
+    except Exception as e:  # noqa: BLE001
+        try:
+            cc.upload_blob("failed/" + name, data, overwrite=True)
+            cc.delete_blob(name)
+            log.error("zip %s FAILED (%s) — parked under failed/, not ingested", name, e)
+            _stat(mapping={"last_fail_ms": int(time.time() * 1000),
+                           "last_fail_blob": name}, incr={"zips_failed": 1})
+            qc.delete_message(msg)
+        except Exception:  # noqa: BLE001 — quarantine failed too: retry via visibility
+            log.error("zip %s failed AND quarantine failed — retry after visibility", name)
+        return
+    try:
+        cc.delete_blob(name)     # consume
+    except Exception as e:  # noqa: BLE001
+        log.warning("delete %s failed: %s", name, e)
+    qc.delete_message(msg)
+
+
+def worker_loop() -> None:
+    """KEDA-scaled replicas: drain the queue concurrently. Visibility timeouts
+    make multi-replica dequeue safe — a message is owned or it isn't."""
+    qc = _queue_client()
+    cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
+    log.info("worker: consuming queue %r (visibility=%ds, concurrency=%d)",
+             QUEUE_NAME, VISIBILITY_S, WORKER_CONCURRENCY)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKER_CONCURRENCY) as pool:
+        while not _stop_poll.is_set():
+            try:
+                msgs = qc.receive_messages(max_messages=WORKER_CONCURRENCY * 2,
+                                           visibility_timeout=VISIBILITY_S)
+                futs = [pool.submit(_work_one, qc, cc, m) for m in msgs]
+                if futs:
+                    concurrent.futures.wait(futs)
+                    continue          # drain hard while there is work
+            except Exception as e:  # noqa: BLE001
+                log.warning("worker error: %s", e)
+                _stop_poll.wait(3)
+                continue
+            _stop_poll.wait(WORKER_IDLE_S)   # empty queue — short idle tick
+    log.info("worker stopped (SIGTERM) — in-flight batch drained")
+
+
 # ---- DIRECT path: HTTP endpoint the sender POSTs the zip to ------------------
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quiet default access log
@@ -442,15 +621,21 @@ def _on_sigterm(signum, frame):  # noqa: ARG001
 if __name__ == "__main__":
     _r.ping()
     signal.signal(signal.SIGTERM, _on_sigterm)  # graceful drain on revision swap
-    log.info("gov dual-receiver up — quad=%s owa=%s", QUAD_STREAM, OWA_STREAM)
-    poll_thread = None
-    if POLL_ENABLED:
-        poll_thread = threading.Thread(target=poll_blob, daemon=True)
-        poll_thread.start()
+    log.info("gov receiver up — mode=%s quad=%s owa=%s", MODE, QUAD_STREAM, OWA_STREAM)
+    if MODE == "worker":
+        # Queue consumer only: no HTTP, no listing. KEDA scales these replicas
+        # on queue depth; SIGTERM drains the in-flight batch then exits.
+        worker_loop()
     else:
-        log.warning("SAS/blob poller DISABLED (RECV_POLL_ENABLED=0) — *.zip blobs "
-                    "will accumulate in %s/%s for inspection; DIRECT path still serves",
-                    ACCOUNT, CONTAINER)
-    serve_http()                       # blocks until SIGTERM shuts it down
-    if poll_thread is not None:
-        poll_thread.join(timeout=25)   # let the poller finish its in-flight batch
+        bg_thread = None
+        if POLL_ENABLED:
+            target = dispatch_loop if MODE == "dispatch" else poll_blob
+            bg_thread = threading.Thread(target=target, daemon=True)
+            bg_thread.start()
+        else:
+            log.warning("SAS/blob poller DISABLED (RECV_POLL_ENABLED=0) — *.zip blobs "
+                        "will accumulate in %s/%s for inspection; DIRECT path still serves",
+                        ACCOUNT, CONTAINER)
+        serve_http()                     # blocks until SIGTERM shuts it down
+        if bg_thread is not None:
+            bg_thread.join(timeout=25)   # let the loop finish its in-flight pass

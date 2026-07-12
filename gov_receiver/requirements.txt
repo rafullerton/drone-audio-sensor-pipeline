@@ -1,5 +1,8 @@
 redis==5.2.1
 azure-storage-blob==12.24.0
+# Queue architecture (RECV_MODE=dispatch|worker): Storage Queue between the
+# lister and the KEDA-scaled processing workers.
+azure-storage-queue==12.12.0
 soundfile==0.13.1
 numpy==2.2.1
 # Offline lat/lon -> site fallback (US state / country / water body) for
