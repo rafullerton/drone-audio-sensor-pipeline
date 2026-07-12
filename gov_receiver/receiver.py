@@ -402,7 +402,8 @@ def poll_blob() -> None:
              ACCOUNT, CONTAINER, POLL_S, POLL_CONCURRENCY)
     with concurrent.futures.ThreadPoolExecutor(max_workers=POLL_CONCURRENCY) as pool:
         while not _stop_poll.is_set():
-            _stat(mapping={"last_poll_ms": int(time.time() * 1000)})  # poller liveness
+            _stat(mapping={"last_poll_ms": int(time.time() * 1000),
+                           "mode": "poll"})  # poller liveness
             try:
                 # Skip non-zips AND our quarantine prefix (failed/*.zip would re-list
                 # forever). FAIR ORDER: process OLDEST-uploaded first across ALL
@@ -447,7 +448,12 @@ def dispatch_loop() -> None:
     cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
     log.info("dispatcher: %s/%s -> queue %r every %.0fs", ACCOUNT, CONTAINER, QUEUE_NAME, POLL_S)
     while not _stop_poll.is_set():
-        _stat(mapping={"last_poll_ms": int(time.time() * 1000)})
+        try:
+            depth = qc.get_queue_properties().approximate_message_count or 0
+        except Exception:  # noqa: BLE001
+            depth = -1     # unknown — health page shows '?'
+        _stat(mapping={"last_poll_ms": int(time.time() * 1000),
+                       "mode": "dispatch", "queue_depth": depth})
         try:
             blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
                      if b.name.lower().endswith(".zip") and not b.name.startswith("failed/")]
@@ -555,10 +561,18 @@ def worker_loop() -> None:
     make multi-replica dequeue safe — a message is owned or it isn't."""
     qc = _queue_client()
     cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
+    me = os.environ.get("HOSTNAME", f"worker-{uuid.uuid4().hex[:6]}")
     log.info("worker: consuming queue %r (visibility=%ds, concurrency=%d)",
              QUEUE_NAME, VISIBILITY_S, WORKER_CONCURRENCY)
+    hb_next = 0.0
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKER_CONCURRENCY) as pool:
         while not _stop_poll.is_set():
+            if time.time() >= hb_next:   # replica-liveness beacon for the health page
+                try:
+                    _r.set(f"gov:worker:{me}".encode(), b"1", ex=30)
+                except Exception:  # noqa: BLE001
+                    pass
+                hb_next = time.time() + 10
             try:
                 msgs = qc.receive_messages(max_messages=WORKER_CONCURRENCY * 2,
                                            visibility_timeout=VISIBILITY_S)

@@ -40,8 +40,10 @@
     <strong>{{ gov.status }}</strong>
     {% if gov.zip_age_s is not none %} · last packet {{ gov.zip_age_s | dur }} ago
       — {{ gov.last_device }} ({{ gov.last_site }}, {{ gov.last_ring }} ring){% endif %}
-    {% if gov.poll_age_s is not none %} · poller heartbeat {{ gov.poll_age_s | dur }} ago{% endif %}
-    {% if gov.backlog is defined %} · backlog <span class="{% if gov.backlog >= 150 %}warn{% elif gov.backlog >= 400 %}bad{% else %}good{% endif %}">{{ gov.backlog }}</span> zips queued{% endif %}
+    {% if gov.poll_age_s is not none %} · {% if gov.mode == 'dispatch' %}dispatcher{% else %}poller{% endif %} heartbeat {{ gov.poll_age_s | dur }} ago{% endif %}
+    {% if gov.backlog is defined %} · backlog <span class="{% if gov.backlog >= 300 %}bad{% elif gov.backlog >= 80 %}warn{% else %}good{% endif %}">{{ gov.backlog }}</span> zips in-flight{% endif %}
+    {% if gov.mode == 'dispatch' %} · queue <span class="{% if gov.queue_depth is none %}hint{% elif gov.queue_depth >= 64 %}warn{% else %}good{% endif %}">{{ gov.queue_depth if gov.queue_depth is not none else '?' }}</span> msgs
+      · workers <span class="{% if gov.workers_online == 0 %}bad{% else %}good{% endif %}">{{ gov.workers_online }}</span> online{% endif %}
   </div>
   <table>
     <thead><tr><th>Packets processed</th><th>Quarantined (failed/)</th><th>Bursts ingested</th><th>Last failure</th></tr></thead>
@@ -69,7 +71,7 @@
     </tbody>
   </table>
   {% endif %}
-  <p class="hint">Receiver stats from the <code>gov:stats</code> Redis hash (poller heartbeats every ~3 s; counters persist across restarts, since 2026-07-08). Stations = <code>sensors:audio</code> heartbeats with a gov origin. Quarantined zips sit under the blob container's <code>failed/</code> prefix for reprocessing — any non-zero count needs a look at the gov-receiver logs.</p>
+  <p class="hint">Receiver stats from the <code>gov:stats</code> Redis hash (poller heartbeats every ~3 s; counters persist across restarts, since 2026-07-08). Stations = <code>sensors:audio</code> heartbeats with a gov origin. Quarantined zips sit under the blob container's <code>failed/</code> prefix for reprocessing — any non-zero count needs a look at the gov-receiver logs. <strong>Backlog</strong> = inbound zips the poller hasn't consumed: the live serial poller (0.5 CPU) runs a chronic <strong>~25–50</strong> under the sustained OCONUS surge (normal — green), <strong>amber ≥80</strong> = poller losing ground to the sender, <strong>red ≥300</strong> = far enough behind that <code>audio_bursts_owa</code> (cap 2000) can trim unread bursts. <strong>Since 2026-07-12 (PR #97)</strong> ingest is queue-decoupled: a single dispatcher lists + enqueues to Storage Queue <code>gov-inbound-events</code>, and KEDA-scaled workers (<code>drone-audio-gov-worker</code>, 1–8 replicas on queue depth) consume under visibility timeouts — backlog now measures blobs in flight through the queue (chronic ~20–35 at surge, sub-2 s residence), <em>queue</em> is messages awaiting a worker, and <em>workers online</em> counts replica beacons (<code>gov:worker:*</code>, 30 s TTL). Rollback to the old shape: <code>RECV_MODE=poll</code>.</p>
   {% else %}
   <p class="empty">No gov-feed stats yet — the receiver publishes <code>gov:stats</code> from image <code>owa-geo-v4</code> onward, and no gov station has delivered audio.</p>
   {% endif %}
