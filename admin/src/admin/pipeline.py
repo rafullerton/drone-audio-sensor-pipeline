@@ -54,9 +54,14 @@ REPORTS_KEEP = 10
 GOV_STATS_KEY = "gov:stats"
 GOV_POLL_STALE_MS = 60_000
 GOV_ACTIVE_MS = 15 * 60_000
-# Inbound zips queued (published by gov_receiver each poll). Above this the serial
-# feed is behind the sender — the head-of-line-blocking / station-starvation risk.
-GOV_BACKLOG_WARN = 150
+# Inbound zips queued (published by gov_receiver each poll). Graduated because the
+# live serial poller (soh-v1, 0.5 CPU) runs a CHRONIC ~25-50 backlog under the
+# sustained OCONUS surge — that sawtooth is its normal operating range, not an
+# alarm. WATCH = climbing above the sawtooth (poller losing ground to the sender);
+# BAD = far enough behind that audio_bursts_owa (cap 2000) risks trimming unread
+# bursts. Fix is the concurrent poller / event-driven ingest (pipeline chat).
+GOV_BACKLOG_WATCH = 80
+GOV_BACKLOG_BAD = 300
 
 # Live running-replica counts are derived from Redis, NOT the Azure management
 # plane: the admin has no Container Apps read role (this RG has no
@@ -366,11 +371,31 @@ class PipelineStatus:
 
         last_poll, last_zip, last_fail = _i("last_poll_ms"), _i("last_zip_ms"), _i("last_fail_ms")
         age = lambda ms: round((now_ms - ms) / 1000, 1) if ms else None  # noqa: E731
+        # Queue architecture (2026-07-12, PR #97): dispatch mode = one lister
+        # enqueues to Storage Queue gov-inbound-events; KEDA-scaled workers
+        # (drone-audio-gov-worker, 1-8 replicas) consume it. Workers beacon
+        # gov:worker:<replica> (SETEX 30 s) so we can count them from Redis —
+        # this admin still has no Container Apps read role.
+        mode = stats.get("mode") or ("poll" if last_poll else "—")
+        queue_depth = None
+        if stats.get("queue_depth") not in (None, ""):
+            try:
+                qd = int(stats["queue_depth"])
+                queue_depth = qd if qd >= 0 else None   # -1 = dispatcher couldn't read it
+            except (TypeError, ValueError):
+                pass
+        workers_online = 0
+        try:
+            async for _k in r.scan_iter(match="gov:worker:*", count=100):
+                workers_online += 1
+        except Exception:
+            pass
         out = {
             "poll_age_s": age(last_poll), "zip_age_s": age(last_zip), "fail_age_s": age(last_fail),
             "zips_ok": _i("zips_ok"), "zips_failed": _i("zips_failed"),
             "bursts_total": _i("bursts_total"),
-            "backlog": _i("inbound_backlog"),  # queued zips the poller hasn't consumed
+            "backlog": _i("inbound_backlog"),  # zips listed in the container (in-flight)
+            "mode": mode, "queue_depth": queue_depth, "workers_online": workers_online,
             "last_device": stats.get("last_device") or "—",
             "last_site": stats.get("last_site") or "—",
             "last_ring": stats.get("last_ring") or "—",
@@ -378,13 +403,24 @@ class PipelineStatus:
             "stations": stations,
         }
         if last_poll and (now_ms - last_poll) > GOV_POLL_STALE_MS:
-            out["status"], out["level"] = "POLLER STALE", "bad"
+            out["status"], out["level"] = ("DISPATCHER STALE" if mode == "dispatch"
+                                           else "POLLER STALE"), "bad"
+        elif mode == "dispatch" and workers_online == 0:
+            # Dispatcher is enqueuing but nothing is consuming — the queue (and
+            # container) will build until KEDA/worker replicas come back.
+            out["status"], out["level"] = "NO WORKERS — queue unconsumed", "bad"
         elif last_fail and (now_ms - last_fail) <= GOV_ACTIVE_MS:
             out["status"], out["level"] = "FAILURES — zips quarantined under failed/", "warn"
-        elif out["backlog"] >= GOV_BACKLOG_WARN:
-            # Poller behind the sender — the head-of-line-blocking / station-
-            # starvation risk (2026-07-11 Shaw starved behind an OCONUS surge).
-            out["status"], out["level"] = f"POLLER BEHIND — {out['backlog']} zips queued", "warn"
+        elif out["backlog"] >= GOV_BACKLOG_BAD:
+            # Far behind — audio_bursts_owa (cap 2000) can trim unread bursts.
+            out["status"], out["level"] = (
+                f"POLLER FAR BEHIND — {out['backlog']} zips queued (data-loss risk)", "bad")
+        elif out["backlog"] >= GOV_BACKLOG_WATCH:
+            # Above the serial poller's ~25-50 sawtooth: it's losing ground to the
+            # sender (2026-07-11 Shaw starved behind an OCONUS surge). Not yet a
+            # crisis, but the concurrent-poller/event-driven fix is the real cure.
+            out["status"], out["level"] = (
+                f"BACKLOG BUILDING — {out['backlog']} zips queued (poller behind sender)", "warn")
         elif last_zip and (now_ms - last_zip) <= GOV_ACTIVE_MS:
             out["status"], out["level"] = "RECEIVING", "good"
         elif last_poll:
