@@ -7,7 +7,7 @@ build for Azure Government**.
 
 > **This README is the developer guide** — architecture, build/deploy, and the
 > common "how do I…" tasks. For the detailed change history, live deploy status,
-> and the "why" behind every decision, see **[LLM_CONTEXT.md](LLM_CONTEXT.md)** (the
+> and the "why" behind every decision, see **[LLM_CONTEXT.md](docs/LLM_CONTEXT.md)** (the
 > canonical source of truth) and the deep-dives in **[docs/](docs/)**.
 
 ---
@@ -223,8 +223,9 @@ shaw_bridge/ webcam_bridge/ simulator/                          # feeders + stre
 gateway/                                                        # phone→ingest middle-man relay (deploy anywhere; not in this repo's TF/CI)
 infra/terraform/                                                # all Azure IaC
 scripts/                                                        # ops helpers (stage_components, redis_stream_check, …)
-docs/                                                           # AUTH, CI, COST_MODEL, TEST_COMPONENTS, STRESS_TEST_1K
-LLM_CONTEXT.md                                                  # canonical history + live status
+docs/                                                           # LLM_CONTEXT (canonical history+status), GLOSSARY, Data_Flow_Azure, AUTH, CI, COST_MODEL, TEST_COMPONENTS, STRESS_TEST_1K
+deliverables/                                                   # program docs (.docx): Exec Summary, CONOPS, Project Plan, Technical Ref, Cost/Deploy
+artifacts/                                                      # generated charts (Cost_Projection_Azure*)
 ```
 
 **De-vendored model components.** The proprietary/reusable model code lives in
@@ -666,7 +667,7 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
 
 | Doc | What |
 |---|---|
-| **[LLM_CONTEXT.md](LLM_CONTEXT.md)** | Canonical source of truth — full history, live deploy status, every decision's "why" |
+| **[docs/LLM_CONTEXT.md](docs/LLM_CONTEXT.md)** | Canonical source of truth — full history, live deploy status, every decision's "why" |
 | [docs/AUTH.md](docs/AUTH.md) | Admin auth + site-RBAC runbook |
 | [docs/CI.md](docs/CI.md) | CI / OIDC federated-credential setup |
 | [docs/COST_MODEL.md](docs/COST_MODEL.md) | Cost model + fleet×time projections |

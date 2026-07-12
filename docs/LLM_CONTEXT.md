@@ -1409,10 +1409,10 @@ from commercial; use the Gov pricing pages, not the public calculator defaults.
 Cost vs **fleet size** and **months in operation**, calibrated to the
 `docs/COST_MODEL.md` per-sensor model. **Compute is flat** per fleet (measured
 cheap — Silero+AE+Kilo); **archive is the only term that grows with time**
-(`prod` kept forever, `Hot→Cool→Archive`). Chart: `Cost_Projection_Azure.svg`
+(`prod` kept forever, `Hot→Cool→Archive`). Chart: `artifacts/Cost_Projection_Azure.svg`
 (+ `.png`) — one panel per fleet, three lines (Compute / Archive / Total).
 **Second (UNTESTED) scenario** — pre-allocated reserved-VM compute at ≥300
-sensors (~$47/vCPU/mo Gov, saves ~9–17%): `Cost_Projection_Azure_PreAllocated.{svg,png}`
+sensors (~$47/vCPU/mo Gov, saves ~9–17%): `artifacts/Cost_Projection_Azure_PreAllocated.{svg,png}`
 + the "pre-allocated" section in `docs/COST_MODEL.md`. Both charts + tables come
 from `scripts/cost_projection.py`.
 

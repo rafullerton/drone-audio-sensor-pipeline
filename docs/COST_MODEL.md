@@ -131,7 +131,7 @@ $0.05/day ⇒ **~$0.13/sensor/day Gov**. (No IoT-msg term — SoH now lands via 
 `/v1/soh` on ingest, not IoT Hub.)
 
 Single source of truth: **`scripts/cost_projection.py`** (also generates
-`Cost_Projection_Azure.{svg,png}`). Total/mo = Compute(flat) + Platform(grows
+`artifacts/Cost_Projection_Azure.{svg,png}`). Total/mo = Compute(flat) + Platform(grows
 with fleet) + Archive(grows with time); figures below are the **year-1 run-rate**
 (archive at ~12 mo), Gov, re-run **2026-07-03** at the 10.0 vCPU baseline.
 
@@ -168,7 +168,7 @@ a lower per-vCPU rate — worth it once the hot-path replicas run sustained-hot
 anchored to the 2026-06 500-run crossover (~$8.3k/yr reserved at ~14.75 vCPU ⇒
 **~$47/vCPU/mo Gov**, 1-yr reserved incl. mem/overhead); provision vCPU = 10
 baseline + 0.02/sensor. **Platform + archive unchanged.** Chart:
-`Cost_Projection_Azure_PreAllocated.{svg,png}`; model in `scripts/cost_projection.py`.
+`artifacts/Cost_Projection_Azure_PreAllocated.{svg,png}`; model in `scripts/cost_projection.py`.
 
 | Sensors | prov. vCPU | Compute/mo (reserved) | **Total/mo (yr-1)** | vs consumption |
 |--:|--:|--:|--:|--:|

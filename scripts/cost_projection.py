@@ -12,7 +12,7 @@ slope, and the archive term are unchanged (SKUs reconfirmed).
 
 Run with a matplotlib venv, e.g.:
   ../yamnet-drone-detector/.venv/bin/python scripts/cost_projection.py
-Writes Cost_Projection_Azure.{svg,png} and prints the day/month/year table.
+Writes artifacts/Cost_Projection_Azure.{svg,png} and prints the day/month/year table.
 """
 import matplotlib
 matplotlib.use("Agg")
@@ -63,7 +63,7 @@ def total(s, month):
 # --- UNTESTED scenario: pre-allocated (reserved-VM) compute at >=300 sensors -
 # Assumption (NOT yet validated): above PREALLOC_THRESHOLD we stop horizontal
 # Container Apps autoscale and run the whole compute footprint on a pre-allocated
-# (reserved) VM pool billed FLAT 24/7. Rate anchored to LLM_CONTEXT.md's 500-sensor
+# (reserved) VM pool billed FLAT 24/7. Rate anchored to docs/LLM_CONTEXT.md's 500-sensor
 # crossover (~$8.3k/yr reserved at ~14.75 vCPU => ~$47/vCPU/mo Gov, ~1-yr
 # reserved incl. mem/overhead). Provision vCPU = baseline + 0.02/sensor (peak
 # hot-path); HA/peak headroom (~+20%) and the orchestration layer (AKS/VMSS) are
@@ -140,9 +140,9 @@ def make_chart():
     fig.suptitle("Drone-Audio Sensor — Azure Government monthly cost vs fleet size & time "
                  f"({BASELINE_VCPU} vCPU baseline, recalc 2026-07-03)", fontsize=13, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.95])
-    fig.savefig("Cost_Projection_Azure.svg")
-    fig.savefig("Cost_Projection_Azure.png", dpi=130)
-    print("\nwrote Cost_Projection_Azure.svg + .png")
+    fig.savefig("artifacts/Cost_Projection_Azure.svg")
+    fig.savefig("artifacts/Cost_Projection_Azure.png", dpi=130)
+    print("\nwrote artifacts/Cost_Projection_Azure.svg + .png")
 
 
 def make_chart_prealloc():
@@ -176,9 +176,9 @@ def make_chart_prealloc():
     fig.suptitle("UNTESTED scenario — pre-allocated reserved-VM compute at >=300 sensors "
                  f"(${RESERVED_RATE:.0f}/vCPU/mo Gov, 1-yr reserved)", fontsize=12, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.94])
-    fig.savefig("Cost_Projection_Azure_PreAllocated.svg")
-    fig.savefig("Cost_Projection_Azure_PreAllocated.png", dpi=130)
-    print("wrote Cost_Projection_Azure_PreAllocated.svg + .png")
+    fig.savefig("artifacts/Cost_Projection_Azure_PreAllocated.svg")
+    fig.savefig("artifacts/Cost_Projection_Azure_PreAllocated.png", dpi=130)
+    print("wrote artifacts/Cost_Projection_Azure_PreAllocated.svg + .png")
 
 
 if __name__ == "__main__":
