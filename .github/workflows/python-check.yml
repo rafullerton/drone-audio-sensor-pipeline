@@ -23,3 +23,15 @@ jobs:
           python-version: "3.11"
       - name: Byte-compile ${{ matrix.service }}
         run: python -m compileall -q "${{ matrix.service }}/src"
+
+  codeword-parity:
+    # The site->codeword map is duplicated in ingest + admin (separate build
+    # contexts, no shared import). Guard against drift until they're consolidated.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Site-codeword map parity (ingest vs admin)
+        run: python scripts/check_codeword_parity.py

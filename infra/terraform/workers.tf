@@ -1,4 +1,4 @@
-# Worker services: detector (AE), validator (Kilo Lani), tak_publisher.
+# Worker services: detector (AE), validator (GANON), tak_publisher.
 #
 # These are internal Container Apps — Redis-stream consumers with NO ingress.
 # KEDA scales each on its input stream's backlog (pending entries for the app's
@@ -122,7 +122,7 @@ resource "azurerm_container_app" "detector" {
   }
 }
 
-# ---------- validator (Kilo Lani) — CPU-heavy ----------
+# ---------- validator (GANON v6p "Phantom") — CPU-heavy ----------
 resource "azurerm_container_app" "validator" {
   name                         = "drone-audio-validator"
   container_app_environment_id = azurerm_container_app_environment.env.id
@@ -182,8 +182,9 @@ resource "azurerm_container_app" "validator" {
         name        = "VALIDATOR_REDIS_URL"
         secret_name = "redis-url"
       }
-      # Stage-2 backend: kilo (default, Kilo Lani CNN confirming the AE first
-      # pass) | mock. The independent template matcher runs as its own service.
+      # Stage-2 backend: ganon-v4 (default/prod — GANON template matcher, in-
+      # process) | kilo (Kilo Lani CNN) | mock. Default MUST stay ganon-v4 (see
+      # var validator_backend). The independent template matcher runs in-process.
       env {
         name  = "VALIDATOR_BACKEND"
         value = var.validator_backend

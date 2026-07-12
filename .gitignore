@@ -1,6 +1,8 @@
 .venv/
+.venv-backfill/
 __pycache__/
 *.pyc
+*.log
 .env
 .devices/
 ground_truth.jsonl

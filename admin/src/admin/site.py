@@ -27,7 +27,9 @@ from __future__ import annotations
 # TO ADD A NEW SITE: add one row here, then add its codeword (with a trailing "-")
 # to the ingest container's INGEST_ENFORCE_SIGNED_PREFIXES env var so that site's
 # phone bursts stay signature-enforced. Keep this dict in sync with the copy in
-# ingest/src/ingest/codewords.py (separate service, no shared import).
+# ingest/src/ingest/codewords.py (separate service, no shared import — drift
+# guarded by scripts/check_codeword_parity.py in python-check.yml). Codeword ->
+# real-site table: docs/GLOSSARY.md.
 SITE_CODEWORDS = {
     "Patrick": "GRANITE",
     "Shaw": "IRONWOOD",

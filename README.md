@@ -83,7 +83,7 @@ The system deliberately separates **management** from **data**:
    ├─ grp "detector-16k"   ─▶ Angels Envy SPECTER (≥16 kHz ONLY; DETECTOR_MIN_SAMPLE_RATE=16000)
    │                          └─ gate ─▶ detection_candidates_16k ─▶ validator-specter
    │                                     ─▶ detections_specter   (admin only — NOT on `detections`, no TAK)
-   ├─ grp "resampler"      ─▶ audio_bursts_8k   (8k Kilo path / QST Live tap)
+   ├─ grp "resampler"      ─▶ audio_bursts_8k   (8k Kilo comparison — RETIRED 2026-07-11)
    └─ grp "archiver" / grp "ast"  (hourly FLAC archive; Silero voice sidecar — parallel, OFF hot path)
 
 ━━ OWA sites ━━━▶ Redis: audio_bursts_owa (16k, OWN ring)   ── separate OWA pipeline ──
@@ -139,7 +139,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `ast_filter/` (app **`drone-audio-voice-filter`**) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver; XACKs a burst only once its verdict is durably written (ack-after-verdict) | `audio_bursts` → `voice:<msg_id>` |
 | `detector/` (Quad) | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate. The Specter branch (`drone-audio-detector-16k`) is the same image, 16 kHz-only | `audio_bursts` → `detection_candidates` |
 | `detector/` as **Thrifty** (OWA) | **NEW, not deployed** — same detector image run with `PRIMARY_MODEL=thrifty`, `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Only for OWA sites; no OWA site exists yet | `audio_bursts_owa` → `detections` |
-| `resampler/` | antialias 16 k→8 k (soxr) for the Kilo path / Live tap | `audio_bursts` → `audio_bursts_8k` |
+| `resampler/` | antialias 16 k→8 k (soxr) for the Kilo 8k comparison — **RETIRED/parked 2026-07-11** | `audio_bursts` → `audio_bursts_8k` |
 | `validator/` | **GANON v6p "Phantom"** — template match + RF TP/FP gate; confirms candidates | `detection_candidates` → `detections` + Cosmos |
 | **Specter** (apps `drone-audio-detector-16k` + `-validator-specter`) | parallel 16 kHz branch (same detector/validator images; `DETECTOR_MIN_SAMPLE_RATE=16000` skips 8 kHz sources; validator labeled **Specter**) | `audio_bursts` → `detection_candidates_16k` → `detections_specter` |
 | `archiver/` | hourly FLAC blobs + manifest; voice-strip at flush; tiered lifecycle | `audio_bursts` (+ verdict) → Blob + Cosmos `audio_catalog` |
@@ -195,8 +195,9 @@ JSON envelope).
 - **`detections`** (and the Specter twin **`detections_specter`**; lightweight,
   no audio): `detection_id, device_id, captured_ms,
   received_ms, site, lat, lon, model_name, model_version, ae_*, validator,
-  ganon_correlation, confirmed, confirmed_ms`. `validator` = `Phantom` (prod) or
-  `Specter` (16k branch).
+  ganon_correlation, confirmed, confirmed_ms`. `validator` = `ganon-v6p` (prod;
+  nicknamed "Phantom"), `Specter` (16k branch), `Cask` (on-phone edge), or
+  `thrifty-direct` (OWA). See docs/GLOSSARY.md.
 - **`voice:<msg_id>`** (side-channel key, TTL'd): the voice gate's per-burst
   verdict `<0|1>:<score>`, keyed by the `audio_bursts` entry id.
 
