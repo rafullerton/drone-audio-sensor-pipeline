@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [simulator, ingest, resampler, archiver, detector, validator, tak_publisher]
+        service: [tools/simulator, ingest, resampler, archiver, detector, validator, tak_publisher]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

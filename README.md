@@ -148,10 +148,10 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `admin/` | operator dashboard (Status, Detections, Availability, Sensors, Registered, **Pending Phones**, Replay, TAK, Users); Registered reads the signing registry (`ADMIN_DEVICES_SOURCE=registry`), Sensors shows signed SoH + key-validation stoplight; auth + site-RBAC | Cosmos + Redis + Blob |
 | `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off). Self-enrolls → admin approves in **Pending Phones** → adopts a codeword device id `<CODEWORD>-NNN` (no site embedded). Prebuilt USB kits: `phone/kit/` (debug) + `phone/kit_rel/` (R8-obfuscated) — `provision.sh`, `--wipe` to reload (Kotlin) | → ingest |
 | `gov_receiver/` (app **`drone-audio-gov-receiver`**) | **permanent** gov blob→Redis ingress: polls a SAS-written inbound container for `zip{json,wav}` packets → 5 s FLAC bursts (`HNL01`, site Honolulu, `origin=gov`, archived); direct `/gov/upload` path retained as unused fallback | gov zip → Redis |
-| `gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
-| `webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
-| `simulator/` | **test-only** fake-phone fleet — **BLANTONS** @ Buffalo Trace (never archived) | → `audio_bursts` |
-| `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed; image cleaned 2026-07-12 — rebuild as `drone-audio-tier-sync` on revival) | Blob → Cosmos |
+| `tools/gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
+| `tools/webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
+| `tools/simulator/` | **test-only** fake-phone fleet — **BLANTONS** @ Buffalo Trace (never archived) | → `audio_bursts` |
+| `tools/tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed; image cleaned 2026-07-12 — rebuild as `drone-audio-tier-sync` on revival) | Blob → Cosmos |
 | `infra/terraform/` | all Azure IaC (one RG, one state) | — |
 
 **Test-only components** (`simulator`, `webcam_bridge`, `tak_receiver`, mock model
@@ -166,7 +166,7 @@ Keystore and attach it as a compact **ES256 JWS** in `X-Device-JWS`; the signed
 manifest binds the exact audio via `audio_sha256`. Azure (`ingest`) verifies
 before trusting any metadata: resolve the device fingerprint (**Proofmark**,
 `kid`) against a two-model Cosmos registry, check the ES256 signature + device
-binding + audio hash, then stamp `signature_verified`. Relays (GCP/AWS `gateway/`)
+binding + audio hash, then stamp `signature_verified`. Relays (GCP/AWS `tools/gateway/`)
 forward the JWS opaquely — they can't mint identity. Enrollment is **Rickhouse**
 (`/v1/enrollment/*`).
 
@@ -218,8 +218,7 @@ JSON envelope).
 ingest/ ast_filter/ detector/ resampler/ validator/ archiver/   # the cascade (Python, src/<pkg>/)
 tak_publisher/ tak_receiver/ admin/                             # output + ops
 phone/                                                          # Android app (Kotlin); kit/ + kit_rel/ = prebuilt APK + provision.sh
-webcam_bridge/ simulator/                                       # feeders + stress rig
-gateway/                                                        # phone→ingest middle-man relay (deploy anywhere; not in this repo's TF/CI)
+tools/                                                          # dev/stress/feeder tooling (NOT prod cascade): simulator webcam_bridge gateway tier_sync argos_backfill
 infra/terraform/                                                # all Azure IaC
 scripts/                                                        # ops helpers (stage_components, redis_stream_check, …)
 docs/                                                           # LLM_CONTEXT (canonical history+status), GLOSSARY, Data_Flow_Azure, AUTH, CI, COST_MODEL, TEST_COMPONENTS, STRESS_TEST_1K
@@ -303,7 +302,7 @@ TensorFlow/GANON needed):
 
 ```bash
 # one Redis for everything
-docker compose -f simulator/docker-compose.yml up -d
+docker compose -f tools/simulator/docker-compose.yml up -d
 
 # run each service: PYTHONPATH=src python -m <pkg>.main --redis-url redis://localhost:6379/0
 PYTHONPATH=src python -m dronesim.main      --redis-url redis://localhost:6379/0   # simulator → audio_bursts
@@ -318,7 +317,7 @@ Models default to **mock** so the cascade is testable locally; set `*_MODE=real`
 `detections` stream (`ADMIN_DETECTIONS_SOURCE=redis`).
 
 > **The simulator is NOT a feeder — it bypasses `ingest`.** `dronesim` `XADD`s
-> bursts **straight to Redis `audio_bursts`** (`simulator/.../dataplane.py`), so it
+> bursts **straight to Redis `audio_bursts`** (`tools/simulator/.../dataplane.py`), so it
 > carries **no ingest bearer token and no OTA SAS** — there's no data-plane auth to
 > satisfy (it's behind the trusted Redis) and no OTA (it's a Container App, rolled
 > by image, not a managed device). Because it skips `ingest`, it **stamps its own
@@ -332,7 +331,7 @@ Models default to **mock** so the cascade is testable locally; set `*_MODE=real`
 
 Any source — SDR, pull API, public stream, file replay — becomes a sensor by
 producing FLAC bursts and POSTing them to `ingest`. **Copy a reference feeder:**
-`webcam_bridge/` (live-stream pattern) or `gov_receiver/` (blob-poll pattern).
+`tools/webcam_bridge/` (live-stream pattern) or `gov_receiver/` (blob-poll pattern).
 
 **1. Produce bursts.** Decode your source to **mono PCM**, chop into **5 s**
 chunks, encode each as **FLAC** (`soundfile`, `PCM_16`). 16 kHz is ideal (native
@@ -359,7 +358,7 @@ x-session-id:  <optional>
 <raw FLAC bytes>
 ```
 
-Reuse `webcam_bridge/.../ingest_client.py` verbatim — it sends the bearer when
+Reuse `tools/webcam_bridge/.../ingest_client.py` verbatim — it sends the bearer when
 `INGEST_TOKEN` is set. Responses: **2xx** = XADDed; **401** = bad/missing token;
 **403** = token valid but not for that `x-device-id`.
 
@@ -385,12 +384,12 @@ relays each burst to `ingest` under the phone's `x-device-id` plus a single
 section below). Adding phones is purely "stand up / point a gateway at the ingest
 URL" — **no Azure Container App, no Terraform here.**
 
-> **Ready-to-deploy reference: [`gateway/`](gateway/).** A lean, fast (async
+> **Ready-to-deploy reference: [`tools/gateway/`](tools/gateway/).** A lean, fast (async
 > accept + warm keep-alive pool to ingest) relay that speaks the same
 > `/v1/bursts` contract — so pointing a phone at it is a config change (pushed via
 > the signed `/v1/device-config`), not a rebuild. The pipeline token lives **only** in the gateway; phones hold their own
 > revocable inbound tokens. Runs on a 0.25–0.5 vCPU / 256–512 MB container (or the
-> smallest burstable VM) — see [`gateway/README.md`](gateway/README.md) for config,
+> smallest burstable VM) — see [`tools/gateway/README.md`](tools/gateway/README.md) for config,
 > sizing, and latency notes.
 
 > ⚠️ **The local Azure Container App feeder is the exception, not the rule.** The

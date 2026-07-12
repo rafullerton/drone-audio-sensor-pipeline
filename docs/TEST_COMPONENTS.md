@@ -19,10 +19,10 @@ deploy simply leaves the flag off (most already default off).
 | Component | What it is | Excluded from prod by | Tag |
 |---|---|---|---|
 | **`tak_receiver/`** (`drone-audio-tak-receiver`) | CoT **test receiver** — parses tak_publisher's CoT to Redis `cot_received` for the admin TAK tab. Transport diagnostic, not a real TAK server. | `tak_receiver_enabled = false` (+ set `tak_sink = drop`) | `tier=test` |
-| **`simulator/`** (`drone-audio-simulator`) | Fake-phone fleet replaying baked clips — stress/load test rig. | `simulator_enabled = false` (default) | `tier=test` |
-| **`webcam_bridge/`** (`drone-audio-webcam-bridge`) | Public-webcam → ingest feeder, **R&D test gear** (`origin=sim`). | `webcam_bridge_enabled = false` (default) | `tier=test` |
+| **`tools/simulator/`** (`drone-audio-simulator`) | Fake-phone fleet replaying baked clips — stress/load test rig. | `simulator_enabled = false` (default) | `tier=test` |
+| **`tools/webcam_bridge/`** (`drone-audio-webcam-bridge`) | Public-webcam → ingest feeder, **R&D test gear** (`origin=sim`). | `webcam_bridge_enabled = false` (default) | `tier=test` |
 | **Admin "TAK" tab** (`/tak`) | View of `tak_receiver`'s received CoT. Diagnostic; benign with the receiver off (shows "no CoT"). | tied to `tak_receiver`; hide/remove the nav link + route for prod | — |
-| **Baked sim audio** (`simulator/data/sim_clips/`, `sim_positives/`) | Replay + positive-injection test clips. | ship with the simulator only | — |
+| **Baked sim audio** (`tools/simulator/data/sim_clips/`, `sim_positives/`) | Replay + positive-injection test clips. | ship with the simulator only | — |
 | **Bootstrap local admin** (`jwehlen@gmail.com`) | Test/bootstrap admin credential in the `users` Cosmos container (force-reset). | provision real operators; remove/disable the test account for prod | — |
 | **Mock model modes** (`PRIMARY_MODE=mock`, `VALIDATOR_BACKEND=mock`) | No-TensorFlow stand-ins for local/dev. | prod uses real (`angels-envy` / `ganon-v4`) | — |
 

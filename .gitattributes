@@ -1,2 +1,2 @@
-simulator/data/sim_clips/*.wav filter=lfs diff=lfs merge=lfs -text
-simulator/data/sim_shaw_empty_4h/*.wav filter=lfs diff=lfs merge=lfs -text
+tools/simulator/data/sim_clips/*.wav filter=lfs diff=lfs merge=lfs -text
+tools/simulator/data/sim_shaw_empty_4h/*.wav filter=lfs diff=lfs merge=lfs -text

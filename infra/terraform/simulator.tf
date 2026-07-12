@@ -17,7 +17,7 @@
 # to audio_bursts; the voice gate scores it as a parallel consumer of that stream.
 #
 # STATUS 2026-07-02: kept in the repo (code + baked Shaw clips under
-# simulator/data/, tracked via Git LFS) but DISABLED in the cloud — the live app
+# tools/simulator/data/, tracked via Git LFS) but DISABLED in the cloud — the live app
 # was removed on 2026-07-02. Stays off unless specifically needed; re-enable with
 # `-var=simulator_enabled=true` (or `az containerapp create` from the ACR image).
 
@@ -124,7 +124,7 @@ resource "azurerm_container_app" "simulator" {
         value = "sim"
       }
       # Baked Shaw replay clips (ambient, 8 kHz) + real 16 kHz drone positives
-      # injected on a scheduled "drone" — see simulator/Dockerfile.
+      # injected on a scheduled "drone" — see tools/simulator/Dockerfile.
       env {
         name  = "SIM_AUDIO_SAMPLE_CLIP_DIR"
         value = "/app/data/sim_clips"
@@ -178,7 +178,7 @@ variable "simulator_drone_mode" {
 }
 
 variable "simulator_clip_dir_overrides" {
-  description = "Per-device sample-clip dirs as JSON {device_id: dir}. Empty -> all devices use the shared sim_clips. The override dirs must be baked into the image (simulator/data/...)."
+  description = "Per-device sample-clip dirs as JSON {device_id: dir}. Empty -> all devices use the shared sim_clips. The override dirs must be baked into the image (tools/simulator/data/...)."
   type        = string
   default     = "{\"BLANTONS-002\":\"/app/data/sim_shaw_empty_4h\"}"
 }
