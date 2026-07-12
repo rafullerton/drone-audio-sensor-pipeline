@@ -31,19 +31,14 @@ STREAMS = [
     # audio_bursts now, not a relay from a pre-filter stream.
     ("audio_bursts", 10000),              # ingest INGEST_REDIS_MAXLEN=10000 (verified live 2026-07-02)
     ("audio_bursts_owa", 2000),           # gov_receiver OWA ring (RECV_MAXLEN=2000) -> detector-owa
-    ("audio_bursts_8k", 2000),            # resampler DEST_MAXLEN=2000 (verified live)
     ("detection_candidates", 5000),       # detector CANDIDATES_MAXLEN default 5000
     ("detection_candidates_16k", 5000),   # Specter detector-16k -> validator-specter
     ("detections", 10000),                # validator DETECTIONS_MAXLEN default 10000
     ("detections_specter", 10000),        # Specter validator output (kept off `detections`)
-    ("detections_kilo", 10000),           # Kilo 8k single-pass output (comparison, off `detections`)
 ]
-# Buffer streams have NO draining consumer group today, so they sit pinned at
-# their (small) cap by design — that's a full ring buffer, not backlog. Don't
-# colour them red or fold them into the backpressure recommendation. audio_bursts_8k
-# only feeds the review Live tap + the selectable Kilo path; revisit if an 8k
-# consumer (Kilo detector) is deployed.
-BUFFER_STREAMS = {"audio_bursts_8k"}
+# Kilo 8k comparison path removed for good 2026-07-12: detector-8k app deleted;
+# audio_bursts_8k + detections_kilo streams deleted. (No buffer streams remain.)
+BUFFER_STREAMS = set()
 REPORTS_KEY = "pipeline:reports"
 REPORTS_KEEP = 10
 
@@ -83,9 +78,6 @@ SERVER_GROUPS = [
     {"app": "archiver",          "stream": "audio_bursts",             "group": "archiver",          "min": 1, "max": 2},
     {"app": "validator",         "stream": "detection_candidates",     "group": "validator",         "min": 2, "max": 4},
     {"app": "validator-specter", "stream": "detection_candidates_16k", "group": "validator-specter", "min": 1, "max": 3},
-    # Kilo 8k branch: SINGLE-PASS detector (Kilo Lani on the resampler's 8k ring),
-    # publishes DIRECT to detections_kilo — no validator (comparison branch).
-    {"app": "detector-8k",       "stream": "audio_bursts_8k",          "group": "detector-8k",       "min": 1, "max": 3},
     {"app": "tak-publisher",     "stream": "detections",               "group": "tak-publisher",     "min": 1, "max": 2},
     # OWA pipeline (Thrifty): scale-to-zero (min 0), wakes on audio_bursts_owa data.
     # At 0 replicas with an empty ring it reads "idle" (not DOWN) — expected until
@@ -108,11 +100,12 @@ SERVER_DOWN_LAG_S = 60.0
 
 # vCPU per replica for the stream-consumer apps in SERVER_GROUPS (the cost sums
 # these x live replicas). Revalidated against `az containerapp list` 2026-07-12:
-# detector-owa 1.0->2.0 + detector-8k 1.0->1.5 (memory-OOM bumps), validator +
-# validator-specter 1.0->0.5 (they run at 0.5), ast-filter -> voice-filter (rename).
+# detector-owa 1.0->2.0 (memory-OOM bump), validator + validator-specter 1.0->0.5
+# (they run at 0.5), ast-filter -> voice-filter (rename). detector-8k (Kilo 8k
+# comparison) DELETED for good 2026-07-12.
 CPU_PER_APP = {
     "voice-filter": 0.5, "detector": 1.0, "detector-16k": 1.0, "detector-owa": 2.0,
-    "detector-8k": 1.5, "validator": 0.5,
+    "validator": 0.5,
     "validator-specter": 0.5, "resampler": 0.5, "archiver": 0.5,
     "tak-publisher": 0.25,
 }

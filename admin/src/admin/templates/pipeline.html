@@ -26,7 +26,7 @@
       <tr>
         <td>{{ b.stream }}{% if b.buffer %} <span class="hint">(buffer)</span>{% endif %}</td>
         <td>{{ b.xlen }}{% if b.cap %} / {{ b.cap }}{% endif %}{% if b.groups and b.pct is not none and b.pct >= 95 %} <span class="hint">(ring full — normal)</span>{% endif %}</td>
-        <td>{% if b.buffer and not b.groups %}<span class="hint">no consumer (Live tap / Kilo only)</span>{% elif b.groups %}{% for g in b.groups %}{% if g.lag_s is not none %}<span class="{% if g.lag_s >= 60 %}bad{% elif g.lag_s >= 15 %}warn{% else %}good{% endif %}">{{ g.name }} {{ g.lag_s }}s</span>{% else %}<span class="hint">{{ g.name }} —</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}—{% endif %}</td>
+        <td>{% if b.buffer and not b.groups %}<span class="hint">no consumer group</span>{% elif b.groups %}{% for g in b.groups %}{% if g.lag_s is not none %}<span class="{% if g.lag_s >= 60 %}bad{% elif g.lag_s >= 15 %}warn{% else %}good{% endif %}">{{ g.name }} {{ g.lag_s }}s</span>{% else %}<span class="hint">{{ g.name }} —</span>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}—{% endif %}</td>
         <td class="hint">{% for g in b.groups %}{{ g.name }}={{ g.pending }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
       </tr>
       {% endfor %}
