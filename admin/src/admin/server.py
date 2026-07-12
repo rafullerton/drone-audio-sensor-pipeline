@@ -130,6 +130,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     templates.env.filters["dur"] = _fmt_dur
     templates.env.filters["hsize"] = _fmt_bytes
     templates.env.filters["validator_label"] = _validator_label
+    # Expose the dev/prod gate flags to every template (nav-link gating in base.html).
+    templates.env.globals["dev_tools"] = cfg.dev_tools
+    templates.env.globals["replay_enabled"] = cfg.replay_enabled
+
+    def _dev_only() -> None:
+        """Guard for dev-only endpoints: 404 them in a production deployment
+        (DEV_TOOLS unset). 404 (not 403) so the route reads as nonexistent in prod.
+        The Track Sim injects fabricated detections into the SAME Cosmos the
+        operator reads, so this must gate REGISTRATION-equivalent access, not just
+        the nav link."""
+        if not cfg.dev_tools:
+            raise HTTPException(status_code=404)
 
     async def require(request: Request, *, admin: bool = False, entra: bool = False):
         """Resolve the authorized Principal or raise. 401 (no identity) ->
@@ -589,6 +601,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/test/track", response_class=HTMLResponse)
     async def test_track_page(request: Request):
+        _dev_only()
         p = await require(request, admin=True)
         # Build sensor list per-site for the picker, with lat/lon for map init
         site_sensors: dict[str, list[dict]] = {}
@@ -673,6 +686,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/api/test/track/start")
     async def test_track_start(request: Request):
+        _dev_only()
         await require(request, admin=True)
         if track_sim._r is None:
             raise HTTPException(status_code=503, detail="Redis not connected")
@@ -763,6 +777,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def test_track_clear(request: Request):
         """Forget the last finished run (state + path) so the sim page loads
         clean — e.g. before recording a fresh take."""
+        _dev_only()
         await require(request, admin=True)
         if track_sim.running:
             return JSONResponse({"ok": False, "reason": "sim is running"})
@@ -772,12 +787,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/api/test/track/stop")
     async def test_track_stop(request: Request):
+        _dev_only()
         await require(request, admin=True)
         track_sim.stop()
         return JSONResponse({"ok": True})
 
     @app.get("/api/test/track/state")
     async def test_track_state(request: Request):
+        _dev_only()
         await require(request, admin=True)
         if track_sim._r is None:
             return JSONResponse({"status": "idle", "running": False})
@@ -854,6 +871,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """Admin reset between test runs: wipe live + history track keys and
         signal the tracker (tracks:reset) to drop its in-memory fusion window,
         so old detections can't re-publish the track."""
+        _dev_only()
         p = await require(request, admin=True)
         if sensors._r is None:
             raise HTTPException(status_code=503, detail="Redis not connected")

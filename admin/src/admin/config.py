@@ -114,8 +114,15 @@ class Config:
     login_window_seconds: int = field(default_factory=lambda: _env_int("LOGIN_WINDOW_SECONDS", 900))
     login_lock_seconds: int = field(default_factory=lambda: _env_int("LOGIN_LOCK_SECONDS", 900))
 
+    # Dev-only tooling gate. Default OFF = prod-safe: the Track Sim (fabricates
+    # detections into the SAME Cosmos the operator reads) and the tracks-clear
+    # reset are registered ONLY when DEV_TOOLS=1. Set DEV_TOOLS=1 on a developer
+    # deployment; leave it unset for a production one.
+    dev_tools: bool = field(default_factory=lambda: _env_bool("DEV_TOOLS", False))
+
     # ---- Replay tab (on-demand GANON over a device's archived audio) ----
-    replay_enabled: bool = field(default_factory=lambda: _env_bool("REPLAY_ENABLED", True))
+    # Default OFF for prod (opt-in analyst/dev feature); set REPLAY_ENABLED=1 to expose.
+    replay_enabled: bool = field(default_factory=lambda: _env_bool("REPLAY_ENABLED", False))
     replay_pkg_root: str = field(default_factory=lambda: _env("REPLAY_PKG_ROOT", "/app/ganon_v4_pkg"))
     replay_python: str = field(default_factory=lambda: _env("REPLAY_PYTHON", "python"))
     replay_catalog_container: str = field(default_factory=lambda: _env("REPLAY_CATALOG_CONTAINER", "audio_catalog"))

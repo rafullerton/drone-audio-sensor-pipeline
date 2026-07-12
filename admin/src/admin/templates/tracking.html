@@ -16,7 +16,7 @@
     <option value="uncertain">Uncertain</option>
   </select>
   <span id="trk-count" class="muted"></span>
-  {% if principal is defined and principal.is_admin %}
+  {% if dev_tools and principal is defined and principal.is_admin %}
   <button id="trk-clear" class="btn-ghost" title="Wipe live + history tracks and reset the tracker window">Clear tracks</button>
   {% endif %}
 </div>
