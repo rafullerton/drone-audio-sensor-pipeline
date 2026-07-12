@@ -9,7 +9,7 @@
         {% set kt = {'verified':'key validated (Barrel Proof)','blob':'blob-authenticated (SAS credential required to write) — transport auth, not per-device PKI','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
         <span class="dot" style="background:{{ kc }}" title="{{ kt }}{% if s.key_enrolled_ms %} · registered {{ s.key_enrolled_ms | ms }}{% endif %}{% if s.key_expires_ms %} · expires {{ s.key_expires_ms | ms }}{% endif %}"></span>
     </td>
-    <td><strong>{{ s.device_id }}</strong></td>
+    <td><strong>{{ s.device_id }}</strong>{% if s.has_meta %}<br><button class="meta-toggle" data-dev="{{ s.device_id }}" title="Site Tracker: phone · hardware · azimuth · status">site ▾</button>{% endif %}</td>
     <td>{{ s.device_type or '—' }}</td>
     <td>{{ s.site or '—' }}</td>
     <td>{{ s.routing or '—' }}</td>
@@ -42,4 +42,7 @@
 <tr class="soh-row" id="soh-row-{{ s.device_id }}" hidden>
     <td colspan="12"><div class="soh-panel" data-dev="{{ s.device_id }}"{% if s.key_enrolled_ms %} data-key-reg="{{ s.key_enrolled_ms }}"{% endif %}{% if s.key_expires_ms %} data-key-exp="{{ s.key_expires_ms }}"{% endif %}></div></td>
 </tr>
+{% if s.has_meta %}<tr class="meta-row" id="meta-row-{{ s.device_id }}" hidden>
+    <td colspan="12"><div class="meta-panel" data-dev="{{ s.device_id }}"></div></td>
+</tr>{% endif %}
 {% endfor %}

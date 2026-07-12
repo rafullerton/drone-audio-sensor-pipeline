@@ -48,6 +48,19 @@
 .soh-warn { color: #e05c42; }
 #site-filter { background: var(--bg); color: var(--text); border: 1px solid var(--line);
   border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+.meta-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; }
+.meta-toggle:hover { color: var(--text); }
+.meta-panel { padding: 8px 6px; }
+.meta-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 4px 18px; }
+.meta-item { font-size: 12.5px; }
+.meta-k { color: var(--muted); display: inline-block; min-width: 92px; }
+.meta-note { color: var(--muted); font-size: 12px; margin-top: 8px; font-style: italic; }
+.meta-status { padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.meta-ok { color: #22c55e; border: 1px solid #22c55e33; }
+.meta-issue { color: #ef4444; border: 1px solid #ef444433; }
+.meta-wip { color: #f59e0b; border: 1px solid #f59e0b33; }
 .soh-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
   color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; }
 .soh-toggle:hover { color: var(--text); }
@@ -339,6 +352,60 @@
     });
   }
 
+  /* Site-Tracker metadata dropdown — same idempotent-binding pattern as the SoH
+     toggle. Lazy-loads /api/sensors/<dev>/meta on first open (rarely changes, so
+     cache per panel). Present only on rows the server marked has_meta. */
+  function bindMetaToggles() {
+    document.querySelectorAll(".meta-toggle:not([data-bound])").forEach(btn => {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", async () => {
+        const dev = btn.dataset.dev;
+        const row = document.getElementById("meta-row-" + dev);
+        if (!row) return;
+        row.hidden = !row.hidden;
+        btn.textContent = row.hidden ? "site ▾" : "site ▴";
+        if (row.hidden) return;
+        const panel = row.querySelector(".meta-panel");
+        if (panel.dataset.loaded) return;
+        panel.innerHTML = '<div class="soh-note">loading…</div>';
+        try {
+          const r = await fetch("/api/sensors/" + encodeURIComponent(dev) + "/meta",
+                                { credentials: "same-origin", cache: "no-store" });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          renderMeta(panel, (await r.json()).meta);
+          panel.dataset.loaded = "1";
+        } catch (e) {
+          panel.innerHTML = '<div class="soh-note">site info unavailable (' + e.message + ')</div>';
+        }
+      });
+    });
+  }
+  function esc(v) {
+    return v == null ? "" : String(v).replace(/[&<>"]/g, c =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  }
+  function renderMeta(panel, m) {
+    if (!m) { panel.innerHTML = '<div class="soh-note">no Site Tracker record</div>'; return; }
+    const item = (k, v) => v ? '<div class="meta-item"><span class="meta-k">' + esc(k) +
+                               '</span> <span>' + v + '</span></div>' : "";
+    const az = m.azimuth_deg != null ? m.azimuth_deg + "°" : "";
+    const loc = (typeof m.expected_lat === "number" && typeof m.expected_lon === "number")
+      ? m.expected_lat.toFixed(5) + ", " + m.expected_lon.toFixed(5) : "";
+    const st = m.status ? '<span class="meta-status meta-' +
+      (m.status.toLowerCase() === "issue" ? "issue" :
+       m.status.toLowerCase() === "confirmed" ? "ok" : "wip") + '">' + esc(m.status) + '</span>' : "";
+    panel.innerHTML =
+      '<div class="meta-grid">' +
+        item("Site #", esc(m.site_number)) + item("Country", esc(m.country_code)) +
+        item("Phone #", esc(m.phone_number)) + item("Status", st) +
+        item("Knox", esc(m.knox_nickname || m.knox_device_name)) + item("Model", esc(m.knox_model)) +
+        item("Star Shield", esc(m.star_shield)) + item("SSID", esc(m.ssid)) +
+        item("Victron", esc(m.victron_id)) + item("Azimuth", esc(az)) +
+        item("Expected loc", esc(loc)) +
+        item("IMEI 1", esc(m.imei1)) + item("IMEI 2", esc(m.imei2)) +
+      '</div>' + (m.notes ? '<div class="meta-note">' + esc(m.notes) + '</div>' : "");
+  }
+
   /* Re-open panels remembered for this tab. Initial load only — the poll patches
      rows in place and never tears an open panel down, so this must NOT re-run per
      tick (that would redraw the chart every interval). */
@@ -445,6 +512,7 @@
     });
     for (const k in cache) delete cache[k];        // freshen SoH history for the next open
     bindToggles();                                 // wire any newly-rendered toggle buttons
+    bindMetaToggles();                             // wire any newly-rendered site toggles
     applySiteFilter();                             // new/patched rows honour the site filter
     updateSummary();
     // open history panels refresh in place too — they used to freeze at their
@@ -453,6 +521,7 @@
   }
 
   bindToggles();
+  bindMetaToggles();
   restorePanels();
   if (POLL_MS >= 1000) setInterval(pollRows, POLL_MS);
 })();
