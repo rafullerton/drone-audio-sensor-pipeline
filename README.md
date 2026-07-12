@@ -149,7 +149,6 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off). Self-enrolls → admin approves in **Pending Phones** → adopts a codeword device id `<CODEWORD>-NNN` (no site embedded). Prebuilt USB kits: `phone/kit/` (debug) + `phone/kit_rel/` (R8-obfuscated) — `provision.sh`, `--wipe` to reload (Kotlin) | → ingest |
 | `gov_receiver/` (app **`drone-audio-gov-receiver`**) | **permanent** gov blob→Redis ingress: polls a SAS-written inbound container for `zip{json,wav}` packets → 5 s FLAC bursts (`HNL01`, site Honolulu, `origin=gov`, archived); direct `/gov/upload` path retained as unused fallback | gov zip → Redis |
 | `gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
-| `shaw_bridge/` | **removed from cloud 2026-07-02** (upstream QST remote permanently down) — QST live-pull → ingest recipe kept in-repo (device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
 | `webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
 | `simulator/` | **test-only** fake-phone fleet — **BLANTONS** @ Buffalo Trace (never archived) | → `audio_bursts` |
 | `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed; image cleaned 2026-07-12 — rebuild as `drone-audio-tier-sync` on revival) | Blob → Cosmos |
@@ -219,7 +218,7 @@ JSON envelope).
 ingest/ ast_filter/ detector/ resampler/ validator/ archiver/   # the cascade (Python, src/<pkg>/)
 tak_publisher/ tak_receiver/ admin/                             # output + ops
 phone/                                                          # Android app (Kotlin); kit/ + kit_rel/ = prebuilt APK + provision.sh
-shaw_bridge/ webcam_bridge/ simulator/                          # feeders + stress rig
+webcam_bridge/ simulator/                                       # feeders + stress rig
 gateway/                                                        # phone→ingest middle-man relay (deploy anywhere; not in this repo's TF/CI)
 infra/terraform/                                                # all Azure IaC
 scripts/                                                        # ops helpers (stage_components, redis_stream_check, …)
@@ -234,7 +233,6 @@ here (this repo is the model-agnostic *pipeline*):
 
 - `jwehlen-cell/ganon-v4` — the GANON template matcher (validator + admin Replay)
 - `jwehlen-cell/kilo-lani` — the Kilo Lani model + inference (alternate detector/validator)
-- `jwehlen-cell/qst-client` — the QST Keycloak/audio client (`shaw_bridge`)
 
 A fresh clone must run **`scripts/stage_components.sh`** to pull these before
 building. The de-vendored paths are gitignored (see `.gitignore`); the pipeline
@@ -334,7 +332,7 @@ Models default to **mock** so the cascade is testable locally; set `*_MODE=real`
 
 Any source — SDR, pull API, public stream, file replay — becomes a sensor by
 producing FLAC bursts and POSTing them to `ingest`. **Copy a reference feeder:**
-`shaw_bridge/` (pull-API pattern) or `webcam_bridge/` (live-stream pattern).
+`webcam_bridge/` (live-stream pattern) or `gov_receiver/` (blob-poll pattern).
 
 **1. Produce bursts.** Decode your source to **mono PCM**, chop into **5 s**
 chunks, encode each as **FLAC** (`soundfile`, `PCM_16`). 16 kHz is ideal (native
@@ -397,8 +395,8 @@ URL" — **no Azure Container App, no Terraform here.**
 
 > ⚠️ **The local Azure Container App feeder is the exception, not the rule.** The
 > only feeder that runs as a Container App in *this* deployment is the
-> **`shaw_bridge`**, and it is **temporary** — it lives next to the pipeline only
-> because it must pull from the upstream QST API. **Do not copy it for a phone
+> **`gov_receiver`** blob poller, and it lives next to the pipeline only because it
+> must poll the gov SAS-written inbound container. **Do not copy it for a phone
 > fleet.** Put the gateway in whatever cloud the phones already talk to. (The
 > Container-App recipe, if you ever truly need a co-located bridge, is under
 > "Adding Shaw (QST) sensors" below.)
@@ -422,9 +420,8 @@ Two delivery models — pick by sensor type:
   just an ingest token. (A phone instead enrolls itself via the signed
   `/v1/enrollment/*` flow; no gateway token.) See the feeder how-to above.
 - **Pull-style sources → a co-located Container App** (only when the source must
-  be pulled, e.g. the retired `shaw_bridge` QST puller or the live
-  `gov_receiver` blob poller). Treat these as source-specific — see "Adding Shaw
-  (QST) sensors" below for the recipe.
+  be pulled, e.g. the live `gov_receiver` blob poller). Treat these as
+  source-specific — see "Shaw sensors (retired shaw_bridge)" below.
 
 Onboarding depends on the origin: **a feeder** (token-bearer) needs only an
 entry in the ingest token allowlist (`INGEST_AUTH_TOKENS`) — feeders are exempt
@@ -454,7 +451,6 @@ az containerapp update    -g BattleLabAFTAC -n drone-audio-ingest --set-env-vars
 #  - middle-man gateway (other VPC): hold ONE PREFIX-* token as a secret in the
 #    gateway; it sends the bearer on every relayed burst (it never re-issues
 #    per-device — the prefix owner covers the whole fleet)
-#  - shaw_bridge: set SHAW_INGEST_TOKEN / INGEST_TOKEN env (as a secret) and restart
 # (Phones don't use ingest tokens — they sign with their enrolled ES256 key, and
 #  receive config via the signed /v1/device-config, not a token push.)
 ```
@@ -518,16 +514,18 @@ scripts/twin_refresh.py --apply --interval 21600              # every 6 h; dry-r
 
 ### Adding Shaw (QST) sensors specifically
 
-> **Currently removed (2026-07-02).** The upstream Argos/QST remote
-> (`qst.project-argos.com`) is permanently down, so the bridge app was deleted;
-> this section is the recipe if a QST-style source ever returns. It was always a
+> **Removed (app 2026-07-02, code 2026-07-12).** The upstream Argos/QST remote
+> (`qst.project-argos.com`) is permanently down, so the bridge app plus its code,
+> `shaw_bridge.tf`, backfill scripts, and ACR image were all deleted; this section
+> is the historical recipe if a QST-style source ever returns. It was always a
 > Shaw-only stopgap — for any *new* sensor, use the middle-man gateway model
 > above instead of standing up another Container App.
 
-Shaw stations (`ARGOS-SHAW-SH###`) are fed by the **`shaw_bridge`** Container App,
-which live-pulls audio windows from the upstream QST API (`/api/v1/audio`, clean
-WAV) using Keycloak client-credentials, chops them into 5 s FLAC bursts, and POSTs
-to ingest under `origin=argos`. To add/refresh Shaw stations:
+Shaw stations (`ARGOS-SH###`, site Shaw / codeword IRONWOOD) now arrive via the
+**gov feed** (`gov_receiver` → OWA/quad ring), *not* a QST pull. The historical
+QST-pull recipe below (the deleted `shaw_bridge` Container App, which live-pulled
+the QST `/api/v1/audio` endpoint via Keycloak and POSTed to ingest under
+`origin=argos`) is kept for reference only. If a QST-style source ever returns:
 
 1. Ensure the Shaw bridge's gateway token owner (`ARGOS-SHAW-*`) is in ingest's
    map (token feeders are exempt from signing — no enrollment needed).

@@ -32,10 +32,9 @@ admin/ganon_v4_pkg/
 detector/src/detector/models/kilo.py
 detector/kilo_selftest.py
 validator/src/validator/kilo_validator.py
-# QST       -> jwehlen-cell/qst-client (Argos QST API client + signatures)
-shaw_bridge/src/shaw_bridge/qst.py
-review/seed/refresh_from_qst.py
-review/seed/qst_signatures_raw.json
+# QST de-vendor retired 2026-07-12 (shaw_bridge + review both removed; the
+# qst-client's qst.py lives only in git history now — still scrubbed by
+# scripts/publish_pipeline.sh when mirroring).
 
 # Phone release signing (secrets — back up out of band)
 phone/keystore/
