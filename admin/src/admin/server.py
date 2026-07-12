@@ -120,6 +120,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     pending_repo = PendingRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
     soh_history = SohHistoryRepo(cfg)
+    from .repos.sensor_meta import SensorMetaRepo
+    sensor_meta = SensorMetaRepo(cfg)
     auth = Authenticator(cfg)
     replay = ReplayRunner(cfg)
     pipeline = PipelineStatus(cfg)
@@ -218,7 +220,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             await soh_history.connect()
         except Exception as e:
             log.warning("soh history unavailable (%s); Sensors charts degraded", e)
+        try:
+            await sensor_meta.connect()
+        except Exception as e:
+            log.warning("sensor_meta unavailable (%s); site dropdown degraded", e)
         yield
+        await sensor_meta.close()
         await soh_history.close()
         await cot.close()
         await catalog.close()
@@ -511,6 +518,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             s["lat"] = d.get("lat") if d.get("lat") is not None else s.get("lat")
             s["lon"] = d.get("lon") if d.get("lon") is not None else s.get("lon")
             s["altitude"] = d.get("altitude") if d.get("altitude") is not None else s.get("altitude")
+        # Site-Tracker metadata presence → the per-row "site" toggle. One cached
+        # id-set query, not a per-sensor join (the card lazy-loads on click).
+        meta_ids = await sensor_meta.ids()
+        for s in sensor_list:
+            s["has_meta"] = s["device_id"] in meta_ids
         counts = {
             "online": sum(1 for s in sensor_list if s["online"] == "online"),
             "stale": sum(1 for s in sensor_list if s["online"] == "stale"),
@@ -568,6 +580,23 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "downsampled": bool(points and points[0].get("bucketed")),
             "points": points,
         })
+
+    @app.get("/api/sensors/{device_id}/meta", response_class=JSONResponse)
+    async def sensor_meta_get(request: Request, device_id: str):
+        """Per-device Site-Tracker metadata (Cosmos sensor_meta) for the Sensors
+        'site' dropdown. Same site-RBAC as the SoH endpoint. IMEIs are masked to
+        the last 4 for non-admin viewers; full value for admins."""
+        p = await require(request)
+        visible = {s["device_id"] for s in filter_by_site(await sensors.list_sensors(), p)}
+        if device_id not in visible:
+            raise HTTPException(status_code=404, detail="unknown device")
+        doc = await sensor_meta.get(device_id)
+        if doc and not p.is_admin:
+            for k in ("imei1", "imei2"):
+                v = doc.get(k)
+                if v:
+                    doc[k] = "•••• " + str(v)[-4:]
+        return JSONResponse({"device_id": device_id, "meta": doc})
 
     async def _map_sensors(p):
         """Minimal per-sensor data for the live Map — Redis only (list_sensors +

@@ -48,3 +48,4 @@ phone/keystore.properties
 
 # Local LLM per-chat session state (per-machine, never committed)
 LOCAL_SESSION_*.md
+sensor_meta.snapshot.json
