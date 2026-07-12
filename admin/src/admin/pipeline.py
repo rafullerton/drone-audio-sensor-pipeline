@@ -106,13 +106,21 @@ SERVER_IDLE_FRESH_MS = 30_000
 # every quiet stage read as red "DOWN" during normal idle periods.
 SERVER_DOWN_LAG_S = 60.0
 
-# vCPU per replica per app — for the cost estimate off the live provisioned count.
+# vCPU per replica for the stream-consumer apps in SERVER_GROUPS (the cost sums
+# these x live replicas). Revalidated against `az containerapp list` 2026-07-12:
+# detector-owa 1.0->2.0 + detector-8k 1.0->1.5 (memory-OOM bumps), validator +
+# validator-specter 1.0->0.5 (they run at 0.5), ast-filter -> voice-filter (rename).
 CPU_PER_APP = {
-    "ast-filter": 0.5, "detector": 1.0, "detector-16k": 1.0, "detector-owa": 1.0,
-    "detector-8k": 1.0, "validator": 1.0,
-    "validator-specter": 1.0, "resampler": 0.5, "archiver": 0.5,
-    "tak-publisher": 0.25, "ingest": 0.5,
+    "voice-filter": 0.5, "detector": 1.0, "detector-16k": 1.0, "detector-owa": 2.0,
+    "detector-8k": 1.5, "validator": 0.5,
+    "validator-specter": 0.5, "resampler": 0.5, "archiver": 0.5,
+    "tak-publisher": 0.25,
 }
+# Fixed-footprint apps that are NOT stream consumers (so absent from SERVER_GROUPS/
+# `servers`), summed at min replicas — added to the cost so the provisioned total
+# isn't undercounted: admin 2.0 + ingest 0.5 + gov-receiver 0.5 + gov-worker 0.5 +
+# quarantine-watch 0.25 + tracker 0.25. (qst is a co-tenant; excluded.)
+OTHER_APPS_VCPU = 4.0
 # Rate card (commercial; Gov ~1.3x). Container Apps active vCPU $62.2/mo, mem
 # $7.78/GiB-mo; reserved D8s_v5 ~$170/mo (1-yr) per 8 vCPU + ~$73/mo AKS; ~$120/mo
 # fixed services. Mirrors docs/COST_MODEL.md and the operator's crossover analysis.
@@ -149,7 +157,7 @@ def cost_estimate(servers: list[dict]) -> dict | None:
     def _n(s):
         r = s.get("replicas")
         return r if r is not None else s.get("min", 0)
-    vcpu = sum(_n(s) * CPU_PER_APP.get(s["app"], 0.5) for s in servers)
+    vcpu = sum(_n(s) * CPU_PER_APP.get(s["app"], 0.5) for s in servers) + OTHER_APPS_VCPU
     mem = 2 * vcpu
     ca_mo = vcpu * 62.2 + mem * 7.78 + _FIXED_MO
     n_vms = max(1, math.ceil(vcpu / 8))
