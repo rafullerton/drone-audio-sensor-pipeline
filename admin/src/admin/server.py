@@ -518,6 +518,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             s["lat"] = d.get("lat") if d.get("lat") is not None else s.get("lat")
             s["lon"] = d.get("lon") if d.get("lon") is not None else s.get("lon")
             s["altitude"] = d.get("altitude") if d.get("altitude") is not None else s.get("altitude")
+            # Power state (⚡ charging / 🔌 plugged-idle / 🔌🔥 heat-cut / on-battery)
+            # and the rest of the SoH detail the row template renders inline. These
+            # are produced by read_soh() but were never propagated onto the row, so
+            # the template fell back to the legacy `charging` bool (showing ⚡ for a
+            # plugged-but-idle phone) and the thermal/health/crash detail stayed blank.
+            s["power_state"] = d.get("power_state")
+            s["battery_health"] = d.get("battery_health")
+            s["battery_voltage_mv"] = d.get("battery_voltage_mv")
+            s["free_disk_bytes"] = d.get("free_disk_bytes")
+            s["cpu_usage_pct"] = d.get("cpu_usage_pct")
+            s["cpu_temp_c"] = d.get("cpu_temp_c")
+            s["gpu_temp_c"] = d.get("gpu_temp_c")
+            s["thermal_state"] = d.get("thermal_state")
+            s["thermal_zones"] = d.get("thermal_zones")
+            s["soh_reported_ms"] = d.get("soh_reported_ms")
+            s["last_crash"] = d.get("last_crash")
         # Site-Tracker metadata presence → the per-row "site" toggle. One cached
         # id-set query, not a per-sensor join (the card lazy-loads on click).
         meta_ids = await sensor_meta.ids()
