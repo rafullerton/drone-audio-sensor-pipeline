@@ -94,11 +94,14 @@
   const cache = {};   /* dev:hours -> points */
   let tip = null;
 
+  /* All SoH-history times are UTC/Zulu, to match the "Last audio" column (the `ms`
+     filter is UTC). Never local — a sensor's clock and the operator's may differ. */
+  const fmtZ = ms => new Date(+ms).toISOString().slice(0, 19).replace("T", " ") + "Z";
   function fmtT(ms, span) {
     const d = new Date(ms);
     return span > 48 * 3600e3
-      ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:00`
-      : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      ? `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}:00Z`
+      : `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}Z`;
   }
   function stride(pts, max) {   /* downsample for the polyline; tooltip uses full data */
     if (pts.length <= max) return pts;
@@ -156,7 +159,7 @@
 
   function drawTable(body, pts) {
     const rows = pts.slice().reverse().map(p =>
-      `<tr><td>${new Date(p.at_ms).toLocaleString()}</td><td>${p.battery_percent ?? "—"}</td>` +
+      `<tr><td>${fmtZ(p.at_ms)}</td><td>${p.battery_percent ?? "—"}</td>` +
       `<td>${p.battery_temp_c != null ? p.battery_temp_c.toFixed(1) : "—"}</td>` +
       `<td>${p.cpu_usage_pct != null ? p.cpu_usage_pct.toFixed(1) : "—"}</td>` +
       `<td>${p.cpu_temp_c != null ? p.cpu_temp_c.toFixed(1) : "—"}</td>` +
@@ -245,7 +248,7 @@
         xh.setAttribute("x1", X(best.at_ms)); xh.setAttribute("x2", X(best.at_ms));
         xh.setAttribute("opacity", "0.8");
         if (!tip) { tip = document.createElement("div"); tip.className = "soh-tip"; document.body.appendChild(tip); }
-        tip.innerHTML = `<div>${new Date(best.at_ms).toLocaleString()}${best.charging ? " ⚡ charging" : ""}</div>` +
+        tip.innerHTML = `<div>${fmtZ(best.at_ms)}${best.charging ? " ⚡ charging" : ""}</div>` +
           series.map(s => typeof best[s.key] === "number"
             ? `<div><span class="chip" style="background:${s.key === "battery_percent" && best.charging ? battChg : s.color}"></span>${s.label} ${best[s.key]}${s.unit}</div>` : "").join("");
         tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
