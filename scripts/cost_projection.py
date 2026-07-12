@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """Single source of truth for the Azure-Gov cost model + the Cost_Projection
-chart. Recalculated 2026-07-03 against the live deployed footprint.
+chart. Recalculated 2026-07-03; revalidated 2026-07-12 — idle baseline 10.0 -> 10.25
+vCPU (+gov-worker/quarantine-watch/tracker, net of detector-8k going min=0; the
+detector-owa 2.0 / detector-8k 1.5 MEMORY bumps are min=0, so they don't change the
+idle baseline). Rates, the per-sensor slope, the platform fit, and the archive terms
+are UNCHANGED here — revalidating those needs an Azure-Gov SKU re-price (live
+pricing not fetched). GOV uplift here is 1.25; the admin status-page model uses 1.3
+(reconcile).
 
 Correction vs the 2026-06-13 model (8.0 vCPU / 16 GiB): the live drone-audio
 footprint is now 10.0 vCPU / 20 GiB — the FreeTAKServer pair (-1.75) and
@@ -25,7 +31,7 @@ GOV = 1.25  # Government uplift over commercial Consumption rates
 # Container Apps idle (warm min-replica) rates: $0.000008/vCPU-s, $0.000001/GiB-s
 _IDLE_V = 0.000008 * 86400 * 30
 _IDLE_M = 0.000001 * 86400 * 30
-BASELINE_VCPU, BASELINE_GIB = 10.0, 20.0          # live drone-audio 2026-07-03 (incl. Specter pair, gov-receiver, admin min=1; simulator off)
+BASELINE_VCPU, BASELINE_GIB = 10.25, 20.5         # live drone-audio 2026-07-12 idle = sum(cpu x min-replicas), qst co-tenant excluded
 BASE_IDLE_GOV = (BASELINE_VCPU * _IDLE_V + BASELINE_GIB * _IDLE_M) * GOV   # ~$259
 PER_SENSOR_COMPUTE = 2.03                          # $/sensor/mo Gov (measured; unchanged)
 
@@ -138,7 +144,7 @@ def make_chart():
             ax.set_ylabel("USD / month (Azure Gov)", fontsize=9)
             ax.legend(fontsize=8, loc="upper left")
     fig.suptitle("Drone-Audio Sensor — Azure Government monthly cost vs fleet size & time "
-                 f"({BASELINE_VCPU} vCPU baseline, recalc 2026-07-03)", fontsize=13, fontweight="bold")
+                 f"({BASELINE_VCPU} vCPU baseline, revalidated 2026-07-12)", fontsize=13, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 1, 0.95])
     fig.savefig("artifacts/Cost_Projection_Azure.svg")
     fig.savefig("artifacts/Cost_Projection_Azure.png", dpi=130)
