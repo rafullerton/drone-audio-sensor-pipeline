@@ -78,11 +78,10 @@ def build_event(detection: dict, cot) -> CotEvent | None:
 
     ae_score = _safe_float(detection.get("ae_drone_score")) or 0.0
     ae_peak = _safe_float(detection.get("ae_peak")) or 0.0
-    # The detections-schema field is still named ganon_correlation for compat; it
-    # carries the active validator's (Kilo) score.
-    validator_corr = _safe_float(detection.get("ganon_correlation"))
-    model_name = detection.get("model_name", "")
-    model_version = detection.get("model_version", "")
+    # Validator-agnostic correlation. Prefer the new `validator_correlation`; fall
+    # back to the legacy `ganon_correlation` for older records.
+    validator_corr = _safe_float(detection.get("validator_correlation",
+                                               detection.get("ganon_correlation")))
 
     detected_at_ms = _safe_int(detection.get("captured_ms")) or _safe_int(detection.get("confirmed_ms")) or 0
     detected_at = (
@@ -98,7 +97,6 @@ def build_event(detection: dict, cot) -> CotEvent | None:
     ]
     if validator_corr is not None:
         remarks_parts.append(f"Validator corr={validator_corr:.2f}")
-    remarks_parts.append(f"model={model_name}/{model_version}")
     if site_label:
         remarks_parts.append(f"site={site_label}")
 
@@ -114,7 +112,7 @@ def build_event(detection: dict, cot) -> CotEvent | None:
         hae=None,
         ce=None,
         le=None,
-        callsign=device_id,
+        callsign=site_label or device_id,   # real site over the opaque codeword id
         group_name=cot.group_name,
         remarks=" | ".join(remarks_parts),
     )
