@@ -65,7 +65,7 @@ persisted `device_id` prefix and the **TAK CoT callsign**, and the enforcement p
 
 | Codename | Plain meaning | Where | Prod-facing? |
 |---|---|---|---|
-| **BLANTONS** | Fake simulator phone fleet (`BLANTONS-NNN`) | `simulator/.../fixtures.py` | test-only — bursts carry `origin=sim` (1 h TTL), quarantined by origin |
-| **Buffalo Trace** | (a) real site codeworded COOPER; (b) the simulator's fake distillery location | `simulator/`, `SITE_CODEWORDS` | dual-use — the COOPER site meaning is PROD |
+| **BLANTONS** | Fake simulator phone fleet (`BLANTONS-NNN`) | `tools/simulator/.../fixtures.py` | test-only — bursts carry `origin=sim` (1 h TTL), quarantined by origin |
+| **Buffalo Trace** | (a) real site codeworded COOPER; (b) the simulator's fake distillery location | `tools/simulator/`, `SITE_CODEWORDS` | dual-use — the COOPER site meaning is PROD |
 | **Stagg** | FORMER name of the Thrifty OWA detector (renamed 2026-07-06) | residual refs only | near-dead — verify no `validator=stagg` in old records |
 | **HNL01 / GOV-\<group\>-\<hash\>** | Gov/Honolulu synthetic station ids | `gov_receiver/receiver.py` | **PROD** — persisted `device_id` + TAK callsign |
