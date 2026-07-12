@@ -6,7 +6,6 @@
 #
 #   GANON v4  -> jwehlen-cell/ganon-v4
 #   Kilo Lani -> jwehlen-cell/kilo-lani
-#   QST       -> jwehlen-cell/qst-client
 #
 # Requires gh auth (private repos). Run from the pipeline repo root:
 #   ./scripts/stage_components.sh
@@ -19,7 +18,7 @@ trap 'rm -rf "$TMP"' EXIT
 clone() { gh repo clone "jwehlen-cell/$1" "$TMP/$1" -- --depth 1 --quiet; }
 
 echo "cloning component repos..."
-clone ganon-v4; clone kilo-lani; clone qst-client
+clone ganon-v4; clone kilo-lani
 
 echo "staging GANON v4 ..."
 # Full package (mirrors validator/Dockerfile COPY ganon_v4_pkg/).
@@ -35,11 +34,5 @@ cp "$TMP/kilo-lani/"*.keras "$ROOT/validator/models/" 2>/dev/null || true
 cp "$TMP/kilo-lani/pipeline/detector_kilo.py"  "$ROOT/detector/src/detector/models/kilo.py"
 cp "$TMP/kilo-lani/pipeline/kilo_validator.py" "$ROOT/validator/src/validator/kilo_validator.py"
 cp "$TMP/kilo-lani/pipeline/kilo_selftest.py"  "$ROOT/detector/kilo_selftest.py"
-
-echo "staging QST ..."
-cp "$TMP/qst-client/qst.py" "$ROOT/shaw_bridge/src/shaw_bridge/qst.py"
-cp "$TMP/qst-client/pipeline/refresh_from_qst.py" "$ROOT/review/seed/refresh_from_qst.py"
-# QST signatures (review seed) are operational data — regenerate, don't vendor:
-#   python review/seed/refresh_from_qst.py   (needs QST creds)
 
 echo "done. staged components are gitignored; builds (Docker COPY) now have them."

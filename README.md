@@ -7,7 +7,7 @@ build for Azure Government**.
 
 > **This README is the developer guide** — architecture, build/deploy, and the
 > common "how do I…" tasks. For the detailed change history, live deploy status,
-> and the "why" behind every decision, see **[LLM_CONTEXT.md](LLM_CONTEXT.md)** (the
+> and the "why" behind every decision, see **[LLM_CONTEXT.md](docs/LLM_CONTEXT.md)** (the
 > canonical source of truth) and the deep-dives in **[docs/](docs/)**.
 
 ---
@@ -83,7 +83,7 @@ The system deliberately separates **management** from **data**:
    ├─ grp "detector-16k"   ─▶ Angels Envy SPECTER (≥16 kHz ONLY; DETECTOR_MIN_SAMPLE_RATE=16000)
    │                          └─ gate ─▶ detection_candidates_16k ─▶ validator-specter
    │                                     ─▶ detections_specter   (admin only — NOT on `detections`, no TAK)
-   ├─ grp "resampler"      ─▶ audio_bursts_8k   (8k Kilo path / QST Live tap)
+   ├─ grp "resampler"      ─▶ audio_bursts_8k   (8k Kilo comparison — RETIRED 2026-07-11)
    └─ grp "archiver" / grp "ast"  (hourly FLAC archive; Silero voice sidecar — parallel, OFF hot path)
 
 ━━ OWA sites ━━━▶ Redis: audio_bursts_owa (16k, OWN ring)   ── separate OWA pipeline ──
@@ -139,7 +139,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `ast_filter/` (app **`drone-audio-voice-filter`**) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver; XACKs a burst only once its verdict is durably written (ack-after-verdict) | `audio_bursts` → `voice:<msg_id>` |
 | `detector/` (Quad) | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate. The Specter branch (`drone-audio-detector-16k`) is the same image, 16 kHz-only | `audio_bursts` → `detection_candidates` |
 | `detector/` as **Thrifty** (OWA) | **NEW, not deployed** — same detector image run with `PRIMARY_MODEL=thrifty`, `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Only for OWA sites; no OWA site exists yet | `audio_bursts_owa` → `detections` |
-| `resampler/` | antialias 16 k→8 k (soxr) for the Kilo path / Live tap | `audio_bursts` → `audio_bursts_8k` |
+| `resampler/` | antialias 16 k→8 k (soxr) for the Kilo 8k comparison — **RETIRED/parked 2026-07-11** | `audio_bursts` → `audio_bursts_8k` |
 | `validator/` | **GANON v6p "Phantom"** — template match + RF TP/FP gate; confirms candidates | `detection_candidates` → `detections` + Cosmos |
 | **Specter** (apps `drone-audio-detector-16k` + `-validator-specter`) | parallel 16 kHz branch (same detector/validator images; `DETECTOR_MIN_SAMPLE_RATE=16000` skips 8 kHz sources; validator labeled **Specter**) | `audio_bursts` → `detection_candidates_16k` → `detections_specter` |
 | `archiver/` | hourly FLAC blobs + manifest; voice-strip at flush; tiered lifecycle | `audio_bursts` (+ verdict) → Blob + Cosmos `audio_catalog` |
@@ -149,10 +149,9 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `phone/` (**Bonded**) | Android app: signs each burst/SoH (**Barrel Proof** ES256 JWS), HTTPS audio + signed mgmt (SoH/config/OTA via the signed paths); **IoT-free** (`IotHubManager` gated off). Self-enrolls → admin approves in **Pending Phones** → adopts a codeword device id `<CODEWORD>-NNN` (no site embedded). Prebuilt USB kits: `phone/kit/` (debug) + `phone/kit_rel/` (R8-obfuscated) — `provision.sh`, `--wipe` to reload (Kotlin) | → ingest |
 | `gov_receiver/` (app **`drone-audio-gov-receiver`**) | **permanent** gov blob→Redis ingress: polls a SAS-written inbound container for `zip{json,wav}` packets → 5 s FLAC bursts (`HNL01`, site Honolulu, `origin=gov`, archived); direct `/gov/upload` path retained as unused fallback | gov zip → Redis |
 | `gateway/` | reference relay (GCP/AWS): forwards `X-Device-JWS` opaquely; not in this repo's TF | phones → ingest |
-| `shaw_bridge/` | **removed from cloud 2026-07-02** (upstream QST remote permanently down) — QST live-pull → ingest recipe kept in-repo (device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
 | `webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
 | `simulator/` | **test-only** fake-phone fleet — **BLANTONS** @ Buffalo Trace (never archived) | → `audio_bursts` |
-| `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed) | Blob → Cosmos |
+| `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed; image cleaned 2026-07-12 — rebuild as `drone-audio-tier-sync` on revival) | Blob → Cosmos |
 | `infra/terraform/` | all Azure IaC (one RG, one state) | — |
 
 **Test-only components** (`simulator`, `webcam_bridge`, `tak_receiver`, mock model
@@ -195,8 +194,9 @@ JSON envelope).
 - **`detections`** (and the Specter twin **`detections_specter`**; lightweight,
   no audio): `detection_id, device_id, captured_ms,
   received_ms, site, lat, lon, model_name, model_version, ae_*, validator,
-  ganon_correlation, confirmed, confirmed_ms`. `validator` = `Phantom` (prod) or
-  `Specter` (16k branch).
+  ganon_correlation, confirmed, confirmed_ms`. `validator` = `ganon-v6p` (prod;
+  nicknamed "Phantom"), `Specter` (16k branch), `Cask` (on-phone edge), or
+  `thrifty-direct` (OWA). See docs/GLOSSARY.md.
 - **`voice:<msg_id>`** (side-channel key, TTL'd): the voice gate's per-burst
   verdict `<0|1>:<score>`, keyed by the `audio_bursts` entry id.
 
@@ -218,12 +218,13 @@ JSON envelope).
 ingest/ ast_filter/ detector/ resampler/ validator/ archiver/   # the cascade (Python, src/<pkg>/)
 tak_publisher/ tak_receiver/ admin/                             # output + ops
 phone/                                                          # Android app (Kotlin); kit/ + kit_rel/ = prebuilt APK + provision.sh
-shaw_bridge/ webcam_bridge/ simulator/                          # feeders + stress rig
+webcam_bridge/ simulator/                                       # feeders + stress rig
 gateway/                                                        # phone→ingest middle-man relay (deploy anywhere; not in this repo's TF/CI)
 infra/terraform/                                                # all Azure IaC
 scripts/                                                        # ops helpers (stage_components, redis_stream_check, …)
-docs/                                                           # AUTH, CI, COST_MODEL, TEST_COMPONENTS, STRESS_TEST_1K
-LLM_CONTEXT.md                                                  # canonical history + live status
+docs/                                                           # LLM_CONTEXT (canonical history+status), GLOSSARY, Data_Flow_Azure, AUTH, CI, COST_MODEL, TEST_COMPONENTS, STRESS_TEST_1K
+deliverables/                                                   # program docs (.docx): Exec Summary, CONOPS, Project Plan, Technical Ref, Cost/Deploy
+artifacts/                                                      # generated charts (Cost_Projection_Azure*)
 ```
 
 **De-vendored model components.** The proprietary/reusable model code lives in
@@ -232,7 +233,6 @@ here (this repo is the model-agnostic *pipeline*):
 
 - `jwehlen-cell/ganon-v4` — the GANON template matcher (validator + admin Replay)
 - `jwehlen-cell/kilo-lani` — the Kilo Lani model + inference (alternate detector/validator)
-- `jwehlen-cell/qst-client` — the QST Keycloak/audio client (`shaw_bridge`)
 
 A fresh clone must run **`scripts/stage_components.sh`** to pull these before
 building. The de-vendored paths are gitignored (see `.gitignore`); the pipeline
@@ -332,7 +332,7 @@ Models default to **mock** so the cascade is testable locally; set `*_MODE=real`
 
 Any source — SDR, pull API, public stream, file replay — becomes a sensor by
 producing FLAC bursts and POSTing them to `ingest`. **Copy a reference feeder:**
-`shaw_bridge/` (pull-API pattern) or `webcam_bridge/` (live-stream pattern).
+`webcam_bridge/` (live-stream pattern) or `gov_receiver/` (blob-poll pattern).
 
 **1. Produce bursts.** Decode your source to **mono PCM**, chop into **5 s**
 chunks, encode each as **FLAC** (`soundfile`, `PCM_16`). 16 kHz is ideal (native
@@ -395,8 +395,8 @@ URL" — **no Azure Container App, no Terraform here.**
 
 > ⚠️ **The local Azure Container App feeder is the exception, not the rule.** The
 > only feeder that runs as a Container App in *this* deployment is the
-> **`shaw_bridge`**, and it is **temporary** — it lives next to the pipeline only
-> because it must pull from the upstream QST API. **Do not copy it for a phone
+> **`gov_receiver`** blob poller, and it lives next to the pipeline only because it
+> must poll the gov SAS-written inbound container. **Do not copy it for a phone
 > fleet.** Put the gateway in whatever cloud the phones already talk to. (The
 > Container-App recipe, if you ever truly need a co-located bridge, is under
 > "Adding Shaw (QST) sensors" below.)
@@ -420,9 +420,8 @@ Two delivery models — pick by sensor type:
   just an ingest token. (A phone instead enrolls itself via the signed
   `/v1/enrollment/*` flow; no gateway token.) See the feeder how-to above.
 - **Pull-style sources → a co-located Container App** (only when the source must
-  be pulled, e.g. the retired `shaw_bridge` QST puller or the live
-  `gov_receiver` blob poller). Treat these as source-specific — see "Adding Shaw
-  (QST) sensors" below for the recipe.
+  be pulled, e.g. the live `gov_receiver` blob poller). Treat these as
+  source-specific — see "Shaw sensors (retired shaw_bridge)" below.
 
 Onboarding depends on the origin: **a feeder** (token-bearer) needs only an
 entry in the ingest token allowlist (`INGEST_AUTH_TOKENS`) — feeders are exempt
@@ -452,7 +451,6 @@ az containerapp update    -g BattleLabAFTAC -n drone-audio-ingest --set-env-vars
 #  - middle-man gateway (other VPC): hold ONE PREFIX-* token as a secret in the
 #    gateway; it sends the bearer on every relayed burst (it never re-issues
 #    per-device — the prefix owner covers the whole fleet)
-#  - shaw_bridge: set SHAW_INGEST_TOKEN / INGEST_TOKEN env (as a secret) and restart
 # (Phones don't use ingest tokens — they sign with their enrolled ES256 key, and
 #  receive config via the signed /v1/device-config, not a token push.)
 ```
@@ -516,16 +514,18 @@ scripts/twin_refresh.py --apply --interval 21600              # every 6 h; dry-r
 
 ### Adding Shaw (QST) sensors specifically
 
-> **Currently removed (2026-07-02).** The upstream Argos/QST remote
-> (`qst.project-argos.com`) is permanently down, so the bridge app was deleted;
-> this section is the recipe if a QST-style source ever returns. It was always a
+> **Removed (app 2026-07-02, code 2026-07-12).** The upstream Argos/QST remote
+> (`qst.project-argos.com`) is permanently down, so the bridge app plus its code,
+> `shaw_bridge.tf`, backfill scripts, and ACR image were all deleted; this section
+> is the historical recipe if a QST-style source ever returns. It was always a
 > Shaw-only stopgap — for any *new* sensor, use the middle-man gateway model
 > above instead of standing up another Container App.
 
-Shaw stations (`ARGOS-SHAW-SH###`) are fed by the **`shaw_bridge`** Container App,
-which live-pulls audio windows from the upstream QST API (`/api/v1/audio`, clean
-WAV) using Keycloak client-credentials, chops them into 5 s FLAC bursts, and POSTs
-to ingest under `origin=argos`. To add/refresh Shaw stations:
+Shaw stations (`ARGOS-SH###`, site Shaw / codeword IRONWOOD) now arrive via the
+**gov feed** (`gov_receiver` → OWA/quad ring), *not* a QST pull. The historical
+QST-pull recipe below (the deleted `shaw_bridge` Container App, which live-pulled
+the QST `/api/v1/audio` endpoint via Keycloak and POSTed to ingest under
+`origin=argos`) is kept for reference only. If a QST-style source ever returns:
 
 1. Ensure the Shaw bridge's gateway token owner (`ARGOS-SHAW-*`) is in ingest's
    map (token feeders are exempt from signing — no enrollment needed).
@@ -665,7 +665,7 @@ See **[docs/STRESS_TEST_1K.md](docs/STRESS_TEST_1K.md)** for the scaling finding
 
 | Doc | What |
 |---|---|
-| **[LLM_CONTEXT.md](LLM_CONTEXT.md)** | Canonical source of truth — full history, live deploy status, every decision's "why" |
+| **[docs/LLM_CONTEXT.md](docs/LLM_CONTEXT.md)** | Canonical source of truth — full history, live deploy status, every decision's "why" |
 | [docs/AUTH.md](docs/AUTH.md) | Admin auth + site-RBAC runbook |
 | [docs/CI.md](docs/CI.md) | CI / OIDC federated-credential setup |
 | [docs/COST_MODEL.md](docs/COST_MODEL.md) | Cost model + fleet×time projections |

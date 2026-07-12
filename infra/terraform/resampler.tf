@@ -1,10 +1,11 @@
 # Split-on-receive resampler — long-running Container App (no ingress).
 #
 # Consumes the (post-voice-filter) audio_bursts (16k) and writes an antialiased
-# 8 kHz copy to audio_bursts_8k via soxr — the stream the review live spectrogram
-# taps and an 8k-preferring detector could read. Own consumer group, so it never
-# steals from the detector/archiver. Single replica keeps it simple; KEDA scales
-# on backlog if needed.
+# 8 kHz copy to audio_bursts_8k via soxr for the Kilo 8k comparison detector.
+# RETIRED 2026-07-11: the Kilo path is parked — detector-8k parked, this resampler
+# deactivated, audio_bursts_8k deleted. The old "review live spectrogram" tap is
+# also gone (the review app was retired). Own consumer group, so it never steals
+# from the detector/archiver. Single replica; KEDA scaled on backlog when live.
 
 locals {
   resampler_image = var.resampler_image != "" ? var.resampler_image : var.worker_placeholder_image

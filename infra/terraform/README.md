@@ -103,6 +103,19 @@ ADMIN_DEVICES_SOURCE=registry             # admin Registered tab = signing regis
 ARCHIVER_SKIP_ORIGINS=sim,gov-noarchive   # don't archive sim / no-archive gov bursts
 ```
 
+## Apps deployed out-of-band (NOT in this TF)
+
+Some Container Apps are managed entirely via `az` and have **no resource in this
+TF**, so a `terraform plan/apply` won't see or reconcile them — expected, and part
+of why this working copy must not be blindly applied:
+
+- **`drone-audio-tracker`** — Bloodhound track-fusion side-tool; built + rolled
+  manually (image `drone-audio-tracker`). No `tracker.tf` by design.
+- **`drone-audio-gov-worker`** — KEDA-scaled gov ingest workers (PR #97); shares
+  the `drone-audio-gov-receiver` image.
+- **`drone-audio-detector-8k`** — Kilo 8k comparison detector (currently parked;
+  see docs/GLOSSARY.md).
+
 ## Observe the cost proof
 - Tiers per blob: `az storage blob list --account-name <acct> -c audio --query "[].{n:name,tier:properties.blobTier}" -o table`
 - Spend: Portal → Cost Management → filter by the storage account / `sim` vs `prod`.
