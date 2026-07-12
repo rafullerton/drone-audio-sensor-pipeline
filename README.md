@@ -152,7 +152,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `shaw_bridge/` | **removed from cloud 2026-07-02** (upstream QST remote permanently down) — QST live-pull → ingest recipe kept in-repo (device ids `ARGOS-SH###`, site Shaw) | QST → ingest |
 | `webcam_bridge/` | public-webcam live audio → ingest (a stream feeder) | YouTube → ingest |
 | `simulator/` | **test-only** fake-phone fleet — **BLANTONS** @ Buffalo Trace (never archived) | → `audio_bursts` |
-| `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed) | Blob → Cosmos |
+| `tier_sync/` | reconcile `audio_catalog.tier` vs real blob tiers (built, not deployed; image cleaned 2026-07-12 — rebuild as `drone-audio-tier-sync` on revival) | Blob → Cosmos |
 | `infra/terraform/` | all Azure IaC (one RG, one state) | — |
 
 **Test-only components** (`simulator`, `webcam_bridge`, `tak_receiver`, mock model
