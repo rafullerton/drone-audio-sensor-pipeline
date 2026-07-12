@@ -184,8 +184,24 @@
       <tbody>${rows}</tbody></table></div>`;
   }
 
+  function gapThreshold(sp) {
+    /* A "gap" (the phone was down — missing SoH) is a jump much larger than the
+       normal report cadence. Adaptive: >4x the median inter-point interval, floored
+       at 5 min (SoH cadence ~60s, so ~5 missed heartbeats). Bucketed long-span data
+       adapts via the median so it doesn't over-break. */
+    if (sp.length < 3) return Infinity;
+    const diffs = [];
+    for (let i = 1; i < sp.length; i++) diffs.push(sp[i].at_ms - sp[i - 1].at_ms);
+    diffs.sort((a, b) => a - b);
+    return Math.max(5 * 60000, diffs[diffs.length >> 1] * 4);
+  }
+
   function drawCharts(body, panelEl, pts) {
-    const t0 = pts[0].at_ms, t1 = pts[pts.length - 1].at_ms, span = Math.max(1, t1 - t0);
+    /* Time domain runs from the first data point to NOW (not to the last data
+       point). A live phone's line reaches the right edge; a DEAD phone's line ends
+       where its data stopped, leaving empty space to the right — so it reads as
+       dead instead of stretching to fill the panel and looking live. */
+    const t0 = pts[0].at_ms, t1 = Date.now(), span = Math.max(1, t1 - t0);
     const css = getComputedStyle(panelEl);
     const battChg = css.getPropertyValue("--s-batt-chg").trim() || "#e6b400";
     const wrap = document.createElement("div");
@@ -216,17 +232,29 @@
         /* battery: the charge state colours the line — yellow while charging,
            blue on battery. Runs split by each segment's END report; the
            transition point is shared so the line stays connected. */
-        let polys;
-        if (s.key === "battery_percent") {
-          polys = [];
-          let cur = null;
-          for (let i = 1; i < sp.length; i++) {
-            const col = sp[i].charging ? battChg : s.color;
-            if (!cur || cur.color !== col) { cur = { color: col, pts: [sp[i - 1]] }; polys.push(cur); }
-            cur.pts.push(sp[i]);
+        /* Split into gap-free RUNS first: where consecutive reports are far apart
+           (phone was down), the line BREAKS instead of interpolating across the gap.
+           Then, within a run, battery further splits by charge colour (sharing the
+           transition point so it stays connected). */
+        const GAP = gapThreshold(sp);
+        const runs = [];
+        for (let i = 0; i < sp.length; i++) {
+          if (i > 0 && sp[i].at_ms - sp[i - 1].at_ms <= GAP) runs[runs.length - 1].push(sp[i]);
+          else runs.push([sp[i]]);
+        }
+        const polys = [];
+        for (const r of runs) {
+          if (r.length < 2) continue;   // a lone point across a gap draws nothing
+          if (s.key === "battery_percent") {
+            let cur = null;
+            for (let i = 1; i < r.length; i++) {
+              const col = r[i].charging ? battChg : s.color;
+              if (!cur || cur.color !== col) { cur = { color: col, pts: [r[i - 1]] }; polys.push(cur); }
+              cur.pts.push(r[i]);
+            }
+          } else {
+            polys.push({ color: s.color, pts: r });
           }
-        } else {
-          polys = [{ color: s.color, pts: sp }];
         }
         for (const seg of polys) {
           const line = seg.pts.map(d => `${X(d.at_ms).toFixed(1)},${Y(d[s.key]).toFixed(1)}`).join(" ");
