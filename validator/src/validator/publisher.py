@@ -46,9 +46,10 @@ class DetectionPublisher:
             b"ae_peak": g(b"ae_peak"),
             b"ae_seconds_over": g(b"ae_seconds_over"),
             b"validator": getattr(result, "validator_name", "kilo").encode(),
-            # Field keys kept as ganon_* for detections-schema compat (admin/
-            # review read them); they now carry the active validator's score/detail.
+            # `validator_correlation` is the validator-agnostic score; `ganon_correlation`
+            # is the legacy key kept for back-compat (admin + older records read it).
             b"ganon_correlation": repr(result.correlation).encode(),
+            b"validator_correlation": repr(result.correlation).encode(),
             b"ganon_detail": result.detail.encode(),
             b"confirmed": b"1",
             b"confirmed_ms": str(int(time.time() * 1000)).encode(),

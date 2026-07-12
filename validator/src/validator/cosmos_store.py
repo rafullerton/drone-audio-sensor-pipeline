@@ -84,7 +84,10 @@ class CosmosDetectionStore:
             "ae_peak": f(b"ae_peak"),
             "ae_seconds_over": f(b"ae_seconds_over"),
             "validator": getattr(result, "validator_name", "kilo"),
+            # `validator_correlation` is the validator-agnostic score; `ganon_correlation`
+            # is the legacy name kept for back-compat with existing records/readers.
             "ganon_correlation": result.correlation,
+            "validator_correlation": result.correlation,
             "ganon_detail": result.detail,
             "confirmed": True,
             # Per-origin TTL (seconds): sim expires fast; real devices kept 30

@@ -60,10 +60,11 @@ class RedisStreamDetectionRepo:
             d["lon"] = _f(f.get("lon"))
             d["ae_peak"] = _f(f.get("ae_peak"))
             d["ae_drone_score"] = _f(f.get("ae_drone_score"))
-            # validator correlation: Kilo writes the legacy ganon_correlation field;
-            # read kilo_correlation too for a clean cutover if it's renamed.
+            # validator-agnostic correlation: prefer the new validator_correlation,
+            # fall back to kilo_correlation / the legacy ganon_correlation. Kept under
+            # the internal key `ganon_correlation` so the template need not change.
             d["validator"] = f.get("validator") or ""
-            d["ganon_correlation"] = _f(f.get("kilo_correlation") or f.get("ganon_correlation"))
+            d["ganon_correlation"] = _f(f.get("validator_correlation") or f.get("kilo_correlation") or f.get("ganon_correlation"))
             out.append(d)
         return out
 
