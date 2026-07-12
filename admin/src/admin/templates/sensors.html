@@ -98,8 +98,10 @@
   ];
   const PANELS = [
     { id: "batt", title: "Battery / CPU %", fixed: [0, 100],
-      hint: ' · battery: <span style="color:var(--s-batt-chg)">yellow ⚡ charging</span>' +
-            ' / <span style="color:var(--s-batt)">blue on battery</span>' },
+      hint: ' · battery: <span style="color:var(--s-batt-chg)">⚡ charging</span>' +
+            ' / <span style="color:#27ae60">🔌 plugged-idle</span>' +
+            ' / <span style="color:#e05c42">🔌🔥 heat-cut</span>' +
+            ' / <span style="color:var(--s-batt)">on battery</span>' },
     { id: "temp", title: "Temp °C" },
     { id: "rssi", title: "Signal dBm" },
   ];
@@ -108,6 +110,38 @@
   const W = 320, H = 74, PAD = { l: 30, r: 40, t: 6, b: 4 };
   const cache = {};   /* dev:hours -> points */
   let tip = null;
+
+  /* Power state → line colour / tooltip tag / table glyph. Matches the Sensors
+     row badges (.batt-plug green, .batt-hot red). Falls back to the legacy
+     `charging` bool for heartbeats predating the plugged/activelyCharging fields. */
+  const BATT_PLUG = "#27ae60", BATT_HOT = "#e05c42";
+  function powerColor(d, chgCol, dischCol) {
+    switch (d.power_state) {
+      case "charging":     return chgCol;
+      case "plugged_idle": return BATT_PLUG;
+      case "plugged_hot":  return BATT_HOT;
+      case "battery":      return dischCol;
+      default:             return d.charging ? chgCol : dischCol;
+    }
+  }
+  function powerTag(d) {
+    switch (d.power_state) {
+      case "charging":     return " ⚡ charging";
+      case "plugged_idle": return " 🔌 plugged · idle";
+      case "plugged_hot":  return " 🔌🔥 charge cut (hot)";
+      case "battery":      return "";
+      default:             return d.charging ? " ⚡ charging" : "";
+    }
+  }
+  function powerGlyph(d) {
+    switch (d.power_state) {
+      case "charging":     return "⚡";
+      case "plugged_idle": return "🔌";
+      case "plugged_hot":  return "🔌🔥";
+      case "battery":      return "";
+      default:             return d.charging ? "⚡" : "";
+    }
+  }
 
   /* All SoH-history times are UTC/Zulu, to match the "Last audio" column (the `ms`
      filter is UTC). Never local — a sensor's clock and the operator's may differ. */
@@ -180,7 +214,7 @@
       `<td>${p.cpu_temp_c != null ? p.cpu_temp_c.toFixed(1) : "—"}</td>` +
       `<td>${p.gpu_temp_c != null ? p.gpu_temp_c.toFixed(1) : "—"}</td>` +
       `<td>${p.wifi_rssi_dbm ?? "—"}</td><td>${p.cell_rssi_dbm ?? "—"}</td>` +
-      `<td>${p.charging ? "⚡" : ""}</td></tr>`).join("");
+      `<td>${powerGlyph(p)}</td></tr>`).join("");
     body.innerHTML = `<div class="soh-table"><table>
       <thead><tr><th>time</th><th>batt %</th><th>batt °C</th><th>cpu %</th><th>cpu °C</th><th>gpu °C</th><th>wifi dBm</th><th>cell dBm</th><th>chg</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
@@ -250,7 +284,7 @@
           if (s.key === "battery_percent") {
             let cur = null;
             for (let i = 1; i < r.length; i++) {
-              const col = r[i].charging ? battChg : s.color;
+              const col = powerColor(r[i], battChg, s.color);
               if (!cur || cur.color !== col) { cur = { color: col, pts: [r[i - 1]] }; polys.push(cur); }
               cur.pts.push(r[i]);
             }
@@ -263,7 +297,7 @@
           svg += `<polyline points="${line}" fill="none" stroke="${seg.color}" stroke-width="2" stroke-linejoin="round"/>`;
         }
         const last = s.pts[s.pts.length - 1];
-        const endCol = s.key === "battery_percent" && last.charging ? battChg : s.color;
+        const endCol = s.key === "battery_percent" ? powerColor(last, battChg, s.color) : s.color;
         /* direct label at line end: identity chip in state/series color, value in text ink */
         svg += `<circle cx="${X(last.at_ms)}" cy="${Y(last[s.key])}" r="2.5" fill="${endCol}"/>`;
         svg += `<text x="${X(last.at_ms) + 5}" y="${Y(last[s.key]) + 3.5}" font-size="9" fill="var(--text)">` +
@@ -291,9 +325,9 @@
         xh.setAttribute("x1", X(best.at_ms)); xh.setAttribute("x2", X(best.at_ms));
         xh.setAttribute("opacity", "0.8");
         if (!tip) { tip = document.createElement("div"); tip.className = "soh-tip"; document.body.appendChild(tip); }
-        tip.innerHTML = `<div>${fmtZ(best.at_ms)}${best.charging ? " ⚡ charging" : ""}</div>` +
+        tip.innerHTML = `<div>${fmtZ(best.at_ms)}${powerTag(best)}</div>` +
           series.map(s => typeof best[s.key] === "number"
-            ? `<div><span class="chip" style="background:${s.key === "battery_percent" && best.charging ? battChg : s.color}"></span>${s.label} ${best[s.key]}${s.unit}</div>` : "").join("");
+            ? `<div><span class="chip" style="background:${s.key === "battery_percent" ? powerColor(best, battChg, s.color) : s.color}"></span>${s.label} ${best[s.key]}${s.unit}</div>` : "").join("");
         tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
         tip.style.top = (ev.clientY + 12) + "px";
         tip.style.display = "block";
