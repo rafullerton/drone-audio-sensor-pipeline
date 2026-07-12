@@ -18,7 +18,13 @@
     <td>{% if s.altitude is number %}{{ '%.1f'|format(s.altitude) }} m{% else %}—{% endif %}</td>
     <td>
         {% if s.battery_percent is number %}
-            <span class="{{ 'batt-chg' if s.charging else 'batt-dis' }}" title="{{ 'charging' if s.charging else 'on battery' }}">{{ s.battery_percent }}%{% if s.charging %} ⚡{% endif %}</span>
+            {% set ps = s.power_state %}
+            {% if ps == 'charging' %}<span class="batt-chg" title="plugged in · actively charging">{{ s.battery_percent }}% ⚡</span>
+            {% elif ps == 'plugged_idle' %}<span class="batt-plug" title="plugged in · not charging (protection cap ~80% or topped off) — on external power, not draining">{{ s.battery_percent }}% 🔌</span>
+            {% elif ps == 'plugged_hot' %}<span class="batt-hot" title="plugged in · charging SUSPENDED for heat (overheat / hot battery) — may be draining under load despite the charger">{{ s.battery_percent }}% 🔌🔥</span>
+            {% elif ps == 'battery' %}<span class="batt-dis" title="on battery (no charger connected)">{{ s.battery_percent }}%</span>
+            {% else %}<span class="{{ 'batt-chg' if s.charging else 'batt-dis' }}" title="{{ 'on external power' if s.charging else 'on battery' }} (legacy telemetry — plugged/charging not distinguished)">{{ s.battery_percent }}%{% if s.charging %} ⚡{% endif %}</span>
+            {% endif %}
             {% if s.battery_temp_c is number %} · {{ '%.1f'|format(s.battery_temp_c) }}°C{% endif %}
             {% if s.network_type is defined and s.network_type == 'wifi' %} · wifi{% if s.wifi_rssi_dbm is number and s.wifi_rssi_dbm != 0 %} {{ s.wifi_rssi_dbm }}dBm{% endif %}{% endif %}
             {% if s.cell_rssi_dbm is number and s.cell_rssi_dbm != 0 %} · cell {{ s.cell_rssi_dbm }}dBm{% endif %}

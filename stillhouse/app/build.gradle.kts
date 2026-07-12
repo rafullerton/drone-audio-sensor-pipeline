@@ -16,8 +16,8 @@ android {
         applicationId = "com.stillhouse.sensor"
         minSdk = 28
         targetSdk = 34
-        versionCode = 5
-        versionName = "SH 1.5"
+        versionCode = 6
+        versionName = "SH 1.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Provisioning baked at build time (gradle -P). Only the ingest URL is

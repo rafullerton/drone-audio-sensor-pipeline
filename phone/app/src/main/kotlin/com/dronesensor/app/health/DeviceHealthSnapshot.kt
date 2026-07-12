@@ -60,6 +60,8 @@ object DeviceHealthSnapshot {
         o.put("microphoneActive", microphoneActive)
         o.put("batteryPercent", battery.percent)
         o.put("charging", battery.charging)
+        o.put("batteryPlugged", battery.plugged)
+        o.put("activelyCharging", battery.activelyCharging)
         o.put("batteryTemperatureDeciC", battery.temperatureDeciC)
         o.put("batteryVoltageMv", battery.voltageMv)
         o.put("batteryHealth", battery.health)
@@ -100,6 +102,8 @@ object DeviceHealthSnapshot {
             "appVersionCode" to BuildConfig.VERSION_CODE,
             "batteryPercent" to b.percent,
             "charging" to b.charging,
+            "batteryPlugged" to b.plugged,
+            "activelyCharging" to b.activelyCharging,
             "batteryTemperatureDeciC" to b.temperatureDeciC,
             "batteryVoltageMv" to b.voltageMv,
             "batteryHealth" to b.health,
@@ -133,6 +137,8 @@ object DeviceHealthSnapshot {
     private data class Battery(
         val percent: Int,
         val charging: Boolean,
+        val plugged: Int,
+        val activelyCharging: Boolean,
         val temperatureDeciC: Int,
         val voltageMv: Int,
         val health: Int,
@@ -140,7 +146,7 @@ object DeviceHealthSnapshot {
 
     private fun batteryStatus(context: Context): Battery {
         val intent: Intent? = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        if (intent == null) return Battery(-1, false, 0, 0, 0)
+        if (intent == null) return Battery(-1, false, 0, false, 0, 0, 0)
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val percent = if (level >= 0 && scale > 0) (level * 100) / scale else -1
@@ -154,10 +160,18 @@ object DeviceHealthSnapshot {
         val charging = plugged != 0 ||
                 status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
+        // `charging` above conflates "on external power" with "gaining charge". A
+        // phone that is plugged but held below 100% (Samsung "Protect battery" cap)
+        // OR that has had charging suspended for heat both report NOT_CHARGING while
+        // plugged. Report the raw plugged flag + whether the controller is ACTUALLY
+        // pushing current (STATUS_CHARGING) so the dashboard can tell those apart
+        // from a genuine top-up. Older builds omit these two keys; the admin
+        // degrades to the merged `charging` bool when they're absent.
+        val activelyCharging = status == BatteryManager.BATTERY_STATUS_CHARGING
         val tempDeciC = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
         val voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
         val health = intent.getIntExtra(BatteryManager.EXTRA_HEALTH, 0)
-        return Battery(percent, charging, tempDeciC, voltageMv, health)
+        return Battery(percent, charging, plugged, activelyCharging, tempDeciC, voltageMv, health)
     }
 
     // Returns CPU usage % since the last call (null on the first call — no delta yet).
