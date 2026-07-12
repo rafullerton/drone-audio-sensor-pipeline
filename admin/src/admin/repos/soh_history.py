@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import time
 
+from .sensors import _power_state   # shared raw-doc → power-state derivation
+
 log = logging.getLogger("admin.soh_history")
 
 
@@ -24,6 +26,10 @@ def _map(d: dict) -> dict:
         "battery_percent": bp if isinstance(bp, (int, float)) and bp >= 0 else None,
         "battery_temp_c": (temp_dc / 10.0) if isinstance(temp_dc, (int, float)) else None,
         "charging": bool(d.get("charging")),
+        # Charging / plugged-idle / heat-cut / on-battery — derived from the raw
+        # heartbeat (batteryPlugged + activelyCharging + health/temp). Older
+        # heartbeats lack the new fields → falls back to the `charging` bool.
+        "power_state": _power_state(d),
         "cell_rssi_dbm": d.get("cellularRssiDbm"),
         "wifi_rssi_dbm": d.get("wifiRssiDbm"),
         "network_type": (d.get("networkType") or "").lower(),
@@ -111,6 +117,10 @@ class SohHistoryRepo:
         q = ("SELECT MAX(c.captured_ms) AS at_ms, "
              "AVG(c.batteryPercent) AS batt, AVG(c.batteryTemperatureDeciC) AS temp_dc, "
              "AVG(c.charging ? 1 : 0) AS chg, "
+             # Power-state fractions (new fields; absent in old docs → 0):
+             "AVG((IS_DEFINED(c.batteryPlugged) AND c.batteryPlugged != 0) ? 1 : 0) AS plugged, "
+             "AVG(c.activelyCharging ? 1 : 0) AS active, "
+             "AVG(c.batteryHealth = 3 ? 1 : 0) AS hot, "
              "AVG(c.wifiRssiDbm) AS wifi, AVG(c.cellularRssiDbm) AS cell, "
              "AVG(c.cpuUsagePercent) AS cpu_usage, AVG(c.cpuTempC) AS cpu_temp, "
              "AVG(c.gpuTempC) AS gpu_temp "
@@ -121,6 +131,24 @@ class SohHistoryRepo:
         rows = []
         async for r in self._container.query_items(query=q, parameters=p, partition_key=device_id):
             bp, temp_dc = r.get("batt"), r.get("temp_dc")
+
+            # Bucket power state = majority behaviour over the bucket. Prefer the
+            # new fields; fall back to the legacy `charging` bool for old data
+            # (which can't separate charging from a plugged-idle hold).
+            def _frac(x):
+                return x if isinstance(x, (int, float)) else 0.0
+            chg = r.get("chg")
+            if _frac(r.get("active")) >= 0.5:
+                power_state = "charging"
+            elif _frac(r.get("plugged")) >= 0.5:
+                hot = (_frac(r.get("hot")) >= 0.5
+                       or (isinstance(temp_dc, (int, float)) and temp_dc >= 450))
+                power_state = "plugged_hot" if hot else "plugged_idle"
+            elif isinstance(chg, (int, float)) and chg >= 0.5:
+                power_state = "charging"   # legacy: on external power, undivisible
+            else:
+                power_state = "battery"
+
             rows.append({
                 "at_ms": int(r.get("at_ms") or 0),
                 "battery_percent": round(bp) if isinstance(bp, (int, float)) else None,
@@ -128,6 +156,7 @@ class SohHistoryRepo:
                 # bucket "charge state" = was the device charging for the
                 # MAJORITY of the bucket (fraction of charging heartbeats)
                 "charging": isinstance(r.get("chg"), (int, float)) and r["chg"] >= 0.5,
+                "power_state": power_state,
                 "wifi_rssi_dbm": round(r["wifi"]) if isinstance(r.get("wifi"), (int, float)) else None,
                 "cell_rssi_dbm": round(r["cell"]) if isinstance(r.get("cell"), (int, float)) else None,
                 "network_type": "",
