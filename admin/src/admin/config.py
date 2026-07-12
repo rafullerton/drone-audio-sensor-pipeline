@@ -116,12 +116,13 @@ class Config:
 
     # Dev-only tooling gate. Default OFF = prod-safe: the Track Sim (fabricates
     # detections into the SAME Cosmos the operator reads) and the tracks-clear
-    # reset are registered ONLY when DEV_TOOLS=1. Set DEV_TOOLS=1 on a developer
+    # reset are registered ONLY when on. NOTE the ADMIN_ prefix (see _env): the
+    # real env var is ADMIN_DEV_TOOLS. Set ADMIN_DEV_TOOLS=1 on a developer
     # deployment; leave it unset for a production one.
     dev_tools: bool = field(default_factory=lambda: _env_bool("DEV_TOOLS", False))
 
     # ---- Replay tab (on-demand GANON over a device's archived audio) ----
-    # Default OFF for prod (opt-in analyst/dev feature); set REPLAY_ENABLED=1 to expose.
+    # Default OFF for prod (opt-in analyst/dev feature); set ADMIN_REPLAY_ENABLED=1 to expose.
     replay_enabled: bool = field(default_factory=lambda: _env_bool("REPLAY_ENABLED", False))
     replay_pkg_root: str = field(default_factory=lambda: _env("REPLAY_PKG_ROOT", "/app/ganon_v4_pkg"))
     replay_python: str = field(default_factory=lambda: _env("REPLAY_PYTHON", "python"))
