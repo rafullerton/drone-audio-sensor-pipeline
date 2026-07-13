@@ -161,6 +161,10 @@ class MainActivity : AppCompatActivity() {
             "cpuTempC", "gpuTempC" -> "%.0f°C".format((v as Number).toDouble())
             "cpuUsagePercent" -> "%.0f%%".format((v as Number).toDouble())
             "bootUptimeMs", "serviceUptimeMs" -> uptime((v as Number).toLong())
+            "latitude", "longitude" -> "%.6f".format((v as Number).toDouble())
+            "altitude" -> "%.0f m".format((v as Number).toDouble())
+            "locationAccuracyM" -> "±%.0f m".format((v as Number).toDouble())
+            "locationFixAgeS" -> uptime((v as Number).toLong() * 1000)
             "thermalThrottleLog" -> (v as? Collection<*>)?.joinToString("\n") ?: v.toString()
             else -> v.toString()
         }
@@ -192,6 +196,7 @@ class MainActivity : AppCompatActivity() {
             "Memory / CPU" to listOf("cpuUsagePercent", "ramAvailBytes", "ramTotalBytes", "ramLowMemory", "freeDiskBytes"),
             "Network" to listOf("networkType", "wifiRssiDbm", "cellDataGen", "cellRsrpDbm", "cellRsrqDb",
                 "cellRssnrDb", "cellLevel", "cellRoaming"),
+            "Location" to listOf("latitude", "longitude", "altitude", "locationAccuracyM", "locationFixAgeS"),
             "System" to listOf("osRelease", "sdkInt", "securityPatch", "knoxVersion", "bootUptimeMs",
                 "serviceUptimeMs", "dozeExempt"),
         )
@@ -212,9 +217,11 @@ class MainActivity : AppCompatActivity() {
             "cellRoaming" to "roaming", "osRelease" to "android", "sdkInt" to "sdk",
             "securityPatch" to "patch", "knoxVersion" to "knox", "bootUptimeMs" to "boot uptime",
             "serviceUptimeMs" to "service uptime", "dozeExempt" to "doze exempt",
+            "latitude" to "lat", "longitude" to "lon", "altitude" to "altitude",
+            "locationAccuracyM" to "accuracy", "locationFixAgeS" to "fix age",
         )
         // Fields surfaced elsewhere (header) or noise — kept out of the catch-all.
         private val HIDDEN = setOf("deviceId", "ts", "at", "sohReportedAtMs", "appVersionCode",
-            "appVersionName", "latitude", "longitude", "altitude", "lastCrash")
+            "appVersionName", "lastCrash")
     }
 }

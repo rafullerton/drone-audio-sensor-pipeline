@@ -42,8 +42,10 @@ object GaugerHealth {
         serviceUptimeMs: Long,
         throttleLog: List<String>,
         pendingCrash: org.json.JSONObject?,
+        location: android.location.Location?,
     ): Map<String, Any?> {
-        // Base shared snapshot (no location — Gauger doesn't run GPS).
+        // Base shared snapshot; Gauger owns location itself (last-known + a rare
+        // fresh fix) rather than running continuous GPS, so pass null here.
         val out = DeviceHealthSnapshot.reportedSoh(context, null, pendingCrash).toMutableMap()
 
         out["monitorType"] = "gauger"
@@ -58,7 +60,20 @@ object GaugerHealth {
         putCellQuality(context, out)
         out["dozeExempt"] = dozeExempt(context)
         putIdentity(context, out)
+        putLocation(out, location)
         return out
+    }
+
+    /** Top-level latitude/longitude/altitude (what the admin's read_soh consumes),
+     *  plus accuracy and — crucially — how STALE the fix is. Kept in the SoH map so
+     *  a spooled (offline) report retains its position too. */
+    private fun putLocation(out: MutableMap<String, Any?>, l: android.location.Location?) = runCatching {
+        if (l == null) return@runCatching
+        out["latitude"] = l.latitude
+        out["longitude"] = l.longitude
+        if (l.hasAltitude()) out["altitude"] = l.altitude
+        if (l.hasAccuracy()) out["locationAccuracyM"] = l.accuracy
+        out["locationFixAgeS"] = ((System.currentTimeMillis() - l.time) / 1000L).coerceAtLeast(0)
     }
 
     // ---- battery (fuel gauge) ----

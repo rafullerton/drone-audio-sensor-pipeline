@@ -18,4 +18,14 @@ object MonitorConfig {
     /** Bounded in-memory log of thermal-throttle transitions ("phone turning
      *  things off") carried in each SoH so the operator sees the cascade. */
     const val THROTTLE_LOG_MAX = 24
+
+    /** How often to compute a FRESH location fix (the only location work that
+     *  costs power). Every heartbeat attaches the free cached last-known + its
+     *  fix age; this slow timer refreshes the cache so it doesn't go stale/null on
+     *  a fixed monitor that no other app requests location from. Fixed sensors
+     *  don't move, so this is deliberately rare. */
+    const val LOCATION_REFRESH_MS = 6L * 3_600_000L   // 6 h
+
+    /** Give up a single-shot fix after this long so GPS never stays powered. */
+    const val LOCATION_FIX_TIMEOUT_MS = 45_000L
 }

@@ -3,14 +3,20 @@ package com.connectivity.monitor
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.Manifest
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.connectivity.monitor.admin.DeviceOwnerReceiver
 import com.connectivity.monitor.admin.WipeHandler
 import com.connectivity.monitor.health.CrashReporter
@@ -54,8 +60,11 @@ class MonitorService : Service() {
     private lateinit var configPoller: ConfigPoller
     private var powerManager: PowerManager? = null
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+    private var locationManager: LocationManager? = null
+    @Volatile private var lastLocation: Location? = null
 
     private var sohJob: Job? = null
+    private var locJob: Job? = null
     private val throttleLog = ArrayDeque<String>()   // bounded; accessed on tick + listener
 
     override fun onCreate() {
@@ -75,6 +84,8 @@ class MonitorService : Service() {
             onCommand = { action -> onRemoteCommand(action) },
         )
         powerManager = getSystemService(POWER_SERVICE) as? PowerManager
+        locationManager = getSystemService(LOCATION_SERVICE) as? LocationManager
+        lastLocation = lastKnownFree()          // free seed; refreshed rarely below
         registerThermalListener()
 
         timeSync.start()
@@ -82,6 +93,7 @@ class MonitorService : Service() {
         keyRotator.start()
         configPoller.start()
         startSohLoop()
+        startLocationLoop()
         Log.i(TAG, "Gauger monitor up")
     }
 
@@ -125,7 +137,9 @@ class MonitorService : Service() {
     private fun reportOnce() {
         val uptime = System.currentTimeMillis() - serviceStartMs
         val log = synchronized(throttleLog) { throttleLog.toList() }
-        val soh = GaugerHealth.rich(this, uptime, log, CrashReporter.take(this))
+        // Freshest of the last active fix and the (free) cached last-known.
+        val loc = freshest(lastLocation, lastKnownFree())
+        val soh = GaugerHealth.rich(this, uptime, log, CrashReporter.take(this), loc)
         val capturedMs = timeSync.nowMs()
 
         val ok = sohUploader.post(soh, capturedMs, null)
@@ -140,6 +154,64 @@ class MonitorService : Service() {
         latestSoh = soh
         updateNotification(soh)
     }
+
+    /** Refresh the location cache RARELY (fixed sensors don't move). The heartbeat
+     *  already attaches the free last-known + its age every cycle; this is the only
+     *  part that powers up a provider, and only every [MonitorConfig.LOCATION_REFRESH_MS]. */
+    private fun startLocationLoop() {
+        if (!hasLocationPerm()) { Log.i(TAG, "location permission not granted — skipping fixes"); return }
+        locJob = scope.launch {
+            while (isActive) {
+                runCatching { requestFreshFix() }.onFailure { Log.w(TAG, "location fix failed: ${it.message}") }
+                delay(MonitorConfig.LOCATION_REFRESH_MS)
+            }
+        }
+    }
+
+    private fun requestFreshFix() {
+        val lm = locationManager ?: return
+        val provider = when {                       // NETWORK first — far lower power than GPS
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            else -> return
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val cancel = CancellationSignal()
+            // Hard cap the provider's on-time so it can never stay powered.
+            scope.launch { delay(MonitorConfig.LOCATION_FIX_TIMEOUT_MS); runCatching { cancel.cancel() } }
+            runCatching {
+                lm.getCurrentLocation(provider, cancel, mainExecutor) { loc ->
+                    if (loc != null) lastLocation = freshest(lastLocation, loc)
+                }
+            }
+        } else {
+            lastLocation = freshest(lastLocation, lastKnownFree())   // API 28–29: cache only
+        }
+    }
+
+    /** Cheapest possible position: the cached fix from any provider, freshest wins.
+     *  Never requests a fix, so it never powers a provider. */
+    private fun lastKnownFree(): Location? {
+        if (!hasLocationPerm()) return null
+        val lm = locationManager ?: return null
+        var best: Location? = null
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+            val l = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
+            best = freshest(best, l)
+        }
+        return best
+    }
+
+    private fun freshest(a: Location?, b: Location?): Location? = when {
+        a == null -> b
+        b == null -> a
+        b.time >= a.time -> b
+        else -> a
+    }
+
+    private fun hasLocationPerm(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun onRemoteCommand(action: String) {
         when (action.lowercase()) {
