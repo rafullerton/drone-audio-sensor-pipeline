@@ -51,7 +51,9 @@ import java.util.ArrayDeque
  */
 class MonitorService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // IO dispatcher — the loop's work is blocking network + file I/O, not CPU.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var serviceStartMs = 0L
     private lateinit var timeSync: TimeSync
     private lateinit var sohUploader: SohUploader
     private lateinit var spool: SohSpool
@@ -70,11 +72,13 @@ class MonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         serviceStartMs = System.currentTimeMillis()
+        ensureChannel()
         startForeground(NOTIF_ID, buildNotification("Connectivity Monitor — starting"))
 
         timeSync = TimeSync(this)
         sohUploader = SohUploader(this)
         spool = SohSpool(this)
+        spoolCount = spool.count()   // one read: pick up any backlog left by a prior run
         enroll = EnrollmentProvisioner(this)
         keyRotator = KeyRotator(this, onDeprovisioned = { enroll.resetAndReenroll() })
         configPoller = ConfigPoller(
@@ -145,12 +149,14 @@ class MonitorService : Service() {
         val ok = sohUploader.post(soh, capturedMs, null)
         if (ok) {
             lastUploadMs = System.currentTimeMillis()
-            // Link is up — flush any backlog oldest-first.
-            spool.drain { t, s -> sohUploader.post(s, t, null) }
+            if (spoolCount > 0) {                 // only touch the spool when there IS a backlog
+                spool.drain { t, s -> sohUploader.post(s, t, null) }   // flush oldest-first
+                spoolCount = spool.count()
+            }
         } else {
             spool.add(capturedMs, soh)
+            spoolCount = spool.count()
         }
-        spoolCount = spool.count()
         latestSoh = soh
         updateNotification(soh)
     }
@@ -250,18 +256,21 @@ class MonitorService : Service() {
             .notify(NOTIF_ID, buildNotification(txt))
     }
 
-    private fun buildNotification(text: String): Notification {
+    /** Create the notification channel ONCE at startup (not per heartbeat). */
+    private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(CHANNEL, "Connectivity Monitor", NotificationManager.IMPORTANCE_LOW)
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
         }
-        return Notification.Builder(this, CHANNEL)
+    }
+
+    private fun buildNotification(text: String): Notification =
+        Notification.Builder(this, CHANNEL)
             .setContentTitle("Connectivity Monitor")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setOngoing(true)
             .build()
-    }
 
     private fun thermalName(status: Int): String = when (status) {
         PowerManager.THERMAL_STATUS_NONE -> "NONE"
@@ -284,7 +293,6 @@ class MonitorService : Service() {
         @Volatile var latestSoh: Map<String, Any?>? = null
         @Volatile var lastUploadMs: Long = 0L
         @Volatile var spoolCount: Int = 0
-        @Volatile var serviceStartMs: Long = 0L
 
         fun start(ctx: Context) {
             val i = Intent(ctx, MonitorService::class.java)

@@ -49,7 +49,6 @@ object GaugerHealth {
         val out = DeviceHealthSnapshot.reportedSoh(context, null, pendingCrash).toMutableMap()
 
         out["monitorType"] = "gauger"
-        out["appVersionName"] = out["appVersion"]
 
         putBattery(context, out)
         putThermal(context, out, throttleLog)
@@ -98,10 +97,10 @@ object GaugerHealth {
     private fun putThermal(context: Context, out: MutableMap<String, Any?>, throttleLog: List<String>) = runCatching {
         val pm = ContextCompat.getSystemService(context, PowerManager::class.java) ?: return@runCatching
         if (Build.VERSION.SDK_INT >= 30) {
+            // ONE call only: getThermalHeadroom is rate-limited to once/second, so a
+            // second call in the same cycle just returns NaN — don't waste it.
             runCatching { pm.getThermalHeadroom(0) }.getOrNull()
                 ?.takeIf { !it.isNaN() && it.isFinite() }?.let { out["thermalHeadroom"] = it.toDouble() }
-            runCatching { pm.getThermalHeadroom(10) }.getOrNull()
-                ?.takeIf { !it.isNaN() && it.isFinite() }?.let { out["thermalHeadroom10s"] = it.toDouble() }
         }
         if (throttleLog.isNotEmpty()) {
             out["thermalThrottleLog"] = throttleLog.toList()
@@ -125,7 +124,8 @@ object GaugerHealth {
         out["osRelease"] = Build.VERSION.RELEASE
         out["sdkInt"] = Build.VERSION.SDK_INT
         out["securityPatch"] = Build.VERSION.SECURITY_PATCH
-        out["buildFingerprint"] = Build.FINGERPRINT
+        // (build fingerprint intentionally omitted — a long static string on every
+        //  heartbeat; patch + OS + model already identify the build.)
         // Samsung Knox version, if present (reflection — no Knox SDK dependency).
         runCatching {
             val v = System.getProperty("ro.config.knox") ?: getSystemProp("ro.build.version.knox")

@@ -157,7 +157,7 @@ class MainActivity : AppCompatActivity() {
             "batteryPercent", "batteryGaugePct" -> "$v%"
             "batteryHealth" -> batteryHealth((v as? Number)?.toInt())
             "ramAvailBytes", "ramTotalBytes", "ramThresholdBytes", "freeDiskBytes" -> gb(v)
-            "thermalHeadroom", "thermalHeadroom10s" -> "%.2f".format((v as Number).toDouble())
+            "thermalHeadroom" -> "%.2f".format((v as Number).toDouble())
             "cpuTempC", "gpuTempC" -> "%.0f°C".format((v as Number).toDouble())
             "cpuUsagePercent" -> "%.0f%%".format((v as Number).toDouble())
             "bootUptimeMs", "serviceUptimeMs" -> uptime((v as Number).toLong())
@@ -191,7 +191,7 @@ class MainActivity : AppCompatActivity() {
             "Battery" to listOf("batteryPercent", "batteryGaugePct", "charging", "batteryPlugged",
                 "activelyCharging", "batteryCurrentNowUa", "batteryCurrentAvgUa", "batteryVoltageMv",
                 "batteryTemperatureDeciC", "batteryHealth", "batteryChargeCounterUah", "batteryCycleCount"),
-            "Thermal" to listOf("thermalState", "thermalHeadroom", "thermalHeadroom10s", "cpuTempC",
+            "Thermal" to listOf("thermalState", "thermalHeadroom", "cpuTempC",
                 "gpuTempC", "thermalLastThrottle", "thermalThrottleLog"),
             "Memory / CPU" to listOf("cpuUsagePercent", "ramAvailBytes", "ramTotalBytes", "ramLowMemory", "freeDiskBytes"),
             "Network" to listOf("networkType", "wifiRssiDbm", "cellDataGen", "cellRsrpDbm", "cellRsrqDb",
@@ -208,7 +208,7 @@ class MainActivity : AppCompatActivity() {
             "batteryCurrentNowUa" to "current now", "batteryCurrentAvgUa" to "current avg",
             "batteryVoltageMv" to "voltage", "batteryTemperatureDeciC" to "temp", "batteryHealth" to "health",
             "batteryChargeCounterUah" to "charge counter", "batteryCycleCount" to "cycles",
-            "thermalState" to "status", "thermalHeadroom" to "headroom", "thermalHeadroom10s" to "headroom +10s",
+            "thermalState" to "status", "thermalHeadroom" to "headroom",
             "cpuTempC" to "cpu temp", "gpuTempC" to "gpu temp", "thermalLastThrottle" to "last throttle",
             "thermalThrottleLog" to "throttle log", "cpuUsagePercent" to "cpu", "ramAvailBytes" to "ram free",
             "ramTotalBytes" to "ram total", "ramLowMemory" to "low memory", "freeDiskBytes" to "disk free",
@@ -221,7 +221,6 @@ class MainActivity : AppCompatActivity() {
             "locationAccuracyM" to "accuracy", "locationFixAgeS" to "fix age",
         )
         // Fields surfaced elsewhere (header) or noise — kept out of the catch-all.
-        private val HIDDEN = setOf("deviceId", "ts", "at", "sohReportedAtMs", "appVersionCode",
-            "appVersionName", "lastCrash")
+        private val HIDDEN = setOf("deviceId", "ts", "at", "sohReportedAtMs", "appVersionCode", "lastCrash")
     }
 }

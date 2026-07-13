@@ -32,8 +32,6 @@ class SohSpool(context: Context) {
         runCatching { if (file.exists()) file.readLines().count { it.isNotBlank() } else 0 }.getOrDefault(0)
     }
 
-    fun bytes(): Long = synchronized(lock) { if (file.exists()) file.length() else 0L }
-
     /**
      * Drain oldest-first. [post] returns true on a successful upload. Stops at the
      * first failure (link still down) and keeps that entry + everything newer, so
