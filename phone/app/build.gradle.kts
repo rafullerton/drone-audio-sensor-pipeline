@@ -16,8 +16,8 @@ android {
         // Gen 3.X scheme for the Azure build — X = versionCode, bumped each
         // release. Rendered on-device as "Gen 3.${VERSION_CODE}" and reported
         // to IoT Hub so the OTA path can compare against a desired version.
-        versionCode = 39
-        versionName = "Gen 3.39"
+        versionCode = 40
+        versionName = "Gen 3.40"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
@@ -73,8 +73,8 @@ android {
         create("knox") {
             dimension = "distribution"
             applicationId = "com.connectivity.agent"
-            versionCode = 41
-            versionName = "Gen 3.41"
+            versionCode = 42
+            versionName = "Gen 3.42"
         }
     }
 
