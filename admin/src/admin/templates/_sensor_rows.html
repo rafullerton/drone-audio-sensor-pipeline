@@ -40,6 +40,7 @@
             {%- if s.thermal_zones and (s.cpu_temp_c is not number or s.gpu_temp_c is not number) %}<br><span class="soh-detail" title="raw thermal zones — for mapping Exynos/Qualcomm names to cpu/gpu">zones: {{ s.thermal_zones }}</span>{% endif %}
             {% if s.last_crash is mapping %}<br><span class="crash-badge" title="{{ s.last_crash.exception }}: {{ s.last_crash.message }}">&#9888; crash {{ s.last_crash.crashedAtMs | ms }}</span>{% endif %}
             <br><button class="soh-toggle" data-dev="{{ s.device_id }}" title="battery / temp / signal history">history ▾</button>
+            <button class="health-toggle" data-dev="{{ s.device_id }}" title="full current SoH — every reported field">health ▾</button>
         {% else %}<span class="muted">N/A</span>{% endif %}
     </td>
     <td>{{ s.app_version or '—' }}</td>
@@ -48,6 +49,9 @@
 <tr class="soh-row" id="soh-row-{{ s.device_id }}" hidden>
     <td colspan="12"><div class="soh-panel" data-dev="{{ s.device_id }}"{% if s.key_enrolled_ms %} data-key-reg="{{ s.key_enrolled_ms }}"{% endif %}{% if s.key_expires_ms %} data-key-exp="{{ s.key_expires_ms }}"{% endif %}></div></td>
 </tr>
+{% if s.battery_percent is number %}<tr class="health-row" id="health-row-{{ s.device_id }}" hidden>
+    <td colspan="12"><div class="health-panel" data-dev="{{ s.device_id }}"></div></td>
+</tr>{% endif %}
 {% if s.has_meta %}<tr class="meta-row" id="meta-row-{{ s.device_id }}" hidden>
     <td colspan="12"><div class="meta-panel" data-dev="{{ s.device_id }}"></div></td>
 </tr>{% endif %}

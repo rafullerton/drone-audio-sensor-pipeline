@@ -190,6 +190,24 @@ class SensorsRepo:
             }
         return out
 
+    async def read_soh_raw(self, device_id: str) -> dict | None:
+        """The full latest SoH doc for ONE device, exactly as stored in Redis
+        `sensors:soh` (camelCase, schema-less) — powers the 'health' inspector
+        panel so every reported field (incl. new ones) is visible without a
+        per-field mapping. None when absent."""
+        if self._r is None or not device_id:
+            return None
+        try:
+            raw = await self._r.hget("sensors:soh", device_id)
+        except Exception:
+            return None
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+
     async def read_tracks(self) -> list[dict]:
         """Live fused tracks from the tracker service (Redis `tracks:live`, a
         GeoJSON FeatureCollection written with a TTL — absent key = no tracks).

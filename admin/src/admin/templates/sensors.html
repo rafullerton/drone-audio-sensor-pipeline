@@ -40,6 +40,7 @@
    · cell #008300 · cpu-usage #e05c42 · cpu-temp #a855f7 · gpu-temp #06b6d4 */
 .soh-panel { --s-batt:#3987e5; --s-batt-chg:#e6b400; --s-temp:#199e70; --s-wifi:#c98500;
   --s-cell:#008300; --s-cpu-usage:#e05c42; --s-cpu-temp:#a855f7; --s-gpu-temp:#06b6d4;
+  --s-headroom:#f472b6; --s-current:#38bdf8;
   padding: 10px 6px; }
 .batt-chg { color: #e6b400; }   /* row battery readout while actively charging */
 .batt-dis { color: #3987e5; }   /* row battery readout on battery (unplugged) */
@@ -63,9 +64,20 @@
 .meta-ok { color: #22c55e; border: 1px solid #22c55e33; }
 .meta-issue { color: #ef4444; border: 1px solid #ef444433; }
 .meta-wip { color: #f59e0b; border: 1px solid #f59e0b33; }
-.soh-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
-  color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; }
-.soh-toggle:hover { color: var(--text); }
+.soh-toggle, .health-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
+  color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; margin-left: 4px; }
+.soh-toggle { margin-left: 0; }
+.soh-toggle:hover, .health-toggle:hover { color: var(--text); }
+.health-panel { padding: 8px 6px; }
+.health-sec { color: var(--accent, #60A5FA); font-weight: 600; font-size: 11px; text-transform: uppercase;
+  letter-spacing: .04em; margin: 10px 2px 2px; }
+.health-sec:first-child { margin-top: 2px; }
+.health-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 3px 18px; }
+.health-item { font-size: 12.5px; display: flex; justify-content: space-between; gap: 10px; }
+.health-k { color: var(--muted); }
+.health-v { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+.health-hot { color: #e05c42; }
+.health-log { white-space: pre-wrap; font-size: 11.5px; color: var(--muted); margin: 3px 2px 0; }
 .soh-bar { display: flex; gap: 6px; align-items: center; margin: 0 0 8px 2px; }
 .soh-bar .rng { cursor: pointer; border: 1px solid var(--line); background: transparent;
   color: var(--muted); border-radius: 12px; font-size: 11px; padding: 2px 10px; }
@@ -95,6 +107,8 @@
     { key: "gpu_temp_c",      panel: "temp", label: "gpu°",    unit: "°C",  var: "--s-gpu-temp" },
     { key: "wifi_rssi_dbm",   panel: "rssi", label: "wifi",    unit: "dBm", var: "--s-wifi" },
     { key: "cell_rssi_dbm",   panel: "rssi", label: "cell",    unit: "dBm", var: "--s-cell" },
+    { key: "thermal_headroom",   panel: "hdrm", label: "headroom", unit: "",   var: "--s-headroom" },
+    { key: "battery_current_ma", panel: "curr", label: "current",  unit: "mA", var: "--s-current" },
   ];
   const PANELS = [
     { id: "batt", title: "Battery / CPU %", fixed: [0, 100],
@@ -104,6 +118,10 @@
             ' / <span style="color:var(--s-batt)">on battery</span>' },
     { id: "temp", title: "Temp °C" },
     { id: "rssi", title: "Signal dBm" },
+    { id: "hdrm", title: "Thermal headroom", fixed: [0, 1.2],
+      hint: ' · <span style="color:var(--s-headroom)">≥1.0 = throttling</span>' },
+    { id: "curr", title: "Battery current mA",
+      hint: ' · <span style="color:var(--s-current)">− = draining</span>' },
   ];
   const RANGES = [["6h", 6], ["24h", 24], ["7d", 168], ["30d", 720],
                   ["90d", 2160], ["1y", 8760], ["all", 87600]];
@@ -470,6 +488,129 @@
       '</div>' + (m.notes ? '<div class="meta-note">' + esc(m.notes) + '</div>' : "");
   }
 
+  /* ── Health inspector: the FULL current SoH (every reported field), grouped.
+     Fetches the raw sensors:soh doc so new/rich fields appear with no per-field
+     template work. Re-fetches on each open + on poll, so it never freezes. ── */
+  const H_SECTIONS = [
+    ["Identity", ["monitorType", "enrollmentId", "imei", "androidId", "appVersion", "deviceType", "signature_verified"]],
+    ["Battery", ["batteryPercent", "batteryGaugePct", "charging", "batteryPlugged", "activelyCharging",
+      "batteryCurrentNowUa", "batteryCurrentAvgUa", "batteryVoltageMv", "batteryTemperatureDeciC",
+      "batteryHealth", "batteryChargeCounterUah", "batteryCycleCount"]],
+    ["Thermal", ["thermalState", "thermalHeadroom", "thermalHeadroom10s", "cpuTempC", "gpuTempC", "thermalLastThrottle"]],
+    ["Memory / CPU", ["cpuUsagePercent", "ramAvailBytes", "ramTotalBytes", "ramLowMemory", "freeDiskBytes"]],
+    ["Network", ["networkType", "wifiRssiDbm", "cellularRssiDbm", "cellDataGen", "cellRsrpDbm",
+      "cellRsrqDb", "cellRssnrDb", "cellLevel", "cellRoaming"]],
+    ["Location", ["latitude", "longitude", "altitude", "locationAccuracyM", "locationFixAgeS"]],
+    ["System", ["osRelease", "sdkInt", "securityPatch", "knoxVersion", "bootUptimeMs", "serviceUptimeMs",
+      "dozeExempt", "sohReportedAtMs"]],
+  ];
+  const H_LABELS = {
+    monitorType: "type", enrollmentId: "enrollment id", imei: "IMEI", androidId: "Android ID",
+    appVersion: "app", deviceType: "model", signature_verified: "signed",
+    batteryPercent: "level", batteryGaugePct: "fuel gauge", charging: "on power", batteryPlugged: "plugged (raw)",
+    activelyCharging: "actively charging", batteryCurrentNowUa: "current now", batteryCurrentAvgUa: "current avg",
+    batteryVoltageMv: "voltage", batteryTemperatureDeciC: "temp", batteryHealth: "health",
+    batteryChargeCounterUah: "charge counter", batteryCycleCount: "cycles",
+    thermalState: "status", thermalHeadroom: "headroom", thermalHeadroom10s: "headroom +10s",
+    cpuTempC: "cpu temp", gpuTempC: "gpu temp", thermalLastThrottle: "last throttle",
+    cpuUsagePercent: "cpu", ramAvailBytes: "ram free", ramTotalBytes: "ram total", ramLowMemory: "low memory",
+    freeDiskBytes: "disk free", networkType: "network", wifiRssiDbm: "wifi rssi", cellularRssiDbm: "cell rssi",
+    cellDataGen: "cell gen", cellRsrpDbm: "rsrp", cellRsrqDb: "rsrq", cellRssnrDb: "sinr", cellLevel: "bars",
+    cellRoaming: "roaming", latitude: "lat", longitude: "lon", altitude: "altitude",
+    locationAccuracyM: "accuracy", locationFixAgeS: "fix age", osRelease: "android", sdkInt: "sdk",
+    securityPatch: "patch", knoxVersion: "knox", bootUptimeMs: "boot uptime", serviceUptimeMs: "service uptime",
+    dozeExempt: "doze exempt", sohReportedAtMs: "reported",
+  };
+  const H_SKIP = new Set(["thermalThrottleLog", "lastCrash", "location", "ts", "at", "captured_ms",
+    "appVersionCode", "appVersionName"]);
+
+  function bindHealthToggles() {
+    document.querySelectorAll(".health-toggle:not([data-bound])").forEach(btn => {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => {
+        const dev = btn.dataset.dev;
+        const row = document.getElementById("health-row-" + dev);
+        if (!row) return;
+        row.hidden = !row.hidden;
+        btn.textContent = row.hidden ? "health ▾" : "health ▴";
+        if (!row.hidden) loadHealth(dev);
+      });
+    });
+  }
+  async function loadHealth(dev) {
+    const row = document.getElementById("health-row-" + dev);
+    if (!row || row.hidden) return;
+    const panel = row.querySelector(".health-panel");
+    if (!panel.dataset.loaded) panel.innerHTML = '<div class="soh-note">loading…</div>';
+    try {
+      const r = await fetch("/api/sensors/" + encodeURIComponent(dev) + "/soh/latest",
+                            { credentials: "same-origin", cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      renderHealth(panel, (await r.json()).soh);
+      panel.dataset.loaded = "1";
+    } catch (e) {
+      panel.innerHTML = '<div class="soh-note">health unavailable (' + e.message + ')</div>';
+    }
+  }
+  function renderHealth(panel, s) {
+    if (!s) { panel.innerHTML = '<div class="soh-note">no SoH reported yet</div>'; return; }
+    const shown = new Set();
+    let html = "";
+    for (const [title, keys] of H_SECTIONS) {
+      const rows = keys.filter(k => s[k] != null);
+      if (!rows.length) continue;
+      html += '<div class="health-sec">' + esc(title) + '</div><div class="health-grid">';
+      for (const k of rows) { html += hItem(k, s[k]); shown.add(k); }
+      html += '</div>';
+    }
+    if (Array.isArray(s.thermalThrottleLog) && s.thermalThrottleLog.length) {
+      html += '<div class="health-sec">Throttle log</div><div class="health-log">' +
+              esc(s.thermalThrottleLog.join("\n")) + '</div>';
+      shown.add("thermalThrottleLog");
+    }
+    const extra = Object.keys(s).filter(k => !shown.has(k) && !H_SKIP.has(k)).sort();
+    if (extra.length) {
+      html += '<div class="health-sec">Other</div><div class="health-grid">';
+      for (const k of extra) html += hItem(k, s[k]);
+      html += '</div>';
+    }
+    panel.innerHTML = html || '<div class="soh-note">no SoH fields</div>';
+  }
+  function hItem(k, v) {
+    const hot = (k === "batteryHealth" && v === 3) || (k === "thermalHeadroom" && +v >= 1) ||
+      (k === "thermalState" && !["nominal", "none"].includes(String(v).toLowerCase()));
+    return '<div class="health-item"><span class="health-k">' + esc(H_LABELS[k] || k) +
+      '</span><span class="health-v' + (hot ? ' health-hot' : '') + '">' + esc(fmtH(k, v)) + '</span></div>';
+  }
+  function fmtH(k, v) {
+    if (v == null) return "—";
+    switch (k) {
+      case "batteryTemperatureDeciC": return (v / 10).toFixed(1) + "°C";
+      case "batteryVoltageMv": return (v / 1000).toFixed(3) + " V";
+      case "batteryCurrentNowUa": case "batteryCurrentAvgUa": return Math.round(v / 1000) + " mA";
+      case "batteryChargeCounterUah": return Math.round(v / 1000) + " mAh";
+      case "batteryPercent": case "batteryGaugePct": return v + "%";
+      case "batteryHealth": return ({ 2: "good", 3: "overheat", 4: "dead", 5: "over-voltage", 6: "failure", 7: "cold" })[v] || v;
+      case "ramAvailBytes": case "ramTotalBytes": case "freeDiskBytes": return gbJs(v);
+      case "thermalHeadroom": case "thermalHeadroom10s": return (+v).toFixed(2);
+      case "cpuTempC": case "gpuTempC": return Math.round(v) + "°C";
+      case "cpuUsagePercent": return Math.round(v) + "%";
+      case "bootUptimeMs": case "serviceUptimeMs": return uptimeJs(v);
+      case "locationFixAgeS": return uptimeJs(v * 1000);
+      case "latitude": case "longitude": return (+v).toFixed(6);
+      case "altitude": return Math.round(v) + " m";
+      case "locationAccuracyM": return "±" + Math.round(v) + " m";
+      case "sohReportedAtMs": return fmtZ(v);
+      default: return String(v);
+    }
+  }
+  function gbJs(n) { return n >= (1 << 30) ? (n / (1 << 30)).toFixed(2) + " GB" : Math.round(n / (1 << 20)) + " MB"; }
+  function uptimeJs(ms) {
+    const s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600),
+      m = Math.floor((s % 3600) / 60);
+    return d > 0 ? `${d}d ${h}h ${m}m` : h > 0 ? `${h}h ${m}m` : `${m}m ${s % 60}s`;
+  }
+
   /* Re-open panels remembered for this tab. Initial load only — the poll patches
      rows in place and never tears an open panel down, so this must NOT re-run per
      tick (that would redraw the chart every interval). */
@@ -577,15 +718,19 @@
     for (const k in cache) delete cache[k];        // freshen SoH history for the next open
     bindToggles();                                 // wire any newly-rendered toggle buttons
     bindMetaToggles();                             // wire any newly-rendered site toggles
+    bindHealthToggles();                           // wire any newly-rendered health toggles
     applySiteFilter();                             // new/patched rows honour the site filter
     updateSummary();
     // open history panels refresh in place too — they used to freeze at their
     // open-time snapshot once the full-page reload went away
     document.querySelectorAll(".soh-row:not([hidden])").forEach(refreshPanel);
+    // open health inspectors likewise refresh live (current-value view)
+    document.querySelectorAll(".health-row:not([hidden]) .health-panel").forEach(p => loadHealth(p.dataset.dev));
   }
 
   bindToggles();
   bindMetaToggles();
+  bindHealthToggles();
   restorePanels();
   if (POLL_MS >= 1000) setInterval(pollRows, POLL_MS);
 })();

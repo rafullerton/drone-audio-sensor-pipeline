@@ -614,6 +614,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     doc[k] = "•••• " + str(v)[-4:]
         return JSONResponse({"device_id": device_id, "meta": doc})
 
+    @app.get("/api/sensors/{device_id}/soh/latest", response_class=JSONResponse)
+    async def sensor_soh_latest(request: Request, device_id: str):
+        """Full latest SoH doc (schema-less, as reported) for the 'health' inspector
+        panel — surfaces every field the device sends, including the rich monitor
+        fields no row column maps. Same site-RBAC as the other per-device endpoints;
+        IMEI masked to last-4 for non-admin viewers."""
+        p = await require(request)
+        visible = {s["device_id"] for s in filter_by_site(await sensors.list_sensors(), p)}
+        if device_id not in visible:
+            raise HTTPException(status_code=404, detail="unknown device")
+        soh = await sensors.read_soh_raw(device_id)
+        if soh and not p.is_admin and soh.get("imei"):
+            soh["imei"] = "•••• " + str(soh["imei"])[-4:]
+        return JSONResponse({"device_id": device_id, "soh": soh})
+
     async def _map_sensors(p):
         """Minimal per-sensor data for the live Map — Redis only (list_sensors +
         signed-SoH lat/lon), no Cosmos twin fallback, so it's cheap to poll live.
