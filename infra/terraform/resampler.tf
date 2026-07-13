@@ -1,11 +1,16 @@
 # Split-on-receive resampler — long-running Container App (no ingress).
 #
 # Consumes the (post-voice-filter) audio_bursts (16k) and writes an antialiased
-# 8 kHz copy to audio_bursts_8k via soxr for the Kilo 8k comparison detector.
-# RETIRED 2026-07-11: the Kilo path is parked — detector-8k parked, this resampler
-# deactivated, audio_bursts_8k deleted. The old "review live spectrogram" tap is
-# also gone (the review app was retired). Own consumer group, so it never steals
-# from the detector/archiver. Single replica; KEDA scaled on backlog when live.
+# 8 kHz copy to audio_bursts_8k via soxr (a general 16k->8k downsampler).
+#
+# APP DELETED 2026-07-13 (its only consumer, the Kilo 8k detector, was deleted for
+# good). The code (resampler/) + this recipe are KEPT for a possible QST/8k revival
+# — QST/Argos sensors are 8 kHz, so if a QST-style source ever returns and something
+# needs a shared 8k ring again, redeploy:
+#   scripts/deploy_service.sh drone-audio-resampler resampler   # then set env:
+#   RESAMPLER_SOURCE_STREAM=audio_bursts RESAMPLER_DEST_STREAM=audio_bursts_8k \
+#   RESAMPLER_TARGET_RATE=8000 DEST_MAXLEN=2000   (last live: resampler:secfix-v2, 0.5 CPU / 1 GiB)
+# Own consumer group, so it never steals from the detector/archiver.
 
 locals {
   resampler_image = var.resampler_image != "" ? var.resampler_image : var.worker_placeholder_image
