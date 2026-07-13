@@ -139,7 +139,7 @@ a `src/<pkg>/` layout and a per-service env prefix.
 | `ast_filter/` (app **`drone-audio-voice-filter`**) | **voice/PII sidecar**: Silero VAD scores voice, writes `voice:<msg_id>` verdict for the archiver; XACKs a burst only once its verdict is durably written (ack-after-verdict) | `audio_bursts` → `voice:<msg_id>` |
 | `detector/` (Quad) | **Angels Envy Triple Oak** — YAMNet head, 16 kHz, −50 dBFS floor + seconds-over gate. The Specter branch (`drone-audio-detector-16k`) is the same image, 16 kHz-only | `audio_bursts` → `detection_candidates` |
 | `detector/` as **Thrifty** (OWA) | **NEW, not deployed** — same detector image run with `PRIMARY_MODEL=thrifty`, `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Only for OWA sites; no OWA site exists yet | `audio_bursts_owa` → `detections` |
-| `resampler/` | antialias 16 k→8 k (soxr) for the Kilo 8k comparison — **RETIRED/parked 2026-07-11** | `audio_bursts` → `audio_bursts_8k` |
+| `resampler/` | antialias 16 k→8 k (soxr) — **app DELETED 2026-07-13** (Kilo path gone); code + `resampler.tf` kept for a QST/8k revival | `audio_bursts` → `audio_bursts_8k` |
 | `validator/` | **GANON v6p "Phantom"** — template match + RF TP/FP gate; confirms candidates | `detection_candidates` → `detections` + Cosmos |
 | **Specter** (apps `drone-audio-detector-16k` + `-validator-specter`) | parallel 16 kHz branch (same detector/validator images; `DETECTOR_MIN_SAMPLE_RATE=16000` skips 8 kHz sources; validator labeled **Specter**) | `audio_bursts` → `detection_candidates_16k` → `detections_specter` |
 | `archiver/` | hourly FLAC blobs + manifest; voice-strip at flush; tiered lifecycle | `audio_bursts` (+ verdict) → Blob + Cosmos `audio_catalog` |
