@@ -1,0 +1,222 @@
+package com.connectivity.monitor
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import com.connectivity.monitor.admin.DeviceOwnerReceiver
+import com.connectivity.monitor.admin.WipeHandler
+import com.connectivity.monitor.health.CrashReporter
+import com.connectivity.monitor.health.GaugerHealth
+import com.connectivity.monitor.health.SohUploader
+import com.connectivity.monitor.identity.ConfigPoller
+import com.connectivity.monitor.identity.EnrollmentProvisioner
+import com.connectivity.monitor.identity.KeyRotator
+import com.connectivity.monitor.time.TimeSync
+import com.connectivity.monitor.update.OtaUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.ArrayDeque
+
+/**
+ * The always-on, LIGHT health reporter. No mic, no location, no detection — just
+ * the shared management plane (enrollment, key rotation, signed config polling,
+ * SoH) plus a rich [GaugerHealth] heartbeat and store-and-forward.
+ *
+ * Runs light on purpose (it must never be the cause of overheating): the CPU
+ * sleeps between reports (a coroutine `delay`, not a busy loop), a short wakelock
+ * is held only for the ~1 s it takes to sample + upload each cycle, and the
+ * thermal listener is event-driven. The only reason it fights to stay alive
+ * (foreground service + Doze exemption) is so it can witness the phone shutting
+ * subsystems down as it overheats.
+ */
+class MonitorService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var timeSync: TimeSync
+    private lateinit var sohUploader: SohUploader
+    private lateinit var spool: SohSpool
+    private lateinit var enroll: EnrollmentProvisioner
+    private lateinit var keyRotator: KeyRotator
+    private lateinit var configPoller: ConfigPoller
+    private var powerManager: PowerManager? = null
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+
+    private var sohJob: Job? = null
+    private val throttleLog = ArrayDeque<String>()   // bounded; accessed on tick + listener
+
+    override fun onCreate() {
+        super.onCreate()
+        serviceStartMs = System.currentTimeMillis()
+        startForeground(NOTIF_ID, buildNotification("Connectivity Monitor — starting"))
+
+        timeSync = TimeSync(this)
+        sohUploader = SohUploader(this)
+        spool = SohSpool(this)
+        enroll = EnrollmentProvisioner(this)
+        keyRotator = KeyRotator(this, onDeprovisioned = { enroll.resetAndReenroll() })
+        configPoller = ConfigPoller(
+            this,
+            onConfig = { /* Gauger has no capture to toggle — health only */ },
+            onOta = { desired -> OtaUpdater(this) { /* SoH carries appVersion */ }.onDesired(desired) },
+            onCommand = { action -> onRemoteCommand(action) },
+        )
+        powerManager = getSystemService(POWER_SERVICE) as? PowerManager
+        registerThermalListener()
+
+        timeSync.start()
+        enroll.startRetryLoop()
+        keyRotator.start()
+        configPoller.start()
+        startSohLoop()
+        Log.i(TAG, "Gauger monitor up")
+    }
+
+    /** Record each thermal-status transition ("phone turning things off") so the
+     *  overheating cascade is visible in SoH even between heartbeats. */
+    private fun registerThermalListener() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val pm = powerManager ?: return
+        val l = PowerManager.OnThermalStatusChangedListener { status ->
+            val entry = "${timeSync.nowMs()} ${thermalName(status)}"
+            synchronized(throttleLog) {
+                throttleLog.addLast(entry)
+                while (throttleLog.size > MonitorConfig.THROTTLE_LOG_MAX) throttleLog.removeFirst()
+            }
+            Log.i(TAG, "thermal -> ${thermalName(status)}")
+        }
+        runCatching { pm.addThermalStatusListener(mainExecutor, l); thermalListener = l }
+    }
+
+    /** Signed SoH heartbeat on a slow cadence. A brief wakelock brackets each
+     *  sample+upload so a dozing phone still reports, then is released so the CPU
+     *  can sleep for the rest of the interval. Store-and-forward: on a failed
+     *  upload the report is spooled; on a success the spool is drained oldest-first. */
+    private fun startSohLoop() {
+        sohJob = scope.launch {
+            while (isActive) {
+                val wl = runCatching {
+                    powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_TAG)
+                        ?.also { it.acquire(30_000L) }
+                }.getOrNull()
+                try {
+                    runCatching { reportOnce() }.onFailure { Log.w(TAG, "report failed: ${it.message}") }
+                } finally {
+                    runCatching { if (wl?.isHeld == true) wl.release() }
+                }
+                delay(MonitorConfig.SOH_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun reportOnce() {
+        val uptime = System.currentTimeMillis() - serviceStartMs
+        val log = synchronized(throttleLog) { throttleLog.toList() }
+        val soh = GaugerHealth.rich(this, uptime, log, CrashReporter.take(this))
+        val capturedMs = timeSync.nowMs()
+
+        val ok = sohUploader.post(soh, capturedMs, null)
+        if (ok) {
+            lastUploadMs = System.currentTimeMillis()
+            // Link is up — flush any backlog oldest-first.
+            spool.drain { t, s -> sohUploader.post(s, t, null) }
+        } else {
+            spool.add(capturedMs, soh)
+        }
+        spoolCount = spool.count()
+        latestSoh = soh
+        updateNotification(soh)
+    }
+
+    private fun onRemoteCommand(action: String) {
+        when (action.lowercase()) {
+            "wipe" -> WipeHandler(this).execute("remote-wipe-command")
+            "reboot" -> runCatching {
+                val dpm = getSystemService(DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+                    dpm.reboot(ComponentName(this, DeviceOwnerReceiver::class.java))
+            }.onFailure { Log.w(TAG, "reboot failed: ${it.message}") }
+            else -> Log.w(TAG, "unknown remote command: $action")
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        thermalListener?.let { l -> if (Build.VERSION.SDK_INT >= 29) runCatching { powerManager?.removeThermalStatusListener(l) } }
+        sohJob?.cancel()
+        enroll.stopRetryLoop(); keyRotator.stop(); configPoller.stop(); timeSync.stop()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun updateNotification(soh: Map<String, Any?>) {
+        val batt = soh["batteryPercent"]
+        val temp = (soh["batteryTemperatureDeciC"] as? Number)?.let { it.toDouble() / 10.0 }
+        val hr = (soh["thermalHeadroom"] as? Number)?.toDouble()
+        val txt = buildString {
+            append("batt ${batt ?: "—"}%")
+            if (temp != null) append(" · ${"%.1f".format(temp)}°C")
+            if (hr != null) append(" · headroom ${"%.2f".format(hr)}")
+            if (spoolCount > 0) append(" · ${spoolCount} spooled")
+        }
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
+            .notify(NOTIF_ID, buildNotification(txt))
+    }
+
+    private fun buildNotification(text: String): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(CHANNEL, "Connectivity Monitor", NotificationManager.IMPORTANCE_LOW)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+        }
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle("Connectivity Monitor")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_info_details)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun thermalName(status: Int): String = when (status) {
+        PowerManager.THERMAL_STATUS_NONE -> "NONE"
+        PowerManager.THERMAL_STATUS_LIGHT -> "LIGHT"
+        PowerManager.THERMAL_STATUS_MODERATE -> "MODERATE"
+        PowerManager.THERMAL_STATUS_SEVERE -> "SEVERE"
+        PowerManager.THERMAL_STATUS_CRITICAL -> "CRITICAL"
+        PowerManager.THERMAL_STATUS_EMERGENCY -> "EMERGENCY"
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> "SHUTDOWN"
+        else -> "UNKNOWN"
+    }
+
+    companion object {
+        private const val TAG = "MonitorService"
+        private const val CHANNEL = "gauger"
+        private const val NOTIF_ID = 71
+        private const val WAKE_TAG = "gauger:soh"
+
+        /** Live snapshot for [MainActivity] (read-only). */
+        @Volatile var latestSoh: Map<String, Any?>? = null
+        @Volatile var lastUploadMs: Long = 0L
+        @Volatile var spoolCount: Int = 0
+        @Volatile var serviceStartMs: Long = 0L
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, MonitorService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Innocuous on-device label (destination/mission concealment), consistent
+         with the com.connectivity.* family. -->
+    <string name="app_name">Connectivity Monitor</string>
+</resources>
