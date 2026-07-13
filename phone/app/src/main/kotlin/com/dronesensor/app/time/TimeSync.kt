@@ -1,10 +1,9 @@
 package com.dronesensor.app.time
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.util.Log
+import com.dronesensor.app.config.AppConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,23 +11,34 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 /**
- * Corrected wall-clock for burst timestamps on a WiFi-only fleet.
+ * Corrected wall-clock for burst / edge-detection timestamps on a WiFi-only fleet.
  *
  * Android's automatic clock comes from *cellular* NITZ, not WiFi — so a WiFi-only
- * S8 free-runs on its RTC and drifts seconds. This does a small SNTP query over
- * WiFi at startup and then **hourly**, caching (true time, elapsedRealtime base);
- * `nowMs()` then serves ntpTrue + (elapsedRealtime − base) — monotonic-based, so
- * it's immune to the wall clock being changed mid-session and costs one
- * subtraction per burst (no per-burst network).
+ * device free-runs on its RTC and drifts. A field S8 ran ~62 s slow, which showed
+ * up as a constant 62 s "detection latency" (captured_ms stamped 62 s behind true
+ * time). This resyncs a true epoch at startup + hourly, caching (trueMs,
+ * elapsedRealtime base); `nowMs()` then serves trueMs + (elapsedRealtime − base) —
+ * monotonic-based, so it's immune to the wall clock being changed mid-session and
+ * costs one subtraction per call (no per-burst network).
  *
- * **WiFi only.** The sync runs only while on WiFi, and `nowMs()` applies the
- * correction only while on WiFi; on cellular we trust the system clock (NITZ
- * keeps it right) and fall back to `System.currentTimeMillis()`.
+ * **Time source: the ingest server's HTTP `Date` response header.** The device
+ * already reaches the ingest host over HTTPS to deliver data, so this needs NO
+ * external time host — outbound UDP/123 to time.google.com is blocked on the gov
+ * network, which is exactly why the old SNTP-only path never synced and the skew
+ * stood. SNTP is kept as a fallback for networks that allow it. The correction is
+ * applied on ANY transport (the cloud clock is authoritative everywhere), not just
+ * WiFi.
  */
 class TimeSync(
     private val context: Context,
@@ -48,46 +58,73 @@ class TimeSync(
     fun start() {
         scope.launch {
             while (isActive) {
-                if (onWifi()) {
-                    runCatching { syncOnce() }.onFailure {
-                        Log.w(TAG, "SNTP sync failed: ${it.message}")
-                    }
+                runCatching { syncOnce() }.onFailure {
+                    Log.w(TAG, "time sync failed: ${it.message}")
                 }
-                delay(SYNC_INTERVAL_MS)  // hourly
+                // Retry quickly until the first sync lands (else the RTC skew
+                // stands for a whole hour); resync hourly once we have one.
+                delay(if (haveSync) SYNC_INTERVAL_MS else RETRY_INTERVAL_MS)
             }
         }
     }
 
     fun stop() = scope.cancel()
 
-    /** Corrected epoch ms while a WiFi sync is active AND we're on WiFi; else raw
-     *  System.currentTimeMillis() (on cellular, NITZ already keeps it correct). */
+    /** Corrected epoch ms once a sync has landed; else raw System.currentTimeMillis(). */
     fun nowMs(): Long {
-        if (haveSync && onWifi()) {
+        if (haveSync) {
             return syncTrueMs + (SystemClock.elapsedRealtime() - syncBaseElapsed)
         }
         return System.currentTimeMillis()
     }
 
-    private fun onWifi(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-    }
-
     private fun syncOnce() {
-        val trueMs = sntpQuery(ntpHost)
+        // Prefer the ingest server's HTTP Date (no external host); SNTP fallback.
+        val trueMs = httpDateMs() ?: sntpQueryOrNull()
+            ?: throw IOException("no reachable time source (HTTP Date + SNTP both failed)")
         syncTrueMs = trueMs
         syncBaseElapsed = SystemClock.elapsedRealtime()
         haveSync = true
         val skewMs = trueMs - System.currentTimeMillis()
-        Log.i(TAG, "SNTP synced via $ntpHost; device-clock skew = $skewMs ms")
+        Log.i(TAG, "time synced; device-clock skew = $skewMs ms")
         if (kotlin.math.abs(skewMs) > CLOCK_CORRECT_THRESHOLD_MS) {
-            val correctedNow = syncTrueMs + (SystemClock.elapsedRealtime() - syncBaseElapsed)
-            onLargeSkew?.invoke(correctedNow)
+            onLargeSkew?.invoke(syncTrueMs + (SystemClock.elapsedRealtime() - syncBaseElapsed))
         }
     }
+
+    /** True epoch ms from the ingest host's HTTP `Date` header (RFC 1123). A HEAD
+     *  is enough — even a 401/404/405 response carries Date. Half the round trip is
+     *  added (as SNTP does) to approximate receive-time. null on any failure. */
+    private fun httpDateMs(): Long? {
+        val url = AppConfig.get(context).ingestUrl
+            .takeIf { it.startsWith("https://", ignoreCase = true) } ?: return null
+        return runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = SOCKET_TIMEOUT_MS
+                readTimeout = SOCKET_TIMEOUT_MS
+                instanceFollowRedirects = false
+            }
+            try {
+                val t0 = SystemClock.elapsedRealtime()
+                conn.responseCode                     // force the round trip
+                val t3 = SystemClock.elapsedRealtime()
+                val date = conn.getHeaderField("Date") ?: return@runCatching null
+                val serverMs = parseHttpDate(date) ?: return@runCatching null
+                serverMs + (t3 - t0) / 2
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun parseHttpDate(s: String): Long? = runCatching {
+        SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("GMT")
+        }.parse(s.trim())?.time
+    }.getOrNull()
+
+    private fun sntpQueryOrNull(): Long? = runCatching { sntpQuery(ntpHost) }.getOrNull()
 
     /** Minimal SNTP (RFC 4330): one UDP round-trip, returns true epoch ms (with a
      *  half-round-trip correction). */
@@ -115,7 +152,8 @@ class TimeSync(
 
     companion object {
         private const val TAG = "TimeSync"
-        private const val SYNC_INTERVAL_MS = 3_600_000L      // hourly
+        private const val SYNC_INTERVAL_MS = 3_600_000L      // hourly resync
+        private const val RETRY_INTERVAL_MS = 60_000L        // until first sync lands
         private const val CLOCK_CORRECT_THRESHOLD_MS = 2_000L
         private const val SOCKET_TIMEOUT_MS = 5_000
         private const val NTP_PORT = 123
