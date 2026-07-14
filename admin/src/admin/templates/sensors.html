@@ -64,6 +64,11 @@
 .meta-ok { color: #22c55e; border: 1px solid #22c55e33; }
 .meta-issue { color: #ef4444; border: 1px solid #ef444433; }
 .meta-wip { color: #f59e0b; border: 1px solid #f59e0b33; }
+.pair-badge { display: inline-block; cursor: pointer; color: #a855f7; border: 1px solid #a855f744;
+  border-radius: 4px; font-size: 11px; padding: 1px 6px; margin-top: 3px; }
+.pair-badge:hover { background: #a855f722; }
+.row-flash { animation: rowflash 1.6s ease-out; }
+@keyframes rowflash { from { background: #a855f755; } to { background: transparent; } }
 .soh-toggle, .health-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
   color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; margin-left: 4px; }
 .soh-toggle { margin-left: 0; }
@@ -727,6 +732,17 @@
     // open health inspectors likewise refresh live (current-value view)
     document.querySelectorAll(".health-row:not([hidden]) .health-panel").forEach(p => loadHealth(p.dataset.dev));
   }
+
+  /* Cross-link jump: click a ⇄/❤ pairing badge to scroll to + flash the paired
+     row. Delegated on the tbody so it survives in-place row re-renders. */
+  document.getElementById("sensor-rows")?.addEventListener("click", e => {
+    const badge = e.target.closest(".pair-badge");
+    if (!badge) return;
+    const row = document.querySelector('tr[data-dev="' + (window.CSS?.escape(badge.dataset.jump) || badge.dataset.jump) + '"]');
+    if (!row) return;
+    row.scrollIntoView({ behavior: "smooth", block: "center" });
+    row.classList.remove("row-flash"); void row.offsetWidth; row.classList.add("row-flash");
+  });
 
   bindToggles();
   bindMetaToggles();

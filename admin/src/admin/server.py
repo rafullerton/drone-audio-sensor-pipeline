@@ -22,6 +22,7 @@ from .auth.sessions import COOKIE_NAME
 from .config import Config
 from .pipeline import PipelineStatus, cost_estimate
 from .replay import BACKENDS, ReplayRunner
+from .repos import pairing
 from .repos.catalog import CatalogRepo, live_coverage
 from .repos.cot import CotReceivedRepo
 from .repos.detections import build_detection_repo
@@ -534,6 +535,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             s["thermal_zones"] = d.get("thermal_zones")
             s["soh_reported_ms"] = d.get("soh_reported_ms")
             s["last_crash"] = d.get("last_crash")
+            s["monitor_type"] = d.get("monitor_type")
+            s["enrollment_id"] = d.get("enrollment_id")
+            s["loc_fix_age_s"] = d.get("loc_fix_age_s")
+        # Monitor↔gov pairing: a Gauger health monitor and the gov agent on the
+        # SAME phone are separate devices; correlate by co-location (pinned by
+        # enrollment id) and cross-link both rows. Best-effort — never blocks the page.
+        try:
+            pins = await pairing.refresh(sensors._r, sensor_list)
+            by_gov = {rec["gov_id"]: rec for rec in pins.values()}
+            for s in sensor_list:
+                eid = s.get("enrollment_id")
+                if eid and eid in pins:
+                    s["paired_with"] = pins[eid]["gov_id"]       # monitor row → its gov sensor
+                rec = by_gov.get(s["device_id"])
+                if rec:
+                    s["paired_health"] = rec["gauger_id"]        # gov row → its health monitor
+        except Exception as e:  # pragma: no cover
+            log.warning("pairing annotate failed: %s", e)
         # Site-Tracker metadata presence → the per-row "site" toggle. One cached
         # id-set query, not a per-sensor join (the card lazy-loads on click).
         meta_ids = await sensor_meta.ids()

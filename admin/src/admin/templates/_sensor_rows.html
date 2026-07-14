@@ -9,7 +9,9 @@
         {% set kt = {'verified':'key validated (Barrel Proof)','blob':'blob-authenticated (SAS credential required to write) — transport auth, not per-device PKI','failed':'signature present but NOT validated'}.get(s.key_state, 'unsigned / no key') %}
         <span class="dot" style="background:{{ kc }}" title="{{ kt }}{% if s.key_enrolled_ms %} · registered {{ s.key_enrolled_ms | ms }}{% endif %}{% if s.key_expires_ms %} · expires {{ s.key_expires_ms | ms }}{% endif %}"></span>
     </td>
-    <td><strong>{{ s.device_id }}</strong>{% if s.has_meta %}<br><button class="meta-toggle" data-dev="{{ s.device_id }}" title="Site Tracker: phone · hardware · azimuth · status">site ▾</button>{% endif %}</td>
+    <td><strong>{{ s.device_id }}</strong>{% if s.has_meta %}<br><button class="meta-toggle" data-dev="{{ s.device_id }}" title="Site Tracker: phone · hardware · azimuth · status">site ▾</button>{% endif %}
+        {%- if s.paired_with %}<br><span class="pair-badge" data-jump="{{ s.paired_with }}" title="health monitor — paired with gov data sensor {{ s.paired_with }} (co-located). Click to jump.">⇄ {{ s.paired_with }}</span>{% endif %}
+        {%- if s.paired_health %}<br><span class="pair-badge" data-jump="{{ s.paired_health }}" title="rich health reported by paired monitor {{ s.paired_health }}. Click to jump.">&#10084; {{ s.paired_health }}</span>{% endif %}</td>
     <td>{{ s.device_type or '—' }}</td>
     <td>{{ s.site or '—' }}</td>
     <td>{{ s.routing or '—' }}</td>
