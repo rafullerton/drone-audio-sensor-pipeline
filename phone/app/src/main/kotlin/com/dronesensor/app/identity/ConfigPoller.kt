@@ -32,6 +32,9 @@ class ConfigPoller(
     private val onConfig: (captureEnabled: Boolean) -> Unit,
     private val onOta: (JSONObject) -> Unit = {},
     private val onCommand: (action: String) -> Unit = {},
+    /** The full signed config object, for apps that read extra tunables (e.g.
+     *  Gauger's adaptive SoH cadence). Default no-op — Bonded/Stillhouse ignore it. */
+    private val onTuning: (config: JSONObject) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val config = AppConfig.get(context)
@@ -67,6 +70,7 @@ class ConfigPoller(
             if (!r.isSuccessful) { Log.w(TAG, "config -> HTTP ${r.code}"); return }
             val body = r.body?.string() ?: return
             val cfg = JSONObject(Es256Jws.b64UrlDecode(body.split(".")[1]).decodeToString())
+            onTuning(cfg)   // extra per-app tunables (no-op unless a callback is set)
             val enabled = cfg.optBoolean("capture_enabled", true)
             if (enabled != lastCapture) {
                 lastCapture = enabled

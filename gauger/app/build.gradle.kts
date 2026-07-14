@@ -1,0 +1,104 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.connectivity.monitor"
+    compileSdk = 34
+
+    defaultConfig {
+        // DISTINCT applicationId — Gauger co-exists with Bonded/Stillhouse and
+        // never OTAs over them. Own version lineage: "GG <major>.<versionCode>".
+        // Deployed by Knox Mobile Enrollment (the applicationId the profile expects).
+        applicationId = "com.connectivity.monitor"
+        minSdk = 28
+        targetSdk = 34
+        versionCode = 4
+        versionName = "GG 1.4"
+
+        // Provisioning baked at build time (gradle -P), same enrollment contract
+        // as Bonded/Stillhouse: only the ingest URL is needed; site + device id
+        // are assigned server-side at enrollment.
+        val pIngestUrl   = (project.findProperty("ingestUrl") as String?) ?: ""
+        val pIngestToken = (project.findProperty("ingestToken") as String?) ?: ""
+        val pOrigin      = (project.findProperty("origin") as String?) ?: "device"
+        buildConfigField("String", "DEFAULT_INGEST_URL", "\"$pIngestUrl\"")
+        buildConfigField("String", "DEFAULT_INGEST_TOKEN", "\"$pIngestToken\"")
+        buildConfigField("String", "DEFAULT_ORIGIN", "\"$pOrigin\"")
+        // IoT fields kept only because the ported AppConfig references them; Gauger
+        // never uses IoT (management is the signed HTTPS plane only).
+        buildConfigField("String", "DEFAULT_DPS_ID_SCOPE", "\"\"")
+        buildConfigField("String", "DEFAULT_DPS_GLOBAL_ENDPOINT", "\"\"")
+        buildConfigField("String", "DEFAULT_DPS_SYMMETRIC_KEY", "\"\"")
+        buildConfigField("String", "DEFAULT_IOT_HUB_CONNECTION_STRING", "\"\"")
+    }
+
+    buildFeatures { buildConfig = true; viewBinding = true }
+
+    // Two distributions (mirror phone/ + stillhouse/): USB/ADB provisioning vs
+    // Knox MDM. Same applicationId either way — Knox just release-signs.
+    //   standard -> assembleStandardRelease  (USB kit; debug-signable with -PdebugSign)
+    //   knox     -> assembleKnoxRelease       (Knox Mobile Enrollment; release key)
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("standard") { dimension = "distribution" }
+        create("knox") { dimension = "distribution" }
+    }
+
+    signingConfigs {
+        val propsFile = rootProject.file("keystore.properties")
+        if (propsFile.exists()) {
+            val ks = Properties().apply { propsFile.inputStream().use { load(it) } }
+            create("release") {
+                storeFile = rootProject.file(ks.getProperty("storeFile"))
+                storePassword = ks.getProperty("storePassword")
+                keyAlias = ks.getProperty("keyAlias")
+                keyPassword = ks.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            // -PdebugSign signs the R8 build with the shared debug key so any dev
+            // can build/load without the release HSM (USB kit); Knox uses the
+            // release key (no -PdebugSign).
+            signingConfig = if (project.hasProperty("debugSign"))
+                signingConfigs.getByName("debug")
+            else
+                signingConfigs.findByName("release")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    sourceSets { getByName("main") { java.srcDirs("src/main/kotlin") } }
+    packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES") } }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+    implementation("androidx.lifecycle:lifecycle-service:2.8.4")
+    implementation("com.google.android.material:material:1.12.0")
+    // Keystore-backed encrypted storage for device secrets (signing key material).
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // Signed management-plane uplink + OTA download (same as the other apps).
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}

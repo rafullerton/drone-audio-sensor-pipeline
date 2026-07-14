@@ -1,0 +1,41 @@
+package com.connectivity.monitor
+
+/**
+ * Gauger tunables. Kept OUT of the ported [config.AppConfig] so that stays a
+ * verbatim copy of Bonded's. Gauger is a passive health reporter: no capture, no
+ * detection — just a slightly-slower-but-richer SoH heartbeat.
+ */
+object MonitorConfig {
+    /** Adaptive SoH cadence. The monitor is nearly silent when the phone is cool
+     *  (idle) and automatically bursts to a fast rate when it's heating up — so it
+     *  costs almost nothing in steady state but captures the overheating event at
+     *  high resolution exactly when it matters. Both intervals are overridable via
+     *  the signed device-config (`soh_idle_s` / `soh_hot_s`) with no rebuild. */
+    const val SOH_INTERVAL_IDLE_MS = 300_000L   // 5 min — cool / healthy
+    const val SOH_INTERVAL_HOT_MS = 45_000L     // 45 s — heating up
+
+    /** "Hot" triggers (any one): thermal status past nominal, hot battery, or low
+     *  thermal headroom. Deliberately sensitive — the point is to catch the ramp
+     *  early, and the fast rate also flushes the throttle log before it can overflow. */
+    const val HOT_BATTERY_TEMP_DECIC = 400       // 40.0 °C
+    const val HOT_THERMAL_HEADROOM = 0.9         // ≥0.9 → approaching throttle
+
+    /** Store-and-forward: cap the on-disk SoH spool so a long outage can't fill
+     *  storage. Oldest entries are dropped past the cap. Each SoH line is ~1–2 KB,
+     *  so 5000 lines ≈ a week of offline buffering at the 90 s cadence. */
+    const val SPOOL_MAX_LINES = 5000
+
+    /** Bounded in-memory log of thermal-throttle transitions ("phone turning
+     *  things off") carried in each SoH so the operator sees the cascade. */
+    const val THROTTLE_LOG_MAX = 24
+
+    /** How often to compute a FRESH location fix (the only location work that
+     *  costs power). Every heartbeat attaches the free cached last-known + its
+     *  fix age; this slow timer refreshes the cache so it doesn't go stale/null on
+     *  a fixed monitor that no other app requests location from. Fixed sensors
+     *  don't move, so this is deliberately rare. */
+    const val LOCATION_REFRESH_MS = 6L * 3_600_000L   // 6 h
+
+    /** Give up a single-shot fix after this long so GPS never stays powered. */
+    const val LOCATION_FIX_TIMEOUT_MS = 45_000L
+}

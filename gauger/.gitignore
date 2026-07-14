@@ -1,0 +1,15 @@
+# Android build outputs + local/secret files (mirror phone/ + stillhouse/).
+.gradle/
+build/
+/local.properties
+/keystore.properties
+keystore/
+*.jks
+*.keystore
+*.apk
+.idea/
+*.iml
+.cxx/
+kit/
+kit_knox/
+.DS_Store
