@@ -19,6 +19,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.connectivity.monitor.admin.DeviceOwnerReceiver
 import com.connectivity.monitor.admin.WipeHandler
+import com.connectivity.monitor.config.AppConfig
 import com.connectivity.monitor.health.CrashReporter
 import com.connectivity.monitor.health.GaugerHealth
 import com.connectivity.monitor.health.SohUploader
@@ -67,6 +68,7 @@ class MonitorService : Service() {
     // Adaptive cadence (overridable via signed device-config).
     @Volatile private var sohIdleMs = MonitorConfig.SOH_INTERVAL_IDLE_MS
     @Volatile private var sohHotMs = MonitorConfig.SOH_INTERVAL_HOT_MS
+    @Volatile private var lastUplinkOk: Boolean? = null   // for transition-only connect logging
 
     private var sohJob: Job? = null
     private var locJob: Job? = null
@@ -105,7 +107,9 @@ class MonitorService : Service() {
         configPoller.start()
         startSohLoop()
         startLocationLoop()
-        Log.i(TAG, "Gauger monitor up")
+        val host = runCatching { java.net.URI(AppConfig.get(this).ingestUrl).host }.getOrNull() ?: "?"
+        Log.i(TAG, "Gauger ${BuildConfig.VERSION_NAME} up → ingest host=$host "
+              + "(enrollment attempts log as [EnrollmentProvisioner]; uplink transitions log below)")
     }
 
     /** Record each thermal-status transition ("phone turning things off") so the
@@ -166,6 +170,10 @@ class MonitorService : Service() {
         val capturedMs = timeSync.nowMs()
 
         val ok = sohUploader.post(soh, capturedMs, null)
+        if (ok != lastUplinkOk) {            // log ONLY on a state change (incl. the first) — can't flood
+            lastUplinkOk = ok
+            Log.i(TAG, if (ok) "uplink UP — cloud accepted SoH" else "uplink DOWN — cloud unreachable, spooling")
+        }
         if (ok) {
             lastUploadMs = System.currentTimeMillis()
             if (spoolCount > 0) {                 // only touch the spool when there IS a backlog
@@ -270,6 +278,7 @@ class MonitorService : Service() {
             if (temp != null) append(" · ${"%.1f".format(temp)}°C")
             if (hr != null) append(" · headroom ${"%.2f".format(hr)}")
             if (spoolCount > 0) append(" · ${spoolCount} spooled")
+            if (lastUplinkOk == false) append(" · OFFLINE")
         }
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(NOTIF_ID, buildNotification(txt))
