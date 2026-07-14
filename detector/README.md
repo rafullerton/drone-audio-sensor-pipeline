@@ -43,7 +43,9 @@ audio_bursts ─▶ detector (AE, fast) ──gate fires──▶ detection_cand
   native rate); the AE adapter upsamples lower rates to 16 kHz.
 - **Gate** (ported from GCP inference): fires when seconds-of-over-threshold
   audio in the window reach `MIN_SECONDS_OVER` (default 5 = one strong burst),
-  then suppresses the device for `SUPPRESSION_WINDOW_SECONDS` (60).
+  then suppresses the device for `SUPPRESSION_WINDOW_SECONDS` (default 30;
+  lowered from 60 on 2026-07-11 so a drone that stays in range re-fires often
+  enough to feed the tracker a vertex every half-minute).
 
 ## Run locally (mock AE, no TensorFlow)
 
