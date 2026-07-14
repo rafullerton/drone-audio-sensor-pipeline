@@ -67,7 +67,9 @@ class MainActivity : AppCompatActivity() {
             soh == null || age < 0 -> "Connecting…" to R.color.status_gray
             (soh["thermalState"] as? String)?.uppercase(Locale.US)?.let { it != "NOMINAL" && it != "NONE" } == true ->
                 "Reporting — thermal ${soh["thermalState"]}" to R.color.status_yellow
-            age <= 240 -> "Online — reporting" to R.color.status_green
+            // Idle cadence is up to 5 min, so allow a couple of missed beats before
+            // calling it offline (it bursts to 45 s when hot anyway).
+            age <= 660 -> "Online — reporting" to R.color.status_green
             else -> "Offline — buffering" to R.color.status_red
         }
         val color = ContextCompat.getColor(this, colorRes)

@@ -6,9 +6,19 @@ package com.connectivity.monitor
  * detection — just a slightly-slower-but-richer SoH heartbeat.
  */
 object MonitorConfig {
-    /** SoH cadence. Slower than the streaming phones (they report every 60 s) —
-     *  richer payload, less often, so the monitor stays light. */
-    const val SOH_INTERVAL_MS = 90_000L
+    /** Adaptive SoH cadence. The monitor is nearly silent when the phone is cool
+     *  (idle) and automatically bursts to a fast rate when it's heating up — so it
+     *  costs almost nothing in steady state but captures the overheating event at
+     *  high resolution exactly when it matters. Both intervals are overridable via
+     *  the signed device-config (`soh_idle_s` / `soh_hot_s`) with no rebuild. */
+    const val SOH_INTERVAL_IDLE_MS = 300_000L   // 5 min — cool / healthy
+    const val SOH_INTERVAL_HOT_MS = 45_000L     // 45 s — heating up
+
+    /** "Hot" triggers (any one): thermal status past nominal, hot battery, or low
+     *  thermal headroom. Deliberately sensitive — the point is to catch the ramp
+     *  early, and the fast rate also flushes the throttle log before it can overflow. */
+    const val HOT_BATTERY_TEMP_DECIC = 400       // 40.0 °C
+    const val HOT_THERMAL_HEADROOM = 0.9         // ≥0.9 → approaching throttle
 
     /** Store-and-forward: cap the on-disk SoH spool so a long outage can't fill
      *  storage. Oldest entries are dropped past the cap. Each SoH line is ~1–2 KB,

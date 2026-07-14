@@ -64,6 +64,9 @@ class MonitorService : Service() {
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var locationManager: LocationManager? = null
     @Volatile private var lastLocation: Location? = null
+    // Adaptive cadence (overridable via signed device-config).
+    @Volatile private var sohIdleMs = MonitorConfig.SOH_INTERVAL_IDLE_MS
+    @Volatile private var sohHotMs = MonitorConfig.SOH_INTERVAL_HOT_MS
 
     private var sohJob: Job? = null
     private var locJob: Job? = null
@@ -86,6 +89,10 @@ class MonitorService : Service() {
             onConfig = { /* Gauger has no capture to toggle — health only */ },
             onOta = { desired -> OtaUpdater(this) { /* SoH carries appVersion */ }.onDesired(desired) },
             onCommand = { action -> onRemoteCommand(action) },
+            onTuning = { cfg ->   // fleet-steer the adaptive cadence, no rebuild
+                cfg.optInt("soh_idle_s", 0).takeIf { it > 0 }?.let { sohIdleMs = it * 1000L }
+                cfg.optInt("soh_hot_s", 0).takeIf { it > 0 }?.let { sohHotMs = it * 1000L }
+            },
         )
         powerManager = getSystemService(POWER_SERVICE) as? PowerManager
         locationManager = getSystemService(LOCATION_SERVICE) as? LocationManager
@@ -133,9 +140,21 @@ class MonitorService : Service() {
                 } finally {
                     runCatching { if (wl?.isHeld == true) wl.release() }
                 }
-                delay(MonitorConfig.SOH_INTERVAL_MS)
+                // Adaptive: fast while the phone is hot, slow when it's cool.
+                val hot = latestSoh?.let { isHot(it) } == true
+                delay(if (hot) sohHotMs else sohIdleMs)
             }
         }
+    }
+
+    /** Hot = the phone is throttling or on its way there — burst to the fast rate. */
+    private fun isHot(soh: Map<String, Any?>): Boolean {
+        (soh["thermalState"] as? String)?.lowercase()?.let {
+            if (it !in setOf("nominal", "none", "unspecified")) return true
+        }
+        (soh["batteryTemperatureDeciC"] as? Number)?.let { if (it.toInt() >= MonitorConfig.HOT_BATTERY_TEMP_DECIC) return true }
+        (soh["thermalHeadroom"] as? Number)?.let { if (it.toDouble() >= MonitorConfig.HOT_THERMAL_HEADROOM) return true }
+        return false
     }
 
     private fun reportOnce() {
