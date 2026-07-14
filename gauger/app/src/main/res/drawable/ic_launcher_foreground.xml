@@ -1,0 +1,24 @@
+<!-- Connectivity network-mesh mark (white), centred in the adaptive-icon safe
+     zone. Edges = hexagon perimeter + 3 spokes to the centre node; 7 nodes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M54,26 L78,40 L78,68 L54,82 L30,68 L30,40 Z
+                          M54,54 L54,26 M54,54 L30,68 M54,54 L78,68" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47.5,54 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 Z
+                          M47.5,26 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 Z
+                          M71.5,40 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 Z
+                          M71.5,68 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 Z
+                          M47.5,82 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 Z
+                          M23.5,68 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 Z
+                          M23.5,40 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 Z" />
+</vector>
