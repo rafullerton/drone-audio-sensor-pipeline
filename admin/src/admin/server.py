@@ -32,6 +32,12 @@ from .site import KNOWN_SITES, SITE_CODEWORDS, filter_by_site, normalize_site
 
 log = logging.getLogger("admin")
 
+# Liveness window for slow-cadence health monitors (Gauger reports every ~5 min
+# idle). ~2 idle beats before stale, ~4 before offline — so a healthy idle monitor
+# stays green between heartbeats instead of flickering on the default 3/10 min.
+_MONITOR_STALE_S = 660
+_MONITOR_OFFLINE_S = 1320
+
 BASE_DIR = Path(__file__).parent
 
 # Device lifecycle states + which transitions the UI offers.
@@ -558,6 +564,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         meta_ids = await sensor_meta.ids()
         for s in sensor_list:
             s["has_meta"] = s["device_id"] in meta_ids
+        # Health monitors (Gauger) report on a slow adaptive cadence — up to ~5 min
+        # when the phone is cool — so the default stale/offline windows (3/10 min)
+        # would flag a perfectly healthy idle monitor. Give monitorType=gauger a
+        # longer window keyed off that cadence so it reads online between beats.
+        now_ms = time.time() * 1000
+        for s in sensor_list:
+            if s.get("monitor_type") == "gauger" and s.get("last_soh_ms"):
+                age = (now_ms - s["last_soh_ms"]) / 1000
+                s["online"] = ("online" if age <= _MONITOR_STALE_S
+                               else "stale" if age <= _MONITOR_OFFLINE_S else "offline")
         counts = {
             "online": sum(1 for s in sensor_list if s["online"] == "online"),
             "stale": sum(1 for s in sensor_list if s["online"] == "stale"),
