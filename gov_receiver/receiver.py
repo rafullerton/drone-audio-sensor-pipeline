@@ -167,6 +167,31 @@ GROUP_SITE = {"HI": "Honolulu", "SH": "Shaw"}
 # listed here falls back to geolocation (see _site_ring_for) rather than OWA.
 GROUP_US = {"HI": True, "SH": True}
 
+# Fixed ground-station coordinates for stations whose uploads report no GPS fix
+# (location absent or 0/0). Source: CAO Site Tracker (2026-07). device_id ->
+# (lat, lon, site). These are surveyed emplacement locations, so they beat a
+# missing/zero self-report; the site is the tracker's country (authoritative at
+# the Israel/Jordan border, where a reverse-geocode of the point can land in the
+# wrong country). All are OCONUS → OWA ring. Applied ONLY when the upload's own
+# location is missing/0-0 (see _missing_loc), so a station that starts sending a
+# real GPS fix is never overridden. Add a row as new no-GPS stations come online.
+STATION_LOC = {
+    "MV11A": (30.2851, 35.0111, "Israel"),
+    "MV12A": (29.5779, 47.4335, "Kuwait"),
+    "MV28A": (29.530492, 47.657242, "Kuwait"),
+    "MV30A": (30.121124, 34.786727, "Israel"),
+    "MV32A": (31.425, 36.7241, "Jordan"),
+    "MV35A": (31.522122, 36.54107, "Jordan"),
+}
+
+
+def _missing_loc(lat, lon) -> bool:
+    """True when an upload carries no usable GPS fix: non-numeric, or the 0/0
+    null-island sentinel that a station with no lock reports."""
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        return True
+    return lat == 0 and lon == 0
+
 
 def _site_ring_for(group, lat=None, lon=None) -> tuple[str, str]:
     """(site, stream) for a station.
@@ -259,8 +284,12 @@ def _xadd(*, stream, device_id, seq, sr, captured_ms, audio, site, origin, trans
             maxlen=(QUAD_MAXLEN if stream == QUAD_STREAM else MAXLEN), approximate=True)
 
 
-def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int) -> None:
-    """Unzip {json, wav}, slice to 5 s FLAC bursts, XADD as '<src>-<path_tag>'."""
+def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int) -> bool:
+    """Unzip {json, wav}, slice to 5 s FLAC bursts, XADD as '<src>-<path_tag>'.
+
+    Returns True when the upload was STORE ONLY (no usable GPS + no fixed-station
+    override + no mapped group): it was NOT routed to any detection ring, and the
+    caller should retain the source zip under held/ instead of deleting it."""
     t0 = time.time()
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
         jname = next(n for n in z.namelist() if n.lower().endswith(".json"))
@@ -277,7 +306,32 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
     # Site: mapped group (HI -> Honolulu); unmapped group verbatim; no group ->
     # geolocated from lat/lon (US state / country / water body).
     src = str(meta.get("device_id") or "").strip() or _device_fallback(meta.get("group"), lat, lon)
-    site, stream = _site_ring_for(meta.get("group"), lat, lon)
+    group = meta.get("group")
+    g_up = str(group or "").strip().upper()
+    # Location resolution, in priority order:
+    #  1. Fixed-station override — a known no-GPS station (STATION_LOC) that
+    #     reports 0/0 gets its surveyed coords + site (OWA ring) instead of
+    #     geolocating to "North Atlantic". Only fires on a missing/0-0 self-report.
+    #  2. STORE ONLY — no usable GPS, no override, AND no mapped group to place it
+    #     by. Never detect it (a detection from an unknown-position station can't
+    #     be geolocated, so it would be misleading): skip every ring, keep a
+    #     liveness heartbeat, and signal the caller to retain the source zip under
+    #     held/ (the blob is otherwise deleted on ingest) for reprocessing later.
+    #  3. Normal — mapped group and/or a real fix → _site_ring_for.
+    pin = STATION_LOC.get(src)
+    store_only = False
+    if pin and _missing_loc(lat, lon):
+        lat, lon, site = pin[0], pin[1], pin[2]
+        stream = OWA_STREAM
+        log.info("[%s] %s: forced fixed location %.5f,%.5f site=%s (upload had no GPS)",
+                 path_tag, src, lat, lon, site)
+    elif _missing_loc(lat, lon) and g_up not in GROUP_SITE:
+        store_only = True
+        lat, lon, site, stream = None, None, "Unknown", None
+        log.warning("[%s] %s: no GPS + no fixed-loc override — STORE ONLY, held (no detection)",
+                    path_tag, src)
+    else:
+        site, stream = _site_ring_for(group, lat, lon)
     try:  # ops breadcrumb: first sighting of a station = auto-created device
         if not _r.hexists(b"sensors:audio", src.encode()):
             log.info("[%s] NEW station auto-created: device=%s site=%s loc=%s",
@@ -317,18 +371,20 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         chunk = data[i:i + step]
         if len(chunk) < step // 2:  # drop a tiny trailing remainder
             break
-        _xadd(stream=stream, device_id=device_id, seq=n, sr=sr,
-              captured_ms=captured_ms + int(i / sr * 1000),  # offset by real samples
-              audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
-              duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
-              lat=lat, lon=lon, alt=alt)
+        if stream is not None:  # store_only stations are counted but never ringed (no detection)
+            _xadd(stream=stream, device_id=device_id, seq=n, sr=sr,
+                  captured_ms=captured_ms + int(i / sr * 1000),  # offset by real samples
+                  audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
+                  duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
+                  lat=lat, lon=lon, alt=alt)
         n += 1
+    ring_label = "quad" if stream == QUAD_STREAM else ("hold" if store_only else "owa")
     # Audio-delivery liveness for the admin Sensors page. The AST voice gate
     # stamps sensors:audio for the QUAD ring only (it's a sidecar on audio_bursts);
     # OWA-ring (OCONUS → Thrifty) stations have NO other stamper, so they never
     # appear despite ingesting + detecting fine. Stamp it here for OWA devices —
     # same schema the AST gate writes, so list_sensors renders them identically.
-    if stream == OWA_STREAM and n > 0:
+    if (stream == OWA_STREAM or store_only) and n > 0:
         try:
             hb = jsonlib.dumps({
                 "last_ms": captured_ms,
@@ -337,7 +393,7 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
                 "lat": "" if lat is None else str(lat),
                 "lon": "" if lon is None else str(lon),
                 "alt": "" if alt is None else str(alt),
-                "ring": "owa",  # lets the admin badge OCONUS/OWA routing later
+                "ring": ring_label,  # "owa" detected · "hold" stored-only (no GPS, no detection)
             })
             p = _r.pipeline(transaction=False)
             p.hset(b"sensors:audio", device_id.encode(), hb.encode())
@@ -375,11 +431,13 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
     ingress_lat = int(time.time() * 1000) - ingress_ms
     log.info("[%s] %s: %d bursts, cap=%s ingress->xadd %dms, decode+enc %.0fms (site=%s, ring=%s, loc=%s)",
              path_tag, device_id, n, captured_ms, ingress_lat,
-             (time.time() - t0) * 1000, site, "quad" if stream == QUAD_STREAM else "owa",
+             (time.time() - t0) * 1000, site, ring_label,
              "y" if lat is not None else "n")
     _stat(mapping={"last_zip_ms": int(time.time() * 1000), "last_device": device_id,
-                   "last_site": site, "last_ring": "quad" if stream == QUAD_STREAM else "owa"},
+                   "last_site": site, "last_ring": ring_label},
           incr={"zips_ok": 1, "bursts_total": n})
+    # True → caller retains the source zip under held/ instead of deleting it.
+    return store_only
 
 
 # ---- SAS path: poll the gov blob, download, process, delete -----------------
@@ -393,7 +451,7 @@ def _process_zip(cc, name: str, up_ms: int) -> None:
         log.warning("download %s failed: %s — retry next pass", name, e)
         return
     try:
-        handle(data, "SAS", "gov", "gov-sas", up_ms)
+        held = handle(data, "SAS", "gov", "gov-sas", up_ms)
     except Exception as e:  # noqa: BLE001 — failure → park bytes under failed/ THEN
         try:                # consume, so data survives + the queue can't wedge on a
             cc.upload_blob("failed/" + name, data, overwrite=True)  # poison zip.
@@ -404,7 +462,9 @@ def _process_zip(cc, name: str, up_ms: int) -> None:
             log.error("SAS zip %s failed AND quarantine failed — left in place", name)
             return
     try:
-        cc.delete_blob(name)  # consume
+        if held:  # store-only (no GPS, not detected): retain the zip, don't drop it
+            cc.upload_blob("held/" + name, data, overwrite=True)
+        cc.delete_blob(name)  # consume (moved to held/ when store-only)
     except Exception as e:  # noqa: BLE001
         log.warning("delete %s failed: %s", name, e)
 
@@ -425,7 +485,7 @@ def poll_blob() -> None:
                 # the queue. Concurrency drains the whole listed batch in parallel so
                 # no station backs up behind another.
                 blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
-                         if b.name.lower().endswith(".zip") and not b.name.startswith("failed/")]
+                         if b.name.lower().endswith(".zip") and not b.name.startswith(("failed/", "held/"))]
                 blobs.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
                 # Publish the queue depth so the admin pipeline page can show "poller
                 # behind" (the head-of-line-blocking signal) without listing the blob
@@ -469,7 +529,7 @@ def dispatch_loop() -> None:
                        "mode": "dispatch", "queue_depth": depth})
         try:
             blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
-                     if b.name.lower().endswith(".zip") and not b.name.startswith("failed/")]
+                     if b.name.lower().endswith(".zip") and not b.name.startswith(("failed/", "held/"))]
             # Fair order (oldest upload first) so a surge from one station
             # doesn't starve others at the head of the queue.
             blobs.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
@@ -550,7 +610,7 @@ def _work_one(qc, cc, msg) -> None:
         log.warning("download %s failed: %s — retry after visibility", name, e)
         return
     try:
-        handle(data, "QUE", "gov", "gov-queue", up_ms)
+        held = handle(data, "QUE", "gov", "gov-queue", up_ms)
     except Exception as e:  # noqa: BLE001
         try:
             cc.upload_blob("failed/" + name, data, overwrite=True)
@@ -563,7 +623,9 @@ def _work_one(qc, cc, msg) -> None:
             log.error("zip %s failed AND quarantine failed — retry after visibility", name)
         return
     try:
-        cc.delete_blob(name)     # consume
+        if held:  # store-only (no GPS, not detected): retain the zip, don't drop it
+            cc.upload_blob("held/" + name, data, overwrite=True)
+        cc.delete_blob(name)     # consume (moved to held/ when store-only)
     except Exception as e:  # noqa: BLE001
         log.warning("delete %s failed: %s", name, e)
     qc.delete_message(msg)
