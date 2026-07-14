@@ -43,7 +43,10 @@ SITE_CODEWORDS = {
 # grouping + RBAC; normalize_site maps their records by device-id / origin below.
 #   Honolulu: the gov RedVox/ENSCO blob feed (group "HI", HNL station ids, origin
 #             "gov"; gov_receiver maps group->site).
-FEED_SITES = ["Honolulu"]
+#   Null Island: catch-all for stations with no usable position (0/0 or missing)
+#             that have no fixed-location override — gov_receiver bins them here
+#             and ARCHIVES ONLY (no detection). Named for the 0N/0E point.
+FEED_SITES = ["Honolulu", "Null Island"]
 
 # Canonical sites an operator can be granted in the admin RBAC. normalize_site
 # maps every record into one of these (or a raw label / "—").
