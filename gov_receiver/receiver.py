@@ -295,6 +295,19 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
     captured_ms = int(captured_ms)
     device_id = src
 
+    # Preserve the COMPLETE packet metadata for every gov station — every field
+    # the sender passes, including ones we don't route on (redvox_id, sensor_id,
+    # modality, num_channels, data_file, start/end_time, and any future keys) so
+    # nothing is lost even when unused. Latest-value hash keyed by device_id;
+    # unconditional (not ring-gated like the liveness heartbeat) so it covers ALL
+    # stations. Best-effort — a write hiccup never blocks ingest.
+    try:
+        _r.hset(b"sensors:gov_meta", device_id.encode(),
+                jsonlib.dumps({"meta": meta, "recv_ms": int(time.time() * 1000)},
+                              separators=(",", ":")).encode())
+    except Exception:  # noqa: BLE001 — metadata capture is best-effort
+        pass
+
     data, sr = sf.read(io.BytesIO(wav_bytes), dtype="int16", always_2d=True)
     data = data[:, 0]  # mono (channel 0)
     sr = int(meta.get("sample_rate") or sr)  # json wav-info wins if present
