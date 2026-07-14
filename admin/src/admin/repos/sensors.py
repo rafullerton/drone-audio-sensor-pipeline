@@ -187,6 +187,10 @@ class SensorsRepo:
                 "battery_voltage_mv": d.get("batteryVoltageMv"),
                 "battery_health": _BATTERY_HEALTH.get(d.get("batteryHealth")),
                 "free_disk_bytes": d.get("freeDiskBytes"),
+                # Monitor↔gov pairing inputs (Gauger health monitors report these).
+                "monitor_type": d.get("monitorType"),
+                "enrollment_id": d.get("enrollmentId"),
+                "loc_fix_age_s": d.get("locationFixAgeS"),
             }
         return out
 
