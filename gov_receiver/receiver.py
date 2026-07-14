@@ -167,6 +167,11 @@ GROUP_SITE = {"HI": "Honolulu", "SH": "Shaw"}
 # listed here falls back to geolocation (see _site_ring_for) rather than OWA.
 GROUP_US = {"HI": True, "SH": True}
 
+# Site bucket for any station with no usable position (0/0 or missing) that has
+# no fixed-location override. These are archived only — never detected (see the
+# NULL ISLAND branch in handle()).
+NULL_ISLAND_SITE = "Null Island"
+
 # Fixed ground-station coordinates for stations whose uploads report no GPS fix
 # (location absent or 0/0). Source: CAO Site Tracker (2026-07). device_id ->
 # (lat, lon, site). These are surveyed emplacement locations, so they beat a
@@ -287,8 +292,8 @@ def _xadd(*, stream, device_id, seq, sr, captured_ms, audio, site, origin, trans
 def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int) -> bool:
     """Unzip {json, wav}, slice to 5 s FLAC bursts, XADD as '<src>-<path_tag>'.
 
-    Returns True when the upload was STORE ONLY (no usable GPS + no fixed-station
-    override + no mapped group): it was NOT routed to any detection ring, and the
+    Returns True when the upload was binned to Null Island (no usable position +
+    no fixed-station override): it was NOT routed to any detection ring, and the
     caller should retain the source zip under held/ instead of deleting it."""
     t0 = time.time()
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
@@ -311,12 +316,14 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
     # Location resolution, in priority order:
     #  1. Fixed-station override — a known no-GPS station (STATION_LOC) that
     #     reports 0/0 gets its surveyed coords + site (OWA ring) instead of
-    #     geolocating to "North Atlantic". Only fires on a missing/0-0 self-report.
-    #  2. STORE ONLY — no usable GPS, no override, AND no mapped group to place it
-    #     by. Never detect it (a detection from an unknown-position station can't
-    #     be geolocated, so it would be misleading): skip every ring, keep a
-    #     liveness heartbeat, and signal the caller to retain the source zip under
-    #     held/ (the blob is otherwise deleted on ingest) for reprocessing later.
+    #     being binned to Null Island. Only fires on a missing/0-0 self-report.
+    #  2. NULL ISLAND — any other station with no usable position (0/0 or missing)
+    #     is assigned the "Null Island" site and ARCHIVED ONLY: never routed to a
+    #     detection ring (a detection from a station with no known position can't
+    #     be geolocated), given a liveness heartbeat, and the source zip retained
+    #     under held/ (otherwise deleted on ingest) for reprocessing if coords
+    #     arrive. Applies even to mapped-group stations — the group is a program
+    #     label, not a reliable location (e.g. SH devices span 4 states).
     #  3. Normal — mapped group and/or a real fix → _site_ring_for.
     pin = STATION_LOC.get(src)
     store_only = False
@@ -325,11 +332,12 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         stream = OWA_STREAM
         log.info("[%s] %s: forced fixed location %.5f,%.5f site=%s (upload had no GPS)",
                  path_tag, src, lat, lon, site)
-    elif _missing_loc(lat, lon) and g_up not in GROUP_SITE:
+    elif _missing_loc(lat, lon):
         store_only = True
-        lat, lon, site, stream = None, None, "Unknown", None
-        log.warning("[%s] %s: no GPS + no fixed-loc override — STORE ONLY, held (no detection)",
-                    path_tag, src)
+        site, stream = NULL_ISLAND_SITE, None
+        log.warning("[%s] %s: no position (loc=%s) — site %r, archive only (no detection)",
+                    path_tag, src, "0/0" if isinstance(lat, (int, float)) else "missing",
+                    NULL_ISLAND_SITE)
     else:
         site, stream = _site_ring_for(group, lat, lon)
     try:  # ops breadcrumb: first sighting of a station = auto-created device
