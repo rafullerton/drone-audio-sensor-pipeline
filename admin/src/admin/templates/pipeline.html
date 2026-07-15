@@ -103,21 +103,19 @@
   <p class="hint">Running = replicas <em>registered</em> in the stage's consumer group (≈ live containers; a scaled-down replica's entry lingers until swept, so it can briefly over-count). <strong>idle</strong> (grey) = 0 registered consumers but the stage is caught up with no input — normal during a quiet pipeline, NOT an outage; <strong>DOWN</strong> (red) is reserved for 0 consumers <em>with</em> work waiting (pending or &gt;{{ '%.0f'|format(60) }}s lag). Idle column = time since the <em>freshest</em> replica last read the stream — green &lt; 30s (actively consuming); grey = quiet or stuck. min/max are configured scale bounds (static reference — update on a scale change).{% if latest and latest.latency %} · data→detect (last report): max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}{% endif %}</p>
 
   {% if cost %}
-  <h2>Cost estimate <span class="hint">— at the current {{ cost.vcpu }} provisioned vCPU</span></h2>
+  <h2>Cost estimate <span class="hint">— all-in Gov run-rate (compute + platform + archive)</span></h2>
   <table>
-    <thead><tr><th>Option</th><th>Annual (Gov)</th><th></th></tr></thead>
+    <thead><tr><th>Fleet</th><th>Annual (Gov, all-in)</th><th></th></tr></thead>
     <tbody>
-      <tr><td>Container Apps (current)</td><td>${{ "{:,}".format(cost.ca_yr_gov) }}/yr</td><td></td></tr>
-      <tr><td>Reserved VMs ({{ cost.n_vms }}× D8s_v5 + AKS, 1-yr)</td><td>${{ "{:,}".format(cost.vm_yr_gov) }}/yr</td>
-          <td>{% if cost.crossed %}<span class="good">saves ${{ "{:,}".format(cost.savings_yr_gov) }}/yr</span>{% else %}<span class="hint">Container Apps cheaper here</span>{% endif %}</td></tr>
-      {% if cost.ca_yr_gov_1k %}
-      <tr><td>Container Apps — projected at {{ "{:,}".format(cost.project_sensors) }} sensors</td>
-          <td>${{ "{:,}".format(cost.ca_yr_gov_1k) }}/yr</td>
-          <td><span class="hint">~{{ cost.vcpu_1k }} vCPU · reserved-VM alt ${{ "{:,}".format(cost.vm_yr_gov_1k) }}/yr{% if cost.saves_1k > 0 %} (saves ${{ "{:,}".format(cost.saves_1k) }}/yr){% endif %}</span></td></tr>
-      {% endif %}
+      <tr><td>Current (~{{ cost.sensor_count }} sensors)</td>
+          <td>${{ "{:,}".format(cost.allin_yr_gov) }}/yr</td><td></td></tr>
+      <tr><td>Projected at {{ "{:,}".format(cost.project_sensors) }} sensors</td>
+          <td>${{ "{:,}".format(cost.allin_yr_gov_1k) }}/yr</td>
+          <td><span class="hint">~${{ "{:,}".format(((cost.allin_yr_gov_1k - cost.allin_yr_gov) / 12) | round | int) }}/mo more than today</span></td></tr>
     </tbody>
   </table>
-  <p class="hint">Estimate at the currently-provisioned footprint (Gov ≈ 1.3× commercial). Reserved-VM wins once constant load fills ~1 VM (~250–300 sensors); see docs/COST_MODEL.md. The <strong>{{ "{:,}".format(cost.project_sensors) }}-sensor</strong> line scales the same compute model (always-on floor + ~0.025 vCPU/sensor); COST_MODEL.md's all-in run-rate (~$68.5k/yr Gov) adds the platform + archive terms on top of compute.</p>
+  <p class="hint">All-in year-1 Gov run-rate (Gov ≈ 1.3× commercial) from the docs/COST_MODEL.md per-sensor model: fixed baseline + per-sensor (compute ~0.025 vCPU + platform <strong>Cosmos / Storage / Log Analytics</strong> + audio <strong>archive</strong>). At scale the per-sensor platform + archive dominate — compute is not the driver.
+  <br><span class="hint"><strong>Compute footprint only</strong> (infra choice; storage/platform is the same either way): Container Apps ${{ "{:,}".format(cost.ca_yr_gov) }}/yr vs reserved VMs ({{ cost.n_vms }}× D8s_v5 + AKS) ${{ "{:,}".format(cost.vm_yr_gov) }}/yr{% if cost.crossed %} — VM saves ${{ "{:,}".format(cost.savings_yr_gov) }}/yr{% endif %}; reserved-VM wins once constant load fills ~1 VM (~250–300 sensors).</span></p>
   {% endif %}
 
   <h2>Operator reports (last {{ reports|length }})</h2>
