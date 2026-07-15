@@ -4,7 +4,9 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
@@ -60,6 +62,12 @@ class AudioFrameProducer(
     private val _droppedFrames = MutableStateFlow(0)
     val droppedFrames: StateFlow<Int> = _droppedFrames.asStateFlow()
 
+    // Which physical input capture is actually routed to: "wired-headset" = an
+    // external 3.5mm mic, "builtin" = the on-board mic, "usb"/"bluetooth" = other.
+    // Set from AudioRecord.getRoutedDevice() once recording starts.
+    private val _audioInput = MutableStateFlow("unknown")
+    val audioInput: StateFlow<String> = _audioInput.asStateFlow()
+
     @SuppressLint("MissingPermission")
     fun start() {
         if (captureJob?.isActive == true) return
@@ -93,6 +101,8 @@ class AudioFrameProducer(
 
         audioRecord = record
         record.startRecording()
+        _audioInput.value = describeRoutedInput(record)
+        Log.i(TAG, "capture routed to input=${_audioInput.value}")
         _isActive.value = true
 
         captureJob = scope.launch {
@@ -177,16 +187,21 @@ class AudioFrameProducer(
     }
 
     /**
-     * Open the mic, preferring UNPROCESSED (raw — no AGC/noise-suppression, which
-     * on Samsung ducks level and can make a sustained drone tone read as voice),
-     * falling back to MIC if the device/source can't initialize it. Logs the
-     * source actually used so it's verifiable on-device.
+     * Open the mic. With NO external mic, prefer UNPROCESSED (raw — no AGC/noise-
+     * suppression, which on Samsung ducks level and can make a sustained drone tone
+     * read as voice), falling back to MIC. When a WIRED 3.5mm headset mic is plugged
+     * in, UNPROCESSED targets the built-in array and won't route to it — so use MIC
+     * (which routes to the wired mic) and pin the routing with setPreferredDevice.
+     * Logs the source actually used so it's verifiable on-device.
      */
     private fun openAudioRecord(rate: Int, bufferBytes: Int): AudioRecord? {
-        val sources = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
-            listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC)
-        else
-            listOf(MediaRecorder.AudioSource.MIC)
+        val wired = wiredInputDevice()
+        val sources = when {
+            wired != null -> listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ->
+                listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC)
+            else -> listOf(MediaRecorder.AudioSource.MIC)
+        }
         for (src in sources) {
             try {
                 val r = AudioRecord(
@@ -194,8 +209,16 @@ class AudioFrameProducer(
                     AudioFormat.ENCODING_PCM_16BIT, bufferBytes
                 )
                 if (r.state == AudioRecord.STATE_INITIALIZED) {
-                    val name = if (src == MediaRecorder.AudioSource.UNPROCESSED) "UNPROCESSED" else "MIC"
-                    Log.i(TAG, "AudioRecord opened: source=$name rate=${rate}Hz (raw=${src == MediaRecorder.AudioSource.UNPROCESSED})")
+                    if (wired != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        val ok = runCatching { r.setPreferredDevice(wired) }.getOrDefault(false)
+                        Log.i(TAG, "wired 3.5mm mic present (type=${wired.type}); setPreferredDevice=$ok")
+                    }
+                    val name = when (src) {
+                        MediaRecorder.AudioSource.UNPROCESSED -> "UNPROCESSED"
+                        MediaRecorder.AudioSource.VOICE_RECOGNITION -> "VOICE_RECOGNITION"
+                        else -> "MIC"
+                    }
+                    Log.i(TAG, "AudioRecord opened: source=$name rate=${rate}Hz wired=${wired != null}")
                     return r
                 }
                 r.release()
@@ -204,6 +227,33 @@ class AudioFrameProducer(
             }
         }
         return null
+    }
+
+    /** A connected WIRED external mic (3.5mm headset or USB-audio headset), or null
+     *  when only the built-in mic is available. */
+    private fun wiredInputDevice(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return runCatching {
+            am.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+        }.getOrNull()
+    }
+
+    /** Map the input AudioRecord is ACTUALLY routed to (post-startRecording) to a
+     *  short SoH label so the fleet shows built-in vs external 3.5mm per phone. */
+    private fun describeRoutedInput(record: AudioRecord): String {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
+            runCatching { record.routedDevice?.type }.getOrNull() else null
+        return when (type) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired-headset"       // external 3.5mm mic
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> "usb"
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "bluetooth"
+            AudioDeviceInfo.TYPE_BUILTIN_MIC -> "builtin"
+            null -> "builtin"          // pre-N or routing unavailable — internal mic
+            else -> "type-$type"
+        }
     }
 
     companion object {

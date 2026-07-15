@@ -101,6 +101,9 @@ object DeviceHealthSnapshot {
         captureActive: Boolean? = null,
         captureRestarts: Int? = null,
         captureEscalations: Int? = null,
+        // Physical mic in use: "wired-headset" = external 3.5mm mic, "builtin" =
+        // on-board mic. Lets the admin show which units are on an external mic.
+        audioInput: String? = null,
     ): Map<String, Any?> {
         val b = batteryStatus(context)
         return linkedMapOf<String, Any?>(
@@ -109,6 +112,7 @@ object DeviceHealthSnapshot {
             "captureActive" to captureActive,
             "captureRestarts" to captureRestarts,
             "captureEscalations" to captureEscalations,
+            "audioInput" to audioInput,
             // App version for the admin Sensors/Registered page (was lost when SoH
             // moved off the IoT twin to the signed /v1/soh path).
             "appVersion" to BuildConfig.VERSION_NAME,

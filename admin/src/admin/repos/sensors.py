@@ -187,6 +187,12 @@ class SensorsRepo:
                 "battery_voltage_mv": d.get("batteryVoltageMv"),
                 "battery_health": _BATTERY_HEALTH.get(d.get("batteryHealth")),
                 "free_disk_bytes": d.get("freeDiskBytes"),
+                # Capture health + mic source (Bonded ≥3.42/3.43). audio_input:
+                # "wired-headset" = external 3.5mm mic, "builtin" = on-board mic.
+                "capture_active": d.get("captureActive"),
+                "capture_restarts": d.get("captureRestarts"),
+                "capture_escalations": d.get("captureEscalations"),
+                "audio_input": d.get("audioInput"),
                 # Monitor↔gov pairing inputs (Gauger health monitors report these).
                 "monitor_type": d.get("monitorType"),
                 "enrollment_id": d.get("enrollmentId"),
