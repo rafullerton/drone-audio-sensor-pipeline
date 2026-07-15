@@ -204,7 +204,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         try:
             await sensors.connect()
             track_sim._r = sensors._r   # share the same Redis connection
-            det_mirror._r = sensors._r
+            det_mirror._redis_url = cfg.redis_url
             # OWA/Thrifty records skip the validator (the only other Cosmos
             # writer) — mirror them here or the admin never sees them.
             det_mirror.start()
