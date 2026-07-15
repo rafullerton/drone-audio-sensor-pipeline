@@ -134,6 +134,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     pipeline = PipelineStatus(cfg)
     from .sim.track import TrackSim
     track_sim = TrackSim(None)   # redis set on first sensors.connect
+    from .mirror import DetectionMirror
+    det_mirror = DetectionMirror()   # redis+cosmos injected in lifespan
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["ms"] = _fmt_ms
     templates.env.filters["dur"] = _fmt_dur
@@ -187,6 +189,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # container the admin reads (stream-only records are invisible to the
         # Detections/Map/Tracking pages when ADMIN_DETECTIONS_SOURCE=cosmos).
         track_sim._cosmos = getattr(detections, "_container", None)
+        det_mirror._cosmos = getattr(detections, "_container", None)
         try:
             await devices.connect()
         except Exception as e:
@@ -201,6 +204,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         try:
             await sensors.connect()
             track_sim._r = sensors._r   # share the same Redis connection
+            det_mirror._r = sensors._r
+            # OWA/Thrifty records skip the validator (the only other Cosmos
+            # writer) — mirror them here or the admin never sees them.
+            det_mirror.start()
         except Exception as e:
             log.warning("sensors heartbeat repo unavailable: %s", e)
         try:
