@@ -369,7 +369,17 @@ class MonitorService : Service() {
 
         fun start(ctx: Context) {
             val i = Intent(ctx, MonitorService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            } catch (e: Exception) {
+                // Android 12+ throws ForegroundServiceStartNotAllowedException (an
+                // IllegalStateException) when started from a background-ineligible
+                // context — e.g. MY_PACKAGE_REPLACED after an OTA, or a background
+                // process spawn — on a phone without a battery-optimization exemption.
+                // Swallow it: START_STICKY, BOOT_COMPLETED, or the next foreground
+                // launch brings the service up. Never crash app creation over this.
+                Log.w(TAG, "deferred service start (background-ineligible): ${e.message}")
+            }
         }
     }
 }
