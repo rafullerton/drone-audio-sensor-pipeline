@@ -110,9 +110,14 @@
       <tr><td>Container Apps (current)</td><td>${{ "{:,}".format(cost.ca_yr_gov) }}/yr</td><td></td></tr>
       <tr><td>Reserved VMs ({{ cost.n_vms }}× D8s_v5 + AKS, 1-yr)</td><td>${{ "{:,}".format(cost.vm_yr_gov) }}/yr</td>
           <td>{% if cost.crossed %}<span class="good">saves ${{ "{:,}".format(cost.savings_yr_gov) }}/yr</span>{% else %}<span class="hint">Container Apps cheaper here</span>{% endif %}</td></tr>
+      {% if cost.ca_yr_gov_1k %}
+      <tr><td>Container Apps — projected at {{ "{:,}".format(cost.project_sensors) }} sensors</td>
+          <td>${{ "{:,}".format(cost.ca_yr_gov_1k) }}/yr</td>
+          <td><span class="hint">~{{ cost.vcpu_1k }} vCPU · reserved-VM alt ${{ "{:,}".format(cost.vm_yr_gov_1k) }}/yr{% if cost.saves_1k > 0 %} (saves ${{ "{:,}".format(cost.saves_1k) }}/yr){% endif %}</span></td></tr>
+      {% endif %}
     </tbody>
   </table>
-  <p class="hint">Estimate at the currently-provisioned footprint (Gov ≈ 1.3× commercial). Reserved-VM wins once constant load fills ~1 VM (~250–300 sensors); see docs/COST_MODEL.md.</p>
+  <p class="hint">Estimate at the currently-provisioned footprint (Gov ≈ 1.3× commercial). Reserved-VM wins once constant load fills ~1 VM (~250–300 sensors); see docs/COST_MODEL.md. The <strong>{{ "{:,}".format(cost.project_sensors) }}-sensor</strong> line scales the same compute model (always-on floor + ~0.025 vCPU/sensor); COST_MODEL.md's all-in run-rate (~$68.5k/yr Gov) adds the platform + archive terms on top of compute.</p>
   {% endif %}
 
   <h2>Operator reports (last {{ reports|length }})</h2>
