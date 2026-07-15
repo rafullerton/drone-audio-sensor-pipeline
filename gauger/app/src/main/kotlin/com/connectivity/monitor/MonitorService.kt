@@ -82,6 +82,7 @@ class MonitorService : Service() {
         super.onCreate()
         serviceStartMs = System.currentTimeMillis()
         ensureChannel()
+        grantSelfPolicies()          // silent: no dialogs on unmonitored phones
         postForeground(lastNotifText)
 
         timeSync = TimeSync(this)
@@ -253,6 +254,23 @@ class MonitorService : Service() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** Grant our own runtime location permission SILENTLY — no user prompt, because
+     *  these phones are unmonitored. Only possible when we hold device-owner rights
+     *  (USB-provisioned units); under Knox we are not the DPC, so this no-ops and
+     *  Knox policy supplies the grant (and the battery/Doze whitelist) instead. */
+    private fun grantSelfPolicies() = runCatching {
+        val dpm = getSystemService(DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager ?: return@runCatching
+        if (!dpm.isDeviceOwnerApp(packageName)) return@runCatching
+        val admin = DeviceOwnerReceiver.componentName(this)
+        for (perm in arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            runCatching {
+                dpm.setPermissionGrantState(admin, packageName, perm,
+                    android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+            }.onFailure { Log.w(TAG, "grant $perm failed: ${it.message}") }
+        }
+        Log.i(TAG, "self-granted location (device owner)")
+    }
+
     private fun onRemoteCommand(action: String) {
         when (action.lowercase()) {
             "wipe" -> WipeHandler(this).execute("remote-wipe-command")
@@ -351,7 +369,17 @@ class MonitorService : Service() {
 
         fun start(ctx: Context) {
             val i = Intent(ctx, MonitorService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+            } catch (e: Exception) {
+                // Android 12+ throws ForegroundServiceStartNotAllowedException (an
+                // IllegalStateException) when started from a background-ineligible
+                // context — e.g. MY_PACKAGE_REPLACED after an OTA, or a background
+                // process spawn — on a phone without a battery-optimization exemption.
+                // Swallow it: START_STICKY, BOOT_COMPLETED, or the next foreground
+                // launch brings the service up. Never crash app creation over this.
+                Log.w(TAG, "deferred service start (background-ineligible): ${e.message}")
+            }
         }
     }
 }
