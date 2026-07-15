@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
@@ -39,9 +40,11 @@ import kotlinx.coroutines.launch
 import java.util.ArrayDeque
 
 /**
- * The always-on, LIGHT health reporter. No mic, no location, no detection — just
- * the shared management plane (enrollment, key rotation, signed config polling,
- * SoH) plus a rich [GaugerHealth] heartbeat and store-and-forward.
+ * The always-on, LIGHT health reporter. No mic, no detection — just the shared
+ * management plane (enrollment, key rotation, signed config polling, SoH) plus a
+ * rich [GaugerHealth] heartbeat and store-and-forward. Location is last-known-only
+ * (plus one rare, timeboxed fix) purely so a fixed monitor can show its position
+ * and auto-pair; the location FGS type is added only when the permission is held.
  *
  * Runs light on purpose (it must never be the cause of overheating): the CPU
  * sleeps between reports (a coroutine `delay`, not a busy loop), a short wakelock
@@ -69,6 +72,7 @@ class MonitorService : Service() {
     @Volatile private var sohIdleMs = MonitorConfig.SOH_INTERVAL_IDLE_MS
     @Volatile private var sohHotMs = MonitorConfig.SOH_INTERVAL_HOT_MS
     @Volatile private var lastUplinkOk: Boolean? = null   // for transition-only connect logging
+    @Volatile private var lastNotifText = "Connectivity Monitor — starting"
 
     private var sohJob: Job? = null
     private var locJob: Job? = null
@@ -78,7 +82,7 @@ class MonitorService : Service() {
         super.onCreate()
         serviceStartMs = System.currentTimeMillis()
         ensureChannel()
-        startForeground(NOTIF_ID, buildNotification("Connectivity Monitor — starting"))
+        postForeground(lastNotifText)
 
         timeSync = TimeSync(this)
         sohUploader = SohUploader(this)
@@ -186,6 +190,9 @@ class MonitorService : Service() {
         }
         latestSoh = soh
         updateNotification(soh)
+        // If the location permission was granted after startup (Knox policy or the
+        // in-app prompt), begin refreshing fixes now — the loop no-ops until then.
+        if (locJob == null && hasLocationPerm()) startLocationLoop()
     }
 
     /** Refresh the location cache RARELY (fixed sensors don't move). The heartbeat
@@ -280,8 +287,28 @@ class MonitorService : Service() {
             if (spoolCount > 0) append(" · ${spoolCount} spooled")
             if (lastUplinkOk == false) append(" · OFFLINE")
         }
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(NOTIF_ID, buildNotification(txt))
+        // Re-assert foreground (updates the notification AND re-evaluates the FGS
+        // type) so a location permission granted after startup upgrades us live.
+        postForeground(txt)
+    }
+
+    /** The lightest VALID foreground type set: DATA_SYNC always, LOCATION only once
+     *  the runtime permission is actually held. Declaring the location type without
+     *  the permission makes Android 14 kill the service with a SecurityException
+     *  (the crash-loop we saw), so it's added lazily. */
+    private fun fgsType(): Int {
+        var t = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        if (hasLocationPerm()) t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        return t
+    }
+
+    /** (Re)assert the foreground service with the correct type for the permissions
+     *  currently held. Safe to call repeatedly — it just updates the notification. */
+    private fun postForeground(text: String) {
+        lastNotifText = text
+        val n = buildNotification(text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIF_ID, n, fgsType())
+        else startForeground(NOTIF_ID, n)
     }
 
     /** Create the notification channel ONCE at startup (not per heartbeat). */

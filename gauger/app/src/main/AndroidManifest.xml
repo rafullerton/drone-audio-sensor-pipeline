@@ -3,15 +3,17 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Health-only monitor. NOTE: no RECORD_AUDIO and no microphone feature — the
-         app provably cannot open the mic. No location either (it doesn't help with
-         health, and continuous GPS would add heat). Runs LIGHT by design. -->
+         app provably cannot open the mic. Runs LIGHT by design. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <!-- LAST-KNOWN location only (cached fix, read once per heartbeat) — never
-         requests a GPS fix, so no engine spin-up and no added heat. Lets a fixed
-         monitor show its position on the map. -->
+    <!-- Cached last-known location + one rare, hard-timeboxed fix per refresh
+         window — never continuous GPS, so no engine spin-up and no added heat. Lets
+         a fixed monitor show its position and auto-pair to its co-located gov
+         station. The location foreground-service type is added at runtime ONLY when
+         these are actually granted (see MonitorService.fgsType) so the service can
+         never crash-loop when the permission is withheld. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
