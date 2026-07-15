@@ -59,7 +59,8 @@ class DetectionMirror:
     admin. Redis client and Cosmos container are injected post-connect."""
 
     def __init__(self) -> None:
-        self._r = None          # redis (decode_responses=True), shared
+        self._redis_url = ""    # own connection — see _run
+        self._r = None          # placeholder until _run connects
         self._cosmos = None     # Cosmos detections ContainerProxy (write)
         self._task: asyncio.Task | None = None
         self._consumer = os.environ.get("HOSTNAME", "admin-mirror")
@@ -70,13 +71,18 @@ class DetectionMirror:
             log.info("detections→Cosmos mirror present but DISABLED "
                      "(set MIRROR_ENABLED=1 to activate)")
             return
-        if self._r is None or self._cosmos is None:
+        if not self._redis_url or self._cosmos is None:
             log.warning("detection mirror NOT started (redis=%s cosmos=%s)",
-                        bool(self._r), bool(self._cosmos))
+                        bool(self._redis_url), bool(self._cosmos))
             return
         self._task = asyncio.create_task(self._run())
 
     async def stop(self) -> None:
+        if self._r is not None:
+            try:
+                await self._r.aclose()
+            except Exception:  # noqa: BLE001
+                pass
         if self._task is not None:
             self._task.cancel()
             try:
@@ -85,6 +91,14 @@ class DetectionMirror:
                 pass
 
     async def _run(self) -> None:
+        # Dedicated connection: the shared sensors client's socket_timeout is
+        # shorter than our 5 s blocking XREADGROUP, so idle blocks tripped
+        # timeout warnings every loop. Same lesson as the tracker service:
+        # socket_timeout must exceed the block interval.
+        import redis.asyncio as aioredis
+        self._r = aioredis.from_url(self._redis_url, decode_responses=True,
+                                    socket_timeout=15, socket_connect_timeout=10,
+                                    health_check_interval=30)
         try:
             # id="0": the group's first creation replays the WHOLE ring —
             # that's the retroactive backfill of every stranded OWA detection.
