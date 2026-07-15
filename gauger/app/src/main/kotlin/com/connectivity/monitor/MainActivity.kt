@@ -1,6 +1,8 @@
 package com.connectivity.monitor
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
@@ -14,6 +16,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.connectivity.monitor.databinding.ActivityMainBinding
 import com.connectivity.monitor.identity.DeviceIdentity
@@ -40,6 +43,25 @@ class MainActivity : AppCompatActivity() {
         setContentView(b.root)
         MonitorService.start(this)
         requestDozeExemption()
+        requestLocationPermission()
+    }
+
+    /** Ask for location so a fixed monitor can report its position (and auto-pair
+     *  to its co-located gov station). Best-effort: on a headless/kiosk phone the
+     *  dialog may never be seen, in which case Knox policy can grant it instead —
+     *  the service runs fine without it (data-only, no crash) until then. */
+    private fun requestLocationPermission() = runCatching {
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (fine != PackageManager.PERMISSION_GRANTED && coarse != PackageManager.PERMISSION_GRANTED) {
+            // Result is ignored here: the service re-checks the permission every
+            // heartbeat and upgrades its foreground type + starts fixes when granted.
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                REQ_LOCATION,
+            )
+        }
     }
 
     override fun onResume() { super.onResume(); handler.post(ticker) }
@@ -188,6 +210,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val REQ_LOCATION = 0x10C
         private val SECTIONS: List<Pair<String, List<String>>> = listOf(
             "Identity" to listOf("monitorType", "enrollmentId", "imei", "androidId", "appVersion", "deviceType"),
             "Battery" to listOf("batteryPercent", "batteryGaugePct", "charging", "batteryPlugged",
