@@ -91,11 +91,24 @@ object DeviceHealthSnapshot {
      * existing startup twin) — persistent + queryable by the admin without any
      * telemetry routing. Distinct from captureJson (the full D2C telemetry).
      */
-    fun reportedSoh(context: Context, location: GeoPoint?, pendingCrash: JSONObject? = null): Map<String, Any?> {
+    fun reportedSoh(
+        context: Context,
+        location: GeoPoint?,
+        pendingCrash: JSONObject? = null,
+        // Capture health — surfaced on the SIGNED SoH path so the admin can SEE
+        // whether the mic is producing (a silent-audio failure was invisible here
+        // before). captureActive=false or a climbing captureEscalations = trouble.
+        captureActive: Boolean? = null,
+        captureRestarts: Int? = null,
+        captureEscalations: Int? = null,
+    ): Map<String, Any?> {
         val b = batteryStatus(context)
         return linkedMapOf<String, Any?>(
             "sohReportedAtMs" to System.currentTimeMillis(),
             "deviceType" to deviceType(),
+            "captureActive" to captureActive,
+            "captureRestarts" to captureRestarts,
+            "captureEscalations" to captureEscalations,
             // App version for the admin Sensors/Registered page (was lost when SoH
             // moved off the IoT twin to the signed /v1/soh path).
             "appVersion" to BuildConfig.VERSION_NAME,
