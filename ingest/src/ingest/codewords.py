@@ -14,7 +14,7 @@ See docs/GLOSSARY.md for the codeword->real-site table.
 from __future__ import annotations
 
 SITE_CODEWORDS = {
-    "Patrick": "GRANITE",
+    "Patrick": "PATRICK",
     "Shaw": "IRONWOOD",
     "Buffalo Trace": "COOPER",
     "Camp Lejeune": "MESO",
