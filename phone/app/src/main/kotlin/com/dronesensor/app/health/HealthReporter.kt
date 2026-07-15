@@ -56,6 +56,7 @@ class HealthReporter(
                     captureActive = producer.isActive.value,
                     captureRestarts = watchdog?.restartCount?.value,
                     captureEscalations = watchdog?.escalationCount?.value,
+                    audioInput = producer.audioInput.value,
                 )
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
                 // the loop before the signed SoH path runs. This decoupling is the

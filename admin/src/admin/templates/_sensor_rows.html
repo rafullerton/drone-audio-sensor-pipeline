@@ -46,7 +46,10 @@
         {% else %}<span class="muted">N/A</span>{% endif %}
     </td>
     <td>{{ s.app_version or '—' }}</td>
-    <td>{% if s.edge %}<span class="muted" title="on-device detector (Stillhouse) — heartbeats via SoH, no continuous audio; last SoH {{ s.last_soh_ms | ms }}">edge · SoH only</span>{% else %}{{ s.last_audio_ms | ms }}{% endif %}</td>
+    <td>{% if s.edge %}<span class="muted" title="on-device detector (Stillhouse) — heartbeats via SoH, no continuous audio; last SoH {{ s.last_soh_ms | ms }}">edge · SoH only</span>{% else %}{{ s.last_audio_ms | ms }}
+        {%- if s.audio_input == 'wired-headset' %} <span class="mic-badge mic-ext" title="capturing from an EXTERNAL 3.5mm mic (wired headset input)">&#127908; ext mic</span>
+        {%- elif s.audio_input and s.audio_input != 'builtin' %} <span class="mic-badge" title="mic input: {{ s.audio_input }}">&#127908; {{ s.audio_input }}</span>{% endif %}
+        {%- if s.capture_active is false %} <span class="mic-badge mic-dead" title="capture is NOT active — mic not producing audio{% if s.capture_escalations %}; escalations={{ s.capture_escalations }}{% endif %}">&#9888; mic down</span>{% endif %}{% endif %}</td>
 </tr>
 <tr class="soh-row" id="soh-row-{{ s.device_id }}" hidden>
     <td colspan="12"><div class="soh-panel" data-dev="{{ s.device_id }}"{% if s.key_enrolled_ms %} data-key-reg="{{ s.key_enrolled_ms }}"{% endif %}{% if s.key_expires_ms %} data-key-exp="{{ s.key_expires_ms }}"{% endif %}></div></td>
