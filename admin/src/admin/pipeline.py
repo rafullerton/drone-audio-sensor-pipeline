@@ -119,6 +119,14 @@ OTHER_APPS_VCPU = 4.0
 # fixed services. Mirrors docs/COST_MODEL.md and the operator's crossover analysis.
 _FIXED_MO = 120.0
 _GOV = 1.3
+# Fleet-growth projection (docs/COST_MODEL.md, re-run 2026-07-03): a fixed
+# always-on floor plus a measured per-sensor hot-path slope. Used for the
+# "at 1,000 sensors" line on the status page — same CA-vs-VM formula as the
+# current line so the two are directly comparable (compute + fixed services;
+# excludes the platform/archive terms in COST_MODEL's all-in figure).
+_BASELINE_VCPU = 10.0     # always-on floor (min replicas + fixed apps)
+_PER_SENSOR_VCPU = 0.025  # measured: Silero VAD + Angels Envy + Phantom, per sensor
+_PROJECT_SENSORS = 1000
 
 
 def _server_status(replicas, pending: int, lag_s, mn: int, mx: int) -> str:
@@ -157,10 +165,21 @@ def cost_estimate(servers: list[dict]) -> dict | None:
     vm_mo = 170 * n_vms + 73 + _FIXED_MO
     ca = round(ca_mo * 12 * _GOV)
     vm = round(vm_mo * 12 * _GOV)
+    # Projection to a 1,000-sensor fleet: always-on floor + per-sensor slope,
+    # same CA/VM formula so it's comparable to the current line above.
+    vcpu_1k = _BASELINE_VCPU + _PROJECT_SENSORS * _PER_SENSOR_VCPU
+    mem_1k = 2 * vcpu_1k
+    n_vms_1k = max(1, math.ceil(vcpu_1k / 8))
+    ca_1k = round((vcpu_1k * 62.2 + mem_1k * 7.78 + _FIXED_MO) * 12 * _GOV)
+    vm_1k = round((170 * n_vms_1k + 73 + _FIXED_MO) * 12 * _GOV)
     return {
         "vcpu": round(vcpu, 2), "n_vms": n_vms,
         "ca_yr_gov": ca, "vm_yr_gov": vm,
         "savings_yr_gov": ca - vm, "crossed": vm < ca,
+        # Fleet-growth projection (~1,000 sensors) — see COST_MODEL.md.
+        "project_sensors": _PROJECT_SENSORS, "vcpu_1k": round(vcpu_1k, 1),
+        "n_vms_1k": n_vms_1k, "ca_yr_gov_1k": ca_1k, "vm_yr_gov_1k": vm_1k,
+        "saves_1k": ca_1k - vm_1k,
     }
 
 
