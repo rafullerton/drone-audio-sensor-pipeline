@@ -551,9 +551,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             pins = await pairing.refresh(sensors._r, sensor_list)
             by_gov = {rec["gov_id"]: rec for rec in pins.values()}
             for s in sensor_list:
-                eid = s.get("enrollment_id")
-                if eid and eid in pins:
-                    s["paired_with"] = pins[eid]["gov_id"]       # monitor row → its gov sensor
+                pk = pairing.pin_key(s)                          # enrollment id, or device_id (Gauger has no ESID)
+                if pk and pk in pins:
+                    s["paired_with"] = pins[pk]["gov_id"]        # monitor row → its gov sensor
                 rec = by_gov.get(s["device_id"])
                 if rec:
                     s["paired_health"] = rec["gauger_id"]        # gov row → its health monitor

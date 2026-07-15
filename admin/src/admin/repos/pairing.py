@@ -67,6 +67,13 @@ def _has_fix(s: dict) -> bool:
             and not (lat == 0 and lon == 0))
 
 
+def pin_key(s: dict) -> str | None:
+    """Stable key for a monitor's pin. Prefer the enrollment id, but a Gauger runs
+    UNDER Knox (not as the Device-Owner DPC), so getEnrollmentSpecificId() is empty
+    — fall back to the device_id, which is the monitor's stable identity anyway."""
+    return s.get("enrollment_id") or s.get("device_id")
+
+
 async def refresh(rc, rows: list[dict]) -> dict:
     """Return the current pins, running a time-gated co-location bootstrap first.
     `rows` are the sensor_list dicts (monitors carry monitor_type / enrollment_id /
@@ -83,8 +90,8 @@ async def refresh(rc, rows: list[dict]) -> dict:
 
     gaugers = [
         s for s in rows
-        if s.get("monitor_type") == "gauger" and s.get("enrollment_id")
-        and s["enrollment_id"] not in pinned_enroll and _has_fix(s)
+        if s.get("monitor_type") == "gauger" and pin_key(s)
+        and pin_key(s) not in pinned_enroll and _has_fix(s)
         and isinstance(s.get("loc_fix_age_s"), (int, float)) and s["loc_fix_age_s"] <= MAX_FIX_AGE_S
     ]
     if not gaugers:
@@ -101,8 +108,8 @@ async def refresh(rc, rows: list[dict]) -> dict:
             rec = {"gov_id": s["device_id"], "gauger_id": g["device_id"], "method": "colocated",
                    "distance_m": round(d, 1), "pinned_ms": int(now * 1000)}
             try:
-                await rc.hset(_PAIR_HASH, g["enrollment_id"], json.dumps(rec))
-                pins[g["enrollment_id"]] = rec
+                await rc.hset(_PAIR_HASH, pin_key(g), json.dumps(rec))
+                pins[pin_key(g)] = rec
                 pinned_gov.add(s["device_id"])
                 log.info("paired monitor %s -> gov %s (%.0f m)", g["device_id"], s["device_id"], d)
             except Exception as e:  # noqa: BLE001
