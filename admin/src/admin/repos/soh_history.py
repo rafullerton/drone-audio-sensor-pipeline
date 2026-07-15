@@ -87,20 +87,37 @@ class SohHistoryRepo:
             return int(n)
         return 0
 
+    async def _oldest(self, device_id: str, cutoff_ms: int) -> int:
+        """Oldest captured_ms at/after cutoff (0 if none) — sizes buckets by the
+        real data span rather than the nominal window."""
+        q = "SELECT VALUE MIN(c.captured_ms) FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c"
+        p = [{"name": "@dev", "value": device_id}, {"name": "@c", "value": cutoff_ms}]
+        async for m in self._container.query_items(query=q, parameters=p, partition_key=device_id):
+            return int(m) if isinstance(m, (int, float)) else 0
+        return 0
+
     async def history(self, device_id: str, hours: float = 24.0) -> list[dict]:
         """One device's SoH over the window, oldest first (chart-ready). Raw for
         short spans; downsampled to time-bucket averages for long spans."""
         if self._container is None or not device_id:
             return []
+        now_ms = int(time.time() * 1000)
         window_ms = int(hours * 3600 * 1000)
-        cutoff_ms = int(time.time() * 1000) - window_ms
+        cutoff_ms = now_ms - window_ms
         try:
             n = await self._count(device_id, cutoff_ms)
             if n == 0:
                 return []
             if n <= self._RAW_CAP:
                 return await self._raw(device_id, cutoff_ms)
-            return await self._bucketed(device_id, cutoff_ms, window_ms)
+            # Size buckets from the ACTUAL data span (oldest in-window → now), NOT
+            # the nominal window. "All" is a 10-year window, so sizing by the window
+            # picks 1-week buckets and collapses a few days of data into ~1 point.
+            # Sizing by the real span makes "All" show everything held at the finest
+            # bucket that fits, and auto-coarsens as history grows.
+            oldest_ms = await self._oldest(device_id, cutoff_ms)
+            span_ms = min(window_ms, now_ms - oldest_ms) if oldest_ms else window_ms
+            return await self._bucketed(device_id, cutoff_ms, max(1, span_ms))
         except Exception as e:  # noqa: BLE001 — history is best-effort
             log.warning("soh history query failed for %s: %s", device_id, e)
             return []
