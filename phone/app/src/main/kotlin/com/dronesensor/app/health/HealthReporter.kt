@@ -2,6 +2,7 @@ package com.dronesensor.app.health
 
 import android.content.Context
 import com.dronesensor.app.audio.AudioFrameProducer
+import com.dronesensor.app.audio.AudioWatchdog
 import com.dronesensor.app.identity.DeviceIdentity
 import com.dronesensor.app.iot.IotHubManager
 import com.dronesensor.app.location.LocationProvider
@@ -26,6 +27,7 @@ class HealthReporter(
     private val iotHub: IotHubManager?,
     private val locationProvider: LocationProvider?,
     private val intervalMs: Long,
+    private val watchdog: AudioWatchdog? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -49,7 +51,12 @@ class HealthReporter(
                     location = location,
                     pendingCrash = pendingCrash,
                 )
-                val reportedSoh = DeviceHealthSnapshot.reportedSoh(context, location, pendingCrash)
+                val reportedSoh = DeviceHealthSnapshot.reportedSoh(
+                    context, location, pendingCrash,
+                    captureActive = producer.isActive.value,
+                    captureRestarts = watchdog?.restartCount?.value,
+                    captureEscalations = watchdog?.escalationCount?.value,
+                )
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
                 // the loop before the signed SoH path runs. This decoupling is the
                 // point of the cutover: the new path must not depend on IoT working.

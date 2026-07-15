@@ -115,8 +115,8 @@ class AudioCaptureService : Service() {
                 onDesired = { desired -> handleDesired(desired, otaUpdater) },
             ) else null
 
-            val wd = AudioWatchdog(p)
-            val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs)
+            val wd = AudioWatchdog(p, onUnrecoverable = { escalateCaptureRecovery() })
+            val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs, wd)
             // Enrollment owner — created here so KeyRotator can hand off to it when
             // the server reports this device was deprovisioned (→ reset + re-enroll).
             val ep = com.dronesensor.app.identity.EnrollmentProvisioner(this)
@@ -314,6 +314,30 @@ class AudioCaptureService : Service() {
         } else {
             Log.w(TAG, "reboot requested but not Device Owner; restarting service")
             stop(this); start(applicationContext)
+        }
+    }
+
+    /** The watchdog's in-process restarts failed to revive capture — an S8 mic/HAL
+     *  wedge only clears on a process/OS restart. Reboot as Device Owner (matches
+     *  the manual recovery that fixed the Patrick fleet); otherwise kill our process
+     *  so the START_STICKY service relaunches with a clean mic. Guarded by uptime so
+     *  a capture failure right after boot can't turn into a reboot loop. */
+    private fun escalateCaptureRecovery() {
+        if (android.os.SystemClock.elapsedRealtime() < 10 * 60_000L) {
+            Log.w(TAG, "capture escalation suppressed (uptime < 10m) — avoiding a reboot loop")
+            return
+        }
+        val dpm = ContextCompat.getSystemService(this, DevicePolicyManager::class.java)
+        if (dpm?.isDeviceOwnerApp(packageName) == true) {
+            Log.e(TAG, "capture unrecoverable — Device Owner reboot to clear the mic/HAL wedge")
+            runCatching { dpm.reboot(DeviceOwnerReceiver.componentName(this)) }
+                .onFailure {
+                    Log.e(TAG, "capture-recovery reboot failed; killing process instead", it)
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+        } else {
+            Log.e(TAG, "capture unrecoverable — killing process; START_STICKY relaunches capture clean")
+            android.os.Process.killProcess(android.os.Process.myPid())
         }
     }
 
