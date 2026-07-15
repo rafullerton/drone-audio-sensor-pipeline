@@ -157,6 +157,8 @@
   var clsSel   = "";
   var activeId = null;
   var lastNow  = 0;
+  var FOCUS_ID = new URLSearchParams(location.search).get("track") || "";  // deep-link from Detections
+  var focused  = false;
 
   function col(cls) { return TRKCOL[cls] || TRKCOL.uncertain; }
   function ageFmt(ms) {
@@ -229,6 +231,16 @@
       }
     });
     renderTable();
+    maybeFocus();
+  }
+
+  // One-shot deep-link from the Detections page (?track=<id>): select + zoom that
+  // track as soon as it shows up (live corridor or ended-history entry).
+  function maybeFocus() {
+    if (focused || !FOCUS_ID) return;
+    var inLive = !!trkMap[FOCUS_ID];
+    var inHist = histFeatures.some(function (f) { return (f.properties || {}).track_id === FOCUS_ID; });
+    if (inLive || inHist) { selectTrack(FOCUS_ID); focused = true; }
   }
 
   function applyMapViz(id, tr) {
@@ -365,6 +377,7 @@
       var j = await res.json();
       histFeatures = j.tracks || [];
       renderTable();
+      maybeFocus();
     } catch (e) { /* transient */ }
   }
   var clearBtn = document.getElementById("trk-clear");

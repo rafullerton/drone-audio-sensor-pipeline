@@ -28,6 +28,54 @@ def _f(v):
         return None
 
 
+def _i(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# OWA / Thrifty detections are single-pass: published straight to the Redis
+# `detections` stream, bypassing the validator, so they NEVER reach Cosmos. The
+# Cosmos repo supplements its results with these recent stream entries so
+# OCONUS/OWA detections still appear on the Detections page + map. Marker below.
+_OWA_VALIDATOR = "thrifty-direct"
+
+
+def _detect_ms(item: dict) -> int:
+    """Best 'detection made' epoch-ms for sorting across Cosmos (_ts, seconds) and
+    Redis-stream (confirmed/captured_ms) sources."""
+    return _i(item.get("confirmed_ms")) or ((_i(item.get("_ts")) or 0) * 1000) \
+        or _i(item.get("captured_ms")) or 0
+
+
+def _map_owa(f: dict) -> dict:
+    """Map a Redis `detections`-stream OWA entry to the same dict shape the
+    Detections page renders for Cosmos docs (id, site, coords, latencies)."""
+    detect = _i(f.get("confirmed_ms")) or _i(f.get("captured_ms"))
+    cap, rcv = _i(f.get("captured_ms")), _i(f.get("received_ms"))
+    d = {
+        "id": f.get("detection_id") or "",
+        "detection_id": f.get("detection_id") or "",
+        "device_id": f.get("device_id") or "",
+        "captured_ms": cap, "confirmed_ms": _i(f.get("confirmed_ms")), "received_ms": rcv,
+        "lat": _f(f.get("lat")), "lon": _f(f.get("lon")),
+        "model_name": f.get("model_name") or "", "model_version": f.get("model_version") or "",
+        "ae_peak": _f(f.get("ae_peak")),
+        "validator": f.get("validator") or "",
+        "ganon_correlation": _f(f.get("validator_correlation") or f.get("kilo_correlation")
+                                or f.get("ganon_correlation")),
+        "origin": f.get("origin") or "",
+    }
+    if cap and detect:
+        sd = (detect - cap) / 1000.0
+        d["sensor_detect_s"] = sd if sd >= 0 else (0.0 if sd > -300 else None)
+    if rcv and detect:
+        d["data_detect_s"] = max(0.0, (detect - rcv) / 1000.0)
+    d["site"] = normalize_site(f.get("site"), f.get("device_id"), f.get("origin"))
+    return d
+
+
 class RedisStreamDetectionRepo:
     source = "redis"
 
@@ -95,6 +143,7 @@ class CosmosDetectionRepo:
         self._client = None
         self._credential = None
         self._container = None
+        self._owa = None   # Redis client for the OWA (thrifty-direct) supplement
 
     async def connect(self) -> None:
         from azure.cosmos.aio import CosmosClient
@@ -105,6 +154,15 @@ class CosmosDetectionRepo:
         db = self._client.get_database_client(self._cfg.cosmos_database)
         self._container = db.get_container_client(self._cfg.cosmos_container)
         log.info("detections from cosmos %s/%s", self._cfg.cosmos_database, self._cfg.cosmos_container)
+        # OWA/Thrifty detections bypass the validator (single-pass to the Redis
+        # `detections` stream) → never in Cosmos. Supplement from Redis best-effort.
+        try:
+            self._owa = aioredis.from_url(self._cfg.redis_url, decode_responses=True)
+            await self._owa.ping()
+            log.info("OWA supplement enabled (redis stream %s)", self._cfg.detections_stream)
+        except Exception as e:  # noqa: BLE001 — supplement is best-effort
+            log.warning("OWA supplement disabled (redis unavailable): %s", e)
+            self._owa = None
 
     async def recent(self, window_seconds: int | None = None) -> list[dict]:
         # Window by Cosmos write time (_ts, epoch SECONDS) — when the detection was
@@ -152,7 +210,37 @@ class CosmosDetectionRepo:
                 item["data_detect_s"] = max(0.0, (int(detect_ms) - int(rcv)) / 1000.0)
             item["site"] = normalize_site(item.get("site"), item.get("device_id"), item.get("origin"))
             out.append(item)
-        return out
+        return await self._merge_owa(out, w)
+
+    async def _merge_owa(self, out: list[dict], window_seconds) -> list[dict]:
+        """Supplement Cosmos results with recent OWA/Thrifty detections from the
+        Redis `detections` stream (they bypass the validator → never in Cosmos).
+        Bounded by the stream's retention; deduped by id; re-sorted newest-first.
+        Best-effort — any failure just returns the Cosmos-only list."""
+        r = self._owa
+        if r is None:
+            return out
+        try:
+            entries = await r.xrevrange(self._cfg.detections_stream, count=self._cfg.recent_limit)
+        except Exception as e:  # noqa: BLE001
+            log.warning("OWA stream read failed: %s", e)
+            return out
+        cutoff_ms = int((time.time() - window_seconds) * 1000) if window_seconds and window_seconds > 0 else 0
+        seen = {(i.get("id") or i.get("detection_id")) for i in out}
+        for _id, f in entries:
+            if f.get("validator") != _OWA_VALIDATOR:
+                continue  # OWA single-pass only; quad/Phantom already come from Cosmos
+            did = f.get("detection_id") or ""
+            if did and did in seen:
+                continue
+            t = _i(f.get("confirmed_ms")) or _i(f.get("captured_ms")) or 0
+            if cutoff_ms and t and t < cutoff_ms:
+                continue
+            out.append(_map_owa(f))
+            if did:
+                seen.add(did)
+        out.sort(key=_detect_ms, reverse=True)
+        return out[: self._cfg.recent_limit]
 
     async def recent_voice(self, window_seconds: int | None = None) -> list[dict]:
         """Voice removals recorded as kind=voice detections (the AST gate writes
@@ -191,7 +279,9 @@ class CosmosDetectionRepo:
             await self._client.close()
         if self._credential is not None:
             await self._credential.close()
-        self._client = self._container = self._credential = None
+        if self._owa is not None:
+            await self._owa.aclose()
+        self._client = self._container = self._credential = self._owa = None
 
 
 def build_detection_repo(cfg):

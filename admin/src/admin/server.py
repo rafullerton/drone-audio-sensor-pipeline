@@ -409,13 +409,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         )
 
     @app.get("/detections", response_class=HTMLResponse)
-    async def detections_page(request: Request, window: str = "hour"):
+    async def detections_page(request: Request, window: str = "hour", site: str = ""):
         p = await require(request)
         if window not in WINDOWS:
             window = "hour"
         secs = WINDOWS[window]
         dets = filter_by_site(await detections.recent(secs), p)
-        total = (await detections.count_recent(secs)) if p.sees_all else len(dets)
+        # Site dropdown = the sites present in the (RBAC-filtered) window; then
+        # narrow the rows to the chosen site.
+        sites = sorted({d["site"] for d in dets if d.get("site")})
+        if site:
+            dets = [d for d in dets if d.get("site") == site]
+        # Link each detection to its fused track (if any) for a Tracking-page jump.
+        track_of = await _detection_track_index()
+        for d in dets:
+            key = d.get("detection_id") or d.get("id")
+            if key and key in track_of:
+                d["track_id"] = track_of[key]
+        total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
         # Map points: detections with valid coordinates, for the right-hand map.
         pts = []
         for x in dets:
@@ -430,6 +441,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             {"cfg": cfg, "principal": p, "detections": dets, "det_total": total,
              "det_shown": len(dets), "window": window, "windows": list(WINDOWS.keys()),
              "window_label": WINDOW_LABELS[window], "map_points": pts, "map_cfg": map_cfg,
+             "sites": sites, "site": site,
              "detections_source": detections.source, "devices_source": devices.source},
         )
 
@@ -687,6 +699,29 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "ring": s.get("ring", "quad"),
             })
         return out
+
+    async def _detection_track_index() -> dict:
+        """detection_id → track_id for detections that belong to a fused track,
+        from live + recent-history tracks (a track's `members` are detection ids).
+        Live tracks win over history for a detection present in both. Best-effort."""
+        idx: dict = {}
+        try:
+            feats = list(await sensors.read_tracks())
+            try:
+                feats += await sensors.read_track_history()
+            except Exception:  # noqa: BLE001 — history is optional
+                pass
+            for f in feats:
+                pr = f.get("properties") or {}
+                tid = pr.get("track_id")
+                if not tid:
+                    continue
+                for m in (pr.get("members") or []):
+                    if m:
+                        idx.setdefault(m, tid)
+        except Exception as e:  # noqa: BLE001 — never break the detections page
+            log.warning("detection→track index failed: %s", e)
+        return idx
 
     def _map_cfg():
         return {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
