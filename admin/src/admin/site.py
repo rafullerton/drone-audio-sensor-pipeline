@@ -31,7 +31,7 @@ from __future__ import annotations
 # guarded by scripts/check_codeword_parity.py in python-check.yml). Codeword ->
 # real-site table: docs/GLOSSARY.md.
 SITE_CODEWORDS = {
-    "Patrick": "GRANITE",
+    "Patrick": "PATRICK",
     "Shaw": "IRONWOOD",
     "Buffalo Trace": "COOPER",
     "Camp Lejeune": "MESO",
