@@ -21,9 +21,28 @@ from .path import PathFit
 
 
 def classify(fit: PathFit, inbound: bool | None, fences_crossed: int,
-             cfg: TrackerConfig) -> tuple[str, float, dict]:
+             cfg: TrackerConfig, ring: str = "owa") -> tuple[str, float, dict]:
     speed = fit.speed_mps
     n = len(fit.inliers)
+
+    # Quad ring = commercial (DJI-class) drone, already confirmed drone audio by
+    # the GANON validator before it became a detection. The owa/car geometric
+    # discriminator does NOT apply — it exists to substitute for a validator on
+    # the OWA ring. So a quad-ring track is simply "quad" (a hovering quad at
+    # 1 m/s must never read as a "Shahed at 1 m/s", nor a maneuvering one as a
+    # "car"). Confidence uses the same sensor/fit formula as below.
+    if ring == "quad":
+        conf = 0.35 + 0.08 * min(n, 6)
+        if fences_crossed >= cfg.min_fences:
+            conf += 0.15
+        if fit.residual_m <= cfg.fit_inlier_margin_m * 0.5:
+            conf += 0.1
+        return "quad", max(0.0, min(1.0, conf)), {
+            "speed_mps": round(speed, 2), "straightness": round(fit.straightness, 3),
+            "speed_cv": round(fit.speed_cv, 3), "residual_m": round(fit.residual_m, 1),
+            "n_sensors": n, "fences_crossed": fences_crossed, "inbound": inbound,
+            "ring": "quad",
+        }
 
     straight = fit.straightness >= cfg.straight_owa
     in_drone_band = cfg.drone_speed_lo <= speed <= cfg.drone_speed_hi
