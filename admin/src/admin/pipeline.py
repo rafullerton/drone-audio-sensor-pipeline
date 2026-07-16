@@ -128,6 +128,10 @@ _GOV = 1.3
 _ALLIN_BASE_MO_GOV = 511.0
 _ALLIN_PER_SENSOR_MO_GOV = 5.19
 _PROJECT_SENSORS = 1000
+# Compute-only sizing for the reserved-VM (pre-allocated) alternative at a
+# 1,000-sensor fleet: always-on floor + measured per-sensor hot-path vCPU.
+_BASELINE_VCPU = 10.0
+_PER_SENSOR_VCPU = 0.025
 
 
 def _server_status(replicas, pending: int, lag_s, mn: int, mx: int) -> str:
@@ -173,11 +177,21 @@ def cost_estimate(servers: list[dict], sensor_count: int = 0) -> dict | None:
     n_now = max(0, int(sensor_count or 0))
     def _allin(n):
         return round((_ALLIN_BASE_MO_GOV + _ALLIN_PER_SENSOR_MO_GOV * n) * 12)
+    # Reserved-VM (pre-allocated) compute alternative at a 1,000-sensor fleet, same
+    # formula as the current line — compute only, so storage/platform cancels in
+    # the savings delta.
+    vcpu_1k = _BASELINE_VCPU + _PROJECT_SENSORS * _PER_SENSOR_VCPU
+    mem_1k = 2 * vcpu_1k
+    n_vms_1k = max(1, math.ceil(vcpu_1k / 8))
+    ca_1k = round((vcpu_1k * 62.2 + mem_1k * 7.78 + _FIXED_MO) * 12 * _GOV)
+    vm_1k = round((170 * n_vms_1k + 73 + _FIXED_MO) * 12 * _GOV)
     return {
         "vcpu": round(vcpu, 2), "n_vms": n_vms,
-        # compute-only (infra choice, storage-agnostic) — the CA-vs-VM crossover:
+        # compute-only (infra choice, storage-agnostic) — reserved-VM savings:
         "ca_yr_gov": ca, "vm_yr_gov": vm,
         "savings_yr_gov": ca - vm, "crossed": vm < ca,
+        "ca_yr_gov_1k": ca_1k, "vm_yr_gov_1k": vm_1k, "n_vms_1k": n_vms_1k,
+        "saves_1k": ca_1k - vm_1k, "crossed_1k": vm_1k < ca_1k,
         # all-in run-rate (what the fleet actually costs, incl. storage/archive):
         "sensor_count": n_now, "project_sensors": _PROJECT_SENSORS,
         "allin_yr_gov": _allin(n_now), "allin_yr_gov_1k": _allin(_PROJECT_SENSORS),

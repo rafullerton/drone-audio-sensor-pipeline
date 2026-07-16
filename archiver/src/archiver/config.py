@@ -27,6 +27,13 @@ class RedisConfig:
     # (already-detected drone audio). EMPTY (default) = feature off; the archiver
     # behaves exactly as before, so the new image is safe to deploy before enabling.
     segments_stream_key: str = field(default_factory=lambda: _env("SEGMENTS_STREAM", ""))
+    # Extra rings to archive VERBATIM (no AST voice gate runs on them, so they
+    # are treated like the segments ring: bypass_voice, never fail-closed-
+    # stripped). The OCONUS split (2026-07-04) routes gov audio to
+    # audio_bursts_owa and no-GPS stations to audio_bursts_hold — neither was
+    # archived until this was added. Comma-separated; blank = none.
+    extra_streams: tuple = field(default_factory=lambda: tuple(
+        x.strip() for x in _env("EXTRA_STREAMS", "").split(",") if x.strip()))
     group: str = field(default_factory=lambda: _env("REDIS_GROUP", "archiver"))
     consumer: str = field(default_factory=lambda: _env("REDIS_CONSUMER", "archiver-1"))
     block_ms: int = field(default_factory=lambda: _env_int("REDIS_BLOCK_MS", 5000))

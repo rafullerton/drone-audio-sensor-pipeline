@@ -113,7 +113,7 @@ class Archiver:
             if not bucket.bursts:
                 # Whole bucket was voice with no detection — nothing to archive,
                 # but still ack so the (stripped) entries don't redeliver.
-                await self._consumer.ack(bucket.msg_ids, segments=bucket.bypass_voice)
+                await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
                 log.info("flushed %s %s: 0 kept, %d voice stripped (acked %d)",
                          bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
                          stripped, len(bucket.msg_ids))
@@ -160,7 +160,7 @@ class Archiver:
                 self._catalog.enroll_token_device,
                 bucket.device_id, bucket.origin, bucket.site,
             )
-            await self._consumer.ack(bucket.msg_ids, segments=bucket.bypass_voice)
+            await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
             log.info(
                 "flushed %s %s: %d bursts (%d voice stripped) -> %d B (acked %d)",
                 bucket.origin,
@@ -191,12 +191,12 @@ class Archiver:
         # Sweep the main burst ring, and the segments ring too when enabled — a
         # segment-bucket crash would otherwise leak the segments group's PEL
         # (the exact failure that once grew to ~423k on audio_bursts).
-        seg = getattr(self._cfg.redis, "segments_stream_key", "") or ""
-        rings = [(None, False)] + ([(seg, True)] if seg else [])
-        for stream_key, is_seg in rings:
+        bypass = self._consumer._bypass_streams
+        rings = [(None, False)] + [(s, True) for s in bypass]
+        for stream_key, is_bypass in rings:
             try:
                 pairs, scanned = await self._consumer.reclaim_orphans(
-                    min_idle_ms=min_idle_ms, stream_key=stream_key, bypass=is_seg)
+                    min_idle_ms=min_idle_ms, stream_key=stream_key, bypass=is_bypass)
             except Exception as e:  # pragma: no cover
                 log.warning("reclaim failed on %s (continuing): %s", stream_key or "main", e)
                 continue
@@ -204,7 +204,7 @@ class Archiver:
                 continue
             skipped = self._intake(pairs, skip)
             if skipped:
-                await self._consumer.ack(skipped, segments=is_seg)
+                await self._consumer.ack(skipped, stream_key=stream_key)
             log.info("reclaimed orphaned pending (%s): scanned=%d archived=%d dropped=%d",
                      stream_key or "main", scanned, len(pairs) - len(skipped), len(skipped))
 

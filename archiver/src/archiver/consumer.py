@@ -27,10 +27,19 @@ class StreamConsumer:
         """The pre-vetted segments ring, or "" when the feature is off."""
         return getattr(self._cfg, "segments_stream_key", "") or ""
 
+    @property
+    def _bypass_streams(self) -> list[str]:
+        """Every ring archived verbatim (no AST voice gate ran on it): the
+        segments ring + any EXTRA_STREAMS (audio_bursts_owa, audio_bursts_hold).
+        These skip the voice-verdict join — a missing verdict there is EXPECTED,
+        not fail-closed (which would strip the whole OCONUS archive to nothing)."""
+        extra = list(getattr(self._cfg, "extra_streams", ()) or ())
+        return ([self._segments_key] if self._segments_key else []) + extra
+
     async def connect(self) -> None:
         self._client = aioredis.from_url(self._cfg.url, decode_responses=False)
         await self._client.ping()
-        streams = [self._cfg.stream_key] + ([self._segments_key] if self._segments_key else [])
+        streams = [self._cfg.stream_key] + self._bypass_streams
         for s in streams:
             try:
                 await self._client.xgroup_create(s, self._cfg.group, id="0", mkstream=True)
@@ -41,7 +50,8 @@ class StreamConsumer:
         log.info("consumer connected: streams=%s group=%s", streams, self._cfg.group)
 
     @staticmethod
-    def _to_burst(msg_id: bytes | None, fields: dict, bypass_voice: bool = False) -> Burst:
+    def _to_burst(msg_id: bytes | None, fields: dict, bypass_voice: bool = False,
+                  src_stream: str = "") -> Burst:
         # is_voice/voice_score are NOT read off the burst here: voice_filter no
         # longer tags the stream (it's a parallel consumer, not an in-line relay).
         # They are filled at flush from the verdict side-channel via the msg_id.
@@ -61,6 +71,7 @@ class StreamConsumer:
             is_voice=(not bypass_voice) and fields.get(b"is_voice", b"0") == b"1",
             voice_score=float(fields.get(b"voice_score", b"0") or b"0"),
             bypass_voice=bypass_voice or fields.get(b"bypass_voice", b"0") == b"1",
+            src_stream=src_stream,
         )
 
     async def fetch_voice_verdicts(
@@ -93,10 +104,10 @@ class StreamConsumer:
         segments ring is enabled, both streams are read in one XREADGROUP and
         bursts from the segments ring are tagged bypass_voice (and acked to it)."""
         assert self._client is not None, "connect() first"
-        seg = self._segments_key
+        bypass = set(self._bypass_streams)
         streams = {self._cfg.stream_key: ">"}
-        if seg:
-            streams[seg] = ">"
+        for b in bypass:
+            streams[b] = ">"
         try:
             resp = await self._client.xreadgroup(
                 self._cfg.group, self._cfg.consumer, streams,
@@ -104,20 +115,22 @@ class StreamConsumer:
             )
         except aioredis.TimeoutError:
             return []
-        seg_b = seg.encode() if seg else None
         out: list[tuple[bytes, Burst]] = []
         for stream, entries in resp or []:
-            is_seg = seg_b is not None and stream == seg_b
+            skey = stream.decode() if isinstance(stream, bytes) else stream
+            is_bypass = skey in bypass
             for msg_id, fields in entries:
-                out.append((msg_id, self._to_burst(msg_id, fields, bypass_voice=is_seg)))
+                out.append((msg_id, self._to_burst(
+                    msg_id, fields, bypass_voice=is_bypass, src_stream=skey)))
         return out
 
-    async def ack(self, msg_ids: list[bytes], segments: bool = False) -> None:
-        """Ack to the ring the ids came from — segment ids belong to the segments
-        stream's group PEL, burst ids to audio_bursts'. Mixing them would leave
-        real pending entries unacked (a slow PEL leak)."""
+    async def ack(self, msg_ids: list[bytes], stream_key: str | None = None) -> None:
+        """Ack to the ring the ids came from — a bucket's ids all belong to ONE
+        stream (the batcher keys on src_stream). Acking to the wrong stream is a
+        no-op that leaves the real pending entry unacked (a slow PEL leak), so
+        the caller passes the bucket's src_stream; blank/None = the main ring."""
         if msg_ids and self._client is not None:
-            key = self._segments_key if segments else self._cfg.stream_key
+            key = stream_key or self._cfg.stream_key
             if key:
                 await self._client.xack(key, self._cfg.group, *msg_ids)
 
@@ -162,7 +175,8 @@ class StreamConsumer:
                     continue
                 existing.add(msg_id)
                 try:
-                    out.append((msg_id, self._to_burst(msg_id, fields, bypass_voice=bypass)))
+                    out.append((msg_id, self._to_burst(
+                        msg_id, fields, bypass_voice=bypass, src_stream=sk)))
                 except Exception:  # malformed entry — clear it
                     await self._client.xack(sk, self._cfg.group, msg_id)
             trimmed = [i for i in ids if i not in existing]
