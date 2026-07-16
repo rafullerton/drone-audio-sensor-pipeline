@@ -37,6 +37,21 @@ def test_owa_inbound_crossing_confirms_and_classifies():
     assert t.features["straightness"] > 0.95
 
 
+def test_quad_ring_track_classifies_quad_not_owa_or_car():
+    # Patrick regression (2026-07-16): quad-ring tracks were mislabeled owa/car
+    # by the fixed-wing discriminator. A slow, near-hovering quad must read as
+    # "quad" — never "Shahed at 1 m/s" (owa) nor "car".
+    dets = [
+        det("Q-A", 0, 0, 0.0, ring="quad", validator="ganon-v6p"),
+        det("Q-B", 120, 30, 12.0, ring="quad", validator="ganon-v6p"),
+        det("Q-C", 200, -20, 26.0, ring="quad", validator="ganon-v6p"),
+    ]
+    tracks = fuse(dets, site="Patrick")
+    assert len(tracks) == 1
+    assert tracks[0].cls == "quad"
+    assert tracks[0].features["ring"] == "quad"
+
+
 def test_car_winding_road_speed_classifies_car():
     # An L-shaped (turning) path at ~12 m/s; no protected point / fences.
     dets = [
@@ -59,10 +74,13 @@ def test_isolated_single_sensor_is_not_a_track():
 
 def test_teleport_false_positives_do_not_confirm():
     # Three hits whose pairwise implied speeds are all impossible (>70 m/s).
+    # Quad ring (300 m radius): 5 km in 5 s is a genuine teleport. (Under the
+    # OWA 10 km radius those circles overlap enough for one slow object, so the
+    # teleport test is inherently a tight-radius scenario.)
     dets = [
-        det("A", 0, 0, 0.0),
-        det("B", 5000, 0, 5.0),      # 1000 m/s
-        det("C", 0, 5000, 10.0),     # ~700+ m/s
+        det("A", 0, 0, 0.0, ring="quad"),
+        det("B", 5000, 0, 5.0, ring="quad"),      # 1000 m/s
+        det("C", 0, 5000, 10.0, ring="quad"),     # ~700+ m/s
     ]
     tracks = fuse(dets, site="X")
     assert tracks == []

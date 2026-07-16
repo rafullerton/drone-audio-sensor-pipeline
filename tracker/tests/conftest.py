@@ -15,13 +15,16 @@ def ll(east_m: float, north_m: float, base=BASE):
 
 
 def det(sensor_id: str, east_m: float, north_m: float, t_s: float,
-        score: float = 0.95, validator: str = "specter", base=BASE) -> dict:
-    """A detection record (store schema) at a sensor placed by ENU offset."""
+        score: float = 0.95, validator: str = "specter", base=BASE,
+        ring: str = "owa") -> dict:
+    """A detection record (store schema) at a sensor placed by ENU offset.
+    ring defaults to "owa": the scenario suite exercises the OWA-ring geometric
+    classifier (owa vs car). Quad-ring tracks short-circuit to class "quad"."""
     lat, lon = ll(east_m, north_m, base)
     ms = T0 + int(t_s * 1000)
     return {"device_id": sensor_id, "lat": lat, "lon": lon,
             "captured_ms": ms, "ae_peak": score, "validator": validator,
-            "id": f"{sensor_id}-{ms}"}
+            "ring": ring, "id": f"{sensor_id}-{ms}"}
 
 
 def sensor(sensor_id: str, east_m: float, north_m: float,

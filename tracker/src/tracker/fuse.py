@@ -84,7 +84,12 @@ def _track_from(chain, fit: PathFit, topo: SiteTopology, cfg: TrackerConfig,
     sensor_ids = {e.sensor_id for e in fit.inliers}
     fences = len(topo.fences_crossed(sensor_ids)) if (topo and topo.has_fences) else 0
     inbound = _inbound(fit, topo)
-    cls, conf, feats = classify(fit, inbound, fences, cfg)
+    # Ring is the strongest class prior: a quad-ring track is a commercial
+    # (DJI-class) drone — its detections already passed GANON validation, so it
+    # is NOT run through the OWA-vs-car fixed-wing discriminator (which is a
+    # substitute for validation on the validator-less OWA ring).
+    ring = "owa" if any(e.ring == "owa" for e in fit.inliers) else "quad"
+    cls, conf, feats = classify(fit, inbound, fences, cfg, ring=ring)
 
     def _radius(e) -> float:
         default = (cfg.owa_detect_radius_m if e.ring == "owa"

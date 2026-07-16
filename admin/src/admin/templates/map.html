@@ -14,7 +14,7 @@
     <span class="lg"><i class="dot" style="background:#f59e0b"></i>stale</span>
     <span class="lg"><i class="dot" style="background:#ef4444"></i>offline</span>
     <span class="lg"><i class="ring"></i>live detection</span>
-    <span class="lg"><i class="trk"></i>track corridor (red OWA · amber car · grey unsure)</span>
+    <span class="lg"><i class="trk"></i>track corridor (cyan quad · red OWA · amber car · grey unsure)</span>
   </span>
 </section>
 
@@ -90,7 +90,7 @@
   var byDev   = {};    // dev -> latest sensor record
   var rings   = {};    // dev -> { marker, last (client ms) }
   var tracks  = {};    // track_id -> { line, head, site }
-  var TRKCOL  = { owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+  var TRKCOL = { quad:"#38bdf8", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
   var site    = "";    // "" = all sites
   var lastNow = 0;     // server ms of the last poll (detection cursor)
 

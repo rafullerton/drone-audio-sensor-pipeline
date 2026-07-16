@@ -196,7 +196,7 @@
   var HOLD_MS = 10000, DECAY_MS = 60000;
   var curScale = 1;   // sim clock multiplier — rings expire at replay speed too
   var MAXR = 55, MINR = 9, MAXFILL = 0.30, MAXSTROKE = 0.9;
-  var TRKCOL = { owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+  var TRKCOL = { quad:"#38bdf8", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
   var rings   = {};    // dev -> { marker, last (client ms) }
   var tracks  = {};    // track_id -> { line, head, ctr, site }
   var lastNow = 0;     // server ms cursor for /api/map/state

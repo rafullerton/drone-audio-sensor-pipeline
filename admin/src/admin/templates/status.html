@@ -4,8 +4,17 @@
 <section class="window-bar">
     <span class="muted">Window:</span>
     {% for w in windows %}
-    <a class="winbtn {{ 'active' if w == window else '' }}" href="/?window={{ w }}">{{ {'day':'Day','month':'Month','all':'All'}[w] }}</a>
+    <a class="winbtn {{ 'active' if w == window else '' }}" href="/?window={{ w }}{% if site %}&amp;site={{ site | urlencode }}{% endif %}">{{ {'day':'Day','month':'Month','all':'All'}[w] }}</a>
     {% endfor %}
+    <form method="get" action="/" style="display:inline-flex; align-items:center; gap:6px; margin-left:14px">
+      <input type="hidden" name="window" value="{{ window }}">
+      <span class="muted">Site:</span>
+      <select name="site" onchange="this.form.submit()"
+              style="background:var(--bg,#0d1117);color:var(--text,#e6edf3);border:1px solid var(--line,#30363d);border-radius:6px;padding:3px 7px;font-size:13px">
+        <option value="">All sites</option>
+        {% for s in sites %}<option value="{{ s }}"{% if s == site %} selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </form>
 </section>
 
 <section>
