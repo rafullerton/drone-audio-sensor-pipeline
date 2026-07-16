@@ -119,13 +119,14 @@ OTHER_APPS_VCPU = 4.0
 # fixed services. Mirrors docs/COST_MODEL.md and the operator's crossover analysis.
 _FIXED_MO = 120.0
 _GOV = 1.3
-# Fleet-growth projection (docs/COST_MODEL.md, re-run 2026-07-03): a fixed
-# always-on floor plus a measured per-sensor hot-path slope. Used for the
-# "at 1,000 sensors" line on the status page — same CA-vs-VM formula as the
-# current line so the two are directly comparable (compute + fixed services;
-# excludes the platform/archive terms in COST_MODEL's all-in figure).
-_BASELINE_VCPU = 10.0     # always-on floor (min replicas + fixed apps)
-_PER_SENSOR_VCPU = 0.025  # measured: Silero VAD + Angels Envy + Phantom, per sensor
+# All-in year-1 Gov run-rate from docs/COST_MODEL.md's scaling table:
+#   monthly(Gov) = fixed baseline + per-sensor (compute ~0.025 vCPU + platform
+#   Cosmos/Storage/Log-Analytics + audio archive).
+# Reproduces the table (10→$559, 100→$1.03k, 300→$2.07k, 500→$3.1k, 1000→$5.7k/mo).
+# The per-sensor slope is exactly the storage/platform/archive growth the
+# compute-only CA/VM figures OMIT — which is why they run lower.
+_ALLIN_BASE_MO_GOV = 511.0
+_ALLIN_PER_SENSOR_MO_GOV = 5.19
 _PROJECT_SENSORS = 1000
 
 
@@ -147,7 +148,7 @@ def _server_status(replicas, pending: int, lag_s, mn: int, mx: int) -> str:
     return "baseline"
 
 
-def cost_estimate(servers: list[dict]) -> dict | None:
+def cost_estimate(servers: list[dict], sensor_count: int = 0) -> dict | None:
     """Annual cost at the CURRENTLY provisioned footprint: Container Apps vs a
     reserved-VM (AKS) alternative, with the savings (the KEDA-vs-VM crossover)."""
     if not servers:
@@ -165,21 +166,21 @@ def cost_estimate(servers: list[dict]) -> dict | None:
     vm_mo = 170 * n_vms + 73 + _FIXED_MO
     ca = round(ca_mo * 12 * _GOV)
     vm = round(vm_mo * 12 * _GOV)
-    # Projection to a 1,000-sensor fleet: always-on floor + per-sensor slope,
-    # same CA/VM formula so it's comparable to the current line above.
-    vcpu_1k = _BASELINE_VCPU + _PROJECT_SENSORS * _PER_SENSOR_VCPU
-    mem_1k = 2 * vcpu_1k
-    n_vms_1k = max(1, math.ceil(vcpu_1k / 8))
-    ca_1k = round((vcpu_1k * 62.2 + mem_1k * 7.78 + _FIXED_MO) * 12 * _GOV)
-    vm_1k = round((170 * n_vms_1k + 73 + _FIXED_MO) * 12 * _GOV)
+    # All-in year-1 Gov run-rate (compute + platform + audio archive) from the
+    # COST_MODEL.md per-sensor model — includes the storage/Cosmos/Log-Analytics +
+    # archive terms the compute-only CA/VM figures above omit. Current fleet + a
+    # 1,000-sensor projection.
+    n_now = max(0, int(sensor_count or 0))
+    def _allin(n):
+        return round((_ALLIN_BASE_MO_GOV + _ALLIN_PER_SENSOR_MO_GOV * n) * 12)
     return {
         "vcpu": round(vcpu, 2), "n_vms": n_vms,
+        # compute-only (infra choice, storage-agnostic) — the CA-vs-VM crossover:
         "ca_yr_gov": ca, "vm_yr_gov": vm,
         "savings_yr_gov": ca - vm, "crossed": vm < ca,
-        # Fleet-growth projection (~1,000 sensors) — see COST_MODEL.md.
-        "project_sensors": _PROJECT_SENSORS, "vcpu_1k": round(vcpu_1k, 1),
-        "n_vms_1k": n_vms_1k, "ca_yr_gov_1k": ca_1k, "vm_yr_gov_1k": vm_1k,
-        "saves_1k": ca_1k - vm_1k,
+        # all-in run-rate (what the fleet actually costs, incl. storage/archive):
+        "sensor_count": n_now, "project_sensors": _PROJECT_SENSORS,
+        "allin_yr_gov": _allin(n_now), "allin_yr_gov_1k": _allin(_PROJECT_SENSORS),
     }
 
 
@@ -201,6 +202,15 @@ class PipelineStatus:
         if self._raw is None:
             self._raw = aioredis.from_url(self._url, decode_responses=False)
         return self._raw
+
+    async def sensor_count(self) -> int:
+        """Live audio-sensor count (HLEN sensors:audio) — the fleet size the
+        all-in cost run-rate scales on. Best-effort: 0 on any failure."""
+        try:
+            r = await self._redis()
+            return int(await r.hlen("sensors:audio"))
+        except Exception:  # noqa: BLE001 — cost figure is best-effort
+            return 0
 
     @staticmethod
     def _dec(v):
