@@ -390,7 +390,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         )
 
     @app.get("/", response_class=HTMLResponse)
-    async def status_page(request: Request, window: str = "day"):
+    async def status_page(request: Request, window: str = "day", site: str = ""):
         p = await require(request)
         if window not in WINDOWS:
             window = "day"
@@ -400,8 +400,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         for v in voice:  # recent_voice doesn't normalize; do it so RBAC + UI match
             v["site"] = normalize_site(v.get("site"), v.get("device_id"), v.get("origin"))
         voice = filter_by_site(voice, p)
-        det_total = (await detections.count_recent(secs)) if p.sees_all else len(dets)
-        det_last_hour = (await detections.count_recent()) if p.sees_all else _nav_last_hour(dets, p)
+        # Site dropdown = sites present in the window; then narrow both tables.
+        sites = sorted({d["site"] for d in dets if d.get("site")})
+        if site:
+            dets = [d for d in dets if d.get("site") == site]
+            voice = [v for v in voice if v.get("site") == site]
+        det_total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
+        det_last_hour = (await detections.count_recent()) if (p.sees_all and not site) else _nav_last_hour(dets, p)
         return templates.TemplateResponse(
             request,
             "status.html",
@@ -410,19 +415,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "voice": voice[:100], "voice_total": len(voice), "cfg": cfg, "principal": p,
                 "window": window, "windows": list(WINDOWS.keys()),
                 "window_label": WINDOW_LABELS[window],
+                "sites": sites, "site": site,
                 "det_last_hour": det_last_hour,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
 
     @app.get("/detections", response_class=HTMLResponse)
-    async def detections_page(request: Request, window: str = "hour"):
+    async def detections_page(request: Request, window: str = "hour", site: str = ""):
         p = await require(request)
         if window not in WINDOWS:
             window = "hour"
         secs = WINDOWS[window]
         dets = filter_by_site(await detections.recent(secs), p)
-        total = (await detections.count_recent(secs)) if p.sees_all else len(dets)
+        # Site dropdown = sites present in the window; then narrow the rows.
+        sites = sorted({d["site"] for d in dets if d.get("site")})
+        if site:
+            dets = [d for d in dets if d.get("site") == site]
+        total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
         # Map points: detections with valid coordinates, for the right-hand map.
         pts = []
         for x in dets:
@@ -437,6 +447,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             {"cfg": cfg, "principal": p, "detections": dets, "det_total": total,
              "det_shown": len(dets), "window": window, "windows": list(WINDOWS.keys()),
              "window_label": WINDOW_LABELS[window], "map_points": pts, "map_cfg": map_cfg,
+             "sites": sites, "site": site,
              "detections_source": detections.source, "devices_source": devices.source},
         )
 

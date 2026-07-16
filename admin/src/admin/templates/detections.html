@@ -9,9 +9,18 @@
         write time. Showing {{ det_shown }}{% if det_total > det_shown %} of {{ det_total }}{% endif %}.
         Window:
         {% for w in windows %}
-            {% if w == window %}<strong>{{ w }}</strong>{% else %}<a href="/detections?window={{ w }}">{{ w }}</a>{% endif %}{% if not loop.last %} · {% endif %}
+            {% if w == window %}<strong>{{ w }}</strong>{% else %}<a href="/detections?window={{ w }}{% if site %}&amp;site={{ site | urlencode }}{% endif %}">{{ w }}</a>{% endif %}{% if not loop.last %} · {% endif %}
         {% endfor %}
     </p>
+    <form method="get" action="/detections" style="margin:0 0 12px; display:flex; align-items:center; gap:8px">
+      <input type="hidden" name="window" value="{{ window }}">
+      <label class="hint" for="det-site" style="margin:0">Site</label>
+      <select id="det-site" name="site" onchange="this.form.submit()"
+              style="background:var(--bg,#0d1117);color:var(--text,#e6edf3);border:1px solid var(--line,#30363d);border-radius:6px;padding:4px 8px;font-size:13px">
+        <option value="">All sites</option>
+        {% for s in sites %}<option value="{{ s }}"{% if s == site %} selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </form>
     {% if detections %}
     <div style="overflow-x:auto; max-width:100%">
     <table class="grid">
