@@ -492,9 +492,7 @@ def poll_blob() -> None:
                 # an early-sorting site (GE.*) starves later ones (SH.*) at the head of
                 # the queue. Concurrency drains the whole listed batch in parallel so
                 # no station backs up behind another.
-                blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
-                         if b.name.lower().endswith(".zip") and not b.name.startswith(("failed/", "held/"))]
-                blobs.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
+                blobs = _list_root_zips(cc)
                 # Publish the queue depth so the admin pipeline page can show "poller
                 # behind" (the head-of-line-blocking signal) without listing the blob
                 # container itself. Cheap: one hset folded into the liveness stat.
@@ -521,6 +519,25 @@ def _queue_client():
     return QueueClient(QUEUE_HOST, queue_name=QUEUE_NAME, credential=ACCOUNT_KEY)
 
 
+
+def _list_root_zips(cc):
+    """Shallow-list ONLY root-level *.zip blobs. Azure listing is prefix-
+    inclusive, so a flat list_blobs() enumerates the whole container — including
+    the tens of thousands of retained held/ zips — turning a "cheap" pass into a
+    multi-page, tens-of-seconds crawl (2026-07-16: 27.7k held/ blobs pushed
+    discovery latency to ~28 s and produced the sawtooth backlog). The '/'
+    delimiter makes the service return held// failed/ as single prefix stubs
+    instead of their contents."""
+    from azure.storage.blob import BlobPrefix
+    out = []
+    for b in cc.walk_blobs(delimiter="/"):
+        if isinstance(b, BlobPrefix):
+            continue                      # held/, failed/ — skipped server-side
+        if b.name.lower().endswith(".zip"):
+            out.append((b.name, b.last_modified))
+    out.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
+    return out
+
 def dispatch_loop() -> None:
     """ONE replica: list the container, enqueue each new blob name exactly once.
     No download, no processing — a list pass is milliseconds, so discovery
@@ -536,12 +553,11 @@ def dispatch_loop() -> None:
         _stat(mapping={"last_poll_ms": int(time.time() * 1000),
                        "mode": "dispatch", "queue_depth": depth})
         try:
-            blobs = [(b.name, b.last_modified) for b in cc.list_blobs()
-                     if b.name.lower().endswith(".zip") and not b.name.startswith(("failed/", "held/"))]
-            # Fair order (oldest upload first) so a surge from one station
-            # doesn't starve others at the head of the queue.
-            blobs.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
-            _stat(mapping={"inbound_backlog": len(blobs)})
+            t_list = time.time()
+            # Shallow root-only listing (fair order: oldest upload first).
+            blobs = _list_root_zips(cc)
+            _stat(mapping={"inbound_backlog": len(blobs),
+                           "list_ms": int((time.time() - t_list) * 1000)})
             enq = 0
             for name, lm in blobs:
                 if _stop_poll.is_set():
