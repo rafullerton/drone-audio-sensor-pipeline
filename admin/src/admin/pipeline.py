@@ -132,6 +132,14 @@ _PROJECT_SENSORS = 1000
 # 1,000-sensor fleet: always-on floor + measured per-sensor hot-path vCPU.
 _BASELINE_VCPU = 10.0
 _PER_SENSOR_VCPU = 0.025
+# Idle-aware Container Apps compute: the warm min-replica baseline (10 vCPU /
+# 20 GiB) bills at the IDLE rate — COST_MODEL.md floor ~$259/mo commercial — and
+# each sensor's hot-path load bills at the ACTIVE all-in rate (active vCPU $62.2 +
+# its 2 GiB mem $15.56 = $77.76/vCPU-mo). Billing the whole footprint at the active
+# rate (the old model) over-charged idle replicas ~3× and pushed the compute-only
+# figure ABOVE the all-in run-rate — impossible, since compute is a subset of it.
+_CA_IDLE_FLOOR_MO = 259.0
+_ACTIVE_PER_VCPU_MO = 77.76
 
 
 def _server_status(replicas, pending: int, lag_s, mn: int, mx: int) -> str:
@@ -153,48 +161,40 @@ def _server_status(replicas, pending: int, lag_s, mn: int, mx: int) -> str:
 
 
 def cost_estimate(servers: list[dict], sensor_count: int = 0) -> dict | None:
-    """Annual cost at the CURRENTLY provisioned footprint: Container Apps vs a
-    reserved-VM (AKS) alternative, with the savings (the KEDA-vs-VM crossover)."""
+    """Annual Gov cost for the fleet: the all-in run-rate (compute + platform +
+    archive) plus the compute-only Container-Apps-vs-reserved-VM comparison, for
+    the current fleet and a 1,000-sensor projection. Compute is idle-aware (warm
+    baseline at the idle rate, per-sensor load at the active rate), so the
+    compute-only figures always stay BELOW the all-in run-rate they're part of."""
     if not servers:
         return None
     import math
-    # A stage with no active consumers (idle/quiet) still runs at its min, so use
-    # min as the floor when the live count is unknown — don't undercount the cost.
-    def _n(s):
-        r = s.get("replicas")
-        return r if r is not None else s.get("min", 0)
-    vcpu = sum(_n(s) * CPU_PER_APP.get(s["app"], 0.5) for s in servers) + OTHER_APPS_VCPU
-    mem = 2 * vcpu
-    ca_mo = vcpu * 62.2 + mem * 7.78 + _FIXED_MO
-    n_vms = max(1, math.ceil(vcpu / 8))
-    vm_mo = 170 * n_vms + 73 + _FIXED_MO
-    ca = round(ca_mo * 12 * _GOV)
-    vm = round(vm_mo * 12 * _GOV)
-    # All-in year-1 Gov run-rate (compute + platform + audio archive) from the
-    # COST_MODEL.md per-sensor model — includes the storage/Cosmos/Log-Analytics +
-    # archive terms the compute-only CA/VM figures above omit. Current fleet + a
-    # 1,000-sensor projection.
     n_now = max(0, int(sensor_count or 0))
-    def _allin(n):
+
+    def _allin(n):   # compute + platform + archive, Gov/yr (COST_MODEL run-rate)
         return round((_ALLIN_BASE_MO_GOV + _ALLIN_PER_SENSOR_MO_GOV * n) * 12)
-    # Reserved-VM (pre-allocated) compute alternative at a 1,000-sensor fleet, same
-    # formula as the current line — compute only, so storage/platform cancels in
-    # the savings delta.
-    vcpu_1k = _BASELINE_VCPU + _PROJECT_SENSORS * _PER_SENSOR_VCPU
-    mem_1k = 2 * vcpu_1k
-    n_vms_1k = max(1, math.ceil(vcpu_1k / 8))
-    ca_1k = round((vcpu_1k * 62.2 + mem_1k * 7.78 + _FIXED_MO) * 12 * _GOV)
-    vm_1k = round((170 * n_vms_1k + 73 + _FIXED_MO) * 12 * _GOV)
+
+    def _ca(n):      # Container Apps compute, Gov/yr — idle floor + active per-sensor
+        return round((_CA_IDLE_FLOOR_MO + _PER_SENSOR_VCPU * n * _ACTIVE_PER_VCPU_MO
+                      + _FIXED_MO) * 12 * _GOV)
+
+    def _nvms(n):
+        return max(1, math.ceil((_BASELINE_VCPU + _PER_SENSOR_VCPU * n) / 8))
+
+    def _vm(n):      # reserved-VM (pre-allocated) compute, Gov/yr
+        return round((170 * _nvms(n) + 73 + _FIXED_MO) * 12 * _GOV)
+
+    ca, vm = _ca(n_now), _vm(n_now)
+    ca_1k, vm_1k = _ca(_PROJECT_SENSORS), _vm(_PROJECT_SENSORS)
     return {
-        "vcpu": round(vcpu, 2), "n_vms": n_vms,
-        # compute-only (infra choice, storage-agnostic) — reserved-VM savings:
-        "ca_yr_gov": ca, "vm_yr_gov": vm,
-        "savings_yr_gov": ca - vm, "crossed": vm < ca,
-        "ca_yr_gov_1k": ca_1k, "vm_yr_gov_1k": vm_1k, "n_vms_1k": n_vms_1k,
-        "saves_1k": ca_1k - vm_1k, "crossed_1k": vm_1k < ca_1k,
         # all-in run-rate (what the fleet actually costs, incl. storage/archive):
         "sensor_count": n_now, "project_sensors": _PROJECT_SENSORS,
         "allin_yr_gov": _allin(n_now), "allin_yr_gov_1k": _allin(_PROJECT_SENSORS),
+        # compute-only (infra choice, storage-agnostic) — reserved-VM savings:
+        "ca_yr_gov": ca, "vm_yr_gov": vm, "n_vms": _nvms(n_now),
+        "savings_yr_gov": ca - vm, "crossed": vm < ca,
+        "ca_yr_gov_1k": ca_1k, "vm_yr_gov_1k": vm_1k, "n_vms_1k": _nvms(_PROJECT_SENSORS),
+        "saves_1k": ca_1k - vm_1k, "crossed_1k": vm_1k < ca_1k,
     }
 
 

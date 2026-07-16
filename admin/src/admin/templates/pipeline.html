@@ -130,7 +130,7 @@
           <td>{% if cost.crossed_1k %}<span class="good">saves ${{ "{:,}".format(cost.saves_1k) }}/yr</span>{% else %}<span class="hint">Container Apps cheaper</span>{% endif %}</td></tr>
     </tbody>
   </table>
-  <p class="hint">Compute only — the storage / Cosmos / Log-Analytics / archive terms in the all-in figures above are unchanged by the Container-Apps-vs-VM choice, so they cancel in the savings. Reserved-VM wins once constant load fills ~1 VM (~250–300 sensors); see docs/COST_MODEL.md.</p>
+  <p class="hint">Compute only — a subset of the all-in run-rate above (storage / Cosmos / Log-Analytics / archive are the same for either infra choice, so they cancel in the savings). Container Apps bills warm min-replicas at the idle rate, so it's near break-even at today's fleet; the reserved-VM saving grows with sustained load{% if cost.saves_1k > 0 %}, reaching ~${{ "{:,}".format(cost.saves_1k) }}/yr at {{ "{:,}".format(cost.project_sensors) }} sensors{% endif %}. See docs/COST_MODEL.md.</p>
   {% endif %}
 
   <h2>Operator reports (last {{ reports|length }})</h2>
