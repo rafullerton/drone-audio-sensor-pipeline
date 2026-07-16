@@ -171,6 +171,7 @@ class RedisSink:
             message_id=message_id, boot_id=boot_id, kid=kid,
             signature_verified=signature_verified, transport=transport,
         )
+        await self._record_latency(device_id, captured_ms)
         return await self._client.xadd(
             stream_key or self._cfg.stream_key, fields,
             maxlen=self._cfg.maxlen, approximate=True,
@@ -238,6 +239,7 @@ class RedisSink:
         result = await self._client.eval(REPLAY_SCRIPT, len(keys), *keys, *args)
         status = result[0].decode() if isinstance(result[0], bytes) else result[0]
         if status == "OK":
+            await self._record_latency(device_id, captured_ms)
             return result[1]
         raise ReplayRejected(status)
 
@@ -323,6 +325,29 @@ class RedisSink:
                                     json.dumps(rec, separators=(",", ":")))
         except Exception as exc:  # noqa: BLE001
             log.debug("soh write failed: %s", exc)
+
+    async def _record_latency(self, device_id: str, captured_ms: int) -> None:
+        """Per-device delivery latency = received_ms(now, server clock) -
+        captured_ms(device clock), for the admin. Makes "odd latency" visible; a
+        NEGATIVE value flags a device whose clock runs AHEAD (TimeSync not holding).
+        One HSET per burst; a smoothed EWMA rides alongside the last sample.
+        Best-effort — a metric write must never break ingestion."""
+        if self._client is None or not device_id or not captured_ms:
+            return
+        now = int(time.time() * 1000)
+        lat = now - int(captured_ms)
+        try:
+            prev = await self._client.hget(self._cfg.latency_hash, device_id)
+            ewma = lat
+            if prev:
+                try:
+                    ewma = round(0.8 * json.loads(prev).get("ewma_ms", lat) + 0.2 * lat)
+                except Exception:  # noqa: BLE001
+                    pass
+            await self._client.hset(self._cfg.latency_hash, device_id, json.dumps(
+                {"last_ms": lat, "ewma_ms": ewma, "at": now}, separators=(",", ":")))
+        except Exception as exc:  # noqa: BLE001
+            log.debug("latency write failed: %s", exc)
 
     async def close(self) -> None:
         if self._client is not None:

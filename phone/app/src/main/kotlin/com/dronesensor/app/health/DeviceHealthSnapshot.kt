@@ -101,6 +101,7 @@ object DeviceHealthSnapshot {
         captureActive: Boolean? = null,
         captureRestarts: Int? = null,
         captureEscalations: Int? = null,
+        captureRecycles: Int? = null,
         // Physical mic in use: "wired-headset" = external 3.5mm mic, "builtin" =
         // on-board mic. Lets the admin show which units are on an external mic.
         audioInput: String? = null,
@@ -112,6 +113,7 @@ object DeviceHealthSnapshot {
             "captureActive" to captureActive,
             "captureRestarts" to captureRestarts,
             "captureEscalations" to captureEscalations,
+            "captureRecycles" to captureRecycles,
             "audioInput" to audioInput,
             // App version for the admin Sensors/Registered page (was lost when SoH
             // moved off the IoT twin to the signed /v1/soh path).

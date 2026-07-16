@@ -171,6 +171,9 @@ class Config:
     keystate_hash: str = field(default_factory=lambda: _env("KEYSTATE_HASH", "sensors:keystate"))
     # Signed SoH (battery/temp/charging/RSSI) — the IoT-twin SoH replacement.
     soh_hash: str = field(default_factory=lambda: _env("SOH_HASH", "sensors:soh"))
+    # Per-device delivery latency (received_ms - captured_ms) for the admin — makes
+    # "odd latency" visible; a NEGATIVE value flags a device clock running ahead.
+    latency_hash: str = field(default_factory=lambda: _env("LATENCY_HASH", "sensors:latency"))
 
     # Device registry (Cosmos). When COSMOS_ENDPOINT is set, ingest builds a
     # CosmosDeviceRegistry (passwordless via DefaultAzureCredential) -> a
