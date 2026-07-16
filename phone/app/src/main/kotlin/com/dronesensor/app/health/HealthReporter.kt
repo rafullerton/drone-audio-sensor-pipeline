@@ -56,6 +56,7 @@ class HealthReporter(
                     captureActive = producer.isActive.value,
                     captureRestarts = watchdog?.restartCount?.value,
                     captureEscalations = watchdog?.escalationCount?.value,
+                    captureRecycles = watchdog?.recycleCount?.value,
                     audioInput = producer.audioInput.value,
                 )
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill

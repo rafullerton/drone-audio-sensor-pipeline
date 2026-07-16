@@ -50,6 +50,10 @@
 .mic-badge { display: inline-block; font-size: 0.8em; cursor: help; color: #9aa4b2; }
 .mic-ext { color: #2fbf71; font-weight: 600; } /* external 3.5mm mic */
 .mic-dead { color: #e05c42; font-weight: 600; } /* capture not active */
+.lat-badge { display: inline-block; font-size: 0.8em; cursor: help; margin-left: 2px; }
+.lat-ok { color: #9aa4b2; }
+.lat-warn { color: #d9a441; font-weight: 600; }   /* >5s delivery latency */
+.lat-bad { color: #e05c42; font-weight: 600; }     /* >20s or clock-ahead */
 .soh-detail { color: var(--muted, #8b98a5); font-size: 0.85em; }
 .soh-warn { color: #e05c42; }
 #site-filter { background: var(--bg); color: var(--text); border: 1px solid var(--line);

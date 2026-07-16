@@ -49,7 +49,11 @@
     <td>{% if s.edge %}<span class="muted" title="on-device detector (Stillhouse) — heartbeats via SoH, no continuous audio; last SoH {{ s.last_soh_ms | ms }}">edge · SoH only</span>{% else %}{{ s.last_audio_ms | ms }}
         {%- if s.audio_input == 'wired-headset' %} <span class="mic-badge mic-ext" title="capturing from an EXTERNAL 3.5mm mic (wired headset input)">&#127908; ext mic</span>
         {%- elif s.audio_input and s.audio_input != 'builtin' %} <span class="mic-badge" title="mic input: {{ s.audio_input }}">&#127908; {{ s.audio_input }}</span>{% endif %}
-        {%- if s.capture_active is false %} <span class="mic-badge mic-dead" title="capture is NOT active — mic not producing audio{% if s.capture_escalations %}; escalations={{ s.capture_escalations }}{% endif %}">&#9888; mic down</span>{% endif %}{% endif %}</td>
+        {%- if s.capture_active is false %} <span class="mic-badge mic-dead" title="capture is NOT active — mic not producing audio{% if s.capture_escalations %}; escalations={{ s.capture_escalations }}{% endif %}">&#9888; mic down</span>{% endif %}
+        {%- if s.delivery_latency_ewma_ms is number %}
+          {%- set lat_s = (s.delivery_latency_ewma_ms / 1000.0) %}
+          {%- set lat_cls = 'lat-bad' if (lat_s < -3 or lat_s > 20) else ('lat-warn' if lat_s > 5 else 'lat-ok') %}
+          <span class="lat-badge {{ lat_cls }}" title="delivery latency (ingest received - device captured), smoothed; last {{ '%.1f'|format(s.delivery_latency_ms / 1000.0) if s.delivery_latency_ms is number else '?' }}s. Negative = device clock running AHEAD (TimeSync not holding).">&#916;{{ '%.1f'|format(lat_s) }}s</span>{% endif %}{% endif %}</td>
 </tr>
 <tr class="soh-row" id="soh-row-{{ s.device_id }}" hidden>
     <td colspan="12"><div class="soh-panel" data-dev="{{ s.device_id }}"{% if s.key_enrolled_ms %} data-key-reg="{{ s.key_enrolled_ms }}"{% endif %}{% if s.key_expires_ms %} data-key-exp="{{ s.key_expires_ms }}"{% endif %}></div></td>

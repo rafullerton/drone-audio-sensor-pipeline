@@ -155,12 +155,23 @@ class SensorsRepo:
             raw = await self._r.hgetall("sensors:soh")
         except Exception:
             return {}
+        # Per-device delivery latency (ingest received_ms - device captured_ms).
+        try:
+            lat_raw = await self._r.hgetall("sensors:latency")
+        except Exception:
+            lat_raw = {}
         out: dict[str, dict] = {}
         for dev, blob in raw.items():
             try:
                 d = json.loads(blob)
             except (TypeError, ValueError):
                 continue
+            lat = {}
+            if dev in lat_raw:
+                try:
+                    lat = json.loads(lat_raw[dev])
+                except (TypeError, ValueError):
+                    lat = {}
             bp = d.get("batteryPercent")
             temp_dc = d.get("batteryTemperatureDeciC")
             out[dev] = {
@@ -192,7 +203,12 @@ class SensorsRepo:
                 "capture_active": d.get("captureActive"),
                 "capture_restarts": d.get("captureRestarts"),
                 "capture_escalations": d.get("captureEscalations"),
+                "capture_recycles": d.get("captureRecycles"),
                 "audio_input": d.get("audioInput"),
+                # Delivery latency from the ingest (received - captured); negative =
+                # device clock ahead. ewma is the smoothed value for the row badge.
+                "delivery_latency_ms": lat.get("last_ms"),
+                "delivery_latency_ewma_ms": lat.get("ewma_ms"),
                 # Monitor↔gov pairing inputs (Gauger health monitors report these).
                 "monitor_type": d.get("monitorType"),
                 "enrollment_id": d.get("enrollmentId"),
