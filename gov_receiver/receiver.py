@@ -109,7 +109,9 @@ POLL_ENABLED = os.environ.get("RECV_POLL_ENABLED", "1").strip().lower() in ("1",
 QUAD_STREAM = os.environ.get("RECV_QUAD_STREAM", "audio_bursts")
 OWA_STREAM = os.environ.get("RECV_OWA_STREAM",
                             os.environ.get("RECV_STREAM", "audio_bursts_owa"))
-MAXLEN = int(os.environ.get("RECV_MAXLEN", "2000"))          # OWA ring (ours alone)
+MAXLEN = int(os.environ.get("RECV_MAXLEN", "10000"))         # OWA ring (ours alone;
+# raised 2000->10000 2026-07-16 now that the archiver consumes audio_bursts_owa —
+# a small ring could trim unread bursts if the archiver briefly falls behind)
 # No-position stations (Null Island): FULLY ingested — bursts land on this ring,
 # which NO detector consumes (a detection without a position is junk), so they
 # get liveness/SoH/metadata/counts like any station, minus detection. A pin in
