@@ -33,6 +33,9 @@ class Burst:
     # and populates is_voice/voice_score below. See consumer.fetch_voice_verdicts
     # and main._apply_voice_verdicts.
     msg_id: bytes | None = None
+    # Which Redis stream this burst was read from — the ack must go back to that
+    # stream's group PEL. Blank = the main burst ring.
+    src_stream: str = ""
     # Voice gate TAGS (doesn't strip). The archiver strips a voice burst only if
     # no confirmed detection lands within the suppression window — see
     # main._strip_voice. Defaults are PII-safe-neutral until the verdict join
@@ -58,6 +61,9 @@ class HourBucket:
     # Whole bucket is pre-vetted segment audio (all its bursts came from the
     # audio_segments ring) — skip voice logic + ack to the segments stream.
     bypass_voice: bool = False
+    # Redis stream all this bucket's ids belong to (part of the batcher key),
+    # so the flush acks to the right group.
+    src_stream: str = ""
     bursts: list[Burst] = field(default_factory=list)
     msg_ids: list[bytes] = field(default_factory=list)  # stream ids to ack on flush
     # Stream ids already in this bucket — the dedup guard. The reclaim can

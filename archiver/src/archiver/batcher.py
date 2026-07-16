@@ -40,7 +40,7 @@ class Batcher:
         # bypass_voice is part of the key so a bucket's ids all belong to ONE
         # stream (segments vs audio_bursts) — the flush acks the whole bucket to
         # the right group, and segment audio never mixes with cascade audio.
-        key = (b.device_id, bucket_start, b.bypass_voice)
+        key = (b.device_id, bucket_start, b.bypass_voice, b.src_stream)
         bucket = self._buckets.get(key)
         if bucket is None:
             bucket = HourBucket(
@@ -50,6 +50,7 @@ class Batcher:
                 opened_monotonic=time.monotonic(),
                 bucket_start=bucket_start,
                 bypass_voice=b.bypass_voice,
+                src_stream=b.src_stream,
             )
             self._buckets[key] = bucket
         bucket.add(b, msg_id)
