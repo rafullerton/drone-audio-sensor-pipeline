@@ -58,6 +58,14 @@ object GaugerHealth {
         putOs(out)
         putCellQuality(context, out)
         out["dozeExempt"] = dozeExempt(context)
+        // Is the display interactive (screen on)? The backlight is 1-3 W — orders of
+        // magnitude more than anything this SoH-only app does — so a phone running
+        // hot with screenOn=true points at the display, not the app. Diagnostic only.
+        runCatching {
+            ContextCompat.getSystemService(context, PowerManager::class.java)?.let {
+                out["screenOn"] = it.isInteractive
+            }
+        }
         putIdentity(context, out)
         putLocation(out, location)
         return out
