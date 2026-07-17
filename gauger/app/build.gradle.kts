@@ -16,8 +16,8 @@ android {
         applicationId = "com.connectivity.monitor"
         minSdk = 28
         targetSdk = 34
-        versionCode = 11
-        versionName = "GG 1.11"
+        versionCode = 13
+        versionName = "GG 1.13"
 
         // Provisioning baked at build time (gradle -P), same enrollment contract
         // as Bonded/Stillhouse: only the ingest URL is needed; site + device id
