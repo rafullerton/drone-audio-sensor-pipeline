@@ -16,12 +16,18 @@ android {
         applicationId = "com.connectivity.monitor"
         minSdk = 28
         targetSdk = 34
-        versionCode = 10
-        versionName = "GG 1.10"
+        versionCode = 11
+        versionName = "GG 1.11"
 
         // Provisioning baked at build time (gradle -P), same enrollment contract
         // as Bonded/Stillhouse: only the ingest URL is needed; site + device id
         // are assigned server-side at enrollment.
+        // ⚠️ DEPLOYMENT BUILDS MUST PASS -PingestUrl. AppConfig.ingestUrl reads
+        // saved prefs ELSE this baked DEFAULT_INGEST_URL — there is NO managed-config
+        // path for the URL (Knox pushes only enrollment_otp). So a build WITHOUT
+        // -PingestUrl has an EMPTY base URL: a fresh/re-flashed install has nowhere
+        // to connect and hangs at "Connecting…" (an update-in-place survives on its
+        // saved prefs, hiding the bug — that's exactly what stranded BENCH-002).
         val pIngestUrl   = (project.findProperty("ingestUrl") as String?) ?: ""
         val pIngestToken = (project.findProperty("ingestToken") as String?) ?: ""
         val pOrigin      = (project.findProperty("origin") as String?) ?: "device"
