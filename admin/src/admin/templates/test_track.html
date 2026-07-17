@@ -141,6 +141,7 @@
     .sim-panel { width:auto; max-height:32vh; }
     #sim-map { height:52vh; min-height:300px; }
   }
+  .trk-head { background:none; border:none; }
   .leaflet-control-layers { background:#161b22; color:var(--text); border:1px solid var(--line); }
   .leaflet-control-layers label { color:var(--text); }
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
@@ -197,6 +198,29 @@
   var curScale = 1;   // sim clock multiplier — rings expire at replay speed too
   var MAXR = 55, MINR = 9, MAXFILL = 0.30, MAXSTROKE = 0.9;
   var TRKCOL = { quad:"#38bdf8", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+
+  // Directional head marker: a chevron rotated to heading_deg (bearing from N).
+  // Hovering / near-zero speed or no heading -> a plain dot (direction is
+  // meaningless). Tentative (2-sensor hint) tracks draw dimmer. CSP-clean:
+  // inline SVG divIcon, no external assets.
+  var HEAD_MIN_SPEED = 1.5;  // m/s below this, heading is noise -> show a dot
+  function headMarker(pt, pr, color) {
+    var tent = pr.state === "tentative";
+    var op = tent ? 0.55 : 1.0;
+    var hdg = pr.heading_deg, spd = pr.speed_mps;
+    var html;
+    if (hdg == null || spd == null || spd < HEAD_MIN_SPEED) {
+      html = '<div style="width:12px;height:12px;border-radius:50%;background:' +
+             color + ';border:1.5px solid #0b0f14;opacity:' + op + '"></div>';
+    } else {
+      html = '<div style="transform:rotate(' + hdg + 'deg);opacity:' + op + '">' +
+             '<svg width="20" height="20" viewBox="0 0 20 20">' +
+             '<path d="M10 1 L18 18 L10 13 L2 18 Z" fill="' + color +
+             '" stroke="#0b0f14" stroke-width="1.2" stroke-linejoin="round"/></svg></div>';
+    }
+    return L.divIcon({ html: html, className: "trk-head",
+                       iconSize: [20, 20], iconAnchor: [10, 10] });
+  }
   var rings   = {};    // dev -> { marker, last (client ms) }
   var tracks  = {};    // track_id -> { line, head, ctr, site }
   var lastNow = 0;     // server ms cursor for /api/map/state
@@ -502,15 +526,14 @@
                                      opacity:tent ? 0.45 : 0.7,
                                      dashArray:tent ? "2 8" : "4 6",
                                      fillColor:col, fillOpacity:tent ? 0.07 : 0.14 }),
-          head: L.circleMarker(headPt,
-                  { radius:6, color:"#0b0f14", weight:1.5, fillColor:col, fillOpacity:1 }),
+          head: L.marker(headPt, { icon: headMarker(headPt, pr, col) }),
           ctr: L.polyline(ctr, { color:col, weight:2, opacity:0.75, dashArray:"1 6" }),
         };
         tr.line.bindPopup(label); tr.head.bindPopup(label); tr.ctr.bindPopup(label);
       } else {
         tr.site = pr.site || "";
         tr.line.setLatLngs(latlngs); tr.line.setStyle({ color:col, fillColor:col });
-        tr.head.setLatLng(headPt); tr.head.setStyle({ fillColor:col });
+        tr.head.setLatLng(headPt); tr.head.setIcon(headMarker(headPt, pr, col));
         tr.ctr.setLatLngs(ctr); tr.ctr.setStyle({ color:col });
         tr.line.setPopupContent(label); tr.head.setPopupContent(label);
         tr.ctr.setPopupContent(label);
