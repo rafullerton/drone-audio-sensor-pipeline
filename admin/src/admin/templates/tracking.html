@@ -72,7 +72,7 @@
   .trk-table tr:last-child td { border-bottom:none; }
   .cls-pill { display:inline-block; padding:2px 7px; border-radius:4px; font-size:11px;
     font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
-  .cls-quad { background:rgba(56,189,248,.18); color:#38bdf8; }
+  .cls-quad { background:rgba(34,211,238,.22); color:#22d3ee; }
   .cls-owa { background:rgba(255,46,99,.18); color:#ff2e63; }
   .cls-car { background:rgba(245,158,11,.18); color:#f59e0b; }
   .cls-uncertain { background:rgba(139,152,165,.18); color:#8b98a5; }
@@ -102,7 +102,7 @@
   "use strict";
   var MC      = {{ map_cfg | tojson }};
   var POLL_MS = {{ poll_ms }};
-  var TRKCOL = { quad:"#38bdf8", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+  var TRKCOL = { quad:"#22d3ee", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
 
   var RADIUS_M = { quad: 300, owa: 10000 };
   var INIT_SENSORS = {{ sensors | tojson }};
