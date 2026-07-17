@@ -83,6 +83,7 @@
   .st-poss  { background:rgba(96,165,250,.16); color:#60a5fa; }
   tr.trk-ended td { opacity:.62; }
   #trk-map { flex:1; border-radius:8px; background:#0d1117; min-height:480px; }
+  .trk-head { background:none; border:none; }
   .leaflet-control-layers { background:#161b22; color:var(--text); border:1px solid var(--line); }
   .leaflet-control-layers label { color:var(--text); }
   .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:#161b22; color:var(--text); }
@@ -103,6 +104,30 @@
   var MC      = {{ map_cfg | tojson }};
   var POLL_MS = {{ poll_ms }};
   var TRKCOL = { quad:"#22d3ee", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+
+  // Directional head marker: a chevron rotated to heading_deg (bearing from N).
+  // Hovering / near-zero speed or no heading -> a plain dot (direction is
+  // meaningless). Tentative (2-sensor hint) tracks draw dimmer, matching the
+  // corridor. CSP-clean: inline SVG divIcon, no external assets.
+  var HEAD_MIN_SPEED = 1.5;  // m/s below this, heading is noise -> show a dot
+  function headMarker(pt, pr, color) {
+    var tent = pr.state === "tentative";
+    var op = tent ? 0.55 : 1.0;
+    var hdg = pr.heading_deg, spd = pr.speed_mps;
+    var html;
+    if (hdg == null || spd == null || spd < HEAD_MIN_SPEED) {
+      html = '<div style="width:12px;height:12px;border-radius:50%;background:' +
+             color + ';border:1.5px solid #0b0f14;opacity:' + op + '"></div>';
+    } else {
+      // chevron points "up" at rotate(0); CSS rotates it clockwise to bearing
+      html = '<div style="transform:rotate(' + hdg + 'deg);opacity:' + op + '">' +
+             '<svg width="20" height="20" viewBox="0 0 20 20">' +
+             '<path d="M10 1 L18 18 L10 13 L2 18 Z" fill="' + color +
+             '" stroke="#0b0f14" stroke-width="1.2" stroke-linejoin="round"/></svg></div>';
+    }
+    return L.divIcon({ html: html, className: "trk-head",
+                       iconSize: [20, 20], iconAnchor: [10, 10] });
+  }
 
   var RADIUS_M = { quad: 300, owa: 10000 };
   var INIT_SENSORS = {{ sensors | tojson }};
@@ -204,8 +229,7 @@
           line: L.polygon(latlngs, { color:c, weight:tent ? 1.5 : 2, opacity:lineOp,
                                       dashArray:tent ? "2 8" : "4 6",
                                       fillColor:c, fillOpacity:fillOp }),
-          head: L.circleMarker(headPt, { radius:7, color:"#0b0f14", weight:1.5,
-                                          fillColor:c, fillOpacity:tent ? 0.55 : 1 }),
+          head: L.marker(headPt, { icon: headMarker(headPt, pr, c) }),
           ctr: L.polyline(ctr, { color:c, weight:2, opacity:tent ? 0.4 : 0.65,
                                  dashArray:"1 6" }),
         };
@@ -215,7 +239,7 @@
       } else {
         tr.props = pr;
         tr.line.setLatLngs(latlngs); tr.line.setStyle({ color:c, fillColor:c });
-        tr.head.setLatLng(headPt); tr.head.setStyle({ fillColor:c });
+        tr.head.setLatLng(headPt); tr.head.setIcon(headMarker(headPt, pr, c));
         tr.ctr.setLatLngs(ctr); tr.ctr.setStyle({ color:c });
         tr.line.setPopupContent(popup); tr.head.setPopupContent(popup); tr.ctr.setPopupContent(popup);
       }
