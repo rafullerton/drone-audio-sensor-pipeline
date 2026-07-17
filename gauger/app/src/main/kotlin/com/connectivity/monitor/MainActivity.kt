@@ -1,5 +1,7 @@
 package com.connectivity.monitor
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Handler
@@ -10,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.connectivity.monitor.databinding.ActivityMainBinding
 import com.connectivity.monitor.identity.DeviceIdentity
@@ -34,11 +37,25 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
-        // NO prompts. These phones are unmonitored (headless/kiosk) — a dialog would
-        // just hang forever with no one to tap it. The location grant and the Doze/
-        // battery exemption are applied SILENTLY by MonitorService when it holds
-        // device-owner rights (USB-provisioned units), or by Knox policy otherwise.
+        // The Doze/battery exemption stays silent (MonitorService device-owner grant
+        // or Knox policy) — a battery dialog on a headless phone is useless. But
+        // LOCATION we DO request: Knox is the DPC so the app can't self-grant, and
+        // the silent path only works if the Knox "Location=Grant" policy is set —
+        // which a fresh reload often lacks. Requesting it lets an operator on an
+        // ATTENDED load (Knox Remote Support) tap Allow; an unattended phone just
+        // ignores the dialog and keeps reporting SoH. Fires only if not already held.
         MonitorService.start(this)
+        requestLocationIfMissing()
+    }
+
+    /** One-shot location request — see onCreate. Never blocks; app runs regardless. */
+    private fun requestLocationIfMissing() = runCatching {
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (fine != PackageManager.PERMISSION_GRANTED && coarse != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
+        }
     }
 
     override fun onResume() { super.onResume(); handler.post(ticker) }
@@ -176,6 +193,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val REQ_LOCATION = 0x10C
         private val SECTIONS: List<Pair<String, List<String>>> = listOf(
             "Identity" to listOf("monitorType", "enrollmentId", "imei", "androidId", "appVersion", "deviceType"),
             "Battery" to listOf("batteryPercent", "batteryGaugePct", "charging", "batteryPlugged",
