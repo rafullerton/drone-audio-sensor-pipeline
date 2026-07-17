@@ -321,12 +321,24 @@ class MonitorService : Service() {
     }
 
     /** (Re)assert the foreground service with the correct type for the permissions
-     *  currently held. Safe to call repeatedly — it just updates the notification. */
+     *  currently held. Safe to call repeatedly — it just updates the notification.
+     *  Once location is GRANTED, fgsType() adds the location type — but Android 14
+     *  forbids starting a location-typed FGS from a background-ineligible state even
+     *  WITH the permission ("must be in the eligible state/exemptions"). That threw
+     *  a SecurityException on service create right after the Knox Location=Grant
+     *  policy landed. So catch it and fall back to DATA_SYNC only: the service
+     *  survives, and location upgrades on the next post from an eligible state. */
     private fun postForeground(text: String) {
         lastNotifText = text
         val n = buildNotification(text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startForeground(NOTIF_ID, n, fgsType())
-        else startForeground(NOTIF_ID, n)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) { startForeground(NOTIF_ID, n); return }
+        try {
+            startForeground(NOTIF_ID, n, fgsType())
+        } catch (e: Exception) {
+            Log.w(TAG, "FGS start with location type rejected (background-ineligible); data-sync only: ${e.message}")
+            runCatching { startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) }
+                .onFailure { Log.e(TAG, "FGS start failed even data-sync: ${it.message}") }
+        }
     }
 
     /** Create the notification channel ONCE at startup (not per heartbeat). */
