@@ -36,6 +36,10 @@ def _map(d: dict) -> dict:
         "cpu_usage_pct": d.get("cpuUsagePercent"),
         "cpu_temp_c": d.get("cpuTempC"),
         "gpu_temp_c": d.get("gpuTempC"),
+        # Screen on/off — drawn as a top ribbon on the SoH history. NOTE: the phone
+        # (Gauger) must send `screenOn` in the SoH payload; absent today, so this is
+        # None until the phone app adds it, and the ribbon renders nothing.
+        "screen_on": (bool(d["screenOn"]) if d.get("screenOn") is not None else None),
         # Rich monitor (Gauger) trends: thermal headroom (0..1+, throttling ≥1) and
         # battery current in mA (signed — negative = draining under load). Absent on
         # devices/builds that don't report them → None (chart just omits the series).
@@ -147,6 +151,7 @@ class SohHistoryRepo:
              "AVG(c.wifiRssiDbm) AS wifi, AVG(c.cellularRssiDbm) AS cell, "
              "AVG(c.cpuUsagePercent) AS cpu_usage, AVG(c.cpuTempC) AS cpu_temp, "
              "AVG(c.gpuTempC) AS gpu_temp, "
+             "AVG((IS_DEFINED(c.screenOn) AND c.screenOn) ? 1 : 0) AS screen_frac, "
              "AVG(c.thermalHeadroom) AS headroom, AVG(c.batteryCurrentNowUa) AS curr_ua "
              "FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c "
              "GROUP BY FLOOR(c.captured_ms/@b)")
@@ -187,6 +192,8 @@ class SohHistoryRepo:
                 "cpu_usage_pct": round(r["cpu_usage"], 1) if isinstance(r.get("cpu_usage"), (int, float)) else None,
                 "cpu_temp_c": round(r["cpu_temp"], 1) if isinstance(r.get("cpu_temp"), (int, float)) else None,
                 "gpu_temp_c": round(r["gpu_temp"], 1) if isinstance(r.get("gpu_temp"), (int, float)) else None,
+                # bucket screen state = on for the MAJORITY of the bucket (None if never reported)
+                "screen_on": (r["screen_frac"] >= 0.5) if isinstance(r.get("screen_frac"), (int, float)) and r.get("screen_frac") is not None else None,
                 "thermal_headroom": round(r["headroom"], 3) if isinstance(r.get("headroom"), (int, float)) else None,
                 "battery_current_ma": round(r["curr_ua"] / 1000.0) if isinstance(r.get("curr_ua"), (int, float)) else None,
                 "bucketed": True,
