@@ -152,6 +152,7 @@ class SohHistoryRepo:
              "AVG(c.cpuUsagePercent) AS cpu_usage, AVG(c.cpuTempC) AS cpu_temp, "
              "AVG(c.gpuTempC) AS gpu_temp, "
              "AVG((IS_DEFINED(c.screenOn) AND c.screenOn) ? 1 : 0) AS screen_frac, "
+             "SUM(IS_DEFINED(c.screenOn) ? 1 : 0) AS screen_n, "
              "AVG(c.thermalHeadroom) AS headroom, AVG(c.batteryCurrentNowUa) AS curr_ua "
              "FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c "
              "GROUP BY FLOOR(c.captured_ms/@b)")
@@ -192,8 +193,10 @@ class SohHistoryRepo:
                 "cpu_usage_pct": round(r["cpu_usage"], 1) if isinstance(r.get("cpu_usage"), (int, float)) else None,
                 "cpu_temp_c": round(r["cpu_temp"], 1) if isinstance(r.get("cpu_temp"), (int, float)) else None,
                 "gpu_temp_c": round(r["gpu_temp"], 1) if isinstance(r.get("gpu_temp"), (int, float)) else None,
-                # bucket screen state = on for the MAJORITY of the bucket (None if never reported)
-                "screen_on": (r["screen_frac"] >= 0.5) if isinstance(r.get("screen_frac"), (int, float)) and r.get("screen_frac") is not None else None,
+                # bucket screen state = on for the MAJORITY of the bucket; None when
+                # the phone never reported screenOn in the bucket (so the ribbon stays
+                # hidden for non-Gauger phones instead of drawing a false "off" track).
+                "screen_on": ((r.get("screen_frac") or 0) >= 0.5) if (r.get("screen_n") or 0) > 0 else None,
                 "thermal_headroom": round(r["headroom"], 3) if isinstance(r.get("headroom"), (int, float)) else None,
                 "battery_current_ma": round(r["curr_ua"] / 1000.0) if isinstance(r.get("curr_ua"), (int, float)) else None,
                 "bucketed": True,

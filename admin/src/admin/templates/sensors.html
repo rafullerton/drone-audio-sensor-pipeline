@@ -280,8 +280,10 @@
 
     /* Screen on/off — a state ribbon at the very TOP, on the same time axis as the
        panels below, so screen-on periods line up against the temp curves. Renders
-       only when the phone actually reports screen state (screen_on === true seen). */
-    if (pts.some(d => d.screen_on === true)) {
+       whenever the phone reports screen state (true OR false) — an always-off
+       phone shows an empty track ("screen off the whole time"), which is the
+       point of the contrast. Hidden only for phones that don't report it (null). */
+    if (pts.some(d => typeof d.screen_on === "boolean")) {
       const XR = ms => PAD.l + ((ms - t0) / span) * (W - PAD.l - PAD.r);
       const RH = 18;
       let rsvg = `<svg viewBox="0 0 ${W} ${RH}" role="img" aria-label="screen on/off history">`;
