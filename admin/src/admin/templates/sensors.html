@@ -40,7 +40,7 @@
    · cell #008300 · cpu-usage #e05c42 · cpu-temp #a855f7 · gpu-temp #06b6d4 */
 .soh-panel { --s-batt:#3987e5; --s-batt-chg:#e6b400; --s-temp:#199e70; --s-wifi:#c98500;
   --s-cell:#008300; --s-cpu-usage:#e05c42; --s-cpu-temp:#a855f7; --s-gpu-temp:#06b6d4;
-  --s-headroom:#f472b6; --s-current:#38bdf8;
+  --s-headroom:#f472b6; --s-current:#38bdf8; --s-screen:#22c55e;
   padding: 10px 6px; }
 .batt-chg { color: #e6b400; }   /* row battery readout while actively charging */
 .batt-dis { color: #3987e5; }   /* row battery readout on battery (unplugged) */
@@ -114,9 +114,9 @@
   const SERIES = [   /* fixed slot order — identity never repainted */
     { key: "battery_percent", panel: "batt", label: "battery", unit: "%",   var: "--s-batt" },
     { key: "cpu_usage_pct",   panel: "batt", label: "cpu",     unit: "%",   var: "--s-cpu-usage" },
-    { key: "battery_temp_c",  panel: "temp", label: "batt°",   unit: "°C",  var: "--s-temp" },
-    { key: "cpu_temp_c",      panel: "temp", label: "cpu°",    unit: "°C",  var: "--s-cpu-temp" },
-    { key: "gpu_temp_c",      panel: "temp", label: "gpu°",    unit: "°C",  var: "--s-gpu-temp" },
+    { key: "battery_temp_c",  panel: "temp",   label: "batt°",   unit: "°C",  var: "--s-temp" },
+    { key: "cpu_temp_c",      panel: "cpugpu", label: "cpu°",    unit: "°C",  var: "--s-cpu-temp" },
+    { key: "gpu_temp_c",      panel: "cpugpu", label: "gpu°",    unit: "°C",  var: "--s-gpu-temp" },
     { key: "wifi_rssi_dbm",   panel: "rssi", label: "wifi",    unit: "dBm", var: "--s-wifi" },
     { key: "cell_rssi_dbm",   panel: "rssi", label: "cell",    unit: "dBm", var: "--s-cell" },
     { key: "thermal_headroom",   panel: "hdrm", label: "headroom", unit: "",   var: "--s-headroom" },
@@ -129,6 +129,7 @@
             ' / <span style="color:#e05c42">🔌🔥 heat-cut</span>' +
             ' / <span style="color:var(--s-batt)">on battery</span>' },
     { id: "temp", title: "Temp °C" },
+    { id: "cpugpu", title: "CPU / GPU °C" },   /* replaces Signal for phones that report chip temps (Gauger/bench) */
     { id: "rssi", title: "Signal dBm" },
     { id: "hdrm", title: "Thermal headroom", fixed: [0, 1.2],
       hint: ' · <span style="color:var(--s-headroom)">≥1.0 = throttling</span>' },
@@ -274,7 +275,37 @@
     wrap.className = "soh-charts";
     body.appendChild(wrap);
 
+    /* Phones reporting chip temps (Gauger/bench) show a CPU/GPU panel INSTEAD of Signal. */
+    const hasCpuGpu = pts.some(d => typeof d.cpu_temp_c === "number" || typeof d.gpu_temp_c === "number");
+
+    /* Screen on/off — a state ribbon at the very TOP, on the same time axis as the
+       panels below, so screen-on periods line up against the temp curves. Renders
+       only when the phone actually reports screen state (screen_on === true seen). */
+    if (pts.some(d => d.screen_on === true)) {
+      const XR = ms => PAD.l + ((ms - t0) / span) * (W - PAD.l - PAD.r);
+      const RH = 18;
+      let rsvg = `<svg viewBox="0 0 ${W} ${RH}" role="img" aria-label="screen on/off history">`;
+      rsvg += `<text x="${PAD.l - 4}" y="${RH - 6}" text-anchor="end" font-size="9" fill="var(--muted)">screen</text>`;
+      rsvg += `<rect x="${PAD.l}" y="4" width="${W - PAD.l - PAD.r}" height="${RH - 9}" fill="var(--line)" opacity="0.3"/>`;
+      let run = null;
+      for (let i = 0; i < pts.length; i++) {
+        const on = pts[i].screen_on === true;
+        if (on && run === null) run = pts[i].at_ms;
+        if ((!on || i === pts.length - 1) && run !== null) {
+          const x0 = XR(run), x1 = XR(pts[i].at_ms);
+          rsvg += `<rect x="${x0.toFixed(1)}" y="4" width="${Math.max(0.7, x1 - x0).toFixed(1)}" height="${RH - 9}" fill="var(--s-screen)"/>`;
+          run = null;
+        }
+      }
+      rsvg += `</svg>`;
+      const rfig = document.createElement("div");
+      rfig.className = "soh-fig";
+      rfig.innerHTML = `<h4>Screen <span style="color:var(--s-screen)">▮ on</span> / off</h4>${rsvg}`;
+      wrap.appendChild(rfig);
+    }
+
     for (const p of PANELS) {
+      if (p.id === "rssi" && hasCpuGpu) continue;   // chip-temp phones swap Signal → CPU/GPU
       const series = SERIES.filter(s => s.panel === p.id)
         .map(s => ({ ...s, color: css.getPropertyValue(s.var).trim(),
                      pts: pts.filter(d => typeof d[s.key] === "number" && d[s.key] !== 0) }))
