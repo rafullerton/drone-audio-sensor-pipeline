@@ -116,7 +116,7 @@
   </table>
   <p class="hint">All-in year-1 Gov run-rate (Gov ≈ 1.3× commercial) from the docs/COST_MODEL.md per-sensor model: fixed baseline + per-sensor (compute ~0.025 vCPU + platform <strong>Cosmos / Storage / Log Analytics</strong> + audio <strong>archive</strong>). At scale the per-sensor platform + archive dominate — compute is not the driver.</p>
 
-  <h2>Pre-allocated server savings <span class="hint">— compute only (Container Apps → reserved VMs; storage/platform is identical either way)</span></h2>
+  <h2>Pre-allocated server savings <span class="hint">— compute only (Container Apps → reserved VMs; storage/platform is identical either way){% if cost.baseline_vcpu is defined %} · live compute floor {{ cost.baseline_vcpu }} vCPU{% if cost.surge_vcpu and cost.surge_vcpu > 0 %} (incl. {{ cost.surge_vcpu }} autoscale surge — gov-worker etc.){% endif %}{% endif %}</span></h2>
   <table>
     <thead><tr><th>Fleet</th><th>Container Apps</th><th>Reserved VMs</th><th>Savings</th></tr></thead>
     <tbody>

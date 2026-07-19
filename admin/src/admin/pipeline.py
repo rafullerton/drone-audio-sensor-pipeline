@@ -107,12 +107,13 @@ CPU_PER_APP = {
     "validator": 0.5,
     "validator-specter": 0.5, "resampler": 0.5, "archiver": 0.5,
     "tak-publisher": 0.25,
+    "gov-receiver": 0.5, "gov-worker": 0.5,   # in `servers` now → counted live per replica
 }
-# Fixed-footprint apps that are NOT stream consumers (so absent from SERVER_GROUPS/
-# `servers`), summed at min replicas — added to the cost so the provisioned total
-# isn't undercounted: admin 2.0 + ingest 0.5 + gov-receiver 0.5 + gov-worker 0.5 +
-# quarantine-watch 0.25 + tracker 0.25. (qst is a co-tenant; excluded.)
-OTHER_APPS_VCPU = 4.0
+# Fixed-footprint apps absent from `servers` (not stream consumers): admin 2.0 +
+# ingest 0.5 + quarantine-watch 0.25 + tracker 0.25. gov-receiver/gov-worker are now
+# IN `servers`, so they're counted live (reflected replicas) in cost_estimate rather
+# than assumed here. (qst is a co-tenant; excluded.)
+FIXED_OTHER_VCPU = 3.0
 # Rate card (commercial; Gov ~1.3x). Container Apps active vCPU $62.2/mo, mem
 # $7.78/GiB-mo; reserved D8s_v5 ~$170/mo (1-yr) per 8 vCPU + ~$73/mo AKS; ~$120/mo
 # fixed services. Mirrors docs/COST_MODEL.md and the operator's crossover analysis.
@@ -170,15 +171,26 @@ def cost_estimate(servers: list[dict], sensor_count: int = 0) -> dict | None:
     import math
     n_now = max(0, int(sensor_count or 0))
 
+    # LIVE always-on compute floor: reflected replica counts (`servers` rows) times
+    # per-app vCPU, plus the fixed non-stream apps — so an autoscaled fleet (esp.
+    # gov-worker, 6-8 replicas under OCONUS load) is billed for real, not a static
+    # min. Whatever runs ABOVE the old static baseline is autoscale surge, billed at
+    # the ACTIVE rate. Falls back to the static baseline if `servers` is sparse.
+    live_vcpu = FIXED_OTHER_VCPU + sum(
+        (s.get("running") or s.get("min") or 0) * CPU_PER_APP.get(s["app"], 0.5)
+        for s in servers)
+    baseline_vcpu = live_vcpu if live_vcpu > FIXED_OTHER_VCPU else _BASELINE_VCPU
+    surge_vcpu = max(0.0, baseline_vcpu - _BASELINE_VCPU)
+
     def _allin(n):   # compute + platform + archive, Gov/yr (COST_MODEL run-rate)
         return round((_ALLIN_BASE_MO_GOV + _ALLIN_PER_SENSOR_MO_GOV * n) * 12)
 
-    def _ca(n):      # Container Apps compute, Gov/yr — idle floor + active per-sensor
-        return round((_CA_IDLE_FLOOR_MO + _PER_SENSOR_VCPU * n * _ACTIVE_PER_VCPU_MO
-                      + _FIXED_MO) * 12 * _GOV)
+    def _ca(n):      # Container Apps compute, Gov/yr — idle floor + autoscale surge + active per-sensor
+        return round((_CA_IDLE_FLOOR_MO + surge_vcpu * _ACTIVE_PER_VCPU_MO
+                      + _PER_SENSOR_VCPU * n * _ACTIVE_PER_VCPU_MO + _FIXED_MO) * 12 * _GOV)
 
     def _nvms(n):
-        return max(1, math.ceil((_BASELINE_VCPU + _PER_SENSOR_VCPU * n) / 8))
+        return max(1, math.ceil((baseline_vcpu + _PER_SENSOR_VCPU * n) / 8))
 
     def _vm(n):      # reserved-VM (pre-allocated) compute, Gov/yr
         return round((170 * _nvms(n) + 73 + _FIXED_MO) * 12 * _GOV)
@@ -188,6 +200,7 @@ def cost_estimate(servers: list[dict], sensor_count: int = 0) -> dict | None:
     return {
         # all-in run-rate (what the fleet actually costs, incl. storage/archive):
         "sensor_count": n_now, "project_sensors": _PROJECT_SENSORS,
+        "baseline_vcpu": round(baseline_vcpu, 1), "surge_vcpu": round(surge_vcpu, 1),
         "allin_yr_gov": _allin(n_now), "allin_yr_gov_1k": _allin(_PROJECT_SENSORS),
         # compute-only (infra choice, storage-agnostic) — reserved-VM savings:
         "ca_yr_gov": ca, "vm_yr_gov": vm, "n_vms": _nvms(n_now),
