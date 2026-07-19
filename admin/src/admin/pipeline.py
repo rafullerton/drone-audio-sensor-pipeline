@@ -49,14 +49,16 @@ REPORTS_KEEP = 10
 GOV_STATS_KEY = "gov:stats"
 GOV_POLL_STALE_MS = 60_000
 GOV_ACTIVE_MS = 15 * 60_000
-# Inbound zips queued (published by gov_receiver each poll). Graduated because the
-# live serial poller (soh-v1, 0.5 CPU) runs a CHRONIC ~25-50 backlog under the
-# sustained OCONUS surge — that sawtooth is its normal operating range, not an
-# alarm. WATCH = climbing above the sawtooth (poller losing ground to the sender);
-# BAD = far enough behind that audio_bursts_owa (cap 2000) risks trimming unread
-# bursts. Fix is the concurrent poller / event-driven ingest (pipeline chat).
-GOV_BACKLOG_WATCH = 80
-GOV_BACKLOG_BAD = 300
+# Inbound root .zips queued (dispatcher lists the container each poll). Recalibrated
+# 2026-07-19 for the dispatch+worker architecture: gov-worker autoscales on this
+# backlog (azure-blob KEDA, 1-8 replicas) and each zip takes ~2 s to download, so the
+# fleet's in-flight working set NORMALLY sits ~100-400 under sustained OCONUS load —
+# that's healthy, not an alarm (the old 80/300 were the serial poller's ~25-50
+# sawtooth era). WATCH = genuinely building past the normal band; BAD = a real
+# runaway (inbound sustainedly beating 8-worker throughput), still well short of the
+# audio_bursts_owa 10k cap, which the owa detector keeps drained anyway.
+GOV_BACKLOG_WATCH = 500
+GOV_BACKLOG_BAD = 1500
 
 # Live running-replica counts are derived from Redis, NOT the Azure management
 # plane: the admin has no Container Apps read role (this RG has no
@@ -500,17 +502,17 @@ class PipelineStatus:
             # container) will build until KEDA/worker replicas come back.
             out["status"], out["level"] = "NO WORKERS — queue unconsumed", "bad"
         elif last_fail and (now_ms - last_fail) <= GOV_ACTIVE_MS:
-            out["status"], out["level"] = "FAILURES — zips quarantined under failed/", "warn"
+            out["status"], out["level"] = "FAILURES — zips parked in the quarantine container", "warn"
         elif out["backlog"] >= GOV_BACKLOG_BAD:
-            # Far behind — audio_bursts_owa (cap 2000) can trim unread bursts.
+            # Runaway: inbound sustainedly beats the maxed (8-replica) worker fleet —
+            # the container climbs toward the audio_bursts_owa 10k cap risk.
             out["status"], out["level"] = (
-                f"POLLER FAR BEHIND — {out['backlog']} zips queued (data-loss risk)", "bad")
+                f"GOV BACKLOG RUNAWAY — {out['backlog']} zips queued (workers maxed, data-loss risk)", "bad")
         elif out["backlog"] >= GOV_BACKLOG_WATCH:
-            # Above the serial poller's ~25-50 sawtooth: it's losing ground to the
-            # sender (2026-07-11 Shaw starved behind an OCONUS surge). Not yet a
-            # crisis, but the concurrent-poller/event-driven fix is the real cure.
+            # Above the fleet's normal ~100-400 in-flight working set — building past
+            # what the current gov-worker autoscale is draining. Watch, not a crisis.
             out["status"], out["level"] = (
-                f"BACKLOG BUILDING — {out['backlog']} zips queued (poller behind sender)", "warn")
+                f"BACKLOG BUILDING — {out['backlog']} zips queued (above normal working set)", "warn")
         elif last_zip and (now_ms - last_zip) <= GOV_ACTIVE_MS:
             out["status"], out["level"] = "RECEIVING", "good"
         elif last_poll:

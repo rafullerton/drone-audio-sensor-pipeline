@@ -41,7 +41,7 @@
     {% if gov.zip_age_s is not none %} · last packet {{ gov.zip_age_s | dur }} ago
       — {{ gov.last_device }} ({{ gov.last_site }}, {{ gov.last_ring }} ring){% endif %}
     {% if gov.poll_age_s is not none %} · {% if gov.mode == 'dispatch' %}dispatcher{% else %}poller{% endif %} heartbeat {{ gov.poll_age_s | dur }} ago{% endif %}
-    {% if gov.backlog is defined %} · backlog <span class="{% if gov.backlog >= 300 %}bad{% elif gov.backlog >= 80 %}warn{% else %}good{% endif %}">{{ gov.backlog }}</span> zips in-flight{% endif %}
+    {% if gov.backlog is defined %} · backlog <span class="{% if gov.backlog >= 1500 %}bad{% elif gov.backlog >= 500 %}warn{% else %}good{% endif %}">{{ gov.backlog }}</span> zips in-flight{% endif %}
     {% if gov.mode == 'dispatch' %} · queue <span class="{% if gov.queue_depth is none %}hint{% elif gov.queue_depth >= 64 %}warn{% else %}good{% endif %}">{{ gov.queue_depth if gov.queue_depth is not none else '?' }}</span> msgs
       · workers <span class="{% if gov.workers_online == 0 %}bad{% else %}good{% endif %}">{{ gov.workers_online }}</span> online{% endif %}
   </div>
