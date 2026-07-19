@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block title %}R&D Status · Drone Sensor Admin{% endblock %}
+{% block content %}
+<div class="rd-root">
+<style>
+.rd-root{--bg:#0b1020;--panel:#131a2e;--panel2:#1a2340;--line:#26304f;--txt:#e6ecff;--dim:#8b96b8;--accent:#38bdf8;
+  background:var(--bg);color:var(--txt);font:14px/1.4 -apple-system,'Segoe UI',Roboto,sans-serif;padding:14px 18px;border-radius:12px;margin-top:4px}
+.rd-root *{box-sizing:border-box}
+.rd-root header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.rd-root h1{font-size:17px;font-weight:600;display:flex;align-items:center;gap:8px}
+.rd-root .livedot{width:9px;height:9px;border-radius:50%;background:#22c55e;box-shadow:0 0 8px #22c55e;animation:rdpulse 1.6s infinite}
+@keyframes rdpulse{0%,100%{opacity:1}50%{opacity:.3}}
+.rd-root .sub{color:var(--dim);font-size:12px}
+.rd-root .airtemps{display:flex;gap:18px;margin-left:auto}
+.rd-root .airtemps .at{font-size:11px;color:var(--dim)}
+.rd-root .airtemps .at b{display:block;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.rd-root .clock{font-variant-numeric:tabular-nums;font-size:22px;font-weight:600;color:var(--accent);min-width:160px;text-align:right}
+.rd-root .clock small{font-size:11px;color:var(--dim);display:block;font-weight:400}
+.rd-root .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px;margin-bottom:12px}
+.rd-root .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;position:relative;transition:box-shadow .3s}
+.rd-root .card.offline{opacity:.4}
+.rd-root .card h2{font-size:13px;display:flex;align-items:center;gap:6px}
+.rd-root .dot{width:9px;height:9px;border-radius:50%}
+.rd-root .card .loc{color:var(--dim);font-size:11px;margin-bottom:6px}
+.rd-root .bigrow{display:flex;align-items:center;gap:10px}
+.rd-root .glyph{width:34px;height:58px;border-radius:7px;border:2px solid #3a4667;position:relative;overflow:hidden;flex:none;background:#0e1428}
+.rd-root .glyph .fill{position:absolute;bottom:0;left:0;right:0;transition:height .3s,background .3s}
+.rd-root .glyph .scr{position:absolute;top:3px;left:3px;right:3px;height:7px;border-radius:2px;background:#222b47}
+.rd-root .glyph .scr.on{background:#fef08a;box-shadow:0 0 6px #fef08a}
+.rd-root .btemp{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.rd-root .btemp small{font-size:12px;font-weight:400}
+.rd-root .delta,.rd-root .intern{font-size:11px;color:var(--dim)}
+.rd-root .delta b{font-weight:600}
+.rd-root .intern{margin-top:2px}
+.rd-root .badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.rd-root .badge{font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:20px}
+.rd-root .hrwrap{margin-top:8px}
+.rd-root .hrlabel{font-size:10px;color:var(--dim);display:flex;justify-content:space-between}
+.rd-root .hrbar{height:6px;background:#0e1428;border-radius:3px;margin-top:2px;position:relative;overflow:hidden}
+.rd-root .hrbar .hfill{height:100%;border-radius:3px;transition:width .3s}
+.rd-root .hrbar .mark{position:absolute;top:-1px;bottom:-1px;width:2px;background:#ffffff88}
+.rd-root .foot{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-top:8px}
+.rd-root .wrap{display:grid;grid-template-columns:1fr 250px;gap:10px}
+.rd-root .chartpanel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px}
+.rd-root canvas{display:block;width:100%}
+.rd-root .feed{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;overflow-y:auto;max-height:340px}
+.rd-root .feed h3{font-size:12px;color:var(--dim);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:.05em}
+.rd-root .ev{font-size:11.5px;padding:5px 0;border-bottom:1px solid #1c2542}
+.rd-root .ev .t{color:var(--dim);font-variant-numeric:tabular-nums;margin-right:5px}
+.rd-root .ev .d{font-weight:700}
+.rd-root .ev.esc .d,.rd-root .ev.thr .d{color:#f87171}
+.rd-root .ev.rec .d{color:#4ade80}
+.rd-root .ev.health .d{color:#fbbf24}
+.rd-root .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--dim);padding:4px 6px}
+.rd-root .legend span{display:flex;align-items:center;gap:5px}
+.rd-root .legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+@media(max-width:980px){.rd-root .wrap{grid-template-columns:1fr}}
+</style>
+
+<header>
+  <div>
+    <h1><span class="livedot"></span> R&amp;D Status — Bench Phone Thermal</h1>
+    <div class="sub" id="sub">connecting…</div>
+  </div>
+  <div class="airtemps">
+    <div class="at">Kuwait air (003–006)<b id="air-kw">–</b></div>
+    <div class="at">Israel/Negev air (001)<b id="air-il">–</b></div>
+  </div>
+  <div class="clock"><span id="clock">–</span><small>local (GMT+3, Kuwait &amp; Israel)</small></div>
+</header>
+
+<div class="cards" id="cards"></div>
+
+<div class="wrap">
+  <div class="chartpanel"><div class="legend" id="legend"></div><canvas id="chart"></canvas></div>
+  <div class="feed"><h3>Reaction events</h3><div id="feed"></div></div>
+</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const POLL_MS = {{ poll_ms }};
+  const POLICY  = {{ policy | tojson }};
+  const TZ = 3 * 3600;
+  const PALETTE = {'BENCH-001':'#38bdf8','BENCH-003':'#f472b6','BENCH-004':'#fb923c','BENCH-005':'#a78bfa','BENCH-006':'#34d399'};
+  const EXTRA = ['#f43f5e','#22d3ee','#facc15','#4ade80','#c084fc']; let extraI = 0;
+  const palette = id => (PALETTE[id] || (PALETTE[id] = EXTRA[extraI++ % EXTRA.length]));
+  const STATE_COLOR = ['#22c55e','#a3e635','#eab308','#f97316','#ef4444','#a855f7'];
+  const STATE_TXT   = ['#06270f','#1a2a04','#292104','#331302','#330404','#22042e'];
+  const STATES = ['nominal','light','moderate','severe','critical','emergency'];
+  const HEALTH = {2:'GOOD',3:'OVERHEAT',4:'DEAD',5:'OVER_V',7:'COLD'};
+  const AMB_COLOR = {Kuwait:'#eab308', Israel:'#2dd4bf'};
+  const rgb = c => `rgb(${c.map(Math.round).join(',')})`;
+  function tempColor(t){
+    const stops=[[20,[59,130,246]],[32,[34,197,94]],[40,[234,179,8]],[47,[249,115,22]],[54,[239,68,68]]];
+    if(t<=stops[0][0]) return rgb(stops[0][1]);
+    for(let i=0;i<stops.length-1;i++){const[a,c0]=stops[i],[b,c1]=stops[i+1]; if(t<=b){const f=(t-a)/(b-a); return rgb(c0.map((c,j)=>c+(c1[j]-c)*f));}}
+    return rgb(stops[stops.length-1][1]);
+  }
+  const p2 = n => String(n).padStart(2,'0');
+  function fmt(ep){ const d=new Date((ep+TZ)*1000); return `${p2(d.getUTCDate())} Jul ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`; }
+
+  const cardsRoot=document.getElementById('cards'), feedEl=document.getElementById('feed'), legend=document.getElementById('legend');
+  const cardEls={}, buf={}, prevState={}, prevHealth={}, prevScr={}, airBuf={Kuwait:[],Israel:[]};
+  const events=[]; let order=[];
+
+  function relegend(){
+    legend.innerHTML = order.map(id=>`<span><i style="background:${palette(id)}"></i>${id}</span>`).join('')
+      + `<span><i style="background:${AMB_COLOR.Kuwait};height:0;border-top:2px dashed ${AMB_COLOR.Kuwait}"></i>Kuwait air</span>`
+      + `<span><i style="background:${AMB_COLOR.Israel};height:0;border-top:2px dashed ${AMB_COLOR.Israel}"></i>Israel air</span>`;
+  }
+  function ensureCard(d){
+    if(cardEls[d.id]) return;
+    const el=document.createElement('div'); el.className='card';
+    el.innerHTML = `<h2><span class="dot" style="background:${palette(d.id)}"></span>${d.id}</h2>
+      <div class="loc">${d.region} · gov ${d.gov}</div>
+      <div class="bigrow"><div class="glyph"><div class="scr"></div><div class="fill"></div></div>
+        <div><div class="btemp"><span class="bt">–</span><small> °C batt</small></div>
+        <div class="delta">&Delta; air <b class="dt">–</b> · air <span class="amb">–</span>°</div>
+        <div class="intern">CPU <b class="cpu">–</b>° · GPU <b class="gpu">–</b>°</div></div></div>
+      <div class="badges"><span class="badge st">–</span><span class="badge bh">–</span><span class="badge scrb">SCREEN –</span></div>
+      <div class="hrwrap"><div class="hrlabel"><span>thermal headroom</span><span class="hrv">–</span></div>
+        <div class="hrbar"><div class="hfill"></div><div class="mark" style="left:83.3%"></div></div></div>
+      <div class="foot"><span class="chg">–</span><span class="pct">–</span></div>`;
+    cardsRoot.appendChild(el); cardEls[d.id]=el; buf[d.id]=[]; relegend();
+  }
+  function detect(d, now){
+    const ps=prevState[d.id];
+    if(ps!==undefined && d.state!==ps)
+      events.push(d.state>ps ? {dev:d.id,t:now,type:d.state>=3?'esc':'thr',msg:`→ ${STATES[d.state].toUpperCase()}`}
+                             : {dev:d.id,t:now,type:'rec',msg:`recovered → ${STATES[d.state]}`});
+    prevState[d.id]=d.state;
+    if(prevHealth[d.id]!==undefined && d.bh!==prevHealth[d.id] && d.bh!==2) events.push({dev:d.id,t:now,type:'health',msg:`health ${HEALTH[d.bh]||d.bh}`});
+    prevHealth[d.id]=d.bh;
+    if(prevScr[d.id]!==undefined && d.scr!==prevScr[d.id]) events.push({dev:d.id,t:now,type:'',msg:`screen ${d.scr===1?'ON':'OFF'}`});
+    prevScr[d.id]=d.scr;
+    if(events.length>200) events.splice(0, events.length-200);
+  }
+  function updateFeed(){
+    const vis=events.slice(-40).reverse();
+    feedEl.innerHTML = vis.map(e=>`<div class="ev ${e.type}"><span class="t">${fmt(e.t)}</span><span class="d" style="color:${palette(e.dev)}">${e.dev.slice(6)}</span> ${e.msg}</div>`).join('')
+      || '<div class="ev" style="color:var(--dim)">no state changes yet — watching…</div>';
+  }
+  function render(d, now){
+    ensureCard(d); const el=cardEls[d.id], q=s=>el.querySelector(s);
+    el.classList.toggle('offline', d.bt==null || (d.age!=null && d.age>900));
+    if(d.bt!=null){
+      q('.bt').textContent=d.bt.toFixed(1); q('.bt').parentElement.style.color=tempColor(d.bt);
+      const fl=q('.glyph .fill'); fl.style.height=Math.min(100,Math.max(6,(d.bt-15)/43*100))+'%'; fl.style.background=tempColor(d.bt);
+      buf[d.id].push({t:now,bt:d.bt}); const cut=now-3*3600; while(buf[d.id].length && buf[d.id][0].t<cut) buf[d.id].shift();
+    }
+    q('.dt').textContent=d.dt==null?'–':((d.dt>=0?'+':'')+d.dt.toFixed(1)+'°');
+    q('.dt').style.color=d.dt>10?'#f87171':(d.dt>5?'#fbbf24':'#4ade80');
+    q('.amb').textContent=d.amb==null?'–':d.amb.toFixed(1);
+    q('.cpu').textContent=d.cpu==null?'–':Math.round(d.cpu); q('.gpu').textContent=d.gpu==null?'–':Math.round(d.gpu);
+    q('.glyph .scr').className='scr'+(d.scr===1?' on':'');
+    const stb=q('.st'); stb.textContent=STATES[d.state].toUpperCase(); stb.style.background=STATE_COLOR[d.state]; stb.style.color=STATE_TXT[d.state];
+    const bhb=q('.bh'); bhb.textContent=HEALTH[d.bh]||d.bh||'–'; bhb.style.background=d.bh===2?'#14532d':'#7f1d1d'; bhb.style.color=d.bh===2?'#86efac':'#fecaca';
+    const scr=q('.scrb'); scr.textContent='SCREEN '+(d.scr===1?'ON':d.scr===0?'OFF':'n/a');
+    if(d.scr===1){scr.style.background='#713f12';scr.style.color='#fef08a';}else{scr.style.background='#222b47';scr.style.color='#8b96b8';}
+    const hr=d.hr; q('.hrv').textContent=hr==null?'–':(hr.toFixed(2)+(hr>=1?' ⚠ THROTTLING':'')); q('.hrv').style.color=hr>=1?'#f87171':(hr>=.85?'#fbbf24':'#8b96b8');
+    const hf=q('.hfill'); hf.style.width=Math.min(100,(hr||0)/1.2*100)+'%'; hf.style.background=hr>=1?'#ef4444':(hr>=.85?'#eab308':'#22c55e');
+    q('.chg').textContent=d.cur==null?'plugged':(d.cur>25?`⚡ +${d.cur} mA`:d.cur<-25?`▽ ${d.cur} mA`:'⏸ held');
+    q('.pct').textContent='🔋 '+(d.pct==null?'–':d.pct)+'%';
+  }
+
+  const cv=document.getElementById('chart'), ctx=cv.getContext('2d'); let W,H;
+  function resize(){ W=cv.clientWidth; H=300; cv.width=W*devicePixelRatio; cv.height=H*devicePixelRatio; cv.style.height=H+'px'; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); }
+  window.addEventListener('resize',()=>{resize();draw();});
+  const YMIN=15,YMAX=60,pL=38,pR=10,pT=8,axisH=16;
+  function draw(){
+    if(!W) return; ctx.clearRect(0,0,W,H); const now=Date.now()/1000;
+    let t0=now-3*3600; for(const id of order) if(buf[id] && buf[id].length) t0=Math.min(t0, buf[id][0].t);
+    const t1=now, span=Math.max(120,t1-t0);
+    const X=t=>pL+(t-t0)/span*(W-pL-pR), Y=v=>pT+(YMAX-v)/(YMAX-YMIN)*(H-pT-axisH);
+    ctx.font='10px sans-serif';
+    for(let v=20;v<=55;v+=10){ ctx.strokeStyle='#1c2542'; ctx.beginPath();ctx.moveTo(pL,Y(v));ctx.lineTo(W-pR,Y(v));ctx.stroke(); ctx.fillStyle='#5b6688'; ctx.fillText(v+'°',12,Y(v)+3); }
+    ctx.setLineDash([4,4]); ctx.lineWidth=1.3;
+    for(const reg of ['Kuwait','Israel']){ const a=airBuf[reg]; if(a.length<2)continue; ctx.strokeStyle=AMB_COLOR[reg]+'99'; ctx.beginPath(); let s=false; for(const q of a){ if(q.t<t0)continue; const x=X(q.t),y=Y(q.v); s?ctx.lineTo(x,y):(ctx.moveTo(x,y),s=true);} ctx.stroke(); }
+    ctx.setLineDash([]);
+    for(const id of order){ const b=buf[id]; if(!b||!b.length)continue; ctx.strokeStyle=palette(id); ctx.lineWidth=1.8; ctx.beginPath(); let s=false; for(const q of b){const x=X(q.t),y=Y(q.bt); s?ctx.lineTo(x,y):(ctx.moveTo(x,y),s=true);} ctx.stroke();
+      const last=b[b.length-1]; ctx.fillStyle=palette(id); ctx.beginPath(); ctx.arc(X(last.t),Y(last.bt),3.5,0,7); ctx.fill(); }
+    if(POLICY && POLICY.ts>=t0 && POLICY.ts<=t1){ const px=X(POLICY.ts); ctx.strokeStyle='#e879f9'; ctx.setLineDash([6,4]); ctx.beginPath();ctx.moveTo(px,pT);ctx.lineTo(px,H-axisH);ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle='#e879f9'; ctx.fillText('POLICY',px+3,pT+10); }
+  }
+
+  const setAir=(id,v)=>{ const e=document.getElementById(id); e.textContent=v==null?'–':v.toFixed(1)+'°'; e.style.color=v==null?'var(--dim)':tempColor(v); };
+  async function poll(){
+    try{
+      const res=await fetch('/api/rd/status',{credentials:'same-origin',cache:'no-store'});
+      if(res.redirected){location.reload();return;} if(!res.ok)return;
+      const j=await res.json(); const now=j.now;
+      document.getElementById('clock').textContent=fmt(now);
+      setAir('air-kw', j.air.Kuwait); setAir('air-il', j.air.Israel);
+      if(j.air.Kuwait!=null){airBuf.Kuwait.push({t:now,v:j.air.Kuwait}); if(airBuf.Kuwait.length>500)airBuf.Kuwait.shift();}
+      if(j.air.Israel!=null){airBuf.Israel.push({t:now,v:j.air.Israel}); if(airBuf.Israel.length>500)airBuf.Israel.shift();}
+      order=j.devices.map(d=>d.id); relegend();
+      document.getElementById('sub').textContent=`${j.devices.length} bench phones · live · updates every ${Math.round(POLL_MS/1000)}s · ${POLICY.label}`;
+      for(const d of j.devices){ ensureCard(d); detect(d,now); render(d,now); }
+      updateFeed(); draw();
+    }catch(e){ /* transient */ }
+  }
+  resize(); poll(); setInterval(poll, POLL_MS);
+})();
+</script>
+{% endblock %}

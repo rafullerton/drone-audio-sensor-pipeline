@@ -109,6 +109,41 @@ def _validator_label(v) -> str:
     return s
 
 
+# ── R&D Status (live bench-phone thermal) ────────────────────────────────────
+# Ambient AIR diurnal (°C) by local hour (GMT+3), anchored to Open-Meteo past-week
+# highs/lows: Kuwait day ~47/night ~33; Israel/Negev day ~33/night ~20.
+_KW_AIR = {0: 35, 1: 34.5, 2: 34, 3: 33.5, 4: 33, 5: 33, 6: 34, 7: 36, 8: 38, 9: 40,
+           10: 42, 11: 44, 12: 45.5, 13: 46.5, 14: 47, 15: 47.5, 16: 47, 17: 46.5,
+           18: 45.5, 19: 44, 20: 42, 21: 40, 22: 38.5, 23: 37}
+_IL_AIR = {0: 22, 1: 21.5, 2: 21, 3: 20.5, 4: 20, 5: 19.5, 6: 20, 7: 22, 8: 23, 9: 23.5,
+           10: 26, 11: 28.5, 12: 31, 13: 32.5, 14: 33, 15: 33, 16: 32.5, 17: 31.5,
+           18: 30, 19: 28, 20: 26, 21: 24.5, 22: 23, 23: 22.5}
+# Bench (Gauger) monitor ↔ co-located gov phone + region (pairing.py: same device).
+_RD_MATCH = {"BENCH-001": ("EE0CE", "Israel"), "BENCH-003": ("EP0E8", "Kuwait"),
+             "BENCH-004": ("EP0E5", "Kuwait"), "BENCH-005": ("EP0E9", "Kuwait"),
+             "BENCH-006": ("EP0F9", "Kuwait")}
+_RD_POLICY = {"ts": 1784415824,
+              "label": "Policy 02:03 (2026-07-19): 30s screen timeout + emergency notifications off"}
+
+
+def _rd_state(hr, bt):
+    """Thermal state 0..5 (nominal/light/moderate/severe/critical/emergency) from
+    thermal headroom, falling back to battery temp when headroom is absent."""
+    if isinstance(hr, (int, float)):
+        if hr >= 1.1:
+            return 4
+        if hr >= 1.0:
+            return 3
+        if hr >= 0.85:
+            return 2
+        if hr >= 0.7:
+            return 1
+        return 0
+    if not isinstance(bt, (int, float)):
+        return 0
+    return 4 if bt >= 52 else 3 if bt >= 50 else 2 if bt >= 45 else 1 if bt >= 40 else 0
+
+
 class _AuthChallenge(HTTPException):
     """401 when no identity (browser -> redirect to /login), distinct from a 403
     when the caller IS authenticated but not provisioned/authorized."""
@@ -1013,6 +1048,93 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 (f.get("properties") or {}).get("site"), None, None))
         ]
         return JSONResponse({"tracks": feats})
+
+    @app.get("/rd", response_class=HTMLResponse)
+    async def rd_status_page(request: Request):
+        """R&D Status — live bench-phone thermal (same layout as the offline
+        thermal playback, but current-only, no scrubbing)."""
+        p = await require(request)
+        return templates.TemplateResponse(request, "rd_status.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "poll_ms": 20000, "policy": _RD_POLICY})
+
+    @app.get("/api/rd/status", response_class=JSONResponse)
+    async def rd_status_api(request: Request):
+        """Current snapshot for every BENCH-* Gauger monitor (Redis sensors:soh),
+        with region-matched ambient air temp. Cheap enough to poll live."""
+        await require(request)
+        now = time.time()
+        hour = int((now + 3 * 3600) // 3600 % 24)
+        devices = []
+        r = getattr(sensors, "_r", None)
+        if r is not None:
+            try:
+                soh = await r.hgetall("sensors:soh")
+            except Exception:  # noqa: BLE001
+                soh = {}
+            # Live co-location pins (gauger device_id -> gov station id) are the
+            # source of truth for the gov match, so any new bench phone (007+) is
+            # picked up automatically once it pairs. _RD_MATCH is just a fallback
+            # for known kit that hasn't been pinned yet.
+            pair = {}
+            try:
+                for pv in (await r.hgetall("sensors:pairing")).values():
+                    rec = json.loads(pv)
+                    if rec.get("gauger_id") and rec.get("gov_id"):
+                        pair[rec["gauger_id"]] = rec["gov_id"]
+            except Exception:  # noqa: BLE001
+                pair = {}
+            # Gov station longitude as a region anchor: a bench phone can report no
+            # GPS (lat/lon null), but its co-located gov station always has a fix, so
+            # we key region off the paired station when the phone's own fix is missing.
+            gov_lon = {}
+            try:
+                for gid, gv in (await r.hgetall(cfg.heartbeat_hash)).items():
+                    try:
+                        gov_lon[gid] = float(json.loads(gv).get("lon"))  # heartbeat lon is a str
+                    except (TypeError, ValueError):
+                        continue
+            except Exception:  # noqa: BLE001
+                gov_lon = {}
+            for dev, v in sorted(soh.items()):
+                if not str(dev).upper().startswith("BENCH"):
+                    continue
+                try:
+                    d = json.loads(v)
+                except Exception:  # noqa: BLE001
+                    continue
+                known_gov, region = _RD_MATCH.get(dev, (None, None))
+                lon = d.get("longitude")
+                gov = pair.get(dev) or known_gov
+                if region is None:
+                    # Prefer the phone's own fix; fall back to the co-located gov
+                    # station's longitude so a GPS-less phone still lands in-region.
+                    rlon = lon if isinstance(lon, (int, float)) else gov_lon.get(gov)
+                    region = "Kuwait" if isinstance(rlon, (int, float)) and rlon > 40 else "Israel"
+                air = (_KW_AIR if region == "Kuwait" else _IL_AIR).get(hour)
+                bt = d.get("batteryTemperatureDeciC")
+                bt = round(bt / 10.0, 1) if isinstance(bt, (int, float)) else None
+                hr = d.get("thermalHeadroom")
+                ts = d.get("thermalState")
+                state = ts if isinstance(ts, int) and 0 <= ts <= 5 else _rd_state(hr, bt)
+                cur = d.get("batteryCurrentNowUa")
+                rep = d.get("sohReportedAtMs")
+                scr = d.get("screenOn")
+                devices.append({
+                    "id": dev, "gov": gov or "?", "region": region,
+                    "bt": bt, "amb": air,
+                    "dt": round(bt - air, 1) if (bt is not None and air is not None) else None,
+                    "cpu": d.get("cpuTempC"), "gpu": d.get("gpuTempC"),
+                    "scr": 1 if scr else (0 if scr is not None else None),
+                    "hr": hr, "bh": d.get("batteryHealth"),
+                    "cur": round(cur / 1000) if isinstance(cur, (int, float)) else None,
+                    "pct": d.get("batteryPercent"), "state": state,
+                    "age": int(now - int(rep) / 1000) if rep else None,
+                })
+        return JSONResponse({
+            "now": now, "hour": hour, "policy": _RD_POLICY,
+            "air": {"Kuwait": _KW_AIR.get(hour), "Israel": _IL_AIR.get(hour)},
+            "devices": devices})
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
