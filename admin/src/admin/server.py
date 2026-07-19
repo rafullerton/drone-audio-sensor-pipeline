@@ -122,8 +122,17 @@ _IL_AIR = {0: 22, 1: 21.5, 2: 21, 3: 20.5, 4: 20, 5: 19.5, 6: 20, 7: 22, 8: 23, 
 _RD_MATCH = {"BENCH-001": ("EE0CE", "Israel"), "BENCH-003": ("EP0E8", "Kuwait"),
              "BENCH-004": ("EP0E5", "Kuwait"), "BENCH-005": ("EP0E9", "Kuwait"),
              "BENCH-006": ("EP0F9", "Kuwait")}
-_RD_POLICY = {"ts": 1784415824,
-              "label": "Policy 02:03 (2026-07-19): 30s screen timeout + emergency notifications off"}
+# Deployment "Site #" per gov station, from the CAO Site Tracker (external — no live
+# source). 007/008/009 stations aren't Azure-named in the tracker yet but their coords
+# match sites 33/27/112; update if a station moves.
+_RD_SITE = {"EE0CE": "90", "EP0E8": "42", "EP0E5": "103", "EP0E9": "123",
+            "EP0F9": "16", "EP0D7": "33", "EP0E2": "27", "EP0E6": "112"}
+# Policy-change markers (thermal mitigations), newest last. Shown on the R&D chart
+# and header so pre/post effects are legible. Keep in sync with policy_markers.csv.
+_RD_POLICY = [
+    {"ts": 1784415824, "label": "02:03 19Jul · 30s screen timeout + emergency notifications off"},
+    {"ts": 1784432008, "label": "06:33 19Jul · battery protection on (charge cap ~80%)"},
+]
 
 
 def _rd_state(hr, bt):
@@ -142,6 +151,79 @@ def _rd_state(hr, bt):
     if not isinstance(bt, (int, float)):
         return 0
     return 4 if bt >= 52 else 3 if bt >= 50 else 2 if bt >= 45 else 1 if bt >= 40 else 0
+
+
+# Android PowerManager thermal status. The phone reports thermalState as the NAME
+# (e.g. "critical"), not the int — so treat both. shutdown(6) clamps to emergency(5).
+_TS_NAMES = {"none": 0, "light": 1, "moderate": 2, "severe": 3,
+             "critical": 4, "emergency": 5, "shutdown": 5}
+
+
+def _rd_thermal_state(ts, hr, bt):
+    """Device thermalState (int 0-6 or string name) normalized to 0..5; falls back
+    to the headroom/temp heuristic only when the device doesn't report a usable one."""
+    if isinstance(ts, bool):
+        ts = None
+    if isinstance(ts, (int, float)):
+        return max(0, min(5, int(ts)))
+    if isinstance(ts, str):
+        v = _TS_NAMES.get(ts.strip().lower())
+        if v is not None:
+            return v
+    return _rd_state(hr, bt)
+
+
+async def _rd_airwx(r, coords, now):
+    """Live 2 m air temp per unique (lat, lon) from Open-Meteo, cached 15 min in Redis
+    (shared across replicas). `coords` is an iterable of (lat, lon) floats already
+    rounded near the phone. Returns (temps{"lat,lon": °C}, live_bool, fetched_ms).
+    On a stale cache we refetch every wanted coord in ONE batch call; any failure
+    (e.g. gov-cloud egress blocked) just yields an empty/again-cached result and the
+    caller falls back to the diurnal model — the page never blocks or breaks."""
+    key = "rd:airwx"
+    temps, fetched_ms, live = {}, 0, False
+    if r is not None:
+        try:
+            raw = await r.get(key)
+            if raw:
+                obj = json.loads(raw)
+                temps = obj.get("temps", {}) or {}
+                fetched_ms = int(obj.get("fetched_ms", 0) or 0)
+                live = bool(obj.get("live", False))
+        except Exception:  # noqa: BLE001
+            pass
+    if fetched_ms and (now - fetched_ms / 1000) < 900:  # fresh within 15 min
+        return temps, live, fetched_ms
+    uniq = sorted({f"{la},{lo}" for la, lo in coords})
+    got = dict(temps)  # keep prior values as a soft fallback
+    live = False
+    if uniq:
+        try:
+            import aiohttp
+            lats = ",".join(k.split(",")[0] for k in uniq)
+            lons = ",".join(k.split(",")[1] for k in uniq)
+            url = ("https://api.open-meteo.com/v1/forecast?latitude=" + lats
+                   + "&longitude=" + lons + "&current=temperature_2m&timezone=UTC")
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6)) as s:
+                async with s.get(url) as resp:
+                    data = await resp.json()
+            if isinstance(data, dict):  # single coord returns one object, not a list
+                data = [data]
+            for i, k in enumerate(uniq):
+                if i < len(data):
+                    t = (data[i].get("current") or {}).get("temperature_2m")
+                    if isinstance(t, (int, float)):
+                        got[k] = t
+            live = True
+        except Exception:  # noqa: BLE001
+            live = False
+    fetched_ms = int(now * 1000)
+    if r is not None:
+        try:
+            await r.set(key, json.dumps({"fetched_ms": fetched_ms, "temps": got, "live": live}), ex=1200)
+        except Exception:  # noqa: BLE001
+            pass
+    return got, live, fetched_ms
 
 
 class _AuthChallenge(HTTPException):
@@ -1066,6 +1148,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         now = time.time()
         hour = int((now + 3 * 3600) // 3600 % 24)
         devices = []
+        air_live, air_at = False, 0
+        region_live = {"Kuwait": [], "Israel": []}
         r = getattr(sensors, "_r", None)
         if r is not None:
             try:
@@ -1087,15 +1171,35 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             # Gov station longitude as a region anchor: a bench phone can report no
             # GPS (lat/lon null), but its co-located gov station always has a fix, so
             # we key region off the paired station when the phone's own fix is missing.
+            # Also grab each gov station's last audio-receive time (recv_ms) so the
+            # card can show whether the phone is actually delivering audio right now —
+            # its real mission, independent of the SoH monitor still heartbeating.
             gov_lon = {}
+            gov_ll = {}
+            gov_hb = {}
             try:
                 for gid, gv in (await r.hgetall(cfg.heartbeat_hash)).items():
                     try:
-                        gov_lon[gid] = float(json.loads(gv).get("lon"))  # heartbeat lon is a str
-                    except (TypeError, ValueError):
+                        gm = json.loads(gv)
+                    except Exception:  # noqa: BLE001
                         continue
+                    try:
+                        gov_lon[gid] = float(gm.get("lon"))  # heartbeat lat/lon are strs
+                    except (TypeError, ValueError):
+                        pass
+                    try:
+                        gov_ll[gid] = (float(gm.get("lat")), float(gm.get("lon")))
+                    except (TypeError, ValueError):
+                        pass
+                    hb = int(gm.get("recv_ms") or gm.get("last_ms") or 0)
+                    if hb:
+                        gov_hb[gid] = hb
             except Exception:  # noqa: BLE001
-                gov_lon = {}
+                gov_lon, gov_ll, gov_hb = {}, {}, {}
+            # Pass 1: parse each phone + pick its weather source coord (own GPS, else the
+            # co-located gov station), rounded ~1 km — as close to the phone as we sample.
+            parsed = []
+            coords = set()
             for dev, v in sorted(soh.items()):
                 if not str(dev).upper().startswith("BENCH"):
                     continue
@@ -1104,24 +1208,46 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 except Exception:  # noqa: BLE001
                     continue
                 known_gov, region = _RD_MATCH.get(dev, (None, None))
-                lon = d.get("longitude")
+                lat, lon = d.get("latitude"), d.get("longitude")
                 gov = pair.get(dev) or known_gov
                 if region is None:
-                    # Prefer the phone's own fix; fall back to the co-located gov
-                    # station's longitude so a GPS-less phone still lands in-region.
                     rlon = lon if isinstance(lon, (int, float)) else gov_lon.get(gov)
                     region = "Kuwait" if isinstance(rlon, (int, float)) and rlon > 40 else "Israel"
-                air = (_KW_AIR if region == "Kuwait" else _IL_AIR).get(hour)
+                if (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+                        and not (lat == 0 and lon == 0)):
+                    wll = (round(lat, 2), round(lon, 2))
+                elif gov in gov_ll:
+                    wll = (round(gov_ll[gov][0], 2), round(gov_ll[gov][1], 2))
+                else:
+                    wll = None
+                if wll:
+                    coords.add(wll)
+                parsed.append((dev, d, gov, region, wll))
+            # Live 2 m air temp per unique coord (15-min Redis cache); model fallback.
+            temps, air_live, air_at = await _rd_airwx(r, coords, now)
+            model = {"Kuwait": _KW_AIR.get(hour), "Israel": _IL_AIR.get(hour)}
+            for dev, d, gov, region, wll in parsed:
+                ck = f"{wll[0]},{wll[1]}" if wll else None
+                air = temps.get(ck) if ck else None
+                if air is None:
+                    air = model.get(region)
+                else:
+                    air = round(air, 1)
+                    region_live[region].append(air)
                 bt = d.get("batteryTemperatureDeciC")
                 bt = round(bt / 10.0, 1) if isinstance(bt, (int, float)) else None
                 hr = d.get("thermalHeadroom")
-                ts = d.get("thermalState")
-                state = ts if isinstance(ts, int) and 0 <= ts <= 5 else _rd_state(hr, bt)
+                state = _rd_thermal_state(d.get("thermalState"), hr, bt)
                 cur = d.get("batteryCurrentNowUa")
                 rep = d.get("sohReportedAtMs")
                 scr = d.get("screenOn")
+                # Audio-delivery liveness from the gov station heartbeat: live if audio
+                # reached us within 15 min, else dark (with the age since last burst).
+                arecv = gov_hb.get(gov)
+                aud_age = int(now - arecv / 1000) if arecv else None
                 devices.append({
                     "id": dev, "gov": gov or "?", "region": region,
+                    "site": _RD_SITE.get(gov),
                     "bt": bt, "amb": air,
                     "dt": round(bt - air, 1) if (bt is not None and air is not None) else None,
                     "cpu": d.get("cpuTempC"), "gpu": d.get("gpuTempC"),
@@ -1130,11 +1256,54 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "cur": round(cur / 1000) if isinstance(cur, (int, float)) else None,
                     "pct": d.get("batteryPercent"), "state": state,
                     "age": int(now - int(rep) / 1000) if rep else None,
+                    "aud": (1 if aud_age < 900 else 0) if aud_age is not None else None,
+                    "aud_age": aud_age,
                 })
+
+        def _regmean(reg):  # header = mean of live per-phone readings, else the model
+            vals = region_live.get(reg) or []
+            return round(sum(vals) / len(vals), 1) if vals else (_KW_AIR if reg == "Kuwait" else _IL_AIR).get(hour)
         return JSONResponse({
             "now": now, "hour": hour, "policy": _RD_POLICY,
-            "air": {"Kuwait": _KW_AIR.get(hour), "Israel": _IL_AIR.get(hour)},
+            "air": {"Kuwait": _regmean("Kuwait"), "Israel": _regmean("Israel")},
+            "air_live": air_live, "air_at": air_at,
             "devices": devices})
+
+    @app.get("/api/rd/history", response_class=JSONResponse)
+    async def rd_history_api(request: Request, hours: float = 4.0):
+        """Backfill for the R&D chart + state bands: per bench phone, battery temp +
+        thermal state over the last `hours` (Cosmos soh_history, server-downsampled).
+        `st` is null where there's no thermal data (pre-bench basic gov feed) → the
+        band renders gray, matching the offline playback."""
+        await require(request)
+        hours = max(0.25, min(48.0, hours))
+        r = getattr(sensors, "_r", None)
+        ids = []
+        if r is not None:
+            try:
+                ids = sorted(k for k in (await r.hgetall("sensors:soh"))
+                             if str(k).upper().startswith("BENCH"))
+            except Exception:  # noqa: BLE001
+                ids = []
+        out = []
+        for dev in ids:
+            try:
+                pts = await soh_history.history(dev, hours=hours)
+            except Exception:  # noqa: BLE001
+                pts = []
+            series = []
+            for p in pts:
+                t = p.get("at_ms")
+                if t is None:
+                    continue
+                hd = p.get("thermal_headroom")
+                bt = p.get("battery_temp_c")
+                st = p.get("thermal_state")   # real device thermalState (0..5), if reported
+                if st is None and hd is not None:
+                    st = _rd_state(hd, bt)    # else derive from headroom (never emergency)
+                series.append({"t": int(t / 1000), "bt": bt, "st": st})
+            out.append({"id": dev, "pts": series})
+        return JSONResponse({"hours": hours, "devices": out})
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):

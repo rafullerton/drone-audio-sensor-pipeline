@@ -17,6 +17,21 @@ from .sensors import _power_state   # shared raw-doc → power-state derivation
 
 log = logging.getLogger("admin.soh_history")
 
+# Android PowerManager thermal status. Phones report the NAME (e.g. "critical"),
+# not the int; shutdown(6) clamps to emergency(5). None when absent (no thermal data).
+_TS_INT = {"none": 0, "light": 1, "moderate": 2, "severe": 3,
+           "critical": 4, "emergency": 5, "shutdown": 5}
+
+
+def _ts_int(v):
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return max(0, min(5, int(v)))
+    if isinstance(v, str):
+        return _TS_INT.get(v.strip().lower())
+    return None
+
 
 def _map(d: dict) -> dict:
     bp = d.get("batteryPercent")
@@ -44,6 +59,7 @@ def _map(d: dict) -> dict:
         # battery current in mA (signed — negative = draining under load). Absent on
         # devices/builds that don't report them → None (chart just omits the series).
         "thermal_headroom": d.get("thermalHeadroom"),
+        "thermal_state": _ts_int(d.get("thermalState")),
         "battery_current_ma": (d["batteryCurrentNowUa"] / 1000.0)
             if isinstance(d.get("batteryCurrentNowUa"), (int, float)) else None,
     }
@@ -153,7 +169,13 @@ class SohHistoryRepo:
              "AVG(c.gpuTempC) AS gpu_temp, "
              "AVG((IS_DEFINED(c.screenOn) AND c.screenOn) ? 1 : 0) AS screen_frac, "
              "SUM(IS_DEFINED(c.screenOn) ? 1 : 0) AS screen_n, "
-             "AVG(c.thermalHeadroom) AS headroom, AVG(c.batteryCurrentNowUa) AS curr_ua "
+             "AVG(c.thermalHeadroom) AS headroom, AVG(c.batteryCurrentNowUa) AS curr_ua, "
+             # Worst thermal state seen in the bucket (names -> int); ts_n counts rows
+             # that reported one, so a bucket of pre-bench rows stays null (gray band).
+             "MAX(c.thermalState='emergency' OR c.thermalState='shutdown' ? 5 : "
+             "(c.thermalState='critical' ? 4 : (c.thermalState='severe' ? 3 : "
+             "(c.thermalState='moderate' ? 2 : (c.thermalState='light' ? 1 : 0))))) AS ts_max, "
+             "SUM(IS_DEFINED(c.thermalState) ? 1 : 0) AS ts_n "
              "FROM c WHERE c.device_id=@dev AND c.captured_ms>=@c "
              "GROUP BY FLOOR(c.captured_ms/@b)")
         p = [{"name": "@dev", "value": device_id}, {"name": "@c", "value": cutoff_ms},
@@ -198,6 +220,8 @@ class SohHistoryRepo:
                 # hidden for non-Gauger phones instead of drawing a false "off" track).
                 "screen_on": ((r.get("screen_frac") or 0) >= 0.5) if (r.get("screen_n") or 0) > 0 else None,
                 "thermal_headroom": round(r["headroom"], 3) if isinstance(r.get("headroom"), (int, float)) else None,
+                "thermal_state": (int(r["ts_max"]) if isinstance(r.get("ts_max"), (int, float))
+                                  and (r.get("ts_n") or 0) > 0 else None),
                 "battery_current_ma": round(r["curr_ua"] / 1000.0) if isinstance(r.get("curr_ua"), (int, float)) else None,
                 "bucketed": True,
             })
