@@ -38,7 +38,7 @@ poll-and-process replica is the wrong shape. Split it:
   worker   : N replicas, KEDA-scaled on queue depth. Dequeue under a
              visibility timeout (safe multi-replica, no double-processing),
              download, process, delete blob, ack message. Poison messages
-             (dequeue_count > RECV_MAX_DEQUEUE) park the blob under failed/.
+             (dequeue_count > RECV_MAX_DEQUEUE) park the blob in the quarantine container.
 
 Workers ALSO understand Event Grid BlobCreated JSON, so when the
 Microsoft.EventGrid provider gets registered on this subscription
@@ -88,6 +88,10 @@ _stop_poll = threading.Event()
 REDIS_URL = os.environ["RECV_REDIS_URL"]
 ACCOUNT = os.environ.get("RECV_ACCOUNT", "govinboundmchmr")
 CONTAINER = os.environ.get("RECV_CONTAINER", "inbound")
+# Poison zips go to a DEDICATED container (30-day TTL) instead of an inbound/failed/
+# prefix, so the inbound container stays flat (only the real backlog) — lets KEDA
+# scale on a plain blob count and gives a clean place to research bad zips.
+QUARANTINE_CONTAINER = os.environ.get("RECV_QUARANTINE_CONTAINER", "quarantine")
 ACCOUNT_KEY = os.environ.get("RECV_ACCOUNT_KEY", "")
 SAS = os.environ.get("RECV_SAS", "")           # sender's one secret + HTTP bearer
 HTTP_PORT = int(os.environ.get("RECV_HTTP_PORT", "8099"))
@@ -458,7 +462,7 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
 
 # ---- SAS path: poll the gov blob, download, process, delete -----------------
 def _process_zip(cc, name: str, up_ms: int) -> None:
-    """Download → handle → (park under failed/ on error) → delete. Runs in a worker
+    """Download → handle → (park in quarantine container on error) → delete. Runs in a worker
     thread; handle()/Redis/soundfile are all thread-safe. NEVER destroys a packet a
     bug couldn't process (the 2026-07-08 lesson: delete-in-finally ate 19 packets)."""
     try:
@@ -470,8 +474,8 @@ def _process_zip(cc, name: str, up_ms: int) -> None:
         handle(data, "SAS", "gov", "gov-sas", up_ms)
     except Exception as e:  # noqa: BLE001 — failure → park bytes under failed/ THEN
         try:                # consume, so data survives + the queue can't wedge on a
-            cc.upload_blob("failed/" + name, data, overwrite=True)  # poison zip.
-            log.error("SAS zip %s FAILED (%s) — parked under failed/, not ingested", name, e)
+            _park_quarantine(name, data)  # poison zip.
+            log.error("SAS zip %s FAILED (%s) — parked in quarantine/, not ingested", name, e)
             _stat(mapping={"last_fail_ms": int(time.time() * 1000),
                            "last_fail_blob": name}, incr={"zips_failed": 1})
         except Exception:  # noqa: BLE001 — even quarantine failed: leave original for retry
@@ -523,6 +527,22 @@ def poll_blob() -> None:
 def _queue_client():
     from azure.storage.queue import QueueClient
     return QueueClient(QUEUE_HOST, queue_name=QUEUE_NAME, credential=ACCOUNT_KEY)
+
+
+_qcc = None
+_qcc_lock = threading.Lock()
+
+
+def _park_quarantine(name: str, data: bytes) -> None:
+    """Park a poison zip in the dedicated quarantine container (30-day TTL) instead
+    of an inbound/failed/ prefix. Lazy, thread-safe (shared like the inbound client)."""
+    global _qcc
+    if _qcc is None:
+        with _qcc_lock:
+            if _qcc is None:
+                _qcc = ContainerClient(account_url=BLOB_HOST,
+                                       container_name=QUARANTINE_CONTAINER, credential=ACCOUNT_KEY)
+    _qcc.upload_blob(name, data, overwrite=True)
 
 
 
@@ -621,9 +641,9 @@ def _work_one(qc, cc, msg) -> None:
     if (msg.dequeue_count or 0) > MAX_DEQUEUE:
         try:  # poison: park what's left, then drop the message
             data = cc.download_blob(name).readall()
-            cc.upload_blob("failed/" + name, data, overwrite=True)
+            _park_quarantine(name, data)
             cc.delete_blob(name)
-            log.error("POISON %s after %d attempts — parked under failed/",
+            log.error("POISON %s after %d attempts — parked in quarantine/",
                       name, msg.dequeue_count)
             _stat(mapping={"last_fail_ms": int(time.time() * 1000),
                            "last_fail_blob": name}, incr={"zips_failed": 1})
@@ -643,9 +663,9 @@ def _work_one(qc, cc, msg) -> None:
         handle(data, "QUE", "gov", "gov-queue", up_ms)
     except Exception as e:  # noqa: BLE001
         try:
-            cc.upload_blob("failed/" + name, data, overwrite=True)
+            _park_quarantine(name, data)
             cc.delete_blob(name)
-            log.error("zip %s FAILED (%s) — parked under failed/, not ingested", name, e)
+            log.error("zip %s FAILED (%s) — parked in quarantine/, not ingested", name, e)
             _stat(mapping={"last_fail_ms": int(time.time() * 1000),
                            "last_fail_blob": name}, incr={"zips_failed": 1})
             qc.delete_message(msg)
