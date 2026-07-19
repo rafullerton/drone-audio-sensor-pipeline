@@ -121,12 +121,12 @@ _IL_AIR = {0: 22, 1: 21.5, 2: 21, 3: 20.5, 4: 20, 5: 19.5, 6: 20, 7: 22, 8: 23, 
 # Bench (Gauger) monitor ↔ co-located gov phone + region (pairing.py: same device).
 _RD_MATCH = {"BENCH-001": ("EE0CE", "Israel"), "BENCH-003": ("EP0E8", "Kuwait"),
              "BENCH-004": ("EP0E5", "Kuwait"), "BENCH-005": ("EP0E9", "Kuwait"),
-             "BENCH-006": ("EP0F9", "Kuwait")}
+             "BENCH-006": ("EP0F9", "Kuwait"), "BENCH-010": ("EE0FB", "Israel")}
 # Deployment "Site #" per gov station, from the CAO Site Tracker (external — no live
 # source). 007/008/009 stations aren't Azure-named in the tracker yet but their coords
 # match sites 33/27/112; update if a station moves.
 _RD_SITE = {"EE0CE": "90", "EP0E8": "42", "EP0E5": "103", "EP0E9": "123",
-            "EP0F9": "16", "EP0D7": "33", "EP0E2": "27", "EP0E6": "112"}
+            "EP0F9": "16", "EP0D7": "33", "EP0E2": "27", "EP0E6": "112", "EE0FB": "89"}
 # Policy-change markers (thermal mitigations), newest last. Shown on the R&D chart
 # and header so pre/post effects are legible. Keep in sync with policy_markers.csv.
 _RD_POLICY = [
@@ -1259,6 +1259,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "aud": (1 if aud_age < 900 else 0) if aud_age is not None else None,
                     "aud_age": aud_age,
                 })
+
+        # Group by country, then by site number within it (cards render in this order).
+        devices.sort(key=lambda x: (x["region"] or "~",
+                                    int(x["site"]) if str(x.get("site") or "").isdigit() else 9999,
+                                    x["id"]))
 
         def _regmean(reg):  # header = mean of live per-phone readings, else the model
             vals = region_live.get(reg) or []

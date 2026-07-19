@@ -17,6 +17,7 @@
 .rd-root .clock{font-variant-numeric:tabular-nums;font-size:22px;font-weight:600;color:var(--accent);min-width:160px;text-align:right}
 .rd-root .clock small{font-size:11px;color:var(--dim);display:block;font-weight:400}
 .rd-root .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:10px;margin-bottom:12px}
+.rd-root .cgroup{grid-column:1/-1;font-size:13px;font-weight:700;color:var(--accent);letter-spacing:.04em;text-transform:uppercase;padding:8px 2px 2px;border-bottom:1px solid var(--line);margin-top:6px}
 .rd-root .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;position:relative;transition:box-shadow .3s}
 .rd-root .card.offline{opacity:.4}
 .rd-root .card h2{font-size:13px;display:flex;align-items:center;gap:6px}
@@ -139,6 +140,20 @@
         <div class="hrbar"><div class="hfill"></div><div class="mark" style="left:83.3%"></div></div></div>
       <div class="foot"><span class="chg">–</span><span class="pct">–</span></div>`;
     cardsRoot.appendChild(el); cardEls[d.id]=el; buf[d.id]=buf[d.id]||[]; relegend();
+  }
+  function layoutCards(devices){   // re-order cards into country groups (server-sorted by region,site)
+    const counts={}; for(const d of devices) counts[d.region]=(counts[d.region]||0)+1;
+    let cur=null;
+    for(const d of devices){
+      if(d.region!==cur){
+        cur=d.region;
+        let h=document.getElementById('cg-'+cur);
+        if(!h){ h=document.createElement('div'); h.className='cgroup'; h.id='cg-'+cur; }
+        h.textContent=`${cur} · ${counts[cur]} phone${counts[cur]>1?'s':''}`;
+        cardsRoot.appendChild(h);
+      }
+      const el=cardEls[d.id]; if(el) cardsRoot.appendChild(el);
+    }
   }
   function detect(d, now){
     const ps=prevState[d.id];
@@ -277,6 +292,7 @@
       order=j.devices.map(d=>d.id); relegend();
       document.getElementById('sub').textContent=`${j.devices.length} bench phones · live · updates every ${Math.round(POLL_MS/1000)}s · policies: ${POLICIES.map(p=>p.label).join('  |  ')}`;
       for(const d of j.devices){ ensureCard(d); detect(d,now); render(d,now); }
+      layoutCards(j.devices);
       updateFeed(); draw();
     }catch(e){ /* transient */ }
   }
