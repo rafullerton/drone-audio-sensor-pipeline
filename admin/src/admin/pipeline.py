@@ -63,13 +63,12 @@ GOV_BACKLOG_BAD = 300
 # role-assignment rights), and the page is deliberately Redis-only. Each replica
 # registers a unique hostname consumer in its stage's consumer group, so the
 # count of *active* consumers (idle below SERVER_IDLE_MAX_MS — dead/scaled-down
-# replicas leave stale group entries that age out) ≈ running replicas. min/max
-# are the configured scale bounds: STATIC REFERENCE, update on a scale change
-# (we can't read live scale config without the management plane).
-# min/max reflect the LIVE container-app scale config (read via az 2026-06-13 at
-# STEADY STATE — the 1k-stress-test bumps were reverted with the teardown). A
-# STATIC REFERENCE: update on a scale change (the admin can't read live scale
-# config without the management plane).
+# replicas leave stale group entries that age out) ≈ running replicas. The min/max
+# below are STATIC FALLBACKS only: servers() overlays LIVE min/max/replicas read
+# from Redis `pipeline:scale`, which the off-box scale-reflector
+# (scripts/scale_reflector.py) refreshes from the management plane — the admin
+# itself still has no Container Apps read role. `stream`/`group` stay the source of
+# the live running count for these Redis-stream stages.
 SERVER_GROUPS = [
     {"app": "voice-filter",      "stream": "audio_bursts",             "group": "ast",               "min": 2, "max": 6},
     {"app": "detector",          "stream": "audio_bursts",             "group": "detector",          "min": 2, "max": 6},
@@ -285,6 +284,16 @@ class PipelineStatus:
         Recomputed every page load. Caveat: a just-scaled-down replica's consumer
         lingers in the group until swept, so this can briefly over-count."""
         r = await self._redis()
+        # LIVE scale (min/max/replicas) reflected into Redis by the off-box
+        # scale-reflector (scripts/scale_reflector.py). Per-app fall back to the
+        # static SERVER_GROUPS bounds when a reflection is missing, so the page
+        # degrades to its old behaviour instead of breaking.
+        scale = {}
+        try:
+            scale = {self._dec(k): json.loads(self._dec(v))
+                     for k, v in (await r.hgetall("pipeline:scale")).items()}
+        except Exception:
+            scale = {}
         rows = []
         for spec in SERVER_GROUPS:
             replicas = None
@@ -310,7 +319,10 @@ class PipelineStatus:
                     lag_s = max(0.0, (newest_ms - delivered_ms) / 1000) if delivered_ms else None
             except Exception:
                 pass  # group/stream not created yet
-            status = _server_status(replicas, pending, lag_s, spec["min"], spec["max"])
+            sc = scale.get(spec["app"]) or {}
+            mn = sc["min"] if sc.get("min") is not None else spec["min"]
+            mx = sc["max"] if sc.get("max") is not None else spec["max"]
+            status = _server_status(replicas, pending, lag_s, mn, mx)
             # Displayed running count. Redis consumer registrations get swept
             # during idle, so a caught-up always-on app (min>=1) reads 0 consumers
             # even though Azure keeps >=min replicas alive and ready. Show the min
@@ -318,8 +330,8 @@ class PipelineStatus:
             # scale-to-zero app or a genuine DOWN.
             if replicas and replicas > 0:
                 running, inferred = replicas, False
-            elif status == "idle" and spec["min"] >= 1:
-                running, inferred = spec["min"], True   # up but deregistered
+            elif status == "idle" and mn >= 1:
+                running, inferred = mn, True   # up but deregistered
             else:
                 running, inferred = replicas, False      # 0 (scale-to-zero/down) or None
             rows.append({
@@ -327,8 +339,29 @@ class PipelineStatus:
                 "running": running, "running_inferred": inferred,
                 "idle_s": round(idle_ms / 1000, 1) if idle_ms is not None else None,
                 "idle_fresh": (idle_ms is not None and idle_ms <= SERVER_IDLE_FRESH_MS),
-                "min": spec["min"], "max": spec["max"],
+                "min": mn, "max": mx, "scale_live": bool(sc),
                 "status": status,
+            })
+        # Gov feed apps (blob poller + queue workers) are NOT Redis-stream consumers,
+        # so they're absent from SERVER_GROUPS — surface them from the reflected scale
+        # (+ gov:worker beacons as a live-worker fallback if the reflection is stale).
+        for app in ("gov-receiver", "gov-worker"):
+            sc = scale.get(app) or {}
+            mn = sc.get("min", 1)
+            mx = sc.get("max", 8 if app == "gov-worker" else 1)
+            reps = sc.get("replicas")
+            if reps is None and app == "gov-worker":
+                reps = 0
+                try:
+                    async for _k in r.scan_iter(match="gov:worker:*", count=100):
+                        reps += 1
+                except Exception:
+                    reps = None
+            rows.append({
+                "app": app, "replicas": reps, "running": reps,
+                "running_inferred": False, "idle_s": None, "idle_fresh": None,
+                "min": mn, "max": mx, "scale_live": bool(sc),
+                "status": _server_status(reps, 0, None, mn, mx),
             })
         return rows
 

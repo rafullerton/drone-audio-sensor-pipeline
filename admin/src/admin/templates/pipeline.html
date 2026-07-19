@@ -86,7 +86,7 @@
         <td>{% if s.running is none %}<span class="hint">—</span>{% elif s.running_inferred %}<span title="0 consumers registered (deregistered during idle), but min-replicas={{ s.min }} keeps at least this many alive & ready">{{ s.running }}<span class="hint">≥</span></span>{% else %}{{ s.running }}{% endif %}</td>
         <td>{% if s.idle_s is none %}<span class="hint">—</span>{% else %}<span class="{% if s.idle_fresh %}good{% else %}hint{% endif %}">{{ s.idle_s | dur }}</span>{% endif %}</td>
         <td>{{ s.min }}</td>
-        <td>{{ s.max }}</td>
+        <td>{{ s.max }}{% if not s.scale_live %} <span class="hint" title="static fallback — scale-reflector stale or missing">*</span>{% endif %}</td>
         <td>
           {%- if s.status == 'no_group' %}<span class="hint">no group yet</span>
           {%- elif s.status == 'down' %}<span class="bad">DOWN</span>
@@ -100,7 +100,7 @@
       {% endfor %}
     </tbody>
   </table>
-  <p class="hint">Running = replicas <em>registered</em> in the stage's consumer group (≈ live containers; a scaled-down replica's entry lingers until swept, so it can briefly over-count). <strong>idle</strong> (grey) = 0 registered consumers but the stage is caught up with no input — normal during a quiet pipeline, NOT an outage; <strong>DOWN</strong> (red) is reserved for 0 consumers <em>with</em> work waiting (pending or &gt;{{ '%.0f'|format(60) }}s lag). Idle column = time since the <em>freshest</em> replica last read the stream — green &lt; 30s (actively consuming); grey = quiet or stuck. min/max are configured scale bounds (static reference — update on a scale change).{% if latest and latest.latency %} · data→detect (last report): max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}{% endif %}</p>
+  <p class="hint">Running = replicas <em>registered</em> in the stage's consumer group (≈ live containers; a scaled-down replica's entry lingers until swept, so it can briefly over-count). <strong>idle</strong> (grey) = 0 registered consumers but the stage is caught up with no input — normal during a quiet pipeline, NOT an outage; <strong>DOWN</strong> (red) is reserved for 0 consumers <em>with</em> work waiting (pending or &gt;{{ '%.0f'|format(60) }}s lag). Idle column = time since the <em>freshest</em> replica last read the stream — green &lt; 30s (actively consuming); grey = quiet or stuck. min/max are LIVE — reflected from the container-app scale config into Redis by the off-box scale-reflector (a <code>*</code> marks a static fallback if the reflection is missing/stale). gov-receiver (blob poller) &amp; gov-worker (queue consumers) are included here even though they aren't Redis-stream stages.{% if latest and latest.latency %} · data→detect (last report): max {{ latest.latency.max }}s · avg {{ latest.latency.avg }}s · n={{ latest.latency.n }}{% endif %}</p>
 
   {% if cost %}
   <h2>Cost estimate <span class="hint">— all-in Gov run-rate (compute + platform + archive)</span></h2>
