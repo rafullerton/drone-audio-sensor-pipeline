@@ -1,0 +1,292 @@
+{
+  "dataset": "jul_16_patrick_flybys",
+  "date_utc": "2026-07-16",
+  "sample_rate_source": 16000,
+  "ganon_sample_rate": 8000,
+  "flyby_source": "Jul-16th-merged-output.csv (DJI flight telemetry; airborne >15ft AGL)",
+  "audio_source": "Azure archive prod/PATRICK-00X/2026/07/16/*.flac (16kHz mono)",
+  "ganon_deployed": {
+    "detection_config": "cascade_shaw_drone_8.2WAV_s1_0.5.json",
+    "template_bank": "templates_shaw_drones_2temps.npz",
+    "validator_name": "Phantom",
+    "note": "matches the live drone-audio-validator env (VALIDATOR_GANON_V4_*)"
+  },
+  "block_utc": [
+    "18:20:18",
+    "20:03:06"
+  ],
+  "pad_seconds": 300,
+  "devices": {
+    "PATRICK-006": {
+      "file": "patrick-006.flac",
+      "clip_start_utc": "18:20:18",
+      "duration_s": 6122.8,
+      "hours_present": [
+        18,
+        19,
+        20
+      ],
+      "n_flybys_covered": 6,
+      "flybys": [
+        {
+          "start": "18:25:18",
+          "off_start_s": 300.0,
+          "off_end_s": 564.0,
+          "max_alt_ft": 229
+        },
+        {
+          "start": "18:29:46",
+          "off_start_s": 568.0,
+          "off_end_s": 712.0,
+          "max_alt_ft": 214
+        },
+        {
+          "start": "19:00:46",
+          "off_start_s": 2428.8,
+          "off_end_s": 3331.8,
+          "max_alt_ft": 201
+        },
+        {
+          "start": "19:47:15",
+          "off_start_s": 5218.3,
+          "off_end_s": 5675.3,
+          "max_alt_ft": 114
+        },
+        {
+          "start": "19:54:53",
+          "off_start_s": 5676.3,
+          "off_end_s": 5765.4,
+          "max_alt_ft": 117
+        },
+        {
+          "start": "19:57:01",
+          "off_start_s": 5804.3,
+          "off_end_s": 5869.4,
+          "max_alt_ft": 209
+        }
+      ]
+    },
+    "PATRICK-007": {
+      "file": "patrick-007.flac",
+      "clip_start_utc": "18:20:18",
+      "duration_s": 7017.0,
+      "hours_present": [
+        18,
+        19,
+        20
+      ],
+      "n_flybys_covered": 6,
+      "flybys": [
+        {
+          "start": "18:25:18",
+          "off_start_s": 300.0,
+          "off_end_s": 564.0,
+          "max_alt_ft": 229
+        },
+        {
+          "start": "18:29:46",
+          "off_start_s": 568.0,
+          "off_end_s": 712.0,
+          "max_alt_ft": 214
+        },
+        {
+          "start": "19:00:46",
+          "off_start_s": 2428.6,
+          "off_end_s": 3331.6,
+          "max_alt_ft": 201
+        },
+        {
+          "start": "19:47:15",
+          "off_start_s": 5217.6,
+          "off_end_s": 5674.6,
+          "max_alt_ft": 114
+        },
+        {
+          "start": "19:54:53",
+          "off_start_s": 5675.6,
+          "off_end_s": 5764.6,
+          "max_alt_ft": 117
+        },
+        {
+          "start": "19:57:01",
+          "off_start_s": 5804.2,
+          "off_end_s": 5869.2,
+          "max_alt_ft": 209
+        }
+      ]
+    },
+    "PATRICK-008": {
+      "file": "patrick-008.flac",
+      "clip_start_utc": "18:20:18",
+      "duration_s": 7110.1,
+      "hours_present": [
+        18,
+        19,
+        20
+      ],
+      "n_flybys_covered": 6,
+      "flybys": [
+        {
+          "start": "18:25:18",
+          "off_start_s": 300.0,
+          "off_end_s": 564.0,
+          "max_alt_ft": 229
+        },
+        {
+          "start": "18:29:46",
+          "off_start_s": 568.0,
+          "off_end_s": 712.0,
+          "max_alt_ft": 214
+        },
+        {
+          "start": "19:00:46",
+          "off_start_s": 2427.8,
+          "off_end_s": 3331.1,
+          "max_alt_ft": 201
+        },
+        {
+          "start": "19:47:15",
+          "off_start_s": 5217.1,
+          "off_end_s": 5674.1,
+          "max_alt_ft": 114
+        },
+        {
+          "start": "19:54:53",
+          "off_start_s": 5675.1,
+          "off_end_s": 5764.1,
+          "max_alt_ft": 117
+        },
+        {
+          "start": "19:57:01",
+          "off_start_s": 5803.1,
+          "off_end_s": 5868.1,
+          "max_alt_ft": 209
+        }
+      ]
+    },
+    "PATRICK-009": {
+      "file": "patrick-009.flac",
+      "clip_start_utc": "18:20:18",
+      "duration_s": 6838.6,
+      "hours_present": [
+        18,
+        19,
+        20
+      ],
+      "n_flybys_covered": 6,
+      "flybys": [
+        {
+          "start": "18:25:18",
+          "off_start_s": 300.0,
+          "off_end_s": 564.0,
+          "max_alt_ft": 229
+        },
+        {
+          "start": "18:29:46",
+          "off_start_s": 568.0,
+          "off_end_s": 712.0,
+          "max_alt_ft": 214
+        },
+        {
+          "start": "19:00:46",
+          "off_start_s": 2428.0,
+          "off_end_s": 3330.4,
+          "max_alt_ft": 201
+        },
+        {
+          "start": "19:47:15",
+          "off_start_s": 5216.4,
+          "off_end_s": 5673.4,
+          "max_alt_ft": 114
+        },
+        {
+          "start": "19:54:53",
+          "off_start_s": 5674.5,
+          "off_end_s": 5763.4,
+          "max_alt_ft": 117
+        },
+        {
+          "start": "19:57:01",
+          "off_start_s": 5802.5,
+          "off_end_s": 5867.4,
+          "max_alt_ft": 209
+        }
+      ]
+    },
+    "PATRICK-010": {
+      "file": "patrick-010.flac",
+      "clip_start_utc": "18:48:45",
+      "duration_s": 4335.0,
+      "hours_present": [
+        18,
+        19,
+        20
+      ],
+      "n_flybys_covered": 4,
+      "flybys": [
+        {
+          "start": "19:00:46",
+          "off_start_s": 721.9,
+          "off_end_s": 1624.9,
+          "max_alt_ft": 201
+        },
+        {
+          "start": "19:47:15",
+          "off_start_s": 3510.9,
+          "off_end_s": 3967.5,
+          "max_alt_ft": 114
+        },
+        {
+          "start": "19:54:53",
+          "off_start_s": 3968.5,
+          "off_end_s": 4057.4,
+          "max_alt_ft": 117
+        },
+        {
+          "start": "19:57:01",
+          "off_start_s": 4096.4,
+          "off_end_s": 4161.4,
+          "max_alt_ft": 209
+        }
+      ]
+    }
+  },
+  "flybys_utc": [
+    {
+      "start": "18:25:18",
+      "end": "18:29:42",
+      "dur_s": 264,
+      "max_alt_ft": 229
+    },
+    {
+      "start": "18:29:46",
+      "end": "18:32:10",
+      "dur_s": 144,
+      "max_alt_ft": 214
+    },
+    {
+      "start": "19:00:46",
+      "end": "19:15:49",
+      "dur_s": 903,
+      "max_alt_ft": 201
+    },
+    {
+      "start": "19:47:15",
+      "end": "19:54:52",
+      "dur_s": 457,
+      "max_alt_ft": 114
+    },
+    {
+      "start": "19:54:53",
+      "end": "19:56:22",
+      "dur_s": 89,
+      "max_alt_ft": 117
+    },
+    {
+      "start": "19:57:01",
+      "end": "19:58:06",
+      "dur_s": 65,
+      "max_alt_ft": 209
+    }
+  ]
+}
