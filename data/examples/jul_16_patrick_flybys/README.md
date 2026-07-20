@@ -86,3 +86,40 @@ jul_16_patrick_flybys/
   .venv/                  # GANON-pinned deps (git-ignored)
   _raw/                   # downloaded hour FLACs + manifests (git-ignored)
 ```
+
+## Analysis tools (added 2026-07-19)
+
+Beyond the deployed-GANON recall runner (`run_ganon.py`), these explore the
+AE→GANON cascade behavior on PATRICK-007:
+
+- **`ae_sweep.py`** — score the flyby windows with the deployed Angels Envy head
+  (YAMNet + `drone_classifier_binary.keras`) per 5 s burst; sweep the AE
+  threshold. Shows AE passes only ~26% of drone bursts at the deployed 0.5.
+- **`per_burst_ganon.py [config] [out.json]`** — cache GANON fired/corr for every
+  burst (no gate, no suppression). Run once per GANON config
+  (`cascade_shaw_drone_8.2WAV_s1_0.5.json` = deployed, `cascade_stage1_0.0.json`
+  = stage-1 gate off). Feeds the matrices below with no GANON re-runs.
+- **`matrix.py [--cache f] SUPP...`** — detections + windows-hit for
+  {non-AE, AE 0.1/0.3/0.5} × suppression, from a per-burst cache.
+- **`coverage.py [--cache f] SUPP...`** — % of drone-present TIME covered
+  (detection + suppression shadow). The metric that matters: deployed
+  (AE0.5/30s/s1=0.5) covers only ~12%; GANON stage1=0.0 lifts the same config
+  to ~39% at no extra cost.
+- **`cascade_sim.py [--supp N] T...`** — full AE→GANON→suppression cascade at
+  given AE threshold(s).
+- **`scan_range.py {ganon|ae|csv}`** — scan a wider window (17:00–20:17Z) for
+  EVERY GANON hit (suppression ignored) across AE {off,0.5,0.1} × GANON stage1
+  {0.1,0.0}. Emits `_p7_scan.csv` (committed): one row per hit with
+  `in_flyby` (1 = true positive per the DJI log, 0 = false positive). GANON pass
+  needs the dataset `.venv` (sklearn 1.8); AE pass needs the yamnet-drone-detector
+  `.venv` (TensorFlow).
+
+Key finding: on 007's faint audio, GANON's own per-burst hit rate is the recall
+ceiling. **GANON stage-1 = 0.0** is the strongest cheap lever (doubles hits /
+triples time-coverage, AE still gates so no 16× compute); lowering the AE
+threshold or the suppression window helps far less and suppression < 30 s
+actually *reduces* coverage. Removing AE entirely = ~16× GANON compute for a
+modest recall gain. `cascade_stage1_0.0.json` is the stage-1-off GANON config.
+
+`_p7_scan.csv` is the committed reference result; the `_p7_*.json` per-burst
+caches and `_scan_raw.json` are git-ignored (regenerable via the scripts).
