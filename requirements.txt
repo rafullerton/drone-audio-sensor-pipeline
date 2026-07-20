@@ -1,0 +1,92 @@
+# GANON CLI requirements (Python 3.11 recommended).
+#
+# This file was regenerated from a conda `pip freeze` so the original
+# `pkg @ file:///home/conda/feedstock_root/...` entries (which only resolve
+# on the machine that built the env) are replaced with pip-installable
+# forms. Where the wheel filename embedded a version, the pin is kept;
+# otherwise the package is left unpinned so pip picks a current build.
+#
+# Install (recommended: in a fresh venv):
+#   python3.11 -m venv .venv && source .venv/bin/activate
+#   pip install --upgrade pip
+#   pip install -r requirements.txt
+#
+# If you only need the CLI to run `wrapper_ganon_cli.bash`, the lines under
+# "Core (required by ganon_cli_v4.py)" are enough -- everything under
+# "Extras" is leftover from the source environment and is safe to delete.
+
+# ---------------------------------------------------------------------------
+# Core (required by ganon_cli_v4.py and its support modules)
+# ---------------------------------------------------------------------------
+numpy==2.4.3
+scipy==1.17.1
+scikit-image==0.26.0
+scikit-learn==1.8.0
+joblib==1.5.3
+
+# ---------------------------------------------------------------------------
+# Likely useful (QST API mode, summary writing, common utilities)
+# ---------------------------------------------------------------------------
+requests==2.32.5
+urllib3==2.6.3
+certifi==2026.2.25
+charset-normalizer==3.4.6
+idna==3.11
+python-dateutil==2.9.0.post0
+six==1.17.0
+packaging
+typing_extensions
+tomli
+toml
+
+# ---------------------------------------------------------------------------
+# Extras (came from the source conda env, not required by the CLI itself).
+# Delete anything you don't need.
+# ---------------------------------------------------------------------------
+
+# Plotting / image stack
+matplotlib==3.10.8
+contourpy==1.3.3
+cycler==0.12.1
+fonttools==4.62.1
+kiwisolver==1.5.0
+pyparsing==3.3.2
+pillow
+imageio
+imagecodecs
+tifffile
+networkx
+lazy-loader
+
+# Seismic / data IO
+obspy
+pandas
+pisces
+lxml
+SQLAlchemy
+greenlet
+ply
+
+# Qt GUI (only needed for the GANON viewer, not the CLI)
+PyQt5==5.15.11
+PyQt5_sip==12.17.0
+pyqtgraph
+pyqtdarktheme==2.1.0
+darkdetect==0.7.1
+sip
+
+# Audio playback / tagging (not used by the CLI)
+sounddevice==0.5.5
+mutagen==1.47.0
+
+# Unrelated to GANON (delete unless you actually use them)
+yt-dlp==2026.3.17
+yt-dlp-ejs==0.8.0
+brotli==1.2.0
+cffi==2.0.0
+pycparser==3.0
+pycryptodomex==3.23.0
+websockets==16.0
+click
+colorama
+decorator
