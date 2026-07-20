@@ -22,12 +22,12 @@ detector/models/
 # git tracking) — so builds work here, but a fresh clone must stage components.
 #
 # GANON v4  -> jwehlen-cell/ganon-v4   (template-match + RF TP/FP gate)
-validator/ganon_v4_pkg/
+# validator/ and admin/ ganon_v4_pkg are now VENDORED via git subtree
+# (prefix=<app>/ganon_v4_pkg, remote ganon-v4/main, --squash) so clean-worktree
+# and CI builds no longer need a manual cp -R. Resync with:
+#   git subtree pull --prefix=validator/ganon_v4_pkg ganon-v4 main --squash
+# (example WAVs are dropped post-import; a pull re-adds them — git rm again.)
 validator/src/validator/ganon_v4.py
-# staged for the admin Replay tab (same source) — inline comment kept off the
-# pattern line: git treats a trailing "# ..." as part of the path and the rule
-# silently stops matching (Ganon source then becomes committable).
-admin/ganon_v4_pkg/
 # Kilo Lani -> jwehlen-cell/kilo-lani  (Argos spectrogram-CNN detector)
 detector/src/detector/models/kilo.py
 detector/kilo_selftest.py
