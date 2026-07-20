@@ -15,3 +15,6 @@ summary_detections_ganon_s0/_ganon_raw/
 .DS_Store
 JSONS/
 JSONS.zip
+# large derived JSON (regenerate via raw_hits_to_json.py; zipped ndjson is committed)
+_p7_raw_hits.ndjson
+_p7_raw_hits.json
