@@ -7,6 +7,10 @@ _raw/
 _p7_*.json
 _scan_raw.json
 _results*.json
+# summary_json_run.py intermediates (WAVs + raw per-hour GANON output);
+# the emitted qstpipe_*.json at the top of summary_detections_ganon_s0/ ARE tracked.
+summary_detections_ganon_s0/_wav/
+summary_detections_ganon_s0/_ganon_raw/
 # Stray / junk
 .DS_Store
 JSONS/

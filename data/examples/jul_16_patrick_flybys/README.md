@@ -113,6 +113,16 @@ AE→GANON cascade behavior on PATRICK-007:
   `in_flyby` (1 = true positive per the DJI log, 0 = false positive). GANON pass
   needs the dataset `.venv` (sklearn 1.8); AE pass needs the yamnet-drone-detector
   `.venv` (TensorFlow).
+- **`summary_json_run.py [out_dir]`** — GANON-alone run over the window
+  (no AE, no suppression) with `cascade_stage1_0.0.json` (stage1=0, stage2=0,
+  corr=0.3), emitting GANON's **native `summary_detection` JSON** (the QST-pipeline
+  format: `StartTime`/`Correlation`/`ProbTP{,Stage1,Stage2}`/68 `Features`/
+  `QstChunk*`) — one file per hit. Feeds each contiguous hour FLAC as a
+  native-named 8 kHz WAV to `ganon_cli_v4.py --wav` (accurate wall-clock times),
+  then adds the 8 s `QstChunk*` grid anchored at 17:00:00Z and renames to
+  `qstpipe_<idx>_PATRICK007_audio_UNK_<ts>Z_summary_detection_<n>.json`.
+  Output committed under `summary_detections_ganon_s0/` (78 detections:
+  6/6 flybys hit; 55 in-flyby, 23 off-flyby FPs — stage gates fully open).
 
 Key finding: on 007's faint audio, GANON's own per-burst hit rate is the recall
 ceiling. **GANON stage-1 = 0.0** is the strongest cheap lever (doubles hits /
