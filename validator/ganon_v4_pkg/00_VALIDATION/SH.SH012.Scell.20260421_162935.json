@@ -1,0 +1,27 @@
+{
+  "group": "SH",
+  "device_id": "SH012",
+  "sensor_id": "Scell",
+  "modality": "Audio",
+  "num_channels": 1,
+  "start_time": "2026-04-21 16:29:35.00000005",
+  "end_time": "2026-04-21 16:29:39.00000101",
+  "sample_rate": 8000,
+  "location": {
+    "station_name": "",
+    "resolution": "exact",
+    "longitude": -80.46475125312365,
+    "latitude": 33.96957150402053,
+    "altitude": 120.54098319763183
+  },
+  "data_file": {
+    "bucket": "ingest-constant-overwatch-ingestbucket-pinovrvfzbfa",
+    "path": "ensco/SH/SH012/2026/04/21/16",
+    "name": "SH.SH012.Scell.20260421_162935.wav"
+  },
+  "data": {
+    "codec": "PCM",
+    "bits_per_sample": 16
+  },
+  "redvox_id": "1098000012"
+}
