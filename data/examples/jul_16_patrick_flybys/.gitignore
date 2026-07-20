@@ -1,6 +1,13 @@
-# Audio + intermediates are large and reproducible via build_dataset.py — the
-# CSV (~/Downloads) + Azure archive are the sources of truth, not git.
+# Audio + venv + intermediates are large / regenerable via the builder + Azure
+# archive — the DJI CSV (~/Downloads) + archive are the sources of truth, not git.
 *.flac
 _raw/
 .venv/
+# Machine intermediate caches (regenerable by the analysis scripts):
+_p7_*.json
+_scan_raw.json
 _results*.json
+# Stray / junk
+.DS_Store
+JSONS/
+JSONS.zip

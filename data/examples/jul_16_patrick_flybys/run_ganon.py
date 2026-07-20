@@ -46,19 +46,24 @@ def extract(flac: str, off0: float, off1: float) -> np.ndarray:
 
 def main():
     json_out = None
+    detection_config = DETECTION_CONFIG
     argv = sys.argv[1:]
     if "--json" in argv:
         i = argv.index("--json")
         json_out = argv[i + 1]
         del argv[i:i + 2]                 # drop the flag AND its value
+    if "--config" in argv:
+        i = argv.index("--config")
+        detection_config = os.path.abspath(argv[i + 1])
+        del argv[i:i + 2]
     positional = [a for a in argv if not a.startswith("--")]
     only = positional[0] if positional else None
 
     gt = json.load(open(os.path.join(HERE, "ground_truth.json")))
     from ganon_cli_v4 import GanonDetector
-    det = GanonDetector(config=GANON_CONFIG, detection_config=DETECTION_CONFIG,
+    det = GanonDetector(config=GANON_CONFIG, detection_config=detection_config,
                         template_bank=TEMPLATE_BANK, module_root=PKG)
-    print(f"GANON cascade: {os.path.basename(DETECTION_CONFIG)} @ {SR} Hz "
+    print(f"GANON cascade: {os.path.basename(detection_config)} @ {SR} Hz "
           f"(deployed = Phantom / drone-audio-validator)\n")
 
     results, hit, total = [], 0, 0
@@ -87,7 +92,7 @@ def main():
     print(f"RECALL: {hit}/{total} flyby windows fired "
           f"({100*hit/total:.0f}%)" if total else "no flybys evaluated")
     if json_out:
-        json.dump({"detection_config": os.path.basename(DETECTION_CONFIG),
+        json.dump({"detection_config": os.path.basename(detection_config),
                    "sample_rate": SR, "recall": f"{hit}/{total}",
                    "results": results}, open(json_out, "w"), indent=2)
         print(f"wrote {json_out}")
