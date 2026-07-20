@@ -123,6 +123,24 @@ AE→GANON cascade behavior on PATRICK-007:
   `qstpipe_<idx>_PATRICK007_audio_UNK_<ts>Z_summary_detection_<n>.json`.
   Output committed under `summary_detections_ganon_s0/` (78 detections:
   6/6 flybys hit; 55 in-flyby, 23 off-flyby FPs — stage gates fully open).
+- **`raw_hits_run.py [out.csv]`** — EVERY raw GANON hit (the layer *below* the
+  summary): one row per template-correlation connected region (corr>=0.3), incl.
+  the 100-250 that fall inside a single 8 s window. Forces in-process
+  `run_full_mode` (via `ganon_config_8.2s_nochunk.json`, same 27.5 s STFT pad as
+  production) and wraps GANON's own `filter_detections_for_chunk` to capture raw
+  `Detection`s, mapping each bbox to absolute UTC + Hz. Committed result
+  `_p7_raw_hits.csv` (198,022 hits, all 1,475 8 s windows fire). It is
+  pre-TP-model and **noise-dominated**: 90% are corr 0.30-0.40 (time-uniform,
+  ~18% in-flyby = the flyby time fraction); only 188 hits are corr>=0.6 and 61%
+  of *those* are in-flyby — that tail is the real drone, the rest is clutter the
+  TP-model exists to reject.
+
+Metric caveat: the `N/6` window-recall in the table above counts a flyby as hit
+on a *single* detection — generous on the long passes. Per-8 s-chunk **summary**
+recall (each 8 s evaluated like production) is ~24% of windows, ~4% at the
+deployed stage-1>=0.5 gate; the raw layer shows correlation signal in every 8 s
+window but almost all of it is sub-0.4 noise. The honest recall sits at the
+summary layer, not the window count and not the raw count.
 
 Key finding: on 007's faint audio, GANON's own per-burst hit rate is the recall
 ceiling. **GANON stage-1 = 0.0** is the strongest cheap lever (doubles hits /
