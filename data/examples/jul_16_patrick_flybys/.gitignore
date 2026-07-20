@@ -1,0 +1,6 @@
+# Audio + intermediates are large and reproducible via build_dataset.py — the
+# CSV (~/Downloads) + Azure archive are the sources of truth, not git.
+*.flac
+_raw/
+.venv/
+_results*.json
