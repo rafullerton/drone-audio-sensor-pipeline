@@ -77,6 +77,7 @@ SERVER_GROUPS = [
     {"app": "detector-16k",      "stream": "audio_bursts",             "group": "detector-16k",      "min": 1, "max": 3},
     {"app": "resampler",         "stream": "audio_bursts",             "group": "resampler",         "min": 1, "max": 3},
     {"app": "archiver",          "stream": "audio_bursts",             "group": "archiver",          "min": 1, "max": 2},
+    {"app": "archiver-owa",      "stream": "audio_bursts_owa",         "group": "archiver",          "min": 1, "max": 1},
     {"app": "validator",         "stream": "detection_candidates",     "group": "validator",         "min": 2, "max": 4},
     {"app": "validator-specter", "stream": "detection_candidates_16k", "group": "validator-specter", "min": 1, "max": 3},
     {"app": "tak-publisher",     "stream": "detections",               "group": "tak-publisher",     "min": 1, "max": 2},
@@ -107,7 +108,7 @@ SERVER_DOWN_LAG_S = 60.0
 CPU_PER_APP = {
     "voice-filter": 0.5, "detector": 1.0, "detector-16k": 1.0, "detector-owa": 2.0,
     "validator": 0.5,
-    "validator-specter": 0.5, "resampler": 0.5, "archiver": 0.5,
+    "validator-specter": 0.5, "resampler": 0.5, "archiver": 0.5, "archiver-owa": 2.0,
     "tak-publisher": 0.25,
     "gov-receiver": 0.5, "gov-worker": 0.5,   # in `servers` now → counted live per replica
 }
