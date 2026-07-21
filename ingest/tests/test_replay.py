@@ -70,6 +70,24 @@ def test_stale_sequence_outside_window_rejected():
     asyncio.run(scenario())
 
 
+def test_recorder_recycle_epoch_reset_accepted():
+    """Gen 3.46 recycle restarts seq at 0 under the SAME boot_id; against a large
+    high-water that must be accepted as a new epoch (not STALE) or audio dies."""
+    async def scenario():
+        sink, client, cfg = _sink(window=256)
+        for s in range(0, 700):                      # climb to a real high-water
+            await _pub(sink, message_id=f"a{s}", seq=s)
+        # a genuine mid-range replay (seq >= 64) is still STALE at high water
+        with pytest.raises(ReplayRejected) as ei:
+            await _pub(sink, message_id="replay300", seq=300)
+        assert ei.value.reason == "STALE"
+        # recycle: seq restarts at 0 under the same boot -> accepted as new epoch
+        await _pub(sink, message_id="reset0", seq=0)
+        await _pub(sink, message_id="reset1", seq=1)
+        assert await client.xlen(cfg.stream_key) == 702   # 700 climb + 2 resets
+    asyncio.run(scenario())
+
+
 def test_in_window_out_of_order_accepted():
     async def scenario():
         sink, client, cfg = _sink(window=5)

@@ -49,6 +49,14 @@ class AudioFrameProducer(
     private var captureJob: Job? = null
     private var audioRecord: AudioRecord? = null
 
+    // Burst sequence is a CLASS member (not per-capture-session) so it keeps
+    // climbing monotonically across a watchdog recorder-recycle (stop()/start()).
+    // The ingest replay window is scoped to (device, boot_id), and boot_id is
+    // stable across an in-process recycle — so restarting the sequence at 0 here
+    // gets rejected as a STALE replay and silently kills audio delivery (the Gen
+    // 3.46 regression). A fresh process (new boot_id) creates a new producer at 0.
+    @Volatile private var sequence = 0L
+
     private val _frames = MutableSharedFlow<CapturedFrame>(
         replay = 0,
         extraBufferCapacity = queueCapacity,
@@ -114,7 +122,6 @@ class AudioFrameProducer(
             val decBuf = ShortArray((decimator?.maxOutputs(nativeChunk.size) ?: nativeChunk.size))
             val out = ShortArray(frameSamples + decBuf.size)
             var outLen = 0
-            var sequence = 0L
             try {
                 while (isActive) {
                     val bytes = record.read(readBytes, 0, readBytes.size)

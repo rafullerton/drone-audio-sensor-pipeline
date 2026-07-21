@@ -44,7 +44,26 @@ local hi = seq
 local stored = redis.call('GET', KEYS[5])
 if stored then
   local prev = tonumber(stored)
-  if seq <= (prev - window) then return {'STALE'} end
+  if seq <= (prev - window) then
+    -- A large backward jump. The phone's Gen 3.46 recorder-recycle restarts the
+    -- burst sequence at 0 WITHOUT rotating boot_id, so an in-boot reset presents
+    -- a near-zero seq against a high water-mark. Treat that as a NEW sequence
+    -- epoch (clear this device:boot seq state) instead of STALE — otherwise every
+    -- post-recycle burst is rejected and audio delivery silently stops while SoH
+    -- keeps flowing. A genuine replay re-presents a HIGH prior seq (>= window),
+    -- which still returns STALE. (Gen 3.47 keeps seq monotonic across recycles,
+    -- making this branch unnecessary for updated phones.)
+    -- Trigger only for a near-zero restart (a recycle begins at 0; 64 tolerates a
+    -- few lost initial bursts) AGAINST a substantial high-water (prev >= 256, i.e.
+    -- real accumulated traffic) — the signature of an hourly recorder-recycle, not
+    -- a small out-of-order/stale seq. Replay surface this opens is just seq 0..63.
+    if seq < 64 and prev >= 256 then
+      redis.call('DEL', KEYS[3])
+      prev = seq
+    else
+      return {'STALE'}
+    end
+  end
   if prev > hi then hi = prev end
 end
 if redis.call('ZSCORE', KEYS[3], ARGV[4]) then return {'DUP_SEQ'} end
