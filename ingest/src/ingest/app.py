@@ -13,9 +13,11 @@ success the burst is XADD'd to the Redis stream and 202 is returned.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
+import time
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
@@ -130,6 +132,35 @@ def create_app(
         if not ok:
             response.status_code = 503
         return {"redis": ok}
+
+    @app.get("/v1/ota-apk/{blob:path}")
+    async def ota_apk(blob: str, e: str = "", t: str = "") -> Response:
+        """Serve an OTA APK from blob storage to phones that reach THIS host but
+        not the blob host (roaming Patrick R&D units). Gated by an HMAC token that
+        ota_converge mints (signed over ``blob:expiry_ms``); disabled (404) unless
+        OTA_PROXY_SECRET + storage creds are configured, so it's inert by default."""
+        if not (cfg.ota_proxy_secret and cfg.ota_storage_account and cfg.ota_storage_key):
+            raise HTTPException(status_code=404, detail="not found")
+        try:
+            exp_ms = int(e)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=403, detail="bad token") from exc
+        if exp_ms < int(time.time() * 1000):
+            raise HTTPException(status_code=403, detail="expired")
+        expected = hmac.new(cfg.ota_proxy_secret.encode(), f"{blob}:{e}".encode(),
+                            hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, t or ""):
+            raise HTTPException(status_code=403, detail="bad token")
+        try:
+            from azure.storage.blob import BlobClient
+            account_url = f"https://{cfg.ota_storage_account}.blob.{cfg.ota_blob_suffix}"
+            bc = BlobClient(account_url=account_url, container_name=cfg.ota_apks_container,
+                            blob_name=blob, credential=cfg.ota_storage_key)
+            data = await asyncio.to_thread(lambda: bc.download_blob().readall())
+        except Exception as exc:  # noqa: BLE001 — treat any fetch failure as 502
+            log.warning("ota-apk fetch failed for %s: %s", blob, exc)
+            raise HTTPException(status_code=502, detail="blob fetch failed") from exc
+        return Response(content=data, media_type="application/vnd.android.package-archive")
 
     @app.post("/v1/bursts", status_code=202)
     async def post_burst(

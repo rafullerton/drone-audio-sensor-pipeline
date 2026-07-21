@@ -196,6 +196,19 @@ class Config:
     # shared drone-audio-ingest-id). Empty => system-assigned / az-CLI fallback.
     managed_identity_client_id: str = field(default_factory=lambda: _env("MANAGED_IDENTITY_CLIENT_ID", ""))
 
+    # ---- OTA APK proxy (/v1/ota-apk) ---------------------------------------
+    # Some roaming phones (Patrick R&D) reach THIS ingest host but not the blob
+    # storage host, so the SAS download in their OTA descriptor never completes.
+    # When OTA_PROXY_SECRET is set, ingest serves the APK from the reachable host:
+    # ota_converge signs a short-lived URL (HMAC over blob:expiry) pointing here,
+    # and this route validates the token and streams the blob server-side.
+    # Empty secret => route disabled (404), no behavior change.
+    ota_proxy_secret: str = field(default_factory=lambda: _env("OTA_PROXY_SECRET", ""))
+    ota_storage_account: str = field(default_factory=lambda: _env("OTA_STORAGE_ACCOUNT", ""))
+    ota_storage_key: str = field(default_factory=lambda: _env("OTA_STORAGE_KEY", ""))
+    ota_apks_container: str = field(default_factory=lambda: _env("OTA_APKS_CONTAINER", "apks"))
+    ota_blob_suffix: str = field(default_factory=lambda: _env("OTA_BLOB_SUFFIX", "core.usgovcloudapi.net"))
+
     # Enrollment (/v1/enrollment/*). Mounted when ENROLLMENT_ENABLED and an Azure
     # config-signing key is available. The signing key is a PEM here for R&D;
     # production should source it from Key Vault (a Key Vault ref is a TODO).

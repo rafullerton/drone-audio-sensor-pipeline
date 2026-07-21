@@ -7,3 +7,6 @@ cryptography>=42.0
 # Device registry (Cosmos) + passwordless auth; only loaded when COSMOS_ENDPOINT set
 azure-cosmos>=4.5
 azure-identity>=1.15
+# OTA APK proxy (/v1/ota-apk) — streams the APK blob to phones that can't reach
+# blob storage directly; only loaded when OTA_PROXY_SECRET is set.
+azure-storage-blob>=12.19

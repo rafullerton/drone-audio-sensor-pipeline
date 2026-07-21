@@ -52,7 +52,7 @@
   </section>
 
   <section class="panel" style="flex:1 1 320px; min-width:300px; overflow:hidden">
-    <h2>Map <span class="muted">({{ map_points|length }} located)</span></h2>
+    <h2>Map <span class="muted">({{ map_points|length }} located)</span> <a href="#" id="detmap-fit" class="muted" style="font-size:12px; font-weight:400; margin-left:6px">fit all points</a></h2>
     <div id="detmap" style="height:560px; border-radius:8px; background:#0d1117"></div>
   </section>
 </div>
@@ -62,7 +62,20 @@
   (function () {
     var PTS = {{ map_points | tojson }};
     var MC = {{ map_cfg | tojson }};
-    var map = L.map('detmap').setView([MC.lat, MC.lon], MC.zoom);
+    var VIEW_KEY = 'detmap:view';
+    function savedView() {
+      try { return JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); } catch (e) { return null; }
+    }
+    var v = savedView();
+    var map = L.map('detmap');
+    // Restore the operator's last pan/zoom (kept in sessionStorage, which survives the
+    // periodic meta-refresh reload) so they can stay zoomed on e.g. Patrick and watch new
+    // detections appear, instead of the map snapping back to the default extent each cycle.
+    if (v && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.zoom === 'number') {
+      map.setView([v.lat, v.lng], v.zoom);
+    } else {
+      map.setView([MC.lat, MC.lon], MC.zoom);
+    }
     L.tileLayer(MC.tile_url, { attribution: MC.attribution, maxZoom: 19 }).addTo(map);
     var layer = L.featureGroup().addTo(map);
     PTS.forEach(function (p) {
@@ -72,7 +85,21 @@
       m.bindPopup('<strong>' + (p.dev || '?') + '</strong><br>' + (p.site || '—') + '<br>' + t);
       layer.addLayer(m);
     });
-    if (PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+    // Only auto-fit on the FIRST load (no stored view); afterwards honor the saved view.
+    if (!v && PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+    // Persist every pan/zoom (also captures that initial fit) for the next reload.
+    map.on('moveend', function () {
+      var c = map.getCenter();
+      try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() })); } catch (e) {}
+    });
+    // "fit all points" re-fits on demand (persistence otherwise keeps the view locked).
+    var fit = document.getElementById('detmap-fit');
+    if (fit) fit.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      try { sessionStorage.removeItem(VIEW_KEY); } catch (e) {}
+      if (PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+      else { map.setView([MC.lat, MC.lon], MC.zoom); }
+    });
   })();
 </script>
 {% endblock %}
