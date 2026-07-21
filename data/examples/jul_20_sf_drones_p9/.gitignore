@@ -1,0 +1,7 @@
+# Audio + intermediates are large / regenerable from the Azure archive via
+# build_clip.py — the archive is the source of truth, not git.
+*.wav
+*.flac
+*.zip
+_raw/
+.DS_Store
