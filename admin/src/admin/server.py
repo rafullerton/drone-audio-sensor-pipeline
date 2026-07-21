@@ -1140,6 +1140,33 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "cfg": cfg, "principal": p, "no_auto_refresh": True,
             "poll_ms": 20000, "policy": _RD_POLICY})
 
+    # Cache the (large, ~4.5 MB) playback HTML by blob etag so we don't re-download
+    # it per request; a re-upload changes the etag and busts the cache automatically.
+    _rd_playback_cache: dict = {"etag": None, "html": None}
+
+    @app.get("/rd/playback", response_class=HTMLResponse)
+    async def rd_playback_page(request: Request):
+        """R&D Thermal Playback — the self-contained offline playback (scrubbable
+        history, embedded bench telemetry) served auth-gated from private blob."""
+        await require(request)
+        if not cfg.replay_blob_connection_string:
+            raise HTTPException(status_code=503, detail="playback storage not configured")
+        from azure.core.exceptions import ResourceNotFoundError
+        from azure.storage.blob.aio import BlobClient
+        try:
+            async with BlobClient.from_connection_string(
+                    cfg.replay_blob_connection_string,
+                    cfg.rd_playback_container, cfg.rd_playback_blob) as bc:
+                props = await bc.get_blob_properties()
+                if _rd_playback_cache["etag"] == props.etag and _rd_playback_cache["html"]:
+                    return HTMLResponse(_rd_playback_cache["html"])
+                data = await (await bc.download_blob()).readall()
+        except ResourceNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="playback not uploaded yet") from exc
+        html = data.decode("utf-8")
+        _rd_playback_cache["etag"], _rd_playback_cache["html"] = props.etag, html
+        return HTMLResponse(html)
+
     @app.get("/api/rd/status", response_class=JSONResponse)
     async def rd_status_api(request: Request):
         """Current snapshot for every BENCH-* Gauger monitor (Redis sensors:soh),

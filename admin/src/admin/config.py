@@ -160,6 +160,11 @@ class Config:
     replay_blob_account_url: str = field(default_factory=lambda: _env("REPLAY_BLOB_ACCOUNT_URL", ""))
     replay_blob_connection_string: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONNECTION_STRING", ""))
     replay_ganon_config: str = field(default_factory=lambda: _env("REPLAY_GANON_CONFIG", "ganon_config_8.2s.json"))
+    # R&D thermal playback: a self-contained offline HTML (bench telemetry embedded)
+    # uploaded to a private blob container, served auth-gated at /rd/playback. Reuses
+    # the replay blob connection string (same storage account, droneaudioarchmchmr).
+    rd_playback_container: str = field(default_factory=lambda: _env("RD_PLAYBACK_CONTAINER", "rd-playback"))
+    rd_playback_blob: str = field(default_factory=lambda: _env("RD_PLAYBACK_BLOB", "index.html"))
     replay_max_hours: float = field(default_factory=lambda: float(_env("REPLAY_MAX_HOURS", "3")))
     replay_max_concurrent: int = field(default_factory=lambda: _env_int("REPLAY_MAX_CONCURRENT", 2))
     replay_timeout_s: int = field(default_factory=lambda: _env_int("REPLAY_TIMEOUT_S", 1800))
