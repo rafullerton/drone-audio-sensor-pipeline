@@ -1377,6 +1377,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "gov": gov, "redis": redis,
             "live_rec": pipeline.live_rec(backlogs),
             "cost": cost_estimate(servers, await pipeline.sensor_count()),
+            "quad": await pipeline.quad_detector(),
         })
 
     @app.post("/api/pipeline/report")

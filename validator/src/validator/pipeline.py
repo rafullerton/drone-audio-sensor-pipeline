@@ -45,6 +45,43 @@ class Validator:
             "validator up: backend=%s max_concurrency=%d cosmos=%s",
             self._validator.name, self._cfg.max_concurrency, self._cfg.cosmos.enabled,
         )
+        await self._publish_config()
+
+    async def _publish_config(self) -> None:
+        """Publish the live GANON config to Redis so the admin pipeline page can
+        show the quad detector's values (issue #175). Reads the GANON detection
+        config JSON directly (the de-vendored adapter isn't tracked here), keyed
+        by validator name so Phantom / Specter / Kilo don't clobber each other.
+        Best-effort; only the GANON path publishes."""
+        import json
+        import os
+        import time
+        gc = self._cfg.ganon_v4
+        det_path = gc.detection_config if os.path.isabs(gc.detection_config) \
+            else os.path.join(gc.pkg_root, gc.detection_config)
+        try:
+            dc = json.load(open(det_path))
+        except Exception as e:  # noqa: BLE001 — non-GANON backend or missing config
+            log.warning("validator config publish skipped (GANON det config: %s)", e)
+            return
+        summary = {
+            "name": self._validator.name,
+            "det_config": gc.detection_config, "bank": gc.template_bank,
+            "stage1": dc.get("tp_model_stage1_threshold"),
+            "stage2": dc.get("tp_model_stage2_threshold"),
+            "corr_high": dc.get("high_threshold"), "corr_low": dc.get("low_threshold"),
+            "threshold_mode": dc.get("threshold_mode"),
+            "stop_after_first": dc.get("stop_after_first_summary_json"),
+            "updated_ms": int(time.time() * 1000),
+        }
+        import redis.asyncio as aioredis
+        r = aioredis.from_url(self._cfg.redis.url, decode_responses=True)
+        try:
+            await r.set(f"validator:config:{self._validator.name}", json.dumps(summary))
+        except Exception as e:  # noqa: BLE001 — observability must not kill startup
+            log.warning("validator config publish skipped: %s", e)
+        finally:
+            await r.aclose()
 
     async def _validate(self, cand: Candidate) -> None:
         try:

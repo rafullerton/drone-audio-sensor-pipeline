@@ -145,5 +145,30 @@
   {% else %}
     <p class="empty">No reports yet.</p>
   {% endif %}
+
+  <h2>Quad detector <span class="hint">— live AE + GANON gate values</span></h2>
+  {% if quad %}
+  <div class="panel">
+    {% if quad.ae %}
+    <p><strong>AE · {{ quad.ae.model }}</strong> &nbsp;
+       threshold <strong>{{ quad.ae.threshold }}</strong> &nbsp;·&nbsp;
+       persistence {{ quad.ae.min_seconds_over }}s &nbsp;·&nbsp;
+       suppression {{ quad.ae.suppression_window_seconds }}s &nbsp;·&nbsp;
+       RMS floor {{ quad.ae.rms_floor_dbfs }} dBFS
+       <span class="hint">({{ quad.ae.source_stream }})</span></p>
+    {% else %}<p class="hint">AE: not reporting</p>{% endif %}
+    {% if quad.ganon %}
+    <p><strong>GANON · {{ quad.ganon.name }}</strong> &nbsp;
+       stage-1 <strong>{{ quad.ganon.stage1 }}</strong> &nbsp;·&nbsp;
+       stage-2 <strong>{{ quad.ganon.stage2 }}</strong> &nbsp;·&nbsp;
+       corr {{ quad.ganon.corr_high }}/{{ quad.ganon.corr_low }}
+       <span class="hint">{{ quad.ganon.threshold_mode }}</span> &nbsp;·&nbsp;
+       stop@first {{ quad.ganon.stop_after_first }}
+       <span class="hint">· {{ quad.ganon.det_config }}</span></p>
+    {% else %}<p class="hint">GANON: not reporting</p>{% endif %}
+  </div>
+  {% else %}
+    <p class="empty">No detector config published yet (needs the config-publishing detector/validator build deployed).</p>
+  {% endif %}
 </section>
 {% endblock %}

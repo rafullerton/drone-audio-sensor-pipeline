@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 
 import redis.asyncio as aioredis
@@ -240,6 +241,29 @@ class PipelineStatus:
             return int(await r.hlen("sensors:audio"))
         except Exception:  # noqa: BLE001 — cost figure is best-effort
             return 0
+
+    async def quad_detector(self) -> dict | None:
+        """Live AE + GANON gate values for the quad path (issue #175). The quad
+        detector (angels-envy) and validator (Phantom) publish their config to
+        `detector:config:<model>` / `validator:config:<name>` on startup; this
+        reads that pair for the pipeline-page status line. None if neither
+        published (e.g. before the config-publishing build is deployed)."""
+        import json
+        det_model = os.environ.get("ADMIN_QUAD_DETECTOR", "angels-envy")
+        val_name = os.environ.get("ADMIN_QUAD_VALIDATOR", "Phantom")
+        try:
+            r = await self._redis()
+            det_raw = await r.get(f"detector:config:{det_model}")
+            val_raw = await r.get(f"validator:config:{val_name}")
+        except Exception:  # noqa: BLE001 — status line is best-effort
+            return None
+        if not det_raw and not val_raw:
+            return None
+        try:
+            return {"ae": json.loads(det_raw) if det_raw else None,
+                    "ganon": json.loads(val_raw) if val_raw else None}
+        except Exception:  # noqa: BLE001
+            return None
 
     @staticmethod
     def _dec(v):
