@@ -1310,6 +1310,58 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             out.append({"id": dev, "pts": series})
         return JSONResponse({"hours": hours, "devices": out})
 
+    @app.get("/api/rd/ambient", response_class=JSONResponse)
+    async def rd_ambient_api(request: Request, hours: float = 4.0):
+        """Historical 2 m air temp per region over the last `hours` (Open-Meteo,
+        cached 30 min in Redis) so the chart's ambient overlay can be BACKFILLED,
+        not just built live. One representative coord per region (~11 km grid)."""
+        await require(request)
+        hours = max(1.0, min(48.0, hours))
+        now = time.time()
+        r = getattr(sensors, "_r", None)
+        key = f"rd:ambient:{int(hours)}"
+        if r is not None:
+            try:
+                cached = await r.get(key)
+                if cached:
+                    return JSONResponse(json.loads(cached))
+            except Exception:  # noqa: BLE001
+                pass
+        import datetime as _dt
+        start = (_dt.datetime.utcfromtimestamp(now - hours * 3600) - _dt.timedelta(days=1)).strftime("%Y-%m-%d")
+        end = (_dt.datetime.utcfromtimestamp(now) + _dt.timedelta(days=1)).strftime("%Y-%m-%d")
+        cut = now - hours * 3600
+        regions = {"Kuwait": (29.4, 47.5), "Israel": (30.9, 34.8)}
+        air = {"Kuwait": [], "Israel": []}
+        try:
+            import aiohttp
+            lats = ",".join(str(c[0]) for c in regions.values())
+            lons = ",".join(str(c[1]) for c in regions.values())
+            url = ("https://api.open-meteo.com/v1/forecast?latitude=" + lats + "&longitude=" + lons
+                   + "&hourly=temperature_2m&start_date=" + start + "&end_date=" + end + "&timezone=UTC")
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as s:
+                async with s.get(url) as resp:
+                    data = await resp.json()
+            if isinstance(data, dict):
+                data = [data]
+            for reg, block in zip(regions.keys(), data):
+                h = block.get("hourly") or {}
+                for ts, tp in zip(h.get("time", []), h.get("temperature_2m", [])):
+                    if tp is None:
+                        continue
+                    ep = int(_dt.datetime.strptime(ts, "%Y-%m-%dT%H:%M").replace(tzinfo=_dt.timezone.utc).timestamp())
+                    if ep >= cut:
+                        air[reg].append({"t": ep, "v": tp})
+        except Exception:  # noqa: BLE001
+            pass
+        obj = {"hours": hours, "air": air}
+        if r is not None and (air["Kuwait"] or air["Israel"]):
+            try:
+                await r.set(key, json.dumps(obj), ex=1800)
+            except Exception:  # noqa: BLE001
+                pass
+        return JSONResponse(obj)
+
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
         p = await require(request)

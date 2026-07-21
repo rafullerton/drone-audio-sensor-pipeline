@@ -59,6 +59,8 @@
 .rd-root .legend span{display:flex;align-items:center;gap:5px}
 .rd-root .legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
 .rd-root .rdsel{display:block;margin-top:2px;background:#1a2340;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:2px 6px;font-size:13px;font-weight:700;cursor:pointer}
+.rd-root .rdbtn{display:block;margin-top:2px;background:#16305a;color:var(--txt);border:1px solid var(--accent);border-radius:6px;padding:3px 8px;font-size:12px;font-weight:700;cursor:pointer}
+.rd-root .rdbtn.on{background:var(--accent);color:#04121f}
 .rd-root .bandkey{display:flex;gap:12px;flex-wrap:wrap;font-size:10px;color:var(--dim);padding:2px 6px}
 .rd-root .bandkey i{width:10px;height:10px;border-radius:2px;display:inline-block;vertical-align:-1px;margin-right:3px}
 .rd-root canvas{cursor:crosshair}
@@ -79,6 +81,8 @@
     <div class="at">Israel air (mean)<b id="air-il">–</b></div>
     <div class="at">weather<b id="wxsrc" style="font-size:12px">–</b></div>
     <div class="at">backfill<select id="rdwin" class="rdsel"><option value="1">1 h</option><option value="4" selected>4 h</option><option value="12">12 h</option><option value="24">24 h</option><option value="48">48 h</option></select></div>
+    <div class="at">site<select id="rdsite" class="rdsel"><option value="">All sites</option></select></div>
+    <div class="at">ambient<button id="rdambient" class="rdbtn" title="load historical ambient air for the backfill window">◷ history</button></div>
   </div>
   <div class="clock"><span id="clock">–</span><small>local (GMT+3, Kuwait &amp; Israel)</small></div>
 </header>
@@ -119,7 +123,8 @@
   const cardEls={}, buf={}, prevState={}, prevHealth={}, prevScr={}, prevAud={}, siteOf={}, airBuf={Kuwait:[],Israel:[]};
   const agefmt = s => s<90 ? `${s}s` : s<5400 ? `${Math.round(s/60)}m` : `${(s/3600).toFixed(1)}h`;
   const label = id => siteOf[id] ? `Site ${siteOf[id]}` : id;   // Site # from tracker, else bench id
-  const events=[]; let order=[];
+  const events=[]; let order=[], lastDevices=[], solo="", ambientOn=false;
+  const vis = () => solo ? order.filter(id=>id===solo) : order;   // site solo-filter
 
   function relegend(){
     legend.innerHTML = order.map(id=>`<span><i style="background:${palette(id)}"></i>${label(id)}</span>`).join('')
@@ -141,19 +146,22 @@
       <div class="foot"><span class="chg">–</span><span class="pct">–</span></div>`;
     cardsRoot.appendChild(el); cardEls[d.id]=el; buf[d.id]=buf[d.id]||[]; relegend();
   }
-  function layoutCards(devices){   // re-order cards into country groups (server-sorted by region,site)
-    const counts={}; for(const d of devices) counts[d.region]=(counts[d.region]||0)+1;
+  function layoutCards(devices){   // country groups (server-sorted by region,site); respects the site solo-filter
+    const shown = solo ? devices.filter(d=>d.id===solo) : devices;
+    const counts={}; for(const d of shown) counts[d.region]=(counts[d.region]||0)+1;
+    for(const id in cardEls) cardEls[id].style.display='none';
     let cur=null;
-    for(const d of devices){
+    for(const d of shown){
       if(d.region!==cur){
         cur=d.region;
         let h=document.getElementById('cg-'+cur);
         if(!h){ h=document.createElement('div'); h.className='cgroup'; h.id='cg-'+cur; }
-        h.textContent=`${cur} · ${counts[cur]} phone${counts[cur]>1?'s':''}`;
+        h.style.display=''; h.textContent=`${cur} · ${counts[cur]} phone${counts[cur]>1?'s':''}`;
         cardsRoot.appendChild(h);
       }
-      const el=cardEls[d.id]; if(el) cardsRoot.appendChild(el);
+      const el=cardEls[d.id]; if(el){ el.style.display=''; cardsRoot.appendChild(el); }
     }
+    for(const reg of ['Kuwait','Israel']){ const h=document.getElementById('cg-'+reg); if(h && !counts[reg]) h.style.display='none'; }
   }
   function detect(d, now){
     const ps=prevState[d.id];
@@ -223,7 +231,7 @@
   });
   cv.addEventListener('pointerleave', ()=>{ hoverT=null; draw(); if(rdtip)rdtip.style.display='none'; });
   function draw(){
-    const now=Date.now()/1000, n=order.length, w=cv.clientWidth||600;
+    const now=Date.now()/1000, n=vis().length, w=cv.clientWidth||600;
     if(w!==lastW || n!==lastN){ lastW=w; lastN=n; W=w; H=pT+PLOTH+6+n*BANDH+axisH;
       cv.width=W*devicePixelRatio; cv.height=H*devicePixelRatio; cv.style.height=H+'px'; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); }
     ctx.clearRect(0,0,W,H);
@@ -243,11 +251,11 @@
     for(const reg of ['Kuwait','Israel']){ const a=airBuf[reg]; if(a.length<2)continue; ctx.strokeStyle=AMB_COLOR[reg]+'99'; ctx.beginPath(); let s=false; for(const q of a){ if(q.t<t0)continue; const x=X(q.t),y=Y(q.v); s?ctx.lineTo(x,y):(ctx.moveTo(x,y),s=true);} ctx.stroke(); }
     ctx.setLineDash([]);
     // battery temp lines (break the line across >30 min gaps)
-    for(const id of order){ const b=buf[id]; if(!b||!b.length)continue; ctx.strokeStyle=palette(id); ctx.lineWidth=1.8; ctx.beginPath(); let s=false, lt=null; for(const q of b){ if(q.t<t0||q.bt==null)continue; const x=X(q.t),y=Y(q.bt); if(!s||q.t-lt>1800){ctx.moveTo(x,y);s=true;}else ctx.lineTo(x,y); lt=q.t;} ctx.stroke();
+    for(const id of vis()){ const b=buf[id]; if(!b||!b.length)continue; ctx.strokeStyle=palette(id); ctx.lineWidth=1.8; ctx.beginPath(); let s=false, lt=null; for(const q of b){ if(q.t<t0||q.bt==null)continue; const x=X(q.t),y=Y(q.bt); if(!s||q.t-lt>1800){ctx.moveTo(x,y);s=true;}else ctx.lineTo(x,y); lt=q.t;} ctx.stroke();
       const last=b[b.length-1]; if(last.bt!=null && now-last.t<1800){ ctx.fillStyle=palette(id); ctx.beginPath(); ctx.arc(X(last.t),Y(last.bt),3.5,0,7); ctx.fill(); } }
     // state bands (one row per phone; gray = no thermal data / pre-bench)
     ctx.font='9px sans-serif'; let by=bandsTop;
-    for(const id of order){ const b=buf[id]||[];
+    for(const id of vis()){ const b=buf[id]||[];
       ctx.fillStyle='#5b6688'; ctx.fillText((siteOf[id]?('S'+siteOf[id]):id.slice(6)), 4, by+BANDH-2);
       for(let i=0;i<b.length;i++){ if(b[i].t<t0)continue; if(b[i].t>t1)break; const x=X(b[i].t);
         const x2=(i+1<b.length && b[i+1].t-b[i].t<1800)?X(Math.min(b[i+1].t,t1)):x+1.5;
@@ -289,14 +297,34 @@
       if(j.air.Kuwait!=null){airBuf.Kuwait.push({t:now,v:j.air.Kuwait}); if(airBuf.Kuwait.length>500)airBuf.Kuwait.shift();}
       if(j.air.Israel!=null){airBuf.Israel.push({t:now,v:j.air.Israel}); if(airBuf.Israel.length>500)airBuf.Israel.shift();}
       j.devices.forEach(d=>{ siteOf[d.id]=d.site; });
-      order=j.devices.map(d=>d.id); relegend();
+      order=j.devices.map(d=>d.id); lastDevices=j.devices; relegend(); syncSiteOptions(j.devices);
       document.getElementById('sub').textContent=`${j.devices.length} bench phones · live · updates every ${Math.round(POLL_MS/1000)}s · policies: ${POLICIES.map(p=>p.label).join('  |  ')}`;
       for(const d of j.devices){ ensureCard(d); detect(d,now); render(d,now); }
       layoutCards(j.devices);
       updateFeed(); draw();
     }catch(e){ /* transient */ }
   }
-  document.getElementById('rdwin').addEventListener('change', e=>backfill(+e.target.value));
+  function syncSiteOptions(devices){   // rebuild the site dropdown only when the fleet changes (keeps selection)
+    const sel=document.getElementById('rdsite'), sig=devices.map(d=>d.id).join(',');
+    if(sel.dataset.sig===sig) return; sel.dataset.sig=sig; const keep=sel.value;
+    sel.innerHTML='<option value="">All sites</option>'+devices.map(d=>`<option value="${d.id}">${d.region} · Site ${d.site||'?'}</option>`).join('');
+    sel.value=keep;
+  }
+  async function loadAmbient(){   // backfill the ambient overlay with historical air for the window
+    try{
+      const res=await fetch('/api/rd/ambient?hours='+(WIN/3600),{credentials:'same-origin',cache:'no-store'});
+      if(!res.ok)return; const j=await res.json();
+      airBuf.Kuwait=(j.air.Kuwait||[]).map(p=>({t:p.t,v:p.v}));
+      airBuf.Israel=(j.air.Israel||[]).map(p=>({t:p.t,v:p.v}));
+      ambientOn=true; document.getElementById('rdambient').classList.add('on'); draw();
+    }catch(e){ /* transient */ }
+  }
+  document.getElementById('rdwin').addEventListener('change', async e=>{ await backfill(+e.target.value); if(ambientOn) loadAmbient(); });
+  document.getElementById('rdsite').addEventListener('change', e=>{ solo=e.target.value; lastN=-1; layoutCards(lastDevices); draw(); });
+  document.getElementById('rdambient').addEventListener('click', ()=>{
+    if(ambientOn){ ambientOn=false; airBuf.Kuwait=[]; airBuf.Israel=[]; document.getElementById('rdambient').classList.remove('on'); draw(); }
+    else loadAmbient();
+  });
   document.getElementById('bandkey').innerHTML = '<b style="color:#8b96b8">state bands:</b> '
     + STATES.map((s,i)=>`<span><i style="background:${STATE_COLOR[i]}"></i>${s}</span>`).join('')
     + '<span><i style="background:#2a3352"></i>no thermal data</span>';
