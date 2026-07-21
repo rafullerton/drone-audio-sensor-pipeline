@@ -46,6 +46,30 @@ def _apply(cfg: Config, args: argparse.Namespace) -> None:
         cfg.log_level = args.log_level
 
 
+async def _publish_gate_config(cfg: Config) -> None:
+    """Publish the live AE gate config to Redis so the admin pipeline page can
+    show the quad detector's values (issue #175). Keyed by model so the 16k/OWA
+    detectors don't clobber the quad (angels-envy) entry. Best-effort."""
+    import json
+    import time
+    import redis.asyncio as aioredis
+    r = aioredis.from_url(cfg.redis.url, decode_responses=True)
+    try:
+        await r.set(f"detector:config:{cfg.model_name}", json.dumps({
+            "model": cfg.model_name,
+            "threshold": cfg.gate.threshold,
+            "min_seconds_over": cfg.gate.min_seconds_over,
+            "suppression_window_seconds": cfg.gate.suppression_window_seconds,
+            "rms_floor_dbfs": cfg.gate.rms_floor_dbfs,
+            "source_stream": cfg.redis.source_stream,
+            "updated_ms": int(time.time() * 1000),
+        }))
+    except Exception as e:  # noqa: BLE001 — never let observability kill startup
+        logging.getLogger("detector").warning("gate-config publish skipped: %s", e)
+    finally:
+        await r.aclose()
+
+
 async def _amain(cfg: Config) -> None:
     logging.basicConfig(
         level=getattr(logging, cfg.log_level.upper(), logging.INFO),
@@ -54,6 +78,7 @@ async def _amain(cfg: Config) -> None:
     _quiet_sdk_loggers()
     det = Detector(cfg)
     await det.start()
+    await _publish_gate_config(cfg)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
