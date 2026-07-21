@@ -19,7 +19,7 @@
 
   <rect x="0" y="0" width="1740" height="1050" fill="#ffffff"/>
   <text x="28" y="30" class="title">Drone Audio Sensor — Azure Government · end-to-end data flow</text>
-  <text x="28" y="50" class="cap">Updated 2026-07-11: TWO quad detectors (Angels Envy→GANON · Specter 16k→GANON, admin-only) · OWA detector = Thrifty · Kilo 8k retired · + Stillhouse EDGE plane (on-device, bypasses cascade) · + Bloodhound track fusion · OCONUS gov stations live on OWA. Source: LLM_CONTEXT.md.</text>
+  <text x="28" y="50" class="cap">Updated 2026-07-21: TWO quad detectors (AE→GANON · Specter 16k→GANON, admin-only) · OWA detector = Thrifty · Stillhouse EDGE plane (on-device) · Bloodhound track fusion · OCONUS gov on OWA · gov feed = dispatch→queue→gov-worker · archiver split (quad + OWA). Source: LLM_CONTEXT.md.</text>
 
   <!-- ════════ management plane ════════ -->
   <rect x="24" y="64" width="330" height="52" rx="9" fill="#E8EAF6" stroke="#3949AB" stroke-width="1.5"/>
@@ -124,8 +124,8 @@
   <path d="M650,194 L664,194 L664,432 L706,432" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
   <text x="668" y="426" class="grp">grp "archiver"</text>
   <rect x="706" y="408" width="150" height="54" rx="8" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4"/>
-  <text x="718" y="430" class="t" fill="#1F4E79">Archiver</text>
-  <text x="718" y="446" class="s">hourly FLAC · voice strip</text>
+  <text x="718" y="430" class="t" fill="#1F4E79">Archiver — quad</text>
+  <text x="718" y="446" class="s">quad+hold+segments · FLAC</text>
   <rect x="886" y="404" width="310" height="82" rx="8" fill="#ECEFF1" stroke="#546E7A" stroke-width="1.4"/>
   <text x="898" y="424" class="t" fill="#37474F">Azure Blob — ARCHIVE</text>
   <rect x="898" y="432" width="60" height="22" rx="5" fill="#FFE6C2" stroke="#E8820C" stroke-width="1.1"/>
@@ -158,22 +158,44 @@
   <path d="M1046,530 L1046,510 L781,510 L781,462" fill="none" stroke="#C77C2B" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ao)"/>
   <text x="800" y="504" class="lbl" fill="#C77C2B">join at flush → strip voice unless confirmed detn ±60 s</text>
 
-  <!-- gov feed → gov_receiver (the OWA producer) -->
+  <!-- gov feed → gov_receiver DISPATCH → Storage Queue → gov-worker (unzip + geo-route).
+       2026-07-19: receiver no longer unzips inline; it lists inbound zips and enqueues one
+       event per zip; KEDA-scaled gov-worker consumers do the unzip + geography routing. -->
   <rect x="24" y="596" width="170" height="56" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.4"/>
   <text x="38" y="618" class="t" fill="#37474F">Gov feed — RedVox/ENSCO</text>
   <text x="38" y="634" class="s">zip{json,wav} · blob SAS / HTTP</text>
-  <rect x="224" y="590" width="182" height="100" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.6"/>
-  <text x="238" y="610" class="t" fill="#1F4E79">gov_receiver — GEO ROUTER</text>
-  <text x="238" y="626" class="s">unzip → 5 s FLAC bursts</text>
-  <text x="238" y="640" class="s">auto-creates stations (GOV-*)</text>
-  <text x="238" y="654" class="s">site: group map, else geolocated</text>
-  <text x="238" y="668" class="s">ring by GEOGRAPHY:</text>
-  <text x="238" y="681" class="s">US → Quad · OCONUS → OWA</text>
-  <path d="M194,624 L224,624" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
-  <path d="M406,652 L470,660" fill="none" stroke="#1E6B2A" stroke-width="1.7" marker-end="url(#ag)"/>
-  <text x="410" y="644" class="lbl" fill="#1E6B2A">OCONUS</text>
-  <path d="M315,590 L315,440 L448,440 L448,192 L470,192" fill="none" stroke="#5F6368" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#a)"/>
-  <text x="322" y="470" class="lbl">US stations (incl. HI) → QUAD ring</text>
+
+  <!-- dispatcher: single lister, enqueues an event per inbound zip (no unzip here) -->
+  <rect x="224" y="584" width="182" height="54" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.6"/>
+  <text x="238" y="604" class="t" fill="#1F4E79">gov_receiver — DISPATCH</text>
+  <text x="238" y="619" class="s">1 lister · lists inbound .zip</text>
+  <text x="238" y="632" class="s">enqueues 1 event / zip</text>
+
+  <!-- Azure Storage Queue decouples dispatch from the scaled workers -->
+  <rect x="224" y="648" width="182" height="34" rx="8" fill="#ECEFF1" stroke="#546E7A" stroke-width="1.4"/>
+  <text x="238" y="663" class="t" fill="#37474F">Queue: gov-inbound-events</text>
+  <text x="238" y="676" class="s">Azure Storage Queue</text>
+
+  <!-- workers: KEDA-scaled consumers do the unzip + geo-routing to a ring -->
+  <rect x="224" y="692" width="182" height="94" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.6"/>
+  <text x="238" y="712" class="t" fill="#1F4E79">gov-worker — GEO ROUTER</text>
+  <text x="238" y="727" class="s">KEDA azure-queue · min1/max8</text>
+  <text x="238" y="740" class="s">unzip → 5 s FLAC bursts</text>
+  <text x="238" y="753" class="s">auto-creates stations (GOV-*)</text>
+  <text x="238" y="766" class="s">site: group map, else geolocated</text>
+  <text x="238" y="779" class="s">US → Quad · OCONUS → OWA</text>
+
+  <path d="M194,616 L224,611" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M315,638 L315,648" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="320" y="646" class="lbl">enqueue</text>
+  <path d="M315,682 L315,692" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
+  <text x="320" y="690" class="lbl">dequeue (scaled)</text>
+  <!-- worker → OWA ring (OCONUS) -->
+  <path d="M406,722 L436,722 L436,672 L470,672" fill="none" stroke="#1E6B2A" stroke-width="1.7" marker-end="url(#ag)"/>
+  <text x="440" y="692" class="lbl" fill="#1E6B2A">OCONUS</text>
+  <!-- worker → QUAD ring (US stations, incl. HI) -->
+  <path d="M406,704 L422,704 L422,436 L448,436 L448,192 L470,192" fill="none" stroke="#5F6368" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#a)"/>
+  <text x="238" y="430" class="lbl">US stations (incl. HI) → QUAD ring</text>
 
   <!-- ════════ OWA PIPELINE ════════ -->
   <rect x="456" y="602" width="800" height="112" rx="14" fill="#F2F8F3" stroke="#7CA983" stroke-dasharray="3 4"/>
@@ -191,6 +213,14 @@
   <text x="724" y="681" class="s">PRIMARY_MODEL=thrifty · PUBLISH=detections</text>
   <path d="M940,660 L1218,660 L1218,290 L1480,290" fill="none" stroke="#1E6B2A" stroke-width="1.6" stroke-dasharray="7 4" marker-end="url(#ag)"/>
   <text x="950" y="653" class="lbl" fill="#1E6B2A">gate fires → DIRECT to detections (no candidates · no GANON)</text>
+
+  <!-- OWA archiver — 2026-07-20 split: audio_bursts_owa drains to its OWN archiver app
+       (2 CPU/4 Gi, out-of-band) → same Blob ARCHIVE + audio_catalog as the quad archiver. -->
+  <rect x="480" y="726" width="244" height="48" rx="8" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.4"/>
+  <text x="492" y="746" class="t" fill="#1F4E79">Archiver-OWA — dedicated app</text>
+  <text x="492" y="762" class="s">audio_bursts_owa → Blob + catalog</text>
+  <path d="M560,688 L560,726" fill="none" stroke="#1E6B2A" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#ag)"/>
+  <text x="566" y="712" class="lbl" fill="#1E6B2A">grp "archiver-owa"</text>
 
   <!-- ════════ detections + fan-out ════════ -->
   <rect x="1480" y="250" width="176" height="58" rx="29" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.7"/>
