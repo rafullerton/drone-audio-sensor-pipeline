@@ -27,7 +27,6 @@ detector/models/
 # and CI builds no longer need a manual cp -R. Resync with:
 #   git subtree pull --prefix=validator/ganon_v4_pkg ganon-v4 main --squash
 # (example WAVs are dropped post-import; a pull re-adds them — git rm again.)
-validator/src/validator/ganon_v4.py
 # Kilo Lani -> jwehlen-cell/kilo-lani  (Argos spectrogram-CNN detector)
 detector/src/detector/models/kilo.py
 detector/kilo_selftest.py

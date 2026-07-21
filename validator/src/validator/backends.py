@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import io
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import soundfile as sf
@@ -28,6 +28,11 @@ class ValidationResult:
     correlation: float       # the backend's confidence/score (Kilo drone prob)
     detail: str = ""
     validator_name: str = "kilo"
+    # Structured payload from the winning candidate (GANON): prob_tp + stage
+    # probs, band/time bounds, platform, and the full spectral Features blob.
+    # Empty for backends that don't produce one (Kilo/mock). Persisted to Cosmos
+    # as the nested `ganon` object + a few promoted scalars for querying.
+    extra: dict = field(default_factory=dict)
 
 
 class MockValidator:

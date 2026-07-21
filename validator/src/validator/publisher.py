@@ -7,6 +7,7 @@ detection event is lightweight (no audio) — the confirmed operator alert.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 
@@ -54,6 +55,21 @@ class DetectionPublisher:
             b"confirmed": b"1",
             b"confirmed_ms": str(int(time.time() * 1000)).encode(),
         }
+        # Structured GANON payload (parity with the Cosmos doc): promoted scalars
+        # as their own stream fields + the full blob (incl. the Features map) as a
+        # JSON string. Stream values are bytes; extra is empty for Kilo/mock, and
+        # tak_publisher only reads what it needs, so these are additive & harmless.
+        extra = getattr(result, "extra", None) or {}
+        if extra:
+            for k in ("prob_tp", "prob_tp_stage1", "prob_tp_stage2", "n_candidates",
+                      "platform", "min_freq", "max_freq", "start_seconds", "end_seconds"):
+                v = extra.get(k)
+                if v is not None:
+                    fields[f"ganon_{k}".encode()] = str(v).encode()
+            try:
+                fields[b"ganon_json"] = json.dumps(extra, separators=(",", ":")).encode()
+            except Exception:  # noqa: BLE001 — best-effort; never block the alert
+                pass
         return await self._client.xadd(
             self._cfg.detections_stream, fields,
             maxlen=self._cfg.detections_maxlen, approximate=True,

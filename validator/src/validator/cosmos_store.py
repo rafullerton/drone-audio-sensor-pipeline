@@ -94,6 +94,18 @@ class CosmosDetectionStore:
             # days. Overrides the container default explicitly.
             "ttl": self._cfg.ttl_for(origin),
         }
+        # Structured GANON payload (prob/stage numbers, band/platform, Features
+        # blob) beyond the legacy correlation + detail string. Nested under
+        # `ganon`, with a few scalars promoted top-level for cheap querying.
+        # Empty for non-GANON backends (Kilo/mock) => doc unchanged.
+        extra = getattr(result, "extra", None) or {}
+        if extra:
+            doc["ganon"] = extra
+            for k in ("prob_tp", "prob_tp_stage1", "prob_tp_stage2", "n_candidates",
+                      "platform", "min_freq", "max_freq", "start_seconds", "end_seconds"):
+                v = extra.get(k)
+                if v is not None:
+                    doc[f"ganon_{k}"] = v
         try:
             await self._container.upsert_item(doc)
         except Exception as e:  # pragma: no cover
