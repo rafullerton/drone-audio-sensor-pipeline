@@ -1,0 +1,6 @@
+redis>=5.0
+numpy>=1.26
+soundfile>=0.12
+azure-cosmos>=4.5
+azure-identity>=1.15
+azure-storage-blob>=12.19
