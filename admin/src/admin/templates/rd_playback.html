@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}R&D Playback · Drone Sensor Admin{% endblock %}
+{% block head %}
+<style>
+  /* The playback is a self-contained dark full-page app; embed it in an isolated
+     iframe so its styling can't clash with the admin chrome, while this page still
+     carries the shared nav "top line" from base.html like every other admin page. */
+  .rdpb-frame{display:block;width:100%;height:calc(100vh - 132px);min-height:560px;
+    border:1px solid var(--line,#26304f);border-radius:10px;background:#0b1020}
+</style>
+{% endblock %}
+{% block content %}
+<iframe class="rdpb-frame" src="/rd/playback/raw" title="R&D Thermal Playback"></iframe>
+{% endblock %}
