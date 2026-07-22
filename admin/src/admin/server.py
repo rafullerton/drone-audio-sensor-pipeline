@@ -1494,6 +1494,38 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "air": air_val, "air_live": bool(air_live), "air_at": air_at, "devices": devices,
         })
 
+    @app.get("/api/soh/history", response_class=JSONResponse)
+    async def soh_history_api(request: Request, site: str = "", hours: float = 1.0):
+        """Backfill for the SOH chart: per sensor at `site`, battery temp + thermal
+        state over the last `hours` (Cosmos soh_history, server-downsampled). Pulled
+        when a window is selected; empty until a site is chosen."""
+        p = await require(request)
+        hours = max(0.25, min(48.0, hours))
+        out = []
+        if site:
+            members = [s for s in filter_by_site(await sensors.list_sensors(), p)
+                       if str(s.get("site")) == str(site)]
+            for s in members:
+                dev = s["device_id"]
+                try:
+                    pts = await soh_history.history(dev, hours=hours)
+                except Exception:  # noqa: BLE001
+                    pts = []
+                series = []
+                for pt in pts:
+                    t = pt.get("at_ms")
+                    if t is None:
+                        continue
+                    hd = pt.get("thermal_headroom")
+                    bt = pt.get("battery_temp_c")
+                    st = pt.get("thermal_state")
+                    if st is None and hd is not None:
+                        st = _rd_state(hd, bt)
+                    series.append({"t": int(t / 1000), "bt": bt, "st": st})
+                if series:
+                    out.append({"id": dev, "pts": series})
+        return JSONResponse({"hours": hours, "site": site, "devices": out})
+
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
         p = await require(request)

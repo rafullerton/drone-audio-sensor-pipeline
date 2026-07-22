@@ -67,6 +67,7 @@
   <div class="airtemps">
     <div class="at">site air<b id="air-site">–</b></div>
     <div class="at">weather<b id="wxsrc" style="font-size:12px">–</b></div>
+    <div class="at">window<select id="sohwin" class="rdsel"><option value="1" selected>1 h</option><option value="4">4 h</option><option value="12">12 h</option><option value="24">24 h</option><option value="48">48 h</option></select></div>
     <div class="at">site<select id="sohsite" class="rdsel"><option value="">— select site —</option></select></div>
   </div>
   <div class="clock"><span id="clock">–</span><small>UTC</small></div>
@@ -99,7 +100,7 @@
 
   const cardsRoot=document.getElementById('cards'), feedEl=document.getElementById('feed'), legend=document.getElementById('legend');
   const cardEls={}, buf={}, prevState={}, prevHealth={}, prevScr={}, prevAud={}, prevNet={};
-  let airBuf=[], order=[], events=[], site="", WIN=2*3600;
+  let airBuf=[], order=[], events=[], site="", WIN=1*3600;
   const agefmt=s=>s<90?`${s}s`:s<5400?`${Math.round(s/60)}m`:`${(s/3600).toFixed(1)}h`;
 
   function relegend(){ legend.innerHTML = order.map(id=>`<span><i style="background:${palette(id)}"></i>${id}</span>`).join('')
@@ -215,7 +216,21 @@
       sel.innerHTML='<option value="">— select site —</option>'+j.sites.map(s=>`<option value="${s}">Site ${s}</option>`).join(''); sel.value=keep;
     }catch(e){}
   }
-  document.getElementById('sohsite').addEventListener('change', e=>{ site=e.target.value; resetView(); poll(); });
+  async function backfill(hours){   // pull historic SOH for the site over the selected window
+    if(!site) return;
+    try{
+      const res=await fetch('/api/soh/history?site='+encodeURIComponent(site)+'&hours='+hours,{credentials:'same-origin',cache:'no-store'});
+      if(res.redirected){location.reload();return;} if(!res.ok)return;
+      const j=await res.json();
+      for(const dev of j.devices){
+        const arr=[]; for(const p of dev.pts){ if(p.t!=null) arr.push({t:p.t,bt:p.bt,st:p.st}); }
+        buf[dev.id]=arr; if(!order.includes(dev.id)) order.push(dev.id);
+      }
+      lastN=-1; relegend(); draw();
+    }catch(e){ /* transient */ }
+  }
+  document.getElementById('sohsite').addEventListener('change', async e=>{ site=e.target.value; resetView(); if(site) await backfill(WIN/3600); poll(); });
+  document.getElementById('sohwin').addEventListener('change', async e=>{ WIN=(+e.target.value)*3600; if(site) await backfill(WIN/3600); draw(); });
   (async()=>{ await loadSites(); poll(); setInterval(poll, POLL_MS); setInterval(loadSites, 60000); })();
 })();
 </script>
