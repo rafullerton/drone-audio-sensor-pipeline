@@ -1405,6 +1405,95 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 pass
         return JSONResponse(obj)
 
+    # ── SOH — generic per-site sensor health (R&D card layout, any site) ────────
+    @app.get("/soh", response_class=HTMLResponse)
+    async def soh_page(request: Request):
+        """SOH — whatever SoH each site's sensors report, in the R&D card layout but
+        driven by a Site selector (any site). Ambient is pulled only once a site is
+        chosen."""
+        p = await require(request)
+        return templates.TemplateResponse(request, "soh.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True, "poll_ms": 20000})
+
+    @app.get("/api/soh/sites", response_class=JSONResponse)
+    async def soh_sites_api(request: Request):
+        p = await require(request)
+        sites = sorted({s["site"] for s in filter_by_site(await sensors.list_sensors(), p) if s.get("site")},
+                       key=lambda x: (int(x) if str(x).isdigit() else 9999, str(x)))
+        return JSONResponse({"sites": sites})
+
+    @app.get("/api/soh/status", response_class=JSONResponse)
+    async def soh_status_api(request: Request, site: str = ""):
+        """Latest SoH for every sensor at `site` + the site's live 2 m air temp.
+        Ambient is fetched ONLY when a site is selected (per-coord Open-Meteo)."""
+        p = await require(request)
+        allsen = filter_by_site(await sensors.list_sensors(), p)
+        sites = sorted({s["site"] for s in allsen if s.get("site")},
+                       key=lambda x: (int(x) if str(x).isdigit() else 9999, str(x)))
+        now = time.time()
+        devices, air_val, air_live, air_at = [], None, False, 0
+        if site:
+            members = [s for s in allsen if str(s.get("site")) == str(site)]
+            r = getattr(sensors, "_r", None)
+            try:
+                audio = await r.hgetall("sensors:audio") if r is not None else {}
+            except Exception:  # noqa: BLE001
+                audio = {}
+            parsed, coords = [], set()
+            for s in members:
+                d = (await sensors.read_soh_raw(s["device_id"])) or {}
+                lat, lon = d.get("latitude"), d.get("longitude")
+                wll = None
+                if (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+                        and not (lat == 0 and lon == 0)):
+                    wll = (round(lat, 2), round(lon, 2)); coords.add(wll)
+                parsed.append((s, d, wll))
+            temps, air_live, air_at = await _rd_airwx(r, coords, now) if coords else ({}, False, 0)
+            livevals = []
+            for s, d, wll in parsed:
+                dev = s["device_id"]
+                ck = f"{wll[0]},{wll[1]}" if wll else None
+                air = round(temps[ck], 1) if (ck and ck in temps) else None
+                if air is not None:
+                    livevals.append(air)
+                bt = d.get("batteryTemperatureDeciC")
+                bt = round(bt / 10.0, 1) if isinstance(bt, (int, float)) else None
+                hr = d.get("thermalHeadroom")
+                cur = d.get("batteryCurrentNowUa")
+                rep = d.get("sohReportedAtMs")
+                scr = d.get("screenOn")
+                net = (d.get("networkType") or "").lower() or None
+                rssi = d.get("wifiRssiDbm") if net == "wifi" else d.get("cellularRssiDbm")
+                a_ms = None
+                am = audio.get(dev)
+                if am:
+                    try:
+                        a_ms = int(json.loads(am).get("last_ms") or 0) or None
+                    except Exception:  # noqa: BLE001
+                        a_ms = None
+                aud_age = int(now - a_ms / 1000) if a_ms else None
+                devices.append({
+                    "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
+                    "bt": bt, "amb": air,
+                    "dt": round(bt - air, 1) if (bt is not None and air is not None) else None,
+                    "cpu": d.get("cpuTempC"), "gpu": d.get("gpuTempC"),
+                    "scr": 1 if scr else (0 if scr is not None else None),
+                    "hr": hr, "bh": d.get("batteryHealth"),
+                    "cur": round(cur / 1000) if isinstance(cur, (int, float)) else None,
+                    "pct": d.get("batteryPercent"),
+                    "state": _rd_thermal_state(d.get("thermalState"), hr, bt),
+                    "net": net, "rssi": rssi if isinstance(rssi, (int, float)) else None,
+                    "age": int(now - int(rep) / 1000) if rep else None,
+                    "aud": (1 if aud_age < 900 else 0) if aud_age is not None else None,
+                    "aud_age": aud_age,
+                })
+            devices.sort(key=lambda x: str(x["id"]))
+            air_val = round(sum(livevals) / len(livevals), 1) if livevals else None
+        return JSONResponse({
+            "now": now, "site": site, "sites": sites,
+            "air": air_val, "air_live": bool(air_live), "air_at": air_at, "devices": devices,
+        })
+
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
         p = await require(request)
