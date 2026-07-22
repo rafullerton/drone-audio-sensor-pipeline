@@ -82,6 +82,12 @@ class Config:
     # sensors send thousands; a manual ingest probe a handful, e.g. WEBCAM-PROBE).
     # Their Redis heartbeat lingers forever otherwise. 0 = never prune.
     stray_prune_min_bursts: int = field(default_factory=lambda: _env_int("STRAY_PRUNE_MIN_BURSTS", 100))
+    # Retire dead phones/on-device sensors from the lists: a `device` (phone / edge,
+    # NOT a gov/argos station) OFFLINE longer than this drops off entirely — even
+    # with a huge lifetime burst count that the stray-prune ignores — so a renamed
+    # or decommissioned handset stops lingering. Stations stay visible when down
+    # (you want to see the outage). Default 14 days. 0 = never age out.
+    device_ageout_seconds: int = field(default_factory=lambda: _env_int("DEVICE_AGEOUT_SECONDS", 14 * 24 * 3600))
     # Per-device audio-delivery heartbeat hashes (written by the AST gate). The
     # Sensors page reads these — liveness from delivered audio, not detections.
     heartbeat_hash: str = field(default_factory=lambda: _env("HEARTBEAT_HASH", "sensors:audio"))

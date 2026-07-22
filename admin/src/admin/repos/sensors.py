@@ -47,6 +47,8 @@ class SensorsRepo:
     async def list_sensors(self) -> list[dict]:
         if self._r is None:
             return []
+        now_ms = int(time.time() * 1000)
+        ageout_ms = self._cfg.device_ageout_seconds * 1000  # 0 = disabled
         meta = await self._r.hgetall(self._cfg.heartbeat_hash)
         counts = await self._r.hgetall(self._cfg.heartbeat_count_hash)
         # Per-device Barrel Proof (signature) state, stamped by ingest:
@@ -71,6 +73,13 @@ class SensorsRepo:
             bursts = int(counts.get(dev, 0) or 0)
             origin = m.get("origin", "")
             online = _online(recv_ms, self._cfg.stale_warning_seconds, self._cfg.stale_offline_seconds)
+            # Age out long-dead devices (phones / on-device sensors, NOT stations):
+            # offline past the cutoff -> drop entirely, ignoring the high lifetime
+            # burst count that keeps the stray-prune from ever catching a real, now-
+            # decommissioned handset. Stations (gov/argos) stay listed when down.
+            if (ageout_ms and origin == "device" and online == "offline"
+                    and recv_ms and (now_ms - recv_ms) > ageout_ms):
+                continue
             # Prune stray one-off test senders: offline AND a tiny lifetime burst
             # count. Real sensors deliver thousands; a manual ingest probe (e.g.
             # WEBCAM-PROBE-0x) leaves a handful and a heartbeat that never expires.
@@ -126,6 +135,11 @@ class SensorsRepo:
             origin = "device"
             online = _online(soh_at_ms, self._cfg.stale_warning_seconds,
                              self._cfg.stale_offline_seconds)
+            # Same age-out for SoH-only devices (edge sensors): drop when dead past
+            # the cutoff. These are origin="device" too, so no station is affected.
+            if (ageout_ms and online == "offline"
+                    and soh_at_ms and (now_ms - soh_at_ms) > ageout_ms):
+                continue
             kf = _key_fields(keystates.get(dev, ""))
             out.append({
                 "device_id": dev,
