@@ -124,19 +124,28 @@ def main() -> int:
         print("nothing to replay"); return 0
 
     bsc = blob_service()
-    cont = bsc.get_container_client(_env("BLOB_CONTAINER", "audio"))
+    blob_container = _env("BLOB_CONTAINER", "audio")
+    cont = bsc.get_container_client(blob_container)
+    cpfx = blob_container + "/"
     # schedule: (offset_s_into_window, device_id, seq, pcm_burst, sr, site)
     schedule = []
     per_dev_seq: dict[str, int] = {}
     for d in sorted(docs, key=lambda x: (x["device_id"], x.get("hour_key"))):
         dev = d["device_id"]
+        # catalog blob_path includes the container name ("audio/prod/..."); the
+        # blob within the container is the path with that prefix stripped.
+        bpath = d["blob_path"]
+        if bpath.startswith(cpfx):
+            bpath = bpath[len(cpfx):]
         try:
-            blob = cont.get_blob_client(d["blob_path"]).download_blob().readall()
+            blob = cont.get_blob_client(bpath).download_blob().readall()
             pcm, sr = decode_flac(blob)
         except Exception as e:  # noqa: BLE001
             print(f"  skip {dev} {d.get('blob_path')}: {e}", flush=True)
             continue
-        # Contiguous 5 s bursts anchored at the blob's first captured_ms.
+        # Contiguous 5 s bursts anchored at the blob's first captured_ms. Encode
+        # each in-window burst to FLAC immediately so we never hold all decoded
+        # PCM at once (peak stays ~one blob's worth, not the whole fleet-window).
         base = int(d.get("first_captured_ms") or 0)
         step = int(sr * burst_s)
         for i in range(0, len(pcm), step):
@@ -147,14 +156,19 @@ def main() -> int:
             if cap < lo or cap > hi:
                 continue
             per_dev_seq[dev] = per_dev_seq.get(dev, 0) + 1
-            schedule.append(((cap - lo) / 1000.0, dev, per_dev_seq[dev], chunk, sr, d.get("site", "")))
+            schedule.append(((cap - lo) / 1000.0, dev, per_dev_seq[dev],
+                             encode_flac(chunk, sr), sr, d.get("site", "")))
+        del pcm
     schedule.sort(key=lambda x: x[0])
     dur_s = (hi - lo) / 1000.0
     print(f"scheduled {len(schedule)} burst(s) over {dur_s/60:.0f} min "
           f"(~{len(schedule)*burst_s/60:.0f} burst-min); real-time ETA ~{dur_s/speed/60:.0f} min", flush=True)
     if dry or not schedule:
-        for row in schedule[:8]:
-            print("  +%6.1fs %s#%d %d Hz %d samp" % (row[0], sim_prefix + row[1], row[2], row[4], len(row[3])), flush=True)
+        by_dev = {}
+        for row in schedule:
+            by_dev[row[1]] = by_dev.get(row[1], 0) + 1
+        for dev, n in sorted(by_dev.items()):
+            print("  %s -> %s : %d bursts" % (dev, sim_prefix + dev, n), flush=True)
         print("DRY RUN — no bursts injected" if dry else "no bursts", flush=True)
         return 0
 
@@ -162,7 +176,7 @@ def main() -> int:
     r = redis.from_url(_env("REDIS_URL"), decode_responses=False)
     t0 = time.time()
     sent = 0
-    for offset, dev, seq, chunk, sr, site in schedule:
+    for offset, dev, seq, flac, sr, site in schedule:
         target = t0 + offset / speed
         now = time.time()
         if target > now:
@@ -179,7 +193,7 @@ def main() -> int:
                 b"duration_ms": str(int(burst_s * 1000)).encode(),
                 b"codec": b"flac",
                 b"site": str(site or "").encode(),
-                b"audio": encode_flac(chunk, sr),
+                b"audio": flac,
             })
             sent += 1
         except Exception as e:  # noqa: BLE001
