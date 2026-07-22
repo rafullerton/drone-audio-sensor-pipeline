@@ -2,6 +2,7 @@ package com.dronesensor.app.setup
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -33,6 +34,16 @@ class WifiSetupHelper(
 
     private val wifi: WifiManager? =
         context.applicationContext.getSystemService(WifiManager::class.java)
+
+    // A Device Owner can add a SYSTEM-owned Wi-Fi network (persistent, robust
+    // auto-reconnect, shows "Connected"), unlike the app-suggestion API which
+    // shows "Connected via <app>" and is app-scoped/fragile. All field units are
+    // Device Owner, so this is the preferred join path.
+    private val isDeviceOwner: Boolean
+        get() = runCatching {
+            context.getSystemService(DevicePolicyManager::class.java)
+                ?.isDeviceOwnerApp(context.packageName) == true
+        }.getOrDefault(false)
 
     private val _scanResults = MutableStateFlow<List<WifiCandidate>>(emptyList())
     val scanResults: StateFlow<List<WifiCandidate>> = _scanResults.asStateFlow()
@@ -69,10 +80,17 @@ class WifiSetupHelper(
         val mgr = wifi ?: return SuggestionResult.Error("WifiManager unavailable")
         registerReceiver()
         _lastAttemptedSsid.value = ssid
-        // API 29+ (Android 10+): WifiNetworkSuggestion. Below that (the S8 fleet
-        // runs Android 9) the suggestion API doesn't exist, so use the legacy
-        // WifiConfiguration add/enable path — which is exactly what's needed for
-        // field WiFi recovery on the real hardware.
+        // Prefer the SYSTEM-owned network path for a Device Owner (any API): it
+        // adds a persistent WifiConfiguration that reconnects robustly and shows
+        // "Connected", not "Connected via <app>" (the app-suggested network is
+        // app-scoped and drops on app restart/update — the field connectivity
+        // problem). Fall back to the suggestion API only for a non-DO install or
+        // if the legacy add is rejected on this build.
+        if (isDeviceOwner) {
+            val legacy = joinLegacy(mgr, ssid, password, replaceExisting)
+            if (legacy !is SuggestionResult.Error) return legacy
+            Log.w(TAG, "DO addNetwork rejected; falling back to suggestion API")
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             joinViaSuggestion(mgr, ssid, password)
         } else {

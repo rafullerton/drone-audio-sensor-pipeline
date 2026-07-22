@@ -104,7 +104,17 @@ class AudioCaptureService : Service() {
 
             // Management plane — IoT Hub. Commands and twin (config + OTA) flow
             // down; SoH telemetry flows up.
-            val otaUpdater = OtaUpdater(this) { props -> iotHub?.reportTwin(props) }
+            val otaUpdater = OtaUpdater(this) { props ->
+                iotHub?.reportTwin(props)
+                // The IoT twin sink is decommissioned, so also stash the OTA
+                // outcome locally -> surfaced in SoH, making a stuck update
+                // (e.g. a download that never completes) diagnosable remotely.
+                (props["ota"] as? Map<*, *>)?.let { o ->
+                    (o["phase"] as? String)?.let { config.lastOtaPhase = it }
+                    config.lastOtaError = (o["error"] as? String) ?: ""
+                    (o["targetVersionCode"] as? Int)?.let { if (it > 0) config.lastOtaTargetVc = it }
+                }
+            }
             // IoT cutover: the management plane is OFF by default — identity/config/
             // SoH/OTA/commands all run over the signed paths (KeyRotator /
             // ConfigPoller / SohUploader). hub is null unless iotEnabled is set
@@ -130,7 +140,18 @@ class AudioCaptureService : Service() {
                 onConfig = { enabled -> if (enabled) up.start() else up.stop() },
                 onOta = { desired -> otaUpdater.onDesired(desired) },
                 onCommand = { action -> executeRemoteAction(action) },
+                onTuning = { cfg ->
+                    // Cloud-toggled kiosk. Default true (fail-safe to kiosk) so a
+                    // config that omits the field never drops lock-task. The UI
+                    // (MainActivity) observes ServiceStatus to enter/exit live.
+                    val k = cfg.optBoolean("kiosk_enabled", true)
+                    if (k != config.kioskEnabled) config.kioskEnabled = k
+                    ServiceStatus.setKioskEnabled(k)
+                },
             )
+            // Reflect the persisted kiosk setting immediately at start (before the
+            // first config poll) so a reboot honors the last cloud value.
+            ServiceStatus.setKioskEnabled(config.kioskEnabled)
 
             producer = p
             timeSync = ts
@@ -480,8 +501,17 @@ object ServiceStatus {
     private val _recoveryActive = MutableStateFlow(false)
     val recoveryActive: StateFlow<Boolean> = _recoveryActive.asStateFlow()
 
+    // Cloud-toggled kiosk (lock-task) enable. Default true; ConfigPoller updates
+    // it from the signed config so the UI can enter/exit lock-task live.
+    private val _kioskEnabled = MutableStateFlow(true)
+    val kioskEnabled: StateFlow<Boolean> = _kioskEnabled.asStateFlow()
+
     internal fun setRecovery(v: Boolean) {
         _recoveryActive.value = v
+    }
+
+    internal fun setKioskEnabled(v: Boolean) {
+        _kioskEnabled.value = v
     }
 
     internal fun setRunning(v: Boolean) {

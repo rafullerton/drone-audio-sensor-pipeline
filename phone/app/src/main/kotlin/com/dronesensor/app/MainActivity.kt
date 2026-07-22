@@ -215,14 +215,14 @@ class MainActivity : AppCompatActivity() {
                 binding.statusContainer.visibility = View.GONE
                 binding.setupContainer.visibility = View.VISIBLE
                 binding.setupResultLabel.text = getString(R.string.recovery_pick_wifi)
-                if (setupComplete) kiosk.enterLockTask(this)
+                if (setupComplete) applyKiosk()
                 wifiSetup.scan()
             }
             setupComplete -> {
                 binding.setupContainer.visibility = View.GONE
                 binding.statusContainer.visibility = View.VISIBLE
                 binding.valueDevice.text = DeviceIdentity.get(this).deviceId  // reflect adopted id
-                kiosk.enterLockTask(this)
+                applyKiosk()
             }
             else -> {
                 binding.setupContainer.visibility = View.VISIBLE
@@ -232,12 +232,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Enter lock-task only when kiosk is enabled (cloud-toggleable, default on).
+     *  When disabled we stay Device-Owner — OTA/streaming keep working — but the
+     *  launcher is not locked, so an operator can reach Settings/Wi-Fi to debug. */
+    private fun applyKiosk() {
+        if (AppConfig.get(this).kioskEnabled) kiosk.enterLockTask(this)
+        else kiosk.exitLockTask(this)
+    }
+
     private fun observeServiceStatus() {
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 combine(ServiceStatus.state, ServiceStatus.metrics) { state, metrics ->
                     state to metrics
                 }.collect { (state, metrics) -> renderStatus(state, metrics) }
+            }
+        }
+        // Live kiosk toggle: when the cloud flips kiosk_enabled, enter/exit
+        // lock-task immediately (no reboot needed).
+        lifecycleScope.launch {
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                ServiceStatus.kioskEnabled.collect { renderViewMode() }
             }
         }
     }

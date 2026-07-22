@@ -73,6 +73,12 @@ object DeviceHealthSnapshot {
         o.put("txBytesCumulative", txBytesCumulative(context))
         o.put("lastRebootTimestampMs", config.lastRebootMs)
         o.put("lastRebootReason", config.lastRebootReason)
+        o.put("kioskEnabled", config.kioskEnabled)
+        // Last OTA attempt outcome (the IoT twin sink is gone) — makes a stuck
+        // update diagnosable from SoH. e.g. otaPhase=FAILED otaError="download: …".
+        if (config.lastOtaPhase.isNotEmpty()) o.put("otaPhase", config.lastOtaPhase)
+        if (config.lastOtaError.isNotEmpty()) o.put("otaError", config.lastOtaError)
+        if (config.lastOtaTargetVc > 0) o.put("otaTargetVc", config.lastOtaTargetVc)
         cpuUsagePercent()?.let { o.put("cpuUsagePercent", it) }
         cpuTempC()?.let { o.put("cpuTempC", it) }
         gpuTempC()?.let { o.put("gpuTempC", it) }
