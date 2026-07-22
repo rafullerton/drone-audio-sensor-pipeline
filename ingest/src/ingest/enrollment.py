@@ -297,6 +297,9 @@ class EnrollmentService:
             "capture_enabled": bool(cfg.get("capture_enabled", True)),
             "soh_interval_s": int(cfg.get("soh_interval_s", 60)),
             "config_version": int(cfg.get("config_version", self.config_version)),
+            # Cloud kiosk toggle (Gen 3.48+): default true (fail-safe to kiosk) so a
+            # config that omits it never drops lock-task on the fleet.
+            "kiosk_enabled": bool(cfg.get("kiosk_enabled", True)),
             "request_nonce": request_nonce,
             "issued_at": now,
             "expires_at": now + self.status_ttl_s,
