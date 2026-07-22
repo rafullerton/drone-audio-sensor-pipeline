@@ -101,9 +101,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyKioskWindowFlags() {
-        // Keep the screen lit while the activity is visible (service PARTIAL_WAKE_LOCK
-        // keeps the CPU alive; this keeps the display on for a attended kiosk surface).
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // NB: we intentionally do NOT keep the screen on. Audio capture runs on the
+        // service PARTIAL_WAKE_LOCK (CPU alive regardless of the display), so the
+        // screen is free to sleep on its own timeout (≤60 s, set in KioskController)
+        // — saves power and, more importantly, heat on sun-exposed field units.
         // Show over the lock screen and turn the screen on if it was off — needed
         // after a DPM.reboot() or watchdog reboot with no human present.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {

@@ -1,0 +1,39 @@
+<!-- Bonded launcher mark: "The Cask" — a whiskey barrel sounding off (acoustic
+     drone-detection sensor + bottled-in-bond heritage). Authored on a 100-unit
+     field, centered into the 108dp adaptive-icon canvas via the group translate. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="4" android:translateY="4">
+        <!-- barrel body -->
+        <path
+            android:fillColor="#D4872B"
+            android:pathData="M32,26 q18,-7 36,0 q6,24 0,48 q-18,7 -36,0 q-6,-24 0,-48 Z" />
+        <!-- upper hoop -->
+        <path
+            android:fillColor="#7A4A1C"
+            android:pathData="M30,35 h40 v5.5 h-40 Z" />
+        <!-- lower hoop -->
+        <path
+            android:fillColor="#7A4A1C"
+            android:pathData="M30,59.5 h40 v5.5 h-40 Z" />
+        <!-- center stave -->
+        <path
+            android:strokeColor="#B5651D"
+            android:strokeWidth="2"
+            android:pathData="M50,24 V76" />
+        <!-- soundwaves -->
+        <path
+            android:strokeColor="#EDD9B4"
+            android:strokeWidth="2.8"
+            android:strokeLineCap="round"
+            android:pathData="M72,30 a10,10 0 0 1 0,14" />
+        <path
+            android:strokeColor="#EDD9B4"
+            android:strokeWidth="2.8"
+            android:strokeLineCap="round"
+            android:pathData="M77,25 a17,17 0 0 1 0,24" />
+    </group>
+</vector>

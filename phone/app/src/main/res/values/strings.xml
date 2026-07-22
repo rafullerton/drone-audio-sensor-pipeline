@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Drone Sensor</string>
+    <string name="app_name">Bonded</string>
     <string name="notification_channel_name">Drone Sensor Monitoring</string>
     <string name="notification_channel_description">Continuous audio monitoring for drone detection</string>
     <string name="notification_title">Drone Sensor Active</string>

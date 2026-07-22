@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bonded barrel-char ground for the adaptive-icon background layer. -->
+    <color name="ic_launcher_background">#221812</color>
+</resources>
