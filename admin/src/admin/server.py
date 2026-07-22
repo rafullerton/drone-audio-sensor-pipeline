@@ -1521,7 +1521,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     st = pt.get("thermal_state")
                     if st is None and hd is not None:
                         st = _rd_state(hd, bt)
-                    series.append({"t": int(t / 1000), "bt": bt, "st": st})
+                    series.append({"t": int(t / 1000), "bt": bt, "st": st,
+                                   "cpu": pt.get("cpu_temp_c"), "hr": hd,
+                                   "cur": pt.get("battery_current_ma"),
+                                   "pct": pt.get("battery_percent")})
                 if series:
                     out.append({"id": dev, "pts": series})
         return JSONResponse({"hours": hours, "site": site, "devices": out})

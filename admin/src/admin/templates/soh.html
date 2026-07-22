@@ -56,6 +56,11 @@
 .rd-root .legend span{display:flex;align-items:center;gap:5px}
 .rd-root .legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
 .rd-root .rdsel{display:block;margin-top:2px;background:#1a2340;color:var(--txt);border:1px solid var(--accent);border-radius:6px;padding:2px 6px;font-size:13px;font-weight:700;cursor:pointer}
+.rd-root canvas{cursor:crosshair}
+.soh-tip{position:fixed;z-index:60;background:#0b1020f2;border:1px solid #26304f;border-radius:8px;padding:6px 9px;font:11.5px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;color:#e6ecff;pointer-events:none;display:none;box-shadow:0 4px 18px #000a}
+.soh-tip .tt{font-weight:700;margin-bottom:3px;color:#38bdf8;font-variant-numeric:tabular-nums}
+.soh-tip .row{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.soh-tip .row i{width:10px;height:3px;border-radius:2px;display:inline-block}
 @media(max-width:980px){.rd-root .wrap{grid-template-columns:1fr}}
 </style>
 
@@ -67,6 +72,7 @@
   <div class="airtemps">
     <div class="at">site air<b id="air-site">–</b></div>
     <div class="at">weather<b id="wxsrc" style="font-size:12px">–</b></div>
+    <div class="at">graph<select id="sohview" class="rdsel"><option value="bt" selected>Battery temp</option><option value="dt">Δ above ambient</option><option value="cpu">CPU temp</option><option value="hr">Thermal headroom</option><option value="cur">Charge current</option><option value="pct">Battery %</option></select></div>
     <div class="at">window<select id="sohwin" class="rdsel"><option value="1" selected>1 h</option><option value="4">4 h</option><option value="12">12 h</option><option value="24">24 h</option><option value="48">48 h</option></select></div>
     <div class="at">site<select id="sohsite" class="rdsel"><option value="">— select site —</option></select></div>
   </div>
@@ -100,7 +106,16 @@
 
   const cardsRoot=document.getElementById('cards'), feedEl=document.getElementById('feed'), legend=document.getElementById('legend');
   const cardEls={}, buf={}, prevState={}, prevHealth={}, prevScr={}, prevAud={}, prevNet={};
-  let airBuf=[], order=[], events=[], site="", WIN=1*3600;
+  let airBuf=[], order=[], events=[], site="", WIN=1*3600, lastAir=null, hoverT=null, sohtip=null;
+  const VIEWS = {
+    bt:  {label:'Battery temp',    get:p=>p.bt,  min:15,   max:60,  step:10,   amb:true, fmt:v=>v.toFixed(1)+'°'},
+    dt:  {label:'Δ above ambient', get:p=>(p.bt!=null&&p.amb!=null)?+(p.bt-p.amb).toFixed(1):null, min:-6, max:16, step:5, zero:true, fmt:v=>(v>=0?'+':'')+v.toFixed(1)+'°'},
+    cpu: {label:'CPU temp',        get:p=>p.cpu, min:15,   max:70,  step:10,   fmt:v=>Math.round(v)+'°'},
+    hr:  {label:'Thermal headroom',get:p=>p.hr,  min:0,    max:1.3, step:0.25, red:1.0, fmt:v=>v.toFixed(2)},
+    cur: {label:'Charge current',  get:p=>p.cur, min:-300, max:350, step:100,  zero:true, fmt:v=>Math.round(v)+'mA'},
+    pct: {label:'Battery %',       get:p=>p.pct, min:0,    max:100, step:20,    fmt:v=>Math.round(v)+'%'},
+  };
+  let VIEW = VIEWS.bt;
   const agefmt=s=>s<90?`${s}s`:s<5400?`${Math.round(s/60)}m`:`${(s/3600).toFixed(1)}h`;
 
   function relegend(){ legend.innerHTML = order.map(id=>`<span><i style="background:${palette(id)}"></i>${id}</span>`).join('')
@@ -141,7 +156,7 @@
     el.classList.toggle('offline', d.bt==null || (d.age!=null && d.age>900));
     if(d.bt!=null){ q('.bt').textContent=d.bt.toFixed(1); q('.bt').parentElement.style.color=tempColor(d.bt);
       const fl=q('.glyph .fill'); fl.style.height=Math.min(100,Math.max(6,(d.bt-15)/43*100))+'%'; fl.style.background=tempColor(d.bt);
-      buf[d.id].push({t:now,bt:d.bt,st:d.state}); const cut=now-WIN; while(buf[d.id].length && buf[d.id][0].t<cut) buf[d.id].shift(); }
+      buf[d.id].push({t:now,bt:d.bt,cpu:d.cpu,hr:d.hr,cur:d.cur,pct:d.pct,amb:d.amb,st:d.state}); const cut=now-WIN; while(buf[d.id].length && buf[d.id][0].t<cut) buf[d.id].shift(); }
     q('.dt').textContent=d.dt==null?'–':((d.dt>=0?'+':'')+d.dt.toFixed(1)+'°'); q('.dt').style.color=d.dt>10?'#f87171':(d.dt>5?'#fbbf24':'#4ade80');
     q('.amb').textContent=d.amb==null?'–':d.amb.toFixed(1);
     q('.cpu').textContent=d.cpu==null?'–':Math.round(d.cpu); q('.gpu').textContent=d.gpu==null?'–':Math.round(d.gpu);
@@ -170,21 +185,36 @@
 
   const cv=document.getElementById('chart'), ctx=cv.getContext('2d'); let W=0,H=0,lastN=-1,lastW=0;
   window.addEventListener('resize',()=>{lastN=-1;draw();});
-  const YMIN=15,YMAX=60,pL=38,pR=10,pT=8,PLOTH=250;
+  const pL=46,pR=10,pT=8,PLOTH=250;
   function draw(){
     const now=Date.now()/1000, n=order.length, w=cv.clientWidth||600;
     if(w!==lastW||n!==lastN){lastW=w;lastN=n;W=w;H=pT+PLOTH+20; cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;cv.style.height=H+'px';ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}
-    ctx.clearRect(0,0,W,H); const t1=now,t0=now-WIN,span=Math.max(120,WIN);
-    const X=t=>pL+(t-t0)/span*(W-pL-pR), Y=v=>pT+(YMAX-v)/(YMAX-YMIN)*PLOTH;
+    ctx.clearRect(0,0,W,H); const t1=now,t0=now-WIN,span=Math.max(120,WIN), mn=VIEW.min, mx=VIEW.max, cl=v=>Math.max(mn,Math.min(mx,v));
+    const X=t=>pL+(t-t0)/span*(W-pL-pR), Y=v=>pT+(mx-v)/(mx-mn)*PLOTH;
     ctx.font='10px sans-serif';
-    for(let v=20;v<=55;v+=10){ctx.strokeStyle='#1c2542';ctx.beginPath();ctx.moveTo(pL,Y(v));ctx.lineTo(W-pR,Y(v));ctx.stroke();ctx.fillStyle='#5b6688';ctx.fillText(v+'°',12,Y(v)+3);}
-    ctx.setLineDash([4,4]); ctx.lineWidth=1.3;
-    if(airBuf.length>1){ctx.strokeStyle=AIR_COLOR+'99';ctx.beginPath();let s=false;for(const q of airBuf){if(q.t<t0)continue;const x=X(q.t),y=Y(q.v);s?ctx.lineTo(x,y):(ctx.moveTo(x,y),s=true);}ctx.stroke();}
-    ctx.setLineDash([]);
+    for(let v=mn;v<=mx+1e-9;v+=VIEW.step){ctx.strokeStyle=(VIEW.zero&&Math.abs(v)<1e-9)?'#33406b':'#1c2542';ctx.beginPath();ctx.moveTo(pL,Y(v));ctx.lineTo(W-pR,Y(v));ctx.stroke();ctx.fillStyle='#5b6688';ctx.fillText(VIEW.fmt(v),4,Y(v)+3);}
+    if(VIEW.red!=null){ctx.strokeStyle='#ef444488';ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(pL,Y(VIEW.red));ctx.lineTo(W-pR,Y(VIEW.red));ctx.stroke();ctx.setLineDash([]);}
+    if(VIEW.amb && airBuf.length>1){ctx.setLineDash([4,4]);ctx.lineWidth=1.3;ctx.strokeStyle=AIR_COLOR+'99';ctx.beginPath();let s=false;for(const q of airBuf){if(q.t<t0)continue;const x=X(q.t),y=Y(cl(q.v));s?ctx.lineTo(x,y):(ctx.moveTo(x,y),s=true);}ctx.stroke();ctx.setLineDash([]);}
     for(const id of order){const b=buf[id];if(!b||!b.length)continue;ctx.strokeStyle=palette(id);ctx.lineWidth=1.8;ctx.beginPath();let s=false,lt=null;
-      for(const q of b){if(q.t<t0||q.bt==null)continue;const x=X(q.t),y=Y(q.bt);if(!s||q.t-lt>1800){ctx.moveTo(x,y);s=true;}else ctx.lineTo(x,y);lt=q.t;}ctx.stroke();
-      const last=b[b.length-1];if(last.bt!=null&&now-last.t<1800){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(X(last.t),Y(last.bt),3.5,0,7);ctx.fill();}}
+      for(const q of b){const v=VIEW.get(q);if(q.t<t0||v==null)continue;const x=X(q.t),y=Y(cl(v));if(!s||q.t-lt>1800){ctx.moveTo(x,y);s=true;}else ctx.lineTo(x,y);lt=q.t;}ctx.stroke();
+      const last=b[b.length-1],lv=last?VIEW.get(last):null;if(lv!=null&&now-last.t<1800){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(X(last.t),Y(cl(lv)),3.5,0,7);ctx.fill();}}
+    if(hoverT!=null&&hoverT>=t0&&hoverT<=t1){const hx=X(hoverT);ctx.strokeStyle='#ffffffcc';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(hx,pT);ctx.lineTo(hx,pT+PLOTH);ctx.stroke();ctx.setLineDash([]);
+      for(const id of order){const b=buf[id];if(!b||!b.length)continue;let best=null;for(const q of b){if(VIEW.get(q)==null)continue;if(best===null||Math.abs(q.t-hoverT)<Math.abs(best.t-hoverT))best=q;}if(best&&Math.abs(best.t-hoverT)<1800){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(hx,Y(cl(VIEW.get(best))),3,0,7);ctx.fill();}}}
   }
+  cv.addEventListener('pointermove', ev=>{
+    const r=cv.getBoundingClientRect(), px=ev.clientX-r.left;
+    if(px<pL||px>W-pR){ if(hoverT!=null){hoverT=null;draw();} if(sohtip)sohtip.style.display='none'; return; }
+    const now=Date.now()/1000, t0=now-WIN, span=Math.max(120,WIN);
+    hoverT=t0+(px-pL)/(W-pL-pR)*span; draw();
+    if(!sohtip){ sohtip=document.createElement('div'); sohtip.className='soh-tip'; document.body.appendChild(sohtip); }
+    let html='<div class="tt">'+fmt(hoverT)+' · '+VIEW.label+'</div>';
+    for(const id of order){ const b=buf[id]; if(!b||!b.length)continue; let best=null; for(const q of b){ if(VIEW.get(q)==null)continue; if(best===null||Math.abs(q.t-hoverT)<Math.abs(best.t-hoverT))best=q; } if(!best||Math.abs(best.t-hoverT)>1800)continue;
+      html+=`<div class="row"><i style="background:${palette(id)}"></i>${id} <b>${VIEW.fmt(VIEW.get(best))}</b></div>`; }
+    sohtip.innerHTML=html; sohtip.style.display='block';
+    sohtip.style.left=Math.min(ev.clientX+14, innerWidth-sohtip.offsetWidth-8)+'px';
+    sohtip.style.top=Math.min(ev.clientY+12, innerHeight-sohtip.offsetHeight-8)+'px';
+  });
+  cv.addEventListener('pointerleave', ()=>{ hoverT=null; draw(); if(sohtip)sohtip.style.display='none'; });
 
   const setAir=(id,v)=>{const e=document.getElementById(id);e.textContent=v==null?'–':v.toFixed(1)+'°';e.style.color=v==null?'var(--dim)':tempColor(v);};
   function resetView(){ for(const id in cardEls) cardEls[id].remove(); for(const k in cardEls)delete cardEls[k];
@@ -202,7 +232,7 @@
       if(j.air==null){ wx.textContent='– no GPS'; wx.style.color='var(--dim)'; }
       else if(j.air_live){ wx.textContent='◉ live'; wx.style.color='#86efac'; }
       else { wx.textContent='◌ cached'; wx.style.color='#fbbf24'; }
-      if(j.air!=null){ airBuf.push({t:now,v:j.air}); if(airBuf.length>500)airBuf.shift(); }
+      if(j.air!=null){ lastAir=j.air; airBuf.push({t:now,v:j.air}); if(airBuf.length>500)airBuf.shift(); }
       order=j.devices.map(d=>d.id); relegend();
       document.getElementById('sub').textContent = j.devices.length ? `site ${site} · ${j.devices.length} sensor${j.devices.length>1?'s':''} · updates every ${Math.round(POLL_MS/1000)}s` : `site ${site} · no sensors reporting SOH`;
       if(!j.devices.length && !cardsRoot.querySelector('.empty')) cardsRoot.innerHTML='<div class="empty">No SOH reported for this site’s sensors.</div>';
@@ -223,13 +253,14 @@
       if(res.redirected){location.reload();return;} if(!res.ok)return;
       const j=await res.json();
       for(const dev of j.devices){
-        const arr=[]; for(const p of dev.pts){ if(p.t!=null) arr.push({t:p.t,bt:p.bt,st:p.st}); }
+        const arr=[]; for(const p of dev.pts){ if(p.t!=null) arr.push({t:p.t,bt:p.bt,cpu:p.cpu,hr:p.hr,cur:p.cur,pct:p.pct,amb:lastAir,st:p.st}); }
         buf[dev.id]=arr; if(!order.includes(dev.id)) order.push(dev.id);
       }
       lastN=-1; relegend(); draw();
     }catch(e){ /* transient */ }
   }
-  document.getElementById('sohsite').addEventListener('change', async e=>{ site=e.target.value; resetView(); if(site) await backfill(WIN/3600); poll(); });
+  document.getElementById('sohview').addEventListener('change', e=>{ VIEW=VIEWS[e.target.value]||VIEWS.bt; lastN=-1; draw(); });
+  document.getElementById('sohsite').addEventListener('change', async e=>{ site=e.target.value; resetView(); if(site){ await poll(); await backfill(WIN/3600); } else poll(); });
   document.getElementById('sohwin').addEventListener('change', async e=>{ WIN=(+e.target.value)*3600; if(site) await backfill(WIN/3600); draw(); });
   (async()=>{ await loadSites(); poll(); setInterval(poll, POLL_MS); setInterval(loadSites, 60000); })();
 })();
