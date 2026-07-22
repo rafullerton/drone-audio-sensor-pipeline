@@ -73,12 +73,6 @@ object DeviceHealthSnapshot {
         o.put("txBytesCumulative", txBytesCumulative(context))
         o.put("lastRebootTimestampMs", config.lastRebootMs)
         o.put("lastRebootReason", config.lastRebootReason)
-        o.put("kioskEnabled", config.kioskEnabled)
-        // Last OTA attempt outcome (the IoT twin sink is gone) — makes a stuck
-        // update diagnosable from SoH. e.g. otaPhase=FAILED otaError="download: …".
-        if (config.lastOtaPhase.isNotEmpty()) o.put("otaPhase", config.lastOtaPhase)
-        if (config.lastOtaError.isNotEmpty()) o.put("otaError", config.lastOtaError)
-        if (config.lastOtaTargetVc > 0) o.put("otaTargetVc", config.lastOtaTargetVc)
         cpuUsagePercent()?.let { o.put("cpuUsagePercent", it) }
         cpuTempC()?.let { o.put("cpuTempC", it) }
         gpuTempC()?.let { o.put("gpuTempC", it) }
@@ -143,6 +137,19 @@ object DeviceHealthSnapshot {
             "thermalZones" to thermalZonesDiag(),
             "lastCrash" to pendingCrash,
         ).apply {
+            val config = AppConfig.get(context)
+            // Reboot history + kiosk state + last OTA outcome on the LIVE signed
+            // path (these were only on the dead IoT twin path before, so the admin
+            // never saw them — that's why a stuck OTA / reboot was invisible).
+            put("lastRebootTimestampMs", config.lastRebootMs)
+            put("lastRebootReason", config.lastRebootReason)
+            put("kioskEnabled", config.kioskEnabled)
+            if (config.lastOtaPhase.isNotEmpty()) put("otaPhase", config.lastOtaPhase)
+            if (config.lastOtaError.isNotEmpty()) put("otaError", config.lastOtaError)
+            if (config.lastOtaTargetVc > 0) put("otaTargetVc", config.lastOtaTargetVc)
+            // Full Gauger-parity hardware/OS diagnostics (best-effort; each read is
+            // wrapped so a single failure never sinks the report).
+            putRichDiagnostics(context, this)
             if (location != null) {
                 put("location", linkedMapOf<String, Any?>(
                     "lat" to location.latitude,
@@ -152,6 +159,111 @@ object DeviceHealthSnapshot {
             }
         }
     }
+
+    /** Rich SoH parity with the Gauger monitor: fuel-gauge battery detail, thermal
+     *  headroom, RAM pressure, uptime, OS/patch/Knox, cell signal QUALITY, Doze
+     *  exemption, screen state, and durable identity. Every field is a one-shot
+     *  read wrapped so a single failure never sinks the report. */
+    private fun putRichDiagnostics(context: Context, out: MutableMap<String, Any?>) {
+        // ---- battery fuel gauge ----
+        runCatching {
+            val bm = ContextCompat.getSystemService(context, android.os.BatteryManager::class.java) ?: return@runCatching
+            fun prop(id: Int): Int? = runCatching { bm.getIntProperty(id) }.getOrNull()
+                ?.takeIf { it != Int.MIN_VALUE && it != Int.MAX_VALUE }
+            prop(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)?.let { out["batteryCurrentNowUa"] = it }
+            prop(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)?.let { out["batteryCurrentAvgUa"] = it }
+            prop(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)?.let { out["batteryChargeCounterUah"] = it }
+            prop(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.let { out["batteryGaugePct"] = it }
+            if (Build.VERSION.SDK_INT >= 34) {
+                val i = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                i?.getIntExtra("android.os.extra.CYCLE_COUNT", -1)?.takeIf { it >= 0 }
+                    ?.let { out["batteryCycleCount"] = it }
+            }
+        }
+        // ---- thermal headroom ----
+        runCatching {
+            val pm = ContextCompat.getSystemService(context, PowerManager::class.java) ?: return@runCatching
+            if (Build.VERSION.SDK_INT >= 30) {
+                runCatching { pm.getThermalHeadroom(0) }.getOrNull()
+                    ?.takeIf { !it.isNaN() && it.isFinite() }?.let { out["thermalHeadroom"] = it.toDouble() }
+            }
+        }
+        // ---- RAM pressure ----
+        runCatching {
+            val am = ContextCompat.getSystemService(context, android.app.ActivityManager::class.java) ?: return@runCatching
+            val mi = android.app.ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
+            out["ramAvailBytes"] = mi.availMem; out["ramTotalBytes"] = mi.totalMem
+            out["ramLowMemory"] = mi.lowMemory; out["ramThresholdBytes"] = mi.threshold
+        }
+        // ---- uptime ----
+        runCatching { out["bootUptimeMs"] = android.os.SystemClock.elapsedRealtime() }
+        // ---- OS / fleet ----
+        runCatching {
+            out["osRelease"] = Build.VERSION.RELEASE
+            out["sdkInt"] = Build.VERSION.SDK_INT
+            out["securityPatch"] = Build.VERSION.SECURITY_PATCH
+            runCatching {
+                val v = System.getProperty("ro.config.knox") ?: getSystemProp("ro.build.version.knox")
+                if (!v.isNullOrBlank()) out["knoxVersion"] = v
+            }
+        }
+        // ---- cell signal QUALITY (RSRP/RSRQ/SINR), roaming, data gen ----
+        runCatching {
+            if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_PHONE_STATE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) return@runCatching
+            val tm = ContextCompat.getSystemService(context, android.telephony.TelephonyManager::class.java) ?: return@runCatching
+            runCatching { out["cellRoaming"] = tm.isNetworkRoaming }
+            runCatching { out["cellDataGen"] = dataGen(tm.dataNetworkType) }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val lte = tm.signalStrength?.cellSignalStrengths
+                    ?.firstOrNull { it is android.telephony.CellSignalStrengthLte } as? android.telephony.CellSignalStrengthLte
+                if (lte != null) {
+                    out["cellRsrpDbm"] = lte.rsrp; out["cellRsrqDb"] = lte.rsrq
+                    out["cellRssnrDb"] = lte.rssnr; out["cellLevel"] = lte.level
+                }
+            }
+        }
+        // ---- can it stay alive? ----
+        runCatching {
+            val pm = ContextCompat.getSystemService(context, PowerManager::class.java)
+            out["dozeExempt"] = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+            out["screenOn"] = pm?.isInteractive
+        }
+        // ---- durable identity ----
+        runCatching {
+            @Suppress("HardwareIds")
+            runCatching {
+                android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+            }.getOrNull()?.let { out["androidId"] = it }
+            if (Build.VERSION.SDK_INT >= 31) {
+                runCatching {
+                    val dpm = ContextCompat.getSystemService(context, android.app.admin.DevicePolicyManager::class.java)
+                    dpm?.enrollmentSpecificId?.takeIf { it.isNotBlank() }?.let { out["enrollmentId"] = it }
+                }
+            }
+            @Suppress("HardwareIds", "MissingPermission")
+            runCatching {
+                val tm = ContextCompat.getSystemService(context, android.telephony.TelephonyManager::class.java)
+                tm?.imei?.takeIf { it.isNotBlank() }?.let { out["imei"] = it }
+            }
+        }
+    }
+
+    private fun dataGen(networkType: Int): String = when (networkType) {
+        android.telephony.TelephonyManager.NETWORK_TYPE_NR -> "5G"
+        android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> "LTE"
+        android.telephony.TelephonyManager.NETWORK_TYPE_HSPAP, android.telephony.TelephonyManager.NETWORK_TYPE_HSPA,
+        android.telephony.TelephonyManager.NETWORK_TYPE_UMTS, android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_0 -> "3G"
+        android.telephony.TelephonyManager.NETWORK_TYPE_EDGE, android.telephony.TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
+        android.telephony.TelephonyManager.NETWORK_TYPE_UNKNOWN -> "none"
+        else -> "other"
+    }
+
+    private fun getSystemProp(key: String): String? = runCatching {
+        @Suppress("PrivateApi")
+        val c = Class.forName("android.os.SystemProperties")
+        c.getMethod("get", String::class.java).invoke(null, key) as? String
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 
     /** Battery percent + temperature in whole °C, for the on-device UI. */
     fun batteryForUi(context: Context): Pair<Int, Double> {
