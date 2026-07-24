@@ -18,6 +18,12 @@ import time
 
 log = logging.getLogger("admin.sensors")
 
+# Only seed a "provisioned, awaiting first SoH" row for a slot approved within
+# this window. device_slots holds EVERY ever-approved device (incl. retired/sim
+# units whose SoH will never come), so without a recency bound the sensors page
+# fills with dead slots. Fresh approvals show <1 h old; retired slots are days+.
+PROVISIONED_SEED_MAX_AGE_S = 24 * 3600
+
 
 def _online(last_ms: int, warn_s: int, off_s: int) -> str:
     if not last_ms:
@@ -36,6 +42,10 @@ class SensorsRepo:
     def __init__(self, cfg) -> None:
         self._cfg = cfg
         self._r = None
+        # Optional device_slots catalog (approved-device seeding). None => off.
+        self._slots = None
+        self._prov_cache: list[dict] | None = None
+        self._prov_at = 0.0
 
     async def connect(self) -> None:
         import redis.asyncio as aioredis
@@ -43,6 +53,49 @@ class SensorsRepo:
         self._r = aioredis.from_url(self._cfg.redis_url, decode_responses=True)
         await self._r.ping()
         log.info("sensors liveness from audio heartbeats (%s)", self._cfg.heartbeat_hash)
+        # Approved-device catalog (device_slots, written at admin approval). Lets a
+        # just-provisioned edge unit appear on the Sensors/SOH pages BEFORE its
+        # first signed SoH heartbeat. Guarded: if Cosmos isn't configured or the
+        # client can't be built, we silently keep the Redis-only view.
+        if getattr(self._cfg, "cosmos_endpoint", ""):
+            try:
+                from azure.cosmos.aio import CosmosClient
+                from azure.identity.aio import DefaultAzureCredential
+
+                self._slots_cred = DefaultAzureCredential()
+                self._slots_client = CosmosClient(self._cfg.cosmos_endpoint, credential=self._slots_cred)
+                self._slots = (self._slots_client
+                               .get_database_client(self._cfg.cosmos_database)
+                               .get_container_client(self._cfg.cosmos_slots_container))
+                log.info("provisioned-device seeding from %s/%s", self._cfg.cosmos_database,
+                         self._cfg.cosmos_slots_container)
+            except Exception as e:  # noqa: BLE001 — degrade to redis-only
+                log.warning("device_slots catalog unavailable (provisioned seeding off): %s", e)
+                self._slots = None
+
+    async def _provisioned_devices(self) -> list[dict]:
+        """Approved devices from the device_slots catalog (active_kid set at admin
+        approval): [{device_id, site}]. Cached ~30 s in-process; any failure yields
+        the last cache (or []) so the sensors page never breaks on a catalog hiccup."""
+        if self._slots is None:
+            return []
+        now = time.time()
+        if self._prov_cache is not None and (now - self._prov_at) < 30:
+            return self._prov_cache
+        out: list[dict] = []
+        try:
+            async for d in self._slots.read_all_items():
+                did = d.get("device_id")
+                # Approved (active_kid) AND recently provisioned — skip stale slots
+                # (retired/sim devices that will never send a first SoH).
+                if (did and d.get("active_kid")
+                        and (now - int(d.get("_ts", 0))) <= PROVISIONED_SEED_MAX_AGE_S):
+                    out.append({"device_id": did, "site": d.get("site") or ""})
+        except Exception as e:  # noqa: BLE001 — best-effort seeding
+            log.warning("device_slots read failed (provisioned seeding skipped): %s", e)
+            return self._prov_cache or []
+        self._prov_cache, self._prov_at = out, now
+        return out
 
     async def list_sensors(self) -> list[dict]:
         if self._r is None:
@@ -156,6 +209,34 @@ class SensorsRepo:
                 "online": online,          # liveness from the SoH heartbeat
                 "edge": True,              # on-device detector — no audio expected
                 **kf,
+            })
+
+        # Provisioned-but-silent units: a device APPROVED in the admin
+        # (device_slots.active_kid set) that hasn't sent its first signed SoH yet
+        # is in neither sensors:audio nor sensors:soh, so it would be invisible for
+        # ~1 min after approval. Seed a lightweight "awaiting first SoH" row from
+        # the approved-device catalog so a freshly-provisioned unit shows at once.
+        # Best-effort: _provisioned_devices() returns [] if the catalog is off.
+        seen = {r["device_id"] for r in out}
+        for pd in await self._provisioned_devices():
+            dev = pd["device_id"]
+            if dev in seen:
+                continue
+            origin = "device"
+            out.append({
+                "device_id": dev,
+                "site": normalize_site(pd.get("site", ""), dev, origin),
+                "origin": origin,
+                "routing": classify_routing(origin, dev),
+                "sample_rate": "",
+                "lat": None, "lon": None, "altitude": None,
+                "bursts": 0,
+                "last_audio_ms": 0,
+                "last_soh_ms": 0,
+                "online": "offline",       # no heartbeat received yet
+                "edge": True,
+                "awaiting_soh": True,      # approved; first SoH not yet delivered
+                **_key_fields(keystates.get(dev, "")),
             })
         return sorted(out, key=lambda d: d["device_id"])
 
