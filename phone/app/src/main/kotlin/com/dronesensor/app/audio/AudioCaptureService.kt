@@ -244,10 +244,21 @@ class AudioCaptureService : Service() {
                     .onFailure { Log.e(TAG, "WipeHandler failed", it) }
             }
             "reboot" -> reboot()
+            "locate", "gps", "gps_fix", "fix" -> forceLocate()
             "active" -> uploader?.start()
             "inactive", "stop" -> uploader?.stop()
             else -> Log.d(TAG, "unknown remote action: $action")
         }
+    }
+
+    /** `locate` command: force a fresh high-accuracy GPS fix, then push it to the
+     *  dashboard immediately (don't wait for the next SoH cycle). */
+    private fun forceLocate() {
+        Log.i(TAG, "remote locate — forcing high-accuracy GPS fix")
+        locationProvider?.forceHighAccuracyFix(timeoutMs = 60_000) { fix ->
+            Log.i(TAG, "locate: ${fix?.let { "${it.latitude},${it.longitude} ±${it.accuracyM}m" } ?: "no GPS fix (timeout)"}")
+            healthReporter?.reportNow()
+        } ?: Log.w(TAG, "locate: no LocationProvider")
     }
 
     /** IoT Hub command dispatch (wipe / set-state / reboot). */
@@ -266,6 +277,7 @@ class AudioCaptureService : Service() {
                 iotHub?.reportTwin(mapOf("state" to cmd.state))
             }
             is DeviceCommand.Reboot -> reboot()
+            is DeviceCommand.Locate -> forceLocate()
             is DeviceCommand.Unknown -> Log.d(TAG, "unknown command: ${cmd.name}")
         }
     }
