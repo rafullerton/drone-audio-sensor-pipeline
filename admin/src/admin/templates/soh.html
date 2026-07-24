@@ -309,7 +309,7 @@
       if(res.redirected){location.reload();return;} if(!res.ok)return;
       const j=await res.json();
       for(const dev of j.devices){
-        const arr=[]; for(const p of dev.pts){ if(p.t!=null) arr.push({t:p.t,bt:p.bt,cpu:p.cpu,hr:p.hr,cur:p.cur,pct:p.pct,amb:lastAir,st:p.st}); }
+        const arr=[]; for(const p of dev.pts){ if(p.t!=null) arr.push({t:p.t,bt:p.bt,cpu:p.cpu,hr:p.hr,cur:p.cur,pct:p.pct,amb:(p.amb!=null?p.amb:lastAir),st:p.st}); }
         buf[dev.id]=arr; if(!order.includes(dev.id)) order.push(dev.id);
       }
       lastN=-1; relegend(); draw();

@@ -44,6 +44,10 @@ class Config:
     cosmos_pending_container: str = field(default_factory=lambda: _env("COSMOS_PENDING_CONTAINER", "pending_enrollments"))
     # SoH history time series (ingest writes one doc per /v1/soh heartbeat).
     cosmos_soh_history_container: str = field(default_factory=lambda: _env("COSMOS_SOH_HISTORY_CONTAINER", "soh_history"))
+    # Ambient (2 m air temp) history, written hourly by the ambient-filler Job:
+    # per-sensor + per-site docs (partition /device_id), read to plot Δ-above-ambient
+    # over a historic window on the SOH graph.
+    cosmos_ambient_container: str = field(default_factory=lambda: _env("COSMOS_AMBIENT_CONTAINER", "ambient_history"))
     # Site-Tracker metadata per sensor (device_id -> phone/hardware/azimuth/status),
     # loaded from the external Site Tracker CSV by scripts/load_sensor_meta.py.
     cosmos_sensor_meta_container: str = field(default_factory=lambda: _env("COSMOS_SENSOR_META_CONTAINER", "sensor_meta"))

@@ -328,6 +328,24 @@ def _decimate_soh(series: list[dict], target: int = 400) -> list[dict]:
     return out
 
 
+def _attach_ambient(points: list[dict], amb_pts: list[dict]) -> None:
+    """Set each point's `amb` to the most recent stored ambient sample at/before
+    it. Both oldest-first: `points` by `t` (seconds), `amb_pts` by `at_ms`. Points
+    earlier than the first ambient sample keep no `amb` (the client falls back to
+    the live air value). Ambient is hourly, so this is a cheap two-pointer merge.
+    Mutates `points` in place."""
+    if not amb_pts:
+        return
+    j, n, cur = 0, len(amb_pts), None
+    for pt in points:
+        t_ms = pt["t"] * 1000
+        while j < n and amb_pts[j]["at_ms"] <= t_ms:
+            cur = amb_pts[j]["ambient_c"]
+            j += 1
+        if cur is not None:
+            pt["amb"] = cur
+
+
 class _AuthChallenge(HTTPException):
     """401 when no identity (browser -> redirect to /login), distinct from a 403
     when the caller IS authenticated but not provisioned/authorized."""
@@ -346,6 +364,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     pending_repo = PendingRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
     soh_history = SohHistoryRepo(cfg)
+    from .repos.ambient_history import AmbientHistoryRepo
+    ambient_history = AmbientHistoryRepo(cfg)
     from .repos.sensor_meta import SensorMetaRepo
     sensor_meta = SensorMetaRepo(cfg)
     auth = Authenticator(cfg)
@@ -454,11 +474,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:
             log.warning("soh history unavailable (%s); Sensors charts degraded", e)
         try:
+            await ambient_history.connect()
+        except Exception as e:
+            log.warning("ambient history unavailable (%s); Δ-above-ambient history degraded", e)
+        try:
             await sensor_meta.connect()
         except Exception as e:
             log.warning("sensor_meta unavailable (%s); site dropdown degraded", e)
         yield
         await sensor_meta.close()
+        await ambient_history.close()
         await soh_history.close()
         await cot.close()
         await catalog.close()
@@ -1685,7 +1710,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                    "cur": pt.get("battery_current_ma"),
                                    "pct": pt.get("battery_percent")})
                 if series:
-                    out.append({"id": dev, "pts": _decimate_soh(series)})
+                    dec = _decimate_soh(series)
+                    # Join stored hourly ambient so Δ-above-ambient plots across the
+                    # window (the live poll only carries current air). Best-effort.
+                    if ambient_history.configured:
+                        try:
+                            _attach_ambient(dec, await ambient_history.history(dev, hours=hours))
+                        except Exception:  # noqa: BLE001
+                            pass
+                    out.append({"id": dev, "pts": dec})
         return JSONResponse({"hours": hours, "site": site, "sensor": sensor, "devices": out})
 
     @app.post("/api/soh/locate/{device_id}", response_class=JSONResponse)
