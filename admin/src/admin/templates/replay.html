@@ -49,6 +49,13 @@
       .replay-dets .det{border:1px solid var(--line,#2a3352);border-radius:6px;margin:4px 0;padding:4px 10px;background:var(--panel,#131a2e)}
       .replay-dets summary{cursor:pointer;font-variant-numeric:tabular-nums;font-size:12.5px}
       .replay-dets pre{overflow-x:auto;font-size:11px;line-height:1.45;background:#0d1117;color:#d6deeb;padding:8px 10px;border-radius:6px;margin:6px 0 2px}
+      .rp-badge{display:inline-block;padding:2px 10px;border-radius:20px;font-weight:700;font-size:12px;margin-right:6px}
+      .rp-badge.ok{background:#14532d;color:#86efac}
+      .rp-badge.run{background:#713f12;color:#fde68a}
+      .rp-badge.bad{background:#7f1d1d;color:#fecaca}
+      .rp-dets-h{font-weight:700;font-size:12.5px;margin:10px 0 4px}
+      .logtail-wrap{margin-top:10px}
+      .logtail-wrap summary{cursor:pointer;color:var(--dim,#8b96b8);font-size:11.5px}
     </style>
     {% endif %}
 </section>
@@ -65,11 +72,16 @@
   function fmtTime(d) { return d.det_utc || (d.start_seconds != null ? '+' + d.start_seconds + 's' : '—'); }
 
   function render(job) {
-    var s = 'Job ' + job.id + ' — <strong>' + job.status + '</strong>';
-    if (job.status === 'running') s += ' <span class="spin">…</span>';
-    s += ' · ' + job.device + ' · ' + job.start_utc + ' +' + job.hours + 'h · ' + job.backend;
-    if (job.status !== 'running') s += ' · ' + job.fires + ' detection(s)';
-    if (job.error) s += ' · <span class="bad">' + job.error + '</span>';
+    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
+    var n = (job.decisions && job.decisions.length) || 0;
+    // ---- status badge (unmistakable state) ----
+    var badge = job.status === 'running' ? '<span class="rp-badge run">⏳ Scanning…</span>'
+              : job.status === 'done'    ? '<span class="rp-badge ok">✓ Done</span>'
+              :                            '<span class="rp-badge bad">✕ Error</span>';
+    var s = badge + esc(job.device) + ' · ' + esc(job.start_utc) + ' +' + job.hours + ' h · ' + esc(job.backend);
+    if (job.status === 'running') s += ' · <strong>' + n + '</strong> detection(s) so far…';
+    else if (job.status === 'done') s += ' · <strong>' + job.fires + '</strong> detection(s) in ' + job.hours + ' h scanned';
+    if (job.error) s += ' · <span class="bad">' + esc(job.error) + '</span>';
     var m = job.metrics || {};
     if (job.status === 'done' && (m.compute_s != null || m.wall_s != null)) {
       var parts = [];
@@ -77,35 +89,36 @@
       if (m.compute_s != null) parts.push('compute ' + m.compute_s + ' s');
       else if (m.wall_s != null) parts.push('wall ' + m.wall_s + ' s');
       if (m.x_realtime != null) parts.push('<strong>' + m.x_realtime + '× realtime</strong>');
-      if (m.compute_s_per_audio_min != null) parts.push(m.compute_s_per_audio_min + ' s compute / audio-min');
       if (m.fires_per_audio_hr != null) parts.push(m.fires_per_audio_hr + ' fires/audio-hr');
       s += '<div class="replay-metrics">⏱ ' + parts.join(' · ') + '</div>';
     }
     statusEl.innerHTML = s;
     statusEl.style.display = 'block';
-    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
-    if (job.decisions && job.decisions.length) {
-      results.innerHTML = job.decisions.map(function (d) {
-        var band = d.min_freq_hz != null ? d.min_freq_hz + '–' + d.max_freq_hz + ' Hz' : '—';
-        var summary = esc(fmtTime(d)) + ' · corr <b>' + (d.correlation != null ? d.correlation : '—') +
-          '</b> · prob_tp <b>' + (d.prob_tp != null ? d.prob_tp : '—') + '</b> · ' + esc(band) +
-          (d.platform ? ' · ' + esc(d.platform) : '') +
-          (d.chunk_idx != null ? ' · chunk ' + d.chunk_idx : '');
-        return '<details class="det"><summary>' + summary + '</summary><pre>' +
-          esc(JSON.stringify(d, null, 2)) + '</pre></details>';
-      }).join('');
-      results.style.display = 'block';
+    // ---- detections: primary output, stream in as found ----
+    if (n) {
+      results.innerHTML = '<div class="rp-dets-h">' + n + ' detection' + (n === 1 ? '' : 's') +
+        (job.status === 'running' ? ' so far' : ' in the ' + job.hours + ' h window') + '</div>' +
+        job.decisions.map(function (d) {
+          var band = d.min_freq_hz != null ? d.min_freq_hz + '–' + d.max_freq_hz + ' Hz' : '—';
+          var summary = esc(fmtTime(d)) + ' · corr <b>' + (d.correlation != null ? d.correlation : '—') +
+            '</b> · prob_tp <b>' + (d.prob_tp != null ? d.prob_tp : '—') + '</b> · ' + esc(band) +
+            (d.platform ? ' · ' + esc(d.platform) : '') +
+            (d.chunk_idx != null ? ' · chunk ' + d.chunk_idx : '');
+          return '<details class="det"><summary>' + summary + '</summary><pre>' +
+            esc(JSON.stringify(d, null, 2)) + '</pre></details>';
+        }).join('');
     } else if (job.status === 'done') {
-      results.innerHTML = '<p class="hint">No detections in this window.</p>';
-      results.style.display = 'block';
+      results.innerHTML = '<p class="hint">✓ Scan complete — <strong>no detections</strong> in this window.</p>';
+    } else if (job.status === 'error') {
+      results.innerHTML = '';
+    } else {
+      results.innerHTML = '<p class="hint">Scanning the window — detections appear here as GANON finds them…</p>';
     }
-    // Run log — keep it visible AFTER completion too (don't wipe the output the
-    // operator was watching the instant the script finishes).
+    results.style.display = 'block';
+    // ---- container run log: secondary, collapsed ----
     if (job.log_tail && job.log_tail.length) {
-      var lbl = job.status === 'running' ? 'live log' : 'run log';
-      statusEl.innerHTML += '<details class="logtail-wrap"' + (job.status === 'running' ? ' open' : '') +
-        '><summary>' + lbl + '</summary><pre class="logtail">' + job.log_tail.join('\n')
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre></details>';
+      statusEl.innerHTML += '<details class="logtail-wrap"><summary>run log</summary><pre class="logtail">' +
+        esc(job.log_tail.join('\n')) + '</pre></details>';
     }
   }
 
