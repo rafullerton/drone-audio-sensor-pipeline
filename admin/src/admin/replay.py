@@ -271,7 +271,7 @@ class ReplayRunner:
         """Read the subprocess stdout line-by-line, surfacing live progress on
         the job (log_tail + a running fire count) so the UI isn't a dead spinner."""
         import re
-        fire_re = re.compile(r"FIRE .*corr=([\d.]+)\s+prob_tp=(\S+)\s+([\d.]+)-([\d.]+)Hz\s+chunk=(\d+)")
+        fire_re = re.compile(r"FIRE (\S+)\s+corr=([\d.]+)\s+prob_tp=(\S+)\s+([\d.]+)-([\d.]+)Hz\s+chunk=(\d+)")
         done_re = re.compile(r"processed (\d+) blobs?,.*?in ([\d.]+)s")
         assert proc.stdout is not None
         while True:
@@ -286,10 +286,14 @@ class ReplayRunner:
                 job.log_tail = job.log_tail[-80:]
             m = fire_re.search(line)
             if m:
+                tok = m.group(1)   # det UTC ("...Z") or "<blob>+<offset>s"
+                off = re.search(r"\+([\d.]+)s$", tok)
                 job.decisions.append({
-                    "det_utc": None, "correlation": float(m.group(1)),
-                    "prob_tp": m.group(2), "min_freq_hz": float(m.group(3)),
-                    "max_freq_hz": float(m.group(4)), "chunk_idx": int(m.group(5)),
+                    "detection_utc": tok if ("T" in tok and tok.endswith("Z")) else None,
+                    "start_s": float(off.group(1)) if off else None,
+                    "correlation": float(m.group(2)),
+                    "prob_tp": m.group(3), "min_freq_hz": float(m.group(4)),
+                    "max_freq_hz": float(m.group(5)), "chunk_idx": int(m.group(6)),
                 })
                 job.fires = len(job.decisions)
             md = done_re.search(line)

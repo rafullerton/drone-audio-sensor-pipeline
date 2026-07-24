@@ -69,7 +69,12 @@
   var btn = document.getElementById('run-btn');
   var timer = null;
 
-  function fmtTime(d) { return d.det_utc || (d.start_seconds != null ? '+' + d.start_seconds + 's' : '—'); }
+  function fmtTime(d) {
+    var u = d.detection_utc || d.det_utc;              // absolute UTC of the detection
+    if (u) return u;
+    var o = d.start_s != null ? d.start_s : d.start_seconds;  // else offset into the window
+    return o != null ? '+' + (+o).toFixed(1) + 's' : '—';
+  }
 
   function render(job) {
     var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
