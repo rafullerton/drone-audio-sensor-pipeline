@@ -1,6 +1,21 @@
 {% extends "base.html" %}
 {% block title %}Map · Drone Sensor Admin{% endblock %}
-{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<script>
+  // Apply saved legend state before paint (no flash).
+  try { if (localStorage.getItem('admin.map.legend.collapsed') === '1') document.documentElement.classList.add('map-legend-collapsed'); } catch (e) {}
+  function toggleMapLegend() {
+    var c = document.documentElement.classList.toggle('map-legend-collapsed');
+    try { localStorage.setItem('admin.map.legend.collapsed', c ? '1' : '0'); } catch (e) {}
+    var b = document.getElementById('legend-toggle');
+    if (b) { b.setAttribute('aria-expanded', c ? 'false' : 'true'); b.textContent = c ? 'Legend ▸' : 'Legend ▾'; }
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    var b = document.getElementById('legend-toggle'); if (!b) return;
+    var c = document.documentElement.classList.contains('map-legend-collapsed');
+    b.setAttribute('aria-expanded', c ? 'false' : 'true'); b.textContent = c ? 'Legend ▸' : 'Legend ▾';
+  });
+</script>{% endblock %}
 {% block content %}
 <section class="mapbar">
   <label for="site-select">Site</label>
@@ -9,12 +24,16 @@
     {% for s in sites %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
   </select>
   <span id="map-count" class="muted"></span>
-  <span class="map-legend">
-    <span class="lg"><i class="dot" style="background:#22c55e"></i>online</span>
-    <span class="lg"><i class="dot" style="background:#f59e0b"></i>stale</span>
-    <span class="lg"><i class="dot" style="background:#ef4444"></i>offline</span>
-    <span class="lg"><i class="ring"></i>live detection</span>
-    <span class="lg"><i class="trk"></i>track corridor (cyan quad · red OWA · amber car · grey unsure)</span>
+  <span class="map-legend-wrap">
+    <button type="button" id="legend-toggle" class="legend-toggle" onclick="toggleMapLegend()"
+            aria-expanded="true" title="Show / hide legend">Legend ▾</button>
+    <span class="map-legend" id="map-legend">
+      <span class="lg"><i class="dot" style="background:#22c55e"></i>online</span>
+      <span class="lg"><i class="dot" style="background:#f59e0b"></i>stale</span>
+      <span class="lg"><i class="dot" style="background:#ef4444"></i>offline</span>
+      <span class="lg"><i class="ring"></i>live detection</span>
+      <span class="lg"><i class="trk"></i>track corridor (cyan quad · red OWA · amber car · grey unsure)</span>
+    </span>
   </span>
 </section>
 
@@ -29,7 +48,12 @@
   .mapbar select { background:var(--bg); color:var(--text); border:1px solid var(--line);
     border-radius:6px; padding:4px 8px; font-size:13px; }
   #map-count { font-size:12px; }
-  .map-legend { display:flex; gap:14px; margin-left:auto; flex-wrap:wrap; }
+  .map-legend-wrap { margin-left:auto; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .legend-toggle { background:var(--panel); border:1px solid var(--line); color:var(--text);
+    border-radius:6px; padding:3px 10px; font-size:12px; cursor:pointer; white-space:nowrap; }
+  .legend-toggle:hover { border-color:var(--yellow); }
+  html.map-legend-collapsed .map-legend { display:none; }
+  .map-legend { display:flex; gap:14px; flex-wrap:wrap; }
   .map-legend .lg { display:inline-flex; align-items:center; gap:5px; color:var(--muted); font-size:12px; }
   .map-legend .dot { width:11px; height:11px; border-radius:50%; display:inline-block;
     border:1.5px solid #0b0f14; }
@@ -80,8 +104,8 @@
       "Track corridors": trackLayer,
       "Track centerlines (best guess)": centerLayer,
     },
-    // Phone: collapse the layers key to an icon — expanded it covers the map.
-    { collapsed: window.innerWidth < 760, position:"topright" }
+    // Collapse the layers switcher to an icon (expands on hover/tap) so it never covers the map.
+    { collapsed: true, position:"topright" }
   ).addTo(map);
 
   var RADIUS_M = { quad: 300, owa: 10000 };

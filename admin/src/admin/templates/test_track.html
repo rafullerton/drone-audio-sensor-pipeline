@@ -180,8 +180,8 @@
       "Drone position": droneLayer, "Injection points": detLayer,
       "Live detections": ringLayer, "Track corridors": trackLayer,
       "Track centerlines (best guess)": centerLayer },
-    // Phone: collapse the layers key to an icon — expanded it covers the map.
-    { collapsed: window.innerWidth < 760, position:"topright" }
+    // Collapse the layers switcher to an icon (expands on hover/tap) so it never covers the map.
+    { collapsed: true, position:"topright" }
   ).addTo(map);
 
   // ── State ─────────────────────────────────────────────────────────────────

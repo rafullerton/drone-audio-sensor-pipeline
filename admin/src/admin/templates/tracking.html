@@ -151,7 +151,8 @@
       "Centerlines": centerLayer,
       "Selected past track": historyLayer,
     },
-    { collapsed: window.innerWidth < 760, position:"topright" }
+    // Collapse the layers switcher to an icon (expands on hover/tap) so it never covers the map.
+    { collapsed: true, position:"topright" }
   ).addTo(map);
 
   var radiusCircles = {};  // dev -> L.circle
