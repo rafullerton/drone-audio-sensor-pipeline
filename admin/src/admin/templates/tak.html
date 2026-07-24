@@ -4,6 +4,7 @@
 {% block content %}
 <section class="panel">
     <h2>TAK — publisher link</h2>
+    <div id="tak-hb">
     {% if last_hb_ms %}
     <p>Publisher last heartbeat: <strong>{{ last_hb_ms | ms }}</strong>
         <span class="good">— connected</span></p>
@@ -11,22 +12,22 @@
     <p><span class="bad">No heartbeat received</span> — check <code>tak_publisher</code>
         is on <code>sink=tak</code> → <code>drone-audio-tak-receiver:8087</code>.</p>
     {% endif %}
+    </div>
 </section>
 
 <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap">
   <section class="panel" style="flex:3 1 520px; min-width:0; overflow:hidden">
-    <h2>Received detections <span class="muted">({{ evt_count }} recent)</span></h2>
+    <h2>Received detections <span class="muted">(<span id="tak-count">{{ evt_count }}</span> recent)</span></h2>
     <p class="hint">Detection CoT the <code>tak_receiver</code> parsed off the wire from
         <code>tak_publisher</code> (sink=tak), newest first from the Redis
         <code>{{ cot_stream }}</code> stream. Presence heartbeats are excluded (summarized above).</p>
-    {% if events %}
-    <div style="overflow-x:auto; max-width:100%">
+    <div id="tak-tablewrap" style="overflow-x:auto; max-width:100%; {% if not events %}display:none{% endif %}">
     <table class="grid">
         <thead><tr>
             <th>Received</th><th>Callsign</th><th>Type</th><th>UID</th>
             <th>Lat</th><th>Lon</th><th>Remarks</th>
         </tr></thead>
-        <tbody>
+        <tbody id="tak-tbody">
         {% for e in events %}
             <tr>
                 <td>{{ (e.received_ms | int) | ms }}</td>
@@ -41,11 +42,11 @@
         </tbody>
     </table>
     </div>
-    {% else %}<p class="empty">No detection CoT received yet{% if last_hb_ms %} (the link is up — see last heartbeat above){% endif %}.</p>{% endif %}
+    <p class="empty" id="tak-empty" style="{% if events %}display:none{% endif %}">No detection CoT received yet.</p>
   </section>
 
   <section class="panel" style="flex:1 1 320px; min-width:300px; overflow:hidden">
-    <h2>Map <span class="muted">({{ map_points|length }} located)</span></h2>
+    <h2>Map <span class="muted">(<span id="takmap-count">{{ map_points|length }}</span> located)</span></h2>
     <div id="takmap" style="height:560px; border-radius:8px; background:#0d1117"></div>
   </section>
 </div>
@@ -53,19 +54,75 @@
 <script src="/static/vendor/leaflet/leaflet.js"></script>
 <script>
   (function () {
-    var PTS = {{ map_points | tojson }};
     var MC = {{ map_cfg | tojson }};
-    var map = L.map('takmap').setView([MC.lat, MC.lon], MC.zoom);
+    var POLL_MS = {{ poll_ms }};
+    var VIEW_KEY = 'takmap:view';
+    var LAST_PTS = {{ map_points | tojson }};
+    function esc(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function savedView() { try { return JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); } catch (e) { return null; } }
+
+    var v = savedView();
+    var map = L.map('takmap');
+    if (v && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.zoom === 'number') {
+      map.setView([v.lat, v.lng], v.zoom);
+    } else {
+      map.setView([MC.lat, MC.lon], MC.zoom);
+    }
     L.tileLayer(MC.tile_url, { attribution: MC.attribution, maxZoom: 19 }).addTo(map);
     var layer = L.featureGroup().addTo(map);
-    PTS.forEach(function (p) {
-      var m = L.circleMarker([p.lat, p.lon],
-        { radius: 6, color: '#1A73E8', fillColor: '#4285F4', fillOpacity: 0.85, weight: 1 });
-      var t = p.t ? new Date(p.t).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '—';
-      m.bindPopup('<strong>' + (p.callsign || p.uid || '?') + '</strong><br>' + (p.uid || '') + '<br>' + t);
-      layer.addLayer(m);
+
+    function renderPoints(pts, fitIfNoView) {
+      layer.clearLayers();
+      pts.forEach(function (p) {
+        var m = L.circleMarker([p.lat, p.lon],
+          { radius: 6, color: '#1A73E8', fillColor: '#4285F4', fillOpacity: 0.85, weight: 1 });
+        var t = p.t ? new Date(p.t).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '—';
+        m.bindPopup('<strong>' + esc(p.callsign || p.uid || '?') + '</strong><br>' + esc(p.uid || '') + '<br>' + t);
+        layer.addLayer(m);
+      });
+      if (fitIfNoView && !savedView() && pts.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+    }
+    map.on('moveend', function () {
+      var c = map.getCenter();
+      try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() })); } catch (e) {}
     });
-    if (PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+
+    function renderRows(rows) {
+      document.getElementById('tak-tbody').innerHTML = rows.map(function (r) {
+        return '<tr><td>' + esc(r.received) + '</td><td>' + esc(r.callsign) + '</td><td>' + esc(r.type) +
+          '</td><td>' + esc(r.uid) + '</td><td>' + esc(r.lat) + '</td><td>' + esc(r.lon) +
+          '</td><td>' + esc(r.remarks) + '</td></tr>';
+      }).join('');
+      document.getElementById('tak-tablewrap').style.display = rows.length ? '' : 'none';
+      document.getElementById('tak-empty').style.display = rows.length ? 'none' : '';
+    }
+    function renderHb(s) {
+      var el = document.getElementById('tak-hb');
+      if (s.last_hb_ms) {
+        el.innerHTML = '<p>Publisher last heartbeat: <strong>' + esc(s.last_hb) +
+          '</strong> <span class="good">— connected</span></p>';
+      } else {
+        el.innerHTML = '<p><span class="bad">No heartbeat received</span> — check <code>tak_publisher</code> ' +
+          'is on <code>sink=tak</code> → <code>drone-audio-tak-receiver:8087</code>.</p>';
+      }
+    }
+
+    renderPoints(LAST_PTS, true);   // first paint from SSR points
+
+    function applyState(s) {
+      document.getElementById('tak-count').textContent = s.evt_count;
+      document.getElementById('takmap-count').textContent = s.points.length;
+      renderHb(s);
+      renderRows(s.rows);
+      LAST_PTS = s.points;
+      renderPoints(LAST_PTS, false);   // keep the operator's current pan/zoom
+    }
+    function poll() {
+      fetch('/api/tak/state', { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+        .then(applyState).catch(function () {});
+    }
+    setInterval(poll, POLL_MS);
   })();
 </script>
 {% endblock %}

@@ -109,6 +109,67 @@ def _validator_label(v) -> str:
     return s
 
 
+# ── Detections / TAK view helpers ────────────────────────────────────────────
+# Shared by the server-rendered page routes and their JSON poll endpoints so the
+# table rows and map points are byte-for-byte identical whether painted by Jinja
+# on first load or by JS on a poll (single source of truth, no client/server drift).
+def _det_map_points(dets):
+    pts = []
+    for x in dets:
+        lat, lon = x.get("lat"), x.get("lon")
+        if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and (lat or lon):
+            pts.append({"lat": lat, "lon": lon, "dev": x.get("device_id"),
+                        "site": x.get("site"), "t": x.get("confirmed_ms") or x.get("captured_ms")})
+    return pts
+
+
+def _det_row(x):
+    corr = x.get("kilo_correlation")
+    if corr is None:
+        corr = x.get("ganon_correlation")
+    lat, lon = x.get("lat"), x.get("lon")
+    return {
+        "time": _fmt_ms(x.get("confirmed_ms") or x.get("captured_ms")),
+        "device_id": x.get("device_id") or "—",
+        "site": x.get("site") or "—",
+        "lat": (f"{lat:.5f}" if isinstance(lat, (int, float)) and lat is not None else "—"),
+        "lon": (f"{lon:.5f}" if isinstance(lon, (int, float)) and lon is not None else "—"),
+        "model": f'{x.get("model_name")}/{x.get("model_version")}',
+        "peak": (f'{float(x["ae_peak"]):.2f}' if isinstance(x.get("ae_peak"), (int, float)) else "—"),
+        "validator": _validator_label(x.get("validator")),
+        "corr": (f"{float(corr):.2f}" if isinstance(corr, (int, float)) else "—"),
+    }
+
+
+def _tak_is_hb(e):
+    return e.get("type") == "a-f-G-E-S" or (e.get("uid", "").endswith(".publisher"))
+
+
+def _tak_row(e):
+    return {
+        "received": _fmt_ms(e.get("received_ms")),
+        "callsign": e.get("callsign") or "—",
+        "type": e.get("type") or "—",
+        "uid": e.get("uid") or "—",
+        "lat": e.get("lat") or "—",
+        "lon": e.get("lon") or "—",
+        "remarks": e.get("remarks") or "—",
+    }
+
+
+def _tak_map_points(events):
+    pts = []
+    for e in events:
+        try:
+            lat, lon = float(e.get("lat") or ""), float(e.get("lon") or "")
+        except (TypeError, ValueError):
+            continue
+        if lat or lon:
+            pts.append({"lat": lat, "lon": lon, "uid": e.get("uid"),
+                        "callsign": e.get("callsign"), "t": int(e.get("received_ms") or 0)})
+    return pts
+
+
 # ── R&D Status (live bench-phone thermal) ────────────────────────────────────
 # Ambient AIR diurnal (°C) by local hour (GMT+3), anchored to Open-Meteo past-week
 # highs/lows: Kuwait day ~47/night ~33; Israel/Negev day ~33/night ~20.
@@ -551,12 +612,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             dets = [d for d in dets if d.get("site") == site]
         total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
         # Map points: detections with valid coordinates, for the right-hand map.
-        pts = []
-        for x in dets:
-            lat, lon = x.get("lat"), x.get("lon")
-            if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and (lat or lon):
-                pts.append({"lat": lat, "lon": lon, "dev": x.get("device_id"),
-                            "site": x.get("site"), "t": x.get("confirmed_ms") or x.get("captured_ms")})
+        pts = _det_map_points(dets)
         map_cfg = {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
                    "lat": cfg.map_default_lat, "lon": cfg.map_default_lon, "zoom": cfg.map_default_zoom}
         return templates.TemplateResponse(
@@ -565,29 +621,39 @@ def create_app(cfg: Config | None = None) -> FastAPI:
              "det_shown": len(dets), "window": window, "windows": list(WINDOWS.keys()),
              "window_label": WINDOW_LABELS[window], "map_points": pts, "map_cfg": map_cfg,
              "sites": sites, "site": site,
+             # Poll the table + map in place instead of reloading the whole page
+             # (a full reload rebuilds the Leaflet map and resets pan/zoom).
+             "no_auto_refresh": True, "poll_ms": max(5000, int(cfg.refresh_seconds) * 1000),
              "detections_source": detections.source, "devices_source": devices.source},
         )
+
+    @app.get("/api/detections/state")
+    async def detections_state_api(request: Request, window: str = "hour", site: str = ""):
+        p = await require(request)
+        if window not in WINDOWS:
+            window = "hour"
+        secs = WINDOWS[window]
+        dets = filter_by_site(await detections.recent(secs), p)
+        if site:
+            dets = [d for d in dets if d.get("site") == site]
+        total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
+        return JSONResponse({
+            "det_total": total, "det_shown": len(dets),
+            "window_label": WINDOW_LABELS[window],
+            "rows": [_det_row(x) for x in dets],
+            "points": _det_map_points(dets),
+        })
 
     @app.get("/tak", response_class=HTMLResponse)
     async def tak_page(request: Request):
         p = await require(request)
-        all_events = await cot.recent(200)
         # Presence heartbeats (publisher liveness) are summarized as a single
         # "last heartbeat" at the top — they don't belong on the map/table, which
         # show actual detection CoT.
-        def _is_hb(e):
-            return e.get("type") == "a-f-G-E-S" or (e.get("uid", "").endswith(".publisher"))
-        last_hb_ms = max((int(e.get("received_ms") or 0) for e in all_events if _is_hb(e)), default=0)
-        events = [e for e in all_events if not _is_hb(e)]
-        pts = []
-        for e in events:
-            try:
-                lat, lon = float(e.get("lat") or ""), float(e.get("lon") or "")
-            except (TypeError, ValueError):
-                continue
-            if lat or lon:
-                pts.append({"lat": lat, "lon": lon, "uid": e.get("uid"),
-                            "callsign": e.get("callsign"), "t": int(e.get("received_ms") or 0)})
+        all_events = await cot.recent(200)
+        last_hb_ms = max((int(e.get("received_ms") or 0) for e in all_events if _tak_is_hb(e)), default=0)
+        events = [e for e in all_events if not _tak_is_hb(e)]
+        pts = _tak_map_points(events)
         map_cfg = {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
                    "lat": cfg.map_default_lat, "lon": cfg.map_default_lon, "zoom": cfg.map_default_zoom}
         return templates.TemplateResponse(
@@ -595,8 +661,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             {"cfg": cfg, "principal": p, "events": events, "evt_count": len(events),
              "last_hb_ms": last_hb_ms, "map_points": pts, "map_cfg": map_cfg,
              "cot_stream": cfg.cot_stream,
+             # Poll heartbeat + table + map in place instead of a full-page reload.
+             "no_auto_refresh": True, "poll_ms": max(5000, int(cfg.refresh_seconds) * 1000),
              "detections_source": detections.source, "devices_source": devices.source},
         )
+
+    @app.get("/api/tak/state")
+    async def tak_state_api(request: Request):
+        p = await require(request)  # noqa: F841 — enforces auth on the poll endpoint
+        all_events = await cot.recent(200)
+        last_hb_ms = max((int(e.get("received_ms") or 0) for e in all_events if _tak_is_hb(e)), default=0)
+        events = [e for e in all_events if not _tak_is_hb(e)]
+        return JSONResponse({
+            "evt_count": len(events),
+            "last_hb_ms": last_hb_ms,
+            "last_hb": (_fmt_ms(last_hb_ms) if last_hb_ms else None),
+            "rows": [_tak_row(e) for e in events],
+            "points": _tak_map_points(events),
+        })
 
     @app.get("/availability", response_class=HTMLResponse)
     async def availability_page(request: Request):

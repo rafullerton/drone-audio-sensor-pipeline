@@ -4,9 +4,9 @@
 {% block content %}
 <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap">
   <section class="panel" style="flex:3 1 520px; min-width:0; overflow:hidden">
-    <h2>Detections <span class="muted">({{ det_total }} / {{ window_label }})</span></h2>
+    <h2>Detections <span class="muted">(<span id="det-count">{{ det_total }}</span> / {{ window_label }})</span></h2>
     <p class="hint">Confirmed drone detections (voice-gate audit excluded), windowed by Cosmos
-        write time. Showing {{ det_shown }}{% if det_total > det_shown %} of {{ det_total }}{% endif %}.
+        write time. Showing <span id="det-showing">{{ det_shown }}{% if det_total > det_shown %} of {{ det_total }}{% endif %}</span>.
         Window:
         {% for w in windows %}
             {% if w == window %}<strong>{{ w }}</strong>{% else %}<a href="/detections?window={{ w }}{% if site %}&amp;site={{ site | urlencode }}{% endif %}">{{ w }}</a>{% endif %}{% if not loop.last %} · {% endif %}
@@ -21,14 +21,13 @@
         {% for s in sites %}<option value="{{ s }}"{% if s == site %} selected{% endif %}>{{ s }}</option>{% endfor %}
       </select>
     </form>
-    {% if detections %}
-    <div style="overflow-x:auto; max-width:100%">
+    <div id="det-tablewrap" style="overflow-x:auto; max-width:100%; {% if not detections %}display:none{% endif %}">
     <table class="grid">
         <thead><tr>
             <th>Time</th><th>Device</th><th>Site</th><th>Lat</th><th>Lon</th>
             <th>Model</th><th>Peak</th><th>Validator</th><th>Corr</th>
         </tr></thead>
-        <tbody>
+        <tbody id="det-tbody">
         {% for x in detections %}
         {% set corr = (x.kilo_correlation if (x.kilo_correlation is defined and x.kilo_correlation is not none)
                        else (x.ganon_correlation if (x.ganon_correlation is defined and x.ganon_correlation is not none)
@@ -48,11 +47,11 @@
         </tbody>
     </table>
     </div>
-    {% else %}<p class="empty">No drone detections in the {{ window_label }}{% if not principal.sees_all %} for your sites{% endif %}.</p>{% endif %}
+    <p class="empty" id="det-empty" style="{% if detections %}display:none{% endif %}">No drone detections in the {{ window_label }}{% if not principal.sees_all %} for your sites{% endif %}.</p>
   </section>
 
   <section class="panel" style="flex:1 1 320px; min-width:300px; overflow:hidden">
-    <h2>Map <span class="muted">({{ map_points|length }} located)</span> <a href="#" id="detmap-fit" class="muted" style="font-size:12px; font-weight:400; margin-left:6px">fit all points</a></h2>
+    <h2>Map <span class="muted">(<span id="detmap-count">{{ map_points|length }}</span> located)</span> <a href="#" id="detmap-fit" class="muted" style="font-size:12px; font-weight:400; margin-left:6px">fit all points</a></h2>
     <div id="detmap" style="height:560px; border-radius:8px; background:#0d1117"></div>
   </section>
 </div>
@@ -60,17 +59,18 @@
 <script src="/static/vendor/leaflet/leaflet.js"></script>
 <script>
   (function () {
-    var PTS = {{ map_points | tojson }};
     var MC = {{ map_cfg | tojson }};
+    var POLL_MS = {{ poll_ms }};
     var VIEW_KEY = 'detmap:view';
-    function savedView() {
-      try { return JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); } catch (e) { return null; }
-    }
+    var LAST_PTS = {{ map_points | tojson }};
+    function esc(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function savedView() { try { return JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); } catch (e) { return null; } }
+
     var v = savedView();
     var map = L.map('detmap');
-    // Restore the operator's last pan/zoom (kept in sessionStorage, which survives the
-    // periodic meta-refresh reload) so they can stay zoomed on e.g. Patrick and watch new
-    // detections appear, instead of the map snapping back to the default extent each cycle.
+    // Restore the operator's last pan/zoom (sessionStorage) so live polling never
+    // snaps the map back — they can stay zoomed on e.g. Patrick and watch new
+    // detections appear in place.
     if (v && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.zoom === 'number') {
       map.setView([v.lat, v.lng], v.zoom);
     } else {
@@ -78,28 +78,59 @@
     }
     L.tileLayer(MC.tile_url, { attribution: MC.attribution, maxZoom: 19 }).addTo(map);
     var layer = L.featureGroup().addTo(map);
-    PTS.forEach(function (p) {
-      var m = L.circleMarker([p.lat, p.lon],
-        { radius: 6, color: '#c0392b', fillColor: '#e74c3c', fillOpacity: 0.85, weight: 1 });
-      var t = p.t ? new Date(p.t).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '—';
-      m.bindPopup('<strong>' + (p.dev || '?') + '</strong><br>' + (p.site || '—') + '<br>' + t);
-      layer.addLayer(m);
-    });
-    // Only auto-fit on the FIRST load (no stored view); afterwards honor the saved view.
-    if (!v && PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
-    // Persist every pan/zoom (also captures that initial fit) for the next reload.
+
+    function renderPoints(pts, fitIfNoView) {
+      layer.clearLayers();
+      pts.forEach(function (p) {
+        var m = L.circleMarker([p.lat, p.lon],
+          { radius: 6, color: '#c0392b', fillColor: '#e74c3c', fillOpacity: 0.85, weight: 1 });
+        var t = p.t ? new Date(p.t).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : '—';
+        m.bindPopup('<strong>' + esc(p.dev || '?') + '</strong><br>' + esc(p.site || '—') + '<br>' + t);
+        layer.addLayer(m);
+      });
+      // Auto-fit only on first load with no stored view; live updates keep the view.
+      if (fitIfNoView && !savedView() && pts.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+    }
     map.on('moveend', function () {
       var c = map.getCenter();
       try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() })); } catch (e) {}
     });
-    // "fit all points" re-fits on demand (persistence otherwise keeps the view locked).
     var fit = document.getElementById('detmap-fit');
     if (fit) fit.addEventListener('click', function (ev) {
       ev.preventDefault();
       try { sessionStorage.removeItem(VIEW_KEY); } catch (e) {}
-      if (PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+      if (LAST_PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
       else { map.setView([MC.lat, MC.lon], MC.zoom); }
     });
+
+    function renderRows(rows) {
+      document.getElementById('det-tbody').innerHTML = rows.map(function (r) {
+        return '<tr><td>' + esc(r.time) + '</td><td>' + esc(r.device_id) + '</td><td>' + esc(r.site) +
+          '</td><td>' + esc(r.lat) + '</td><td>' + esc(r.lon) + '</td><td>' + esc(r.model) +
+          '</td><td>' + esc(r.peak) + '</td><td>' + esc(r.validator) + '</td><td>' + esc(r.corr) + '</td></tr>';
+      }).join('');
+      document.getElementById('det-tablewrap').style.display = rows.length ? '' : 'none';
+      document.getElementById('det-empty').style.display = rows.length ? 'none' : '';
+    }
+
+    // First map paint from the server-rendered points (rows are already SSR'd).
+    renderPoints(LAST_PTS, true);
+
+    function applyState(s) {
+      document.getElementById('det-count').textContent = s.det_total;
+      document.getElementById('det-showing').textContent =
+        (s.det_total > s.det_shown) ? (s.det_shown + ' of ' + s.det_total) : ('' + s.det_shown);
+      document.getElementById('detmap-count').textContent = s.points.length;
+      renderRows(s.rows);
+      LAST_PTS = s.points;
+      renderPoints(LAST_PTS, false);   // keep the operator's current pan/zoom
+    }
+    function poll() {
+      fetch('/api/detections/state' + location.search, { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+        .then(applyState).catch(function () {});
+    }
+    setInterval(poll, POLL_MS);
   })();
 </script>
 {% endblock %}
