@@ -1486,6 +1486,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "age": int(now - int(rep) / 1000) if rep else None,
                     "aud": (1 if aud_age < 900 else 0) if aud_age is not None else None,
                     "aud_age": aud_age,
+                    # Approved in the admin but no SoH heartbeat yet — show as
+                    # "provisioned" instead of a dead/offline sensor.
+                    "awaiting": bool(s.get("awaiting_soh")),
                 })
             devices.sort(key=lambda x: str(x["id"]))
             air_val = round(sum(livevals) / len(livevals), 1) if livevals else None

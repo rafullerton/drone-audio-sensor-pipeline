@@ -161,7 +161,9 @@
     q('.amb').textContent=d.amb==null?'–':d.amb.toFixed(1);
     q('.cpu').textContent=d.cpu==null?'–':Math.round(d.cpu); q('.gpu').textContent=d.gpu==null?'–':Math.round(d.gpu);
     q('.glyph .scr').className='scr'+(d.scr===1?' on':'');
-    const stb=q('.st'); stb.textContent=STATES[d.state].toUpperCase(); stb.style.background=STATE_COLOR[d.state]; stb.style.color=STATE_TXT[d.state];
+    const stb=q('.st');
+    if(d.awaiting){ stb.textContent='◷ PROVISIONED · awaiting first SoH'; stb.style.background='#3b2f66'; stb.style.color='#c4b5fd'; }
+    else { stb.textContent=STATES[d.state].toUpperCase(); stb.style.background=STATE_COLOR[d.state]; stb.style.color=STATE_TXT[d.state]; }
     // network-type badge — how the device is connected
     const nb=q('.net'); const rs=d.rssi!=null?' '+d.rssi+'dBm':'';
     if(d.net==='wifi'){ nb.textContent='📶 WiFi'+rs; nb.style.background='#14532d'; nb.style.color='#86efac'; }
