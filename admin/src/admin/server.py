@@ -287,6 +287,47 @@ async def _rd_airwx(r, coords, now):
     return got, live, fetched_ms
 
 
+def _decimate_soh(series: list[dict], target: int = 400) -> list[dict]:
+    """Downsample a per-device SoH series to ~`target` points for the overview
+    chart. SoH lands every ~60 s, so a 48 h window is ~2900 points/device — far
+    more than a chart needs and slow to ship + render. Bucket the time span into
+    ~target windows and emit one SUMMARY point per bucket: MAX for temps/headroom
+    (never hide a thermal peak), mean for current, last for battery %/state/time.
+    (A dedicated analysis page will serve every raw point.) Returns the series
+    unchanged when it's already under target."""
+    n = len(series)
+    if n <= target:
+        return series
+    span = series[-1]["t"] - series[0]["t"]
+    if span <= 0:
+        return series[-target:]
+    bucket = max(60, span // target)
+
+    def _summ(b: list[dict]) -> dict:
+        def mx(k):
+            vs = [p[k] for p in b if isinstance(p.get(k), (int, float))]
+            return max(vs) if vs else None
+        def mean(k):
+            vs = [p[k] for p in b if isinstance(p.get(k), (int, float))]
+            return round(sum(vs) / len(vs), 1) if vs else None
+        last = b[-1]
+        return {"t": last["t"], "bt": mx("bt"), "cpu": mx("cpu"), "hr": mx("hr"),
+                "cur": mean("cur"), "pct": last.get("pct"), "st": mx("st")}
+
+    out, cur_b, acc = [], None, []
+    for pt in series:
+        b = pt["t"] // bucket
+        if b != cur_b:
+            if acc:
+                out.append(_summ(acc))
+            cur_b, acc = b, [pt]
+        else:
+            acc.append(pt)
+    if acc:
+        out.append(_summ(acc))
+    return out
+
+
 class _AuthChallenge(HTTPException):
     """401 when no identity (browser -> redirect to /login), distinct from a 403
     when the caller IS authenticated but not provisioned/authorized."""
@@ -1505,21 +1546,25 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return JSONResponse({"sites": sites})
 
     @app.get("/api/soh/status", response_class=JSONResponse)
-    async def soh_status_api(request: Request, site: str = ""):
-        """Latest SoH for every sensor at `site` + the site's live 2 m air temp.
-        Ambient is fetched ONLY when a site is selected (per-coord Open-Meteo)."""
+    async def soh_status_api(request: Request, site: str = "", sensor: str = ""):
+        """Latest SoH per sensor, plus live 2 m air temp. `site` is OPTIONAL (no
+        site => all sensors); `sensor` narrows to one device. The sensor dropdown is
+        populated from `site_members` (the site's full set) so it survives a
+        one-device filter."""
         p = await require(request)
         allsen = filter_by_site(await sensors.list_sensors(), p)
         sites = sorted({s["site"] for s in allsen if s.get("site")},
                        key=lambda x: (int(x) if str(x).isdigit() else 9999, str(x)))
         now = time.time()
         devices, air_val, air_live, air_at = [], None, False, 0
-        if site:
-            # Simulated feeders (origin="sim") carry no real SoH and only clutter
-            # the health page — keep them off /soh (they remain on the main Sensors
-            # view / detector-comparison tooling).
-            members = [s for s in allsen
-                       if str(s.get("site")) == str(site) and s.get("origin") != "sim"]
+        # Simulated feeders (origin="sim") carry no real SoH — keep them off /soh.
+        # Site optional: empty => every sensor; a site limits the set. `sensor` then
+        # narrows to one device (its dropdown is filled from site_members below).
+        site_members = [s for s in allsen
+                        if s.get("origin") != "sim"
+                        and (not site or str(s.get("site")) == str(site))]
+        members = [s for s in site_members if not sensor or s.get("device_id") == sensor]
+        if members:
             r = getattr(sensors, "_r", None)
             try:
                 audio = await r.hgetall("sensors:audio") if r is not None else {}
@@ -1589,21 +1634,31 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             devices.sort(key=lambda x: str(x["id"]))
             air_val = round(sum(livevals) / len(livevals), 1) if livevals else None
         return JSONResponse({
-            "now": now, "site": site, "sites": sites,
+            "now": now, "site": site, "sensor": sensor, "sites": sites,
+            # Full sensor list for the site (independent of the one-device filter)
+            # so the sensor dropdown stays complete when a single sensor is picked.
+            "sensors": sorted(m["device_id"] for m in site_members),
             "air": air_val, "air_live": bool(air_live), "air_at": air_at, "devices": devices,
         })
 
     @app.get("/api/soh/history", response_class=JSONResponse)
-    async def soh_history_api(request: Request, site: str = "", hours: float = 1.0):
-        """Backfill for the SOH chart: per sensor at `site`, battery temp + thermal
-        state over the last `hours` (Cosmos soh_history, server-downsampled). Pulled
-        when a window is selected; empty until a site is chosen."""
+    async def soh_history_api(request: Request, site: str = "", sensor: str = "", hours: float = 1.0):
+        """Backfill for the SOH chart: per sensor, battery temp + thermal state over
+        the last `hours` (Cosmos soh_history), server-decimated to ~400 points/device
+        so a wide window stays fast. `sensor` scopes to one device (fast path); else
+        `site` scopes to a site. All-sites history is intentionally skipped (too
+        heavy — the live poll covers it, and a detailed page will serve raw points)."""
         p = await require(request)
         hours = max(0.25, min(48.0, hours))
         out = []
-        if site:
-            members = [s for s in filter_by_site(await sensors.list_sensors(), p)
-                       if str(s.get("site")) == str(site)]
+        allsen = filter_by_site(await sensors.list_sensors(), p)
+        if sensor:
+            members = [s for s in allsen if s.get("device_id") == sensor]
+        elif site:
+            members = [s for s in allsen if str(s.get("site")) == str(site)]
+        else:
+            members = []
+        if members:
             for s in members:
                 dev = s["device_id"]
                 try:
@@ -1625,8 +1680,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                    "cur": pt.get("battery_current_ma"),
                                    "pct": pt.get("battery_percent")})
                 if series:
-                    out.append({"id": dev, "pts": series})
-        return JSONResponse({"hours": hours, "site": site, "devices": out})
+                    out.append({"id": dev, "pts": _decimate_soh(series)})
+        return JSONResponse({"hours": hours, "site": site, "sensor": sensor, "devices": out})
 
     @app.post("/api/soh/locate/{device_id}", response_class=JSONResponse)
     async def soh_locate(request: Request, device_id: str):
