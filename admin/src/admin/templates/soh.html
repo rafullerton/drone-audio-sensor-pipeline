@@ -41,6 +41,10 @@
 .rd-root .hrbar .hfill{height:100%;border-radius:3px;transition:width .3s}
 .rd-root .hrbar .mark{position:absolute;top:-1px;bottom:-1px;width:2px;background:#ffffff88}
 .rd-root .foot{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-top:8px}
+.rd-root .gpsrow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--dim);margin-top:8px}
+.rd-root .gpsbtn{font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:6px;border:1px solid #3a4667;background:#182036;color:#cbd5e1;cursor:pointer;white-space:nowrap}
+.rd-root .gpsbtn:hover:not(:disabled){background:#1e3a5f;border-color:#3b82f6;color:#93c5fd}
+.rd-root .gpsbtn:disabled{opacity:.6;cursor:default}
 .rd-root .wrap{display:grid;grid-template-columns:1fr 250px;gap:10px}
 .rd-root .chartpanel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px}
 .rd-root canvas{display:block;width:100%}
@@ -104,6 +108,7 @@
   const p2=n=>String(n).padStart(2,'0');
   const fmt=ep=>{const d=new Date(ep*1000);return `${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;};
 
+  const IS_ADMIN = {{ 'true' if principal.is_admin else 'false' }};
   const cardsRoot=document.getElementById('cards'), feedEl=document.getElementById('feed'), legend=document.getElementById('legend');
   const cardEls={}, buf={}, prevState={}, prevHealth={}, prevScr={}, prevAud={}, prevNet={};
   let airBuf=[], order=[], events=[], site="", WIN=1*3600, lastAir=null, hoverT=null, sohtip=null;
@@ -129,9 +134,10 @@
         <div><div class="btemp"><span class="bt">–</span><small> °C batt</small></div>
         <div class="delta">&Delta; air <b class="dt">–</b> · air <span class="amb">–</span>°</div>
         <div class="intern">CPU <b class="cpu">–</b>° · GPU <b class="gpu">–</b>°</div></div></div>
-      <div class="badges"><span class="badge st">–</span><span class="badge net">NET –</span><span class="badge bh">–</span><span class="badge aud">AUDIO –</span><span class="badge scrb">SCREEN –</span></div>
+      <div class="badges"><span class="badge st">–</span><span class="badge det">–</span><span class="badge net">NET –</span><span class="badge bh">–</span><span class="badge aud">AUDIO –</span><span class="badge scrb">SCREEN –</span></div>
       <div class="hrwrap"><div class="hrlabel"><span>thermal headroom</span><span class="hrv">–</span></div>
         <div class="hrbar"><div class="hfill"></div><div class="mark" style="left:83.3%"></div></div></div>
+      <div class="gpsrow"><span class="gps">📍 –</span>${IS_ADMIN ? `<button class="gpsbtn" data-id="${d.id}">Force GPS</button>` : ''}</div>
       <div class="foot"><span class="chg">–</span><span class="pct">–</span></div>`;
     cardsRoot.appendChild(el); cardEls[d.id]=el; buf[d.id]=buf[d.id]||[]; relegend();
   }
@@ -181,6 +187,19 @@
     const hf=q('.hfill'); hf.style.width=Math.min(100,(hr||0)/1.2*100)+'%'; hf.style.background=hr>=1?'#ef4444':(hr>=.85?'#eab308':'#22c55e');
     q('.chg').textContent=d.cur==null?'plugged':(d.cur>25?`⚡ +${d.cur} mA`:d.cur<-25?`▽ ${d.cur} mA`:'⏸ held');
     q('.pct').textContent='🔋 '+(d.pct==null?'–':d.pct)+'%';
+    // detector backend — Stillhouse edge units report ganon/specter; Bonded has
+    // no on-device detector (audio -> cloud cascade).
+    const det=q('.det');
+    if(d.detector){ const g=/ganon/i.test(d.detector); det.textContent='🧠 '+(g?'GANON':d.detector.toUpperCase());
+      det.style.background=g?'#1e3a5f':'#3b2f66'; det.style.color=g?'#93c5fd':'#c4b5fd'; }
+    else if(d.edge){ det.textContent='🧠 edge –'; det.style.background='#222b47'; det.style.color='#8b96b8'; }
+    else { det.textContent='☁ CLOUD'; det.style.background='#1f2937'; det.style.color='#9ca3af'; }
+    // last GPS fix time + accuracy (fix time, not SoH time — a held fix can be older)
+    const g=q('.gps');
+    if(d.loc_ms){ const age=Math.max(0,Math.round(now-d.loc_ms/1000));
+      g.textContent='📍 '+fmt(d.loc_ms/1000)+' ('+agefmt(age)+' ago'+(d.loc_acc!=null?` · ±${Math.round(d.loc_acc)}m`:'')+')';
+      g.style.color=(d.loc_acc!=null&&d.loc_acc>100)?'#fbbf24':(age>3600?'#8b96b8':'#86efac'); }
+    else { g.textContent='📍 no GPS fix'; g.style.color='#8b96b8'; }
   }
   function layout(devices){ for(const id in cardEls) cardEls[id].style.display='none';
     for(const d of devices){ const el=cardEls[d.id]; if(el){ el.style.display=''; cardsRoot.appendChild(el); } } }
@@ -273,6 +292,17 @@
   document.getElementById('sohview').addEventListener('change', e=>{ VIEW=VIEWS[e.target.value]||VIEWS.bt; lastN=-1; draw(); });
   document.getElementById('sohsite').addEventListener('change', async e=>{ site=e.target.value; resetView(); if(site){ await poll(); await backfill(WIN/3600); } else poll(); });
   document.getElementById('sohwin').addEventListener('change', async e=>{ WIN=(+e.target.value)*3600; if(site) await backfill(WIN/3600); draw(); });
+  // Admin-only: force a fresh high-accuracy GPS fix on one device (locate command).
+  if(IS_ADMIN) cardsRoot.addEventListener('click', async ev=>{
+    const b=ev.target.closest('.gpsbtn'); if(!b) return;
+    const id=b.dataset.id; b.disabled=true; const t=b.textContent; b.textContent='requesting…';
+    try{
+      const res=await fetch('/api/soh/locate/'+encodeURIComponent(id),{method:'POST',credentials:'same-origin'});
+      const j=await res.json().catch(()=>({}));
+      b.textContent = res.ok && j.ok ? '✓ queued' : '✕ '+(j.error||res.status);
+    }catch(e){ b.textContent='✕ error'; }
+    setTimeout(()=>{ b.textContent=t; b.disabled=false; }, 4000);
+  });
   (async()=>{ await loadSites(); poll(); setInterval(poll, POLL_MS); setInterval(loadSites, 60000); })();
 })();
 </script>

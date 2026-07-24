@@ -1575,6 +1575,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # Approved in the admin but no SoH heartbeat yet — show as
                     # "provisioned" instead of a dead/offline sensor.
                     "awaiting": bool(s.get("awaiting_soh")),
+                    # On-device detector backend (Stillhouse edge units report
+                    # "ganon"/"specter-native"; Bonded has none — audio is processed
+                    # in the cloud cascade). `edge` flags a Stillhouse-class unit.
+                    "detector": d.get("detectorBackend"),
+                    "edge": bool(s.get("edge")),
+                    # Last GPS fix time + accuracy (from the location object the phone
+                    # reports). loc_ms is the fix timestamp, distinct from the SoH
+                    # time — a held GPS fix can be older than the heartbeat.
+                    "loc_ms": (d.get("location") or {}).get("ts"),
+                    "loc_acc": (d.get("location") or {}).get("accM"),
                 })
             devices.sort(key=lambda x: str(x["id"]))
             air_val = round(sum(livevals) / len(livevals), 1) if livevals else None
@@ -1617,6 +1627,20 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 if series:
                     out.append({"id": dev, "pts": series})
         return JSONResponse({"hours": hours, "site": site, "devices": out})
+
+    @app.post("/api/soh/locate/{device_id}", response_class=JSONResponse)
+    async def soh_locate(request: Request, device_id: str):
+        """Admin-only: queue the `locate` command on a device — it forces a fresh
+        high-accuracy GPS fix and reports it immediately (Bonded Gen 3.51+ /
+        Stillhouse SH 1.11+). Delivered via the signed device_config.command."""
+        p = await require(request, admin=True)
+        cmd_id = await device_config.set_command(device_id, "locate", by=p.email)
+        await auth.audit.record(actor=p.email, action="locate", target=device_id,
+                                ip=client_ip(request))
+        if cmd_id is None:
+            return JSONResponse({"ok": False, "error": "device_config unavailable"}, status_code=503)
+        log.info("locate command queued for %s by %s (id=%s)", device_id, p.email, cmd_id)
+        return JSONResponse({"ok": True, "device_id": device_id, "command_id": cmd_id})
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
