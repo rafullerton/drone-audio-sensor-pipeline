@@ -61,6 +61,8 @@
 .rd-root .legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
 .rd-root .rdsel{display:block;margin-top:2px;background:#1a2340;color:var(--txt);border:1px solid var(--accent);border-radius:6px;padding:2px 6px;font-size:13px;font-weight:700;cursor:pointer}
 .rd-root canvas{cursor:crosshair}
+.rd-root .bandkey{display:flex;gap:12px;flex-wrap:wrap;font-size:10px;color:var(--dim);padding:2px 6px}
+.rd-root .bandkey i{width:10px;height:10px;border-radius:2px;display:inline-block;vertical-align:-1px;margin-right:3px}
 .soh-tip{position:fixed;z-index:60;background:#0b1020f2;border:1px solid #26304f;border-radius:8px;padding:6px 9px;font:11.5px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif;color:#e6ecff;pointer-events:none;display:none;box-shadow:0 4px 18px #000a}
 .soh-tip .tt{font-weight:700;margin-bottom:3px;color:#38bdf8;font-variant-numeric:tabular-nums}
 .soh-tip .row{display:flex;align-items:center;gap:5px;white-space:nowrap}
@@ -87,7 +89,7 @@
 <div class="cards" id="cards"><div class="empty">Pick a site (or All sites), then optionally a sensor.</div></div>
 
 <div class="wrap">
-  <div class="chartpanel"><div class="legend" id="legend"></div><canvas id="chart"></canvas></div>
+  <div class="chartpanel"><div class="legend" id="legend"></div><canvas id="chart"></canvas><div class="bandkey" id="bandkey"></div></div>
   <div class="feed"><h3>State changes</h3><div id="feed"></div></div>
 </div>
 </div>
@@ -207,10 +209,10 @@
 
   const cv=document.getElementById('chart'), ctx=cv.getContext('2d'); let W=0,H=0,lastN=-1,lastW=0;
   window.addEventListener('resize',()=>{lastN=-1;draw();});
-  const pL=46,pR=10,pT=8,PLOTH=250;
+  const pL=46,pR=10,pT=8,PLOTH=250,BANDH=9;
   function draw(){
     const now=Date.now()/1000, n=order.length, w=cv.clientWidth||600;
-    if(w!==lastW||n!==lastN){lastW=w;lastN=n;W=w;H=pT+PLOTH+20; cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;cv.style.height=H+'px';ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}
+    if(w!==lastW||n!==lastN){lastW=w;lastN=n;W=w;H=pT+PLOTH+6+n*BANDH+8; cv.width=W*devicePixelRatio;cv.height=H*devicePixelRatio;cv.style.height=H+'px';ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);}
     ctx.clearRect(0,0,W,H); const t1=now,t0=now-WIN,span=Math.max(120,WIN), mn=VIEW.min, mx=VIEW.max, cl=v=>Math.max(mn,Math.min(mx,v));
     const X=t=>pL+(t-t0)/span*(W-pL-pR), Y=v=>pT+(mx-v)/(mx-mn)*PLOTH;
     ctx.font='10px sans-serif';
@@ -220,7 +222,16 @@
     for(const id of order){const b=buf[id];if(!b||!b.length)continue;ctx.strokeStyle=palette(id);ctx.lineWidth=1.8;ctx.beginPath();let s=false,lt=null;
       for(const q of b){const v=VIEW.get(q);if(q.t<t0||v==null)continue;const x=X(q.t),y=Y(cl(v));if(!s||q.t-lt>1800){ctx.moveTo(x,y);s=true;}else ctx.lineTo(x,y);lt=q.t;}ctx.stroke();
       const last=b[b.length-1],lv=last?VIEW.get(last):null;if(lv!=null&&now-last.t<1800){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(X(last.t),Y(cl(lv)),3.5,0,7);ctx.fill();}}
-    if(hoverT!=null&&hoverT>=t0&&hoverT<=t1){const hx=X(hoverT);ctx.strokeStyle='#ffffffcc';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(hx,pT);ctx.lineTo(hx,pT+PLOTH);ctx.stroke();ctx.setLineDash([]);
+    // thermal-state bands — one row per device below the plot, colored by state
+    // over time (gray = no thermal data). Same strip as the R&D page.
+    const bandsTop=pT+PLOTH+6; ctx.font='9px sans-serif'; let by=bandsTop;
+    for(const id of order){ const b=buf[id]||[];
+      ctx.fillStyle='#5b6688'; ctx.textAlign='left'; ctx.fillText(String(id).split('-').pop(), 4, by+BANDH-2);
+      for(let i=0;i<b.length;i++){ if(b[i].t<t0)continue; if(b[i].t>t1)break; const x=X(b[i].t);
+        const x2=(i+1<b.length && b[i+1].t-b[i].t<1800)?X(Math.min(b[i+1].t,t1)):x+1.5;
+        ctx.fillStyle=(b[i].st==null)?'#2a3352':STATE_COLOR[b[i].st]; ctx.fillRect(x,by,Math.max(x2-x,0.8),BANDH-2); }
+      by+=BANDH; }
+    if(hoverT!=null&&hoverT>=t0&&hoverT<=t1){const hx=X(hoverT);ctx.strokeStyle='#ffffffcc';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(hx,pT);ctx.lineTo(hx,bandsTop+n*BANDH);ctx.stroke();ctx.setLineDash([]);
       for(const id of order){const b=buf[id];if(!b||!b.length)continue;const v=valueAt(b,hoverT);if(v!=null){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(hx,Y(cl(v)),3,0,7);ctx.fill();}}}
   }
   function valueAt(b, t){   // metric value ONLY where the line covers t (on a ≤1800s segment, or near a point); else null — so idle stations drop out of the hover
@@ -319,6 +330,7 @@
     }catch(e){ b.textContent='✕ error'; }
     setTimeout(()=>{ b.textContent=t; b.disabled=false; }, 4000);
   });
+  document.getElementById('bandkey').innerHTML='<b style="color:#8b96b8">state bands:</b> '+STATES.map((s,i)=>`<span><i style="background:${STATE_COLOR[i]}"></i>${s}</span>`).join('');
   (async()=>{ await loadSites(); poll(); setInterval(poll, POLL_MS); setInterval(loadSites, 60000); })();
 })();
 </script>
