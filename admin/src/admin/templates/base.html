@@ -6,10 +6,26 @@
     {% if cfg.refresh_seconds and not no_auto_refresh %}<meta http-equiv="refresh" content="{{ cfg.refresh_seconds }}">{% endif %}
     <title>{% block title %}Drone Sensor Admin{% endblock %}</title>
     <link rel="stylesheet" href="/static/styles.css">
+    <script>
+      // Apply saved top-bar state before paint so there is no flash.
+      try { if (localStorage.getItem('admin.topbar.collapsed') === '1') document.documentElement.classList.add('nav-collapsed'); } catch (e) {}
+      function toggleTopbar() {
+        var c = document.documentElement.classList.toggle('nav-collapsed');
+        try { localStorage.setItem('admin.topbar.collapsed', c ? '1' : '0'); } catch (e) {}
+        var b = document.getElementById('navtoggle');
+        if (b) b.setAttribute('aria-expanded', c ? 'false' : 'true');
+      }
+      document.addEventListener('DOMContentLoaded', function () {
+        var b = document.getElementById('navtoggle');
+        if (b) b.setAttribute('aria-expanded', document.documentElement.classList.contains('nav-collapsed') ? 'false' : 'true');
+      });
+    </script>
     {% block head %}{% endblock %}
 </head>
 <body>
-    <header>
+    <header id="topbar">
+        <button type="button" id="navtoggle" class="navtoggle" onclick="toggleTopbar()"
+                title="Hide / show the menu bar" aria-label="Toggle menu bar" aria-expanded="true">☰</button>
         <h1>Drone Sensor Admin</h1>
         <nav>
             <a href="/">Status</a>

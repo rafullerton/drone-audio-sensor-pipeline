@@ -5,12 +5,22 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
     font: 14px/1.5 -apple-system, Segoe UI, Roboto, sans-serif; }
-header { display: flex; align-items: baseline; gap: 24px; padding: 16px 24px;
+header { display: flex; align-items: center; gap: 24px; padding: 16px 24px;
     border-bottom: 1px solid var(--line); }
 header h1 { font-size: 18px; margin: 0; }
 nav a { color: var(--text); margin-right: 16px; text-decoration: none; }
 nav a:hover { color: var(--yellow); }
 nav .src { color: var(--muted); font-size: 12px; }
+
+/* ---- top-bar collapse toggle (base.html #topbar only) ---- */
+.navtoggle { flex: 0 0 auto; padding: 4px 11px; font-size: 15px; line-height: 1;
+    background: var(--panel); border: 1px solid var(--line); color: var(--text);
+    border-radius: 6px; cursor: pointer; }
+.navtoggle:hover { border-color: var(--yellow); }
+html.nav-collapsed #topbar { padding-top: 7px; padding-bottom: 7px; gap: 14px; }
+html.nav-collapsed #topbar nav,
+html.nav-collapsed #topbar .whoami { display: none; }
+html.nav-collapsed #topbar h1 { font-size: 15px; opacity: .8; }
 main { padding: 24px; max-width: 1500px; }
 h2 { font-size: 15px; color: var(--muted); margin: 28px 0 12px; text-transform: uppercase; letter-spacing: .05em; }
 .summary { display: flex; gap: 12px; flex-wrap: wrap; }
