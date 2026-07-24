@@ -201,7 +201,16 @@
       for(const q of b){const v=VIEW.get(q);if(q.t<t0||v==null)continue;const x=X(q.t),y=Y(cl(v));if(!s||q.t-lt>1800){ctx.moveTo(x,y);s=true;}else ctx.lineTo(x,y);lt=q.t;}ctx.stroke();
       const last=b[b.length-1],lv=last?VIEW.get(last):null;if(lv!=null&&now-last.t<1800){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(X(last.t),Y(cl(lv)),3.5,0,7);ctx.fill();}}
     if(hoverT!=null&&hoverT>=t0&&hoverT<=t1){const hx=X(hoverT);ctx.strokeStyle='#ffffffcc';ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(hx,pT);ctx.lineTo(hx,pT+PLOTH);ctx.stroke();ctx.setLineDash([]);
-      for(const id of order){const b=buf[id];if(!b||!b.length)continue;let best=null;for(const q of b){if(VIEW.get(q)==null)continue;if(best===null||Math.abs(q.t-hoverT)<Math.abs(best.t-hoverT))best=q;}if(best&&Math.abs(best.t-hoverT)<1800){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(hx,Y(cl(VIEW.get(best))),3,0,7);ctx.fill();}}}
+      for(const id of order){const b=buf[id];if(!b||!b.length)continue;const v=valueAt(b,hoverT);if(v!=null){ctx.fillStyle=palette(id);ctx.beginPath();ctx.arc(hx,Y(cl(v)),3,0,7);ctx.fill();}}}
+  }
+  function valueAt(b, t){   // metric value ONLY where the line covers t (on a ≤1800s segment, or near a point); else null — so idle stations drop out of the hover
+    let near=null, nd=1e18;
+    for(let i=0;i<b.length;i++){
+      const v=VIEW.get(b[i]); if(v==null) continue;
+      const dt=Math.abs(b[i].t-t); if(dt<nd){nd=dt; near=v;}
+      if(i+1<b.length){ const v2=VIEW.get(b[i+1]); if(v2!=null && b[i].t<=t && t<=b[i+1].t && (b[i+1].t-b[i].t)<=1800) return v; }
+    }
+    return nd<=120 ? near : null;
   }
   cv.addEventListener('pointermove', ev=>{
     const r=cv.getBoundingClientRect(), px=ev.clientX-r.left;
@@ -210,8 +219,8 @@
     hoverT=t0+(px-pL)/(W-pL-pR)*span; draw();
     if(!sohtip){ sohtip=document.createElement('div'); sohtip.className='soh-tip'; document.body.appendChild(sohtip); }
     let html='<div class="tt">'+fmt(hoverT)+' · '+VIEW.label+'</div>';
-    for(const id of order){ const b=buf[id]; if(!b||!b.length)continue; let best=null; for(const q of b){ if(VIEW.get(q)==null)continue; if(best===null||Math.abs(q.t-hoverT)<Math.abs(best.t-hoverT))best=q; } if(!best||Math.abs(best.t-hoverT)>1800)continue;
-      html+=`<div class="row"><i style="background:${palette(id)}"></i>${id} <b>${VIEW.fmt(VIEW.get(best))}</b></div>`; }
+    for(const id of order){ const b=buf[id]; if(!b||!b.length)continue; const v=valueAt(b,hoverT); if(v==null)continue;
+      html+=`<div class="row"><i style="background:${palette(id)}"></i>${id} <b>${VIEW.fmt(v)}</b></div>`; }
     sohtip.innerHTML=html; sohtip.style.display='block';
     sohtip.style.left=Math.min(ev.clientX+14, innerWidth-sohtip.offsetWidth-8)+'px';
     sohtip.style.top=Math.min(ev.clientY+12, innerHeight-sohtip.offsetHeight-8)+'px';
