@@ -194,6 +194,9 @@ class StillhouseService : Service() {
                             // Audio-path liveness: this failure mode used to be
                             // invisible (detections flowed, audio silently didn't).
                             put("captureRunning", capture.running)
+                            // Bonded-canonical key too, so the admin Sensors page
+                            // reads capture liveness the same way across both apps.
+                            put("captureActive", capture.running)
                             put("captureRestarts", capture.restarts)
                             put("ringAgeS", if (ring.newestMs() == 0L) -1
                                 else ((timeSync.nowMs() - ring.newestMs()) / 1000L).coerceAtLeast(0))

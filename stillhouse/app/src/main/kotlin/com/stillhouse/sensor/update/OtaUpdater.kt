@@ -72,12 +72,15 @@ class OtaUpdater(
     }
 
     private suspend fun runUpdate(d: OtaDescriptor) = mutex.withLock {
-        config.lastOtaVersionCode = d.versionCode // record attempt (don't loop on a bad APK)
         report(OtaStatus(OtaPhase.DOWNLOADING, d.versionCode))
         val apk = try {
             download(d)
         } catch (t: Throwable) {
-            Log.e(TAG, "OTA download failed", t)
+            // TRANSIENT — a network blip or a reboot mid-download. Do NOT burn the
+            // version (the old code set lastOtaVersionCode before downloading, so an
+            // interrupted download permanently skipped that version — the bug that
+            // stranded a phone on the prior build). Let the next config poll retry.
+            Log.e(TAG, "OTA download failed (transient; will retry)", t)
             report(OtaStatus(OtaPhase.FAILED, d.versionCode, "download: ${t.message}"))
             return
         }
@@ -86,6 +89,7 @@ class OtaUpdater(
         val actual = sha256Hex(apk)
         if (d.sha256.isNotBlank() && actual != d.sha256) {
             apk.delete()
+            config.lastOtaVersionCode = d.versionCode   // CONFIRMED bad binary — don't loop
             report(OtaStatus(OtaPhase.FAILED, d.versionCode, "sha256 mismatch"))
             return
         }
@@ -93,10 +97,12 @@ class OtaUpdater(
         report(OtaStatus(OtaPhase.INSTALLING, d.versionCode))
         try {
             install(apk)
+            config.lastOtaVersionCode = d.versionCode   // attempted; success confirmed by restart
             // Success is confirmed asynchronously via OtaInstallReceiver / a
             // restart into the new versionCode; mark INSTALLED optimistically.
             report(OtaStatus(OtaPhase.INSTALLED, d.versionCode))
         } catch (t: Throwable) {
+            config.lastOtaVersionCode = d.versionCode   // install rejected (e.g. signature) — don't loop
             Log.e(TAG, "OTA install failed", t)
             report(OtaStatus(OtaPhase.FAILED, d.versionCode, "install: ${t.message}"))
         }
