@@ -1678,7 +1678,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                          - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
         return templates.TemplateResponse(
             request, "replay.html",
+            # no_auto_refresh: /replay is an interactive form (it polls job status via
+            # its own JS), so the base meta-refresh must NOT reload it — that reset the
+            # device picker back to the first sensor every cycle.
             {"cfg": cfg, "principal": p, "devices": devs, "default_start": default_start,
+             "no_auto_refresh": True,
+             # Production validator thresholds (live cascade_SF v2) — the form defaults.
+             "prod_thr": {"stage1": 0.0, "stage2": 0.0, "corr": 0.2},
              "backends": [{"key": k, "label": v["label"]} for k, v in BACKENDS.items()],
              "replay_enabled": replay.enabled, "max_hours": cfg.replay_max_hours,
              "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
@@ -1688,7 +1694,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/replay/run")
     async def replay_run(request: Request, device: str = Form(...),
                          start_utc: str = Form(...), hours: float = Form(1.0),
-                         backend: str = Form("randomforest")):
+                         backend: str = Form("randomforest"),
+                         stage1: float | None = Form(None), stage2: float | None = Form(None),
+                         corr: float | None = Form(None)):
         p = await require(request)
         if not replay.enabled:
             raise HTTPException(status_code=503, detail="replay not enabled")
@@ -1700,7 +1708,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         start = start_utc.strip()
         if start and not start.endswith("Z") and "+" not in start:
             start += "Z"
-        job = await replay.start(device, start, hours, backend)
+        job = await replay.start(device, start, hours, backend,
+                                 stage1=stage1, stage2=stage2, corr=corr)
         log.info("user=%s replay device=%s start=%s hours=%s backend=%s job=%s",
                  p.email, device, start_utc, hours, backend, job.id)
         await auth.audit.record(actor=p.email, action="replay", target=device,

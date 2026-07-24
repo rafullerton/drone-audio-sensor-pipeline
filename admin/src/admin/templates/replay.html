@@ -29,15 +29,27 @@
                 {% for b in backends %}<option value="{{ b.key }}">{{ b.label }}</option>{% endfor %}
             </select>
         </label>
+        <label title="high/low correlation threshold — production default">corr
+            <input type="number" name="corr" value="{{ prod_thr.corr }}" min="0" max="1" step="0.05">
+        </label>
+        <label title="tp_model stage-1 threshold — production default">stage 1
+            <input type="number" name="stage1" value="{{ prod_thr.stage1 }}" min="0" max="1" step="0.01">
+        </label>
+        <label title="tp_model stage-2 threshold — production default">stage 2
+            <input type="number" name="stage2" value="{{ prod_thr.stage2 }}" min="0" max="1" step="0.01">
+        </label>
         <button type="submit" id="run-btn">Run GANON</button>
     </form>
+    <p class="hint">corr / stage 1 / stage 2 default to the <strong>live production</strong> validator values; change any to replay under different thresholds.</p>
     {% if not devices %}<p class="hint">No stations with archived audio are visible to you yet.</p>{% endif %}
 
     <div id="replay-status" class="replay-status" style="display:none;"></div>
-    <table class="grid" id="replay-results" style="display:none;">
-        <thead><tr><th>Time / offset</th><th>corr</th><th>prob_tp</th><th>freq band (Hz)</th><th>chunk</th></tr></thead>
-        <tbody></tbody>
-    </table>
+    <div id="replay-results" class="replay-dets" style="display:none;"></div>
+    <style>
+      .replay-dets .det{border:1px solid var(--line,#2a3352);border-radius:6px;margin:4px 0;padding:4px 10px;background:var(--panel,#131a2e)}
+      .replay-dets summary{cursor:pointer;font-variant-numeric:tabular-nums;font-size:12.5px}
+      .replay-dets pre{overflow-x:auto;font-size:11px;line-height:1.45;background:#0d1117;color:#d6deeb;padding:8px 10px;border-radius:6px;margin:6px 0 2px}
+    </style>
     {% endif %}
 </section>
 
@@ -46,8 +58,7 @@
   var form = document.getElementById('replay-form');
   if (!form) return;
   var statusEl = document.getElementById('replay-status');
-  var table = document.getElementById('replay-results');
-  var tbody = table.querySelector('tbody');
+  var results = document.getElementById('replay-results');
   var btn = document.getElementById('run-btn');
   var timer = null;
 
@@ -72,17 +83,21 @@
     }
     statusEl.innerHTML = s;
     statusEl.style.display = 'block';
+    var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
     if (job.decisions && job.decisions.length) {
-      tbody.innerHTML = job.decisions.map(function (d) {
-        return '<tr><td>' + fmtTime(d) + '</td><td>' + (d.correlation != null ? d.correlation : '—') +
-          '</td><td>' + (d.prob_tp != null ? d.prob_tp : '—') + '</td><td>' +
-          (d.min_freq_hz != null ? d.min_freq_hz + '–' + d.max_freq_hz : '—') +
-          '</td><td>' + (d.chunk_idx != null ? d.chunk_idx : '—') + '</td></tr>';
+      results.innerHTML = job.decisions.map(function (d) {
+        var band = d.min_freq_hz != null ? d.min_freq_hz + '–' + d.max_freq_hz + ' Hz' : '—';
+        var summary = esc(fmtTime(d)) + ' · corr <b>' + (d.correlation != null ? d.correlation : '—') +
+          '</b> · prob_tp <b>' + (d.prob_tp != null ? d.prob_tp : '—') + '</b> · ' + esc(band) +
+          (d.platform ? ' · ' + esc(d.platform) : '') +
+          (d.chunk_idx != null ? ' · chunk ' + d.chunk_idx : '');
+        return '<details class="det"><summary>' + summary + '</summary><pre>' +
+          esc(JSON.stringify(d, null, 2)) + '</pre></details>';
       }).join('');
-      table.style.display = 'table';
+      results.style.display = 'block';
     } else if (job.status === 'done') {
-      tbody.innerHTML = '<tr><td colspan="5">No detections in this window.</td></tr>';
-      table.style.display = 'table';
+      results.innerHTML = '<p class="hint">No detections in this window.</p>';
+      results.style.display = 'block';
     }
     // Run log — keep it visible AFTER completion too (don't wipe the output the
     // operator was watching the instant the script finishes).
@@ -105,7 +120,7 @@
   form.addEventListener('submit', function (e) {
     e.preventDefault();
     if (timer) clearTimeout(timer);
-    table.style.display = 'none'; tbody.innerHTML = '';
+    results.style.display = 'none'; results.innerHTML = '';
     btn.disabled = true; btn.textContent = 'Running…';
     statusEl.style.display = 'block'; statusEl.innerHTML = 'Starting…';
     fetch('/replay/run', { method: 'POST', body: new FormData(form) })

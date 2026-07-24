@@ -64,6 +64,9 @@ class Job:
     proc_s: float = 0.0          # GANON-reported compute seconds
     error: str = ""
     log_tail: list = field(default_factory=list)
+    stage1: float | None = None   # tp_model stage-1 threshold override (None = backend config)
+    stage2: float | None = None   # tp_model stage-2 threshold override
+    corr: float | None = None     # high/low correlation threshold override
 
     def metrics(self) -> dict:
         """Speed/throughput metrics for backend comparison."""
@@ -87,6 +90,7 @@ class Job:
             "started_ms": self.started_ms, "finished_ms": self.finished_ms,
             "decisions": self.decisions, "blobs": self.blobs, "fires": self.fires,
             "error": self.error, "log_tail": self.log_tail[-12:],
+            "stage1": self.stage1, "stage2": self.stage2, "corr": self.corr,
             "metrics": self.metrics(),
         }
 
@@ -138,12 +142,15 @@ class ReplayRunner:
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
-    async def start(self, device: str, start_utc: str, hours: float, backend: str) -> Job:
+    async def start(self, device: str, start_utc: str, hours: float, backend: str,
+                    stage1: float | None = None, stage2: float | None = None,
+                    corr: float | None = None) -> Job:
         if backend not in BACKENDS:
             backend = "cascade"
         hours = max(0.0, min(float(hours), self._cfg.replay_max_hours))
         job = Job(id=uuid.uuid4().hex[:12], device=device, start_utc=start_utc,
-                  hours=hours, backend=backend, started_ms=int(time.time() * 1000))
+                  hours=hours, backend=backend, started_ms=int(time.time() * 1000),
+                  stage1=stage1, stage2=stage2, corr=corr)
         self._jobs[job.id] = job
         self._prune()
         asyncio.create_task(self._run(job))
@@ -178,6 +185,29 @@ class ReplayRunner:
             env["BLOB_CONNECTION_STRING"] = self._cfg.replay_blob_connection_string
         return env
 
+    def _apply_overrides(self, job: "Job", out: str, env: dict) -> None:
+        """If the operator set stage1/stage2/corr, generate a per-job detection config
+        (the selected backend's config + those threshold overrides) in the job's temp
+        dir and point GANON at it. Keeps GANON code untouched — just a generated JSON."""
+        if job.stage1 is None and job.stage2 is None and job.corr is None:
+            return
+        base = os.path.join(self._cfg.replay_pkg_root, BACKENDS[job.backend]["detection_config"])
+        try:
+            with open(base) as f:
+                dc = json.load(f)
+            if job.stage1 is not None:
+                dc["tp_model_stage1_threshold"] = job.stage1
+            if job.stage2 is not None:
+                dc["tp_model_stage2_threshold"] = job.stage2
+            if job.corr is not None:
+                dc["high_threshold"] = dc["low_threshold"] = job.corr
+            cfgpath = os.path.join(out, "override_detection_config.json")
+            with open(cfgpath, "w") as f:
+                json.dump(dc, f)
+            env["GANON_DETECTION_CONFIG"] = cfgpath   # abs path; GANON _abs() passes it through
+        except Exception as e:  # noqa: BLE001
+            log.warning("replay job %s: override config failed: %s", job.id, e)
+
     async def _run(self, job: Job) -> None:
         async with self._sema:
             out = tempfile.mkdtemp(prefix=f"replay-{job.id}-")
@@ -185,10 +215,12 @@ class ReplayRunner:
             cmd = [self._cfg.replay_python, script,
                    "--device", job.device, "--start", job.start_utc,
                    "--hours", str(job.hours), "--out", out, "--yes"]
+            env = self._env_for(job.backend)
+            self._apply_overrides(job, out, env)   # generate override config if stage1/2/corr set
             log.info("replay job %s: %s", job.id, " ".join(cmd[2:]))
             try:
                 proc = await asyncio.create_subprocess_exec(
-                    *cmd, env=self._env_for(job.backend),
+                    *cmd, env=env,
                     # GANON resolves its config/bank by RELATIVE path, so run from
                     # the pkg dir (same as wrapper_ganon_cli.bash). --out is absolute.
                     cwd=self._cfg.replay_pkg_root,
