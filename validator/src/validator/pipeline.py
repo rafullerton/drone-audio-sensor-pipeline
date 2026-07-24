@@ -92,17 +92,27 @@ class Validator:
             # scores ~window_bursts x 5 s. Done synchronously (no await between the
             # cache read + update) so concurrent same-device candidates can't race.
             window = pcm
+            # Capture time of the window's first sample. GANON's start/end_seconds
+            # are offsets into `window`, so a downstream reader (QST) needs this
+            # anchor to turn them into wall-clock times. Defaults to this burst;
+            # becomes the prepended burst's captured_ms when we stitch.
+            window_start_ms = int(cand.fields.get(b"captured_ms", b"0") or 0)
             if self._cfg.window_bursts >= 2 and getattr(pcm, "size", 0):
-                cap = int(cand.fields.get(b"captured_ms", b"0") or 0)
+                cap = window_start_ms
                 prev = self._prev_burst.get(dev)
                 if prev is not None:
                     pcap, ppcm = prev
                     gap = cap - pcap
                     if 0 < gap <= self._cfg.window_max_gap_ms and getattr(ppcm, "dtype", None) == pcm.dtype:
                         window = np.concatenate([ppcm, pcm])
+                        window_start_ms = pcap  # window now starts at the prev burst
                 self._prev_burst[dev] = (cap, pcm)
             async with self._sem:  # bound heavy validator work
                 result = await asyncio.to_thread(self._validator.validate, window, sr)
+            # Carry the window anchor alongside GANON's relative start/end_seconds
+            # so it publishes with them (empty extra for Kilo/mock -> untouched).
+            if getattr(result, "extra", None):
+                result.extra["window_start_ms"] = window_start_ms
             did = cand.fields.get(b"detection_id", b"?").decode()[:8]
             # Per-candidate audio fingerprint — sr/samples/RMS surface capture
             # differences between sensors (e.g. one phone quiet, wrong rate, or
