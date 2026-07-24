@@ -1,0 +1,358 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -40 1680 900" font-family="system-ui,Segoe UI,Helvetica,Arial,sans-serif">
+<defs><marker id="ah" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#5f6368"/></marker></defs>
+<rect x="-20" y="-40" width="1680" height="900" fill="#ffffff"/>
+<text x="4" y="-6" font-size="22" font-weight="700" fill="#202124">Drone Audio Sensor Pipeline — Azure Government — STRIDE data flow</text>
+<text x="4" y="14" font-size="12" fill="#5f6368">OWASP Threat Dragon model · 25 elements · 34 flows · 3 trust boundaries · numbered chips = individual threats (see THREATS.md), colored by severity · rendered from the .json</text>
+<path d="M 210,20 L 215,300 L 205,520 L 210,780" fill="none" stroke="#c0392b" stroke-width="2" stroke-dasharray="10 6" opacity="0.8"/>
+<text x="211" y="520" font-size="12" font-style="italic" fill="#c0392b" font-weight="600">Public Internet / Edge  →  Azure Gov ingress</text>
+<path d="M 1440,20 L 1445,300 L 1435,560 L 1440,800" fill="none" stroke="#c0392b" stroke-width="2" stroke-dasharray="10 6" opacity="0.8"/>
+<text x="1441" y="560" font-size="12" font-style="italic" fill="#c0392b" font-weight="600">External operators  →  cloud</text>
+<path d="M 900,660 L 1100,665 L 1300,655 L 1440,660" fill="none" stroke="#c0392b" stroke-width="2" stroke-dasharray="10 6" opacity="0.8"/>
+<text x="1306" y="655" font-size="12" font-style="italic" fill="#c0392b" font-weight="600">Co-tenant (QST) boundary</text>
+<line x1="194" y1="122" x2="296" y2="118" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="116" y="112" width="258" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="245" y="122" font-size="9" fill="#3c4043" text-anchor="middle">signed audio burst (HTTPS/JWS, 16k 5s FLAC)</text>
+<line x1="194" y1="164" x2="300" y2="216" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="139" y="182" width="216" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="247" y="192" font-size="9" fill="#3c4043" text-anchor="middle">signed /v1/* (enroll·rotate·SoH·OTA)</text>
+<line x1="194" y1="605" x2="976" y2="307" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="426" y="448" width="318" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="585" y="458" font-size="9" fill="#3c4043" text-anchor="middle">signed /v1/detections + /v1/segments (bypass cascade)</text>
+<line x1="194" y1="381" x2="236" y2="384" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="122" y="375" width="186" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="215" y="385" font-size="9" fill="#3c4043" text-anchor="middle">zip{json,wav} (blob SAS / HTTP)</text>
+<line x1="384" y1="390" x2="436" y2="390" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="347" y="382" width="126" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="410" y="392" font-size="9" fill="#3c4043" text-anchor="middle">enqueue 1 event / zip</text>
+<line x1="584" y1="415" x2="776" y2="479" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="617" y="439" width="126" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="680" y="449" font-size="9" fill="#3c4043" text-anchor="middle">dequeue (KEDA scaled)</text>
+<line x1="890" y1="466" x2="1025" y2="314" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="822" y="382" width="270" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="958" y="392" font-size="9" fill="#3c4043" text-anchor="middle">5 s FLAC bursts → ring (US→quad / OCONUS→owa)</text>
+<line x1="454" y1="133" x2="976" y2="255" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="646" y="186" width="138" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="715" y="196" font-size="9" fill="#3c4043" text-anchor="middle">XADD burst to site ring</text>
+<line x1="464" y1="257" x2="1216" y2="273" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="765" y="257" width="150" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="840" y="267" font-size="9" fill="#3c4043" text-anchor="middle">device_keys / soh_history</text>
+<line x1="976" y1="240" x2="701" y2="124" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="802" y="174" width="72" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="838" y="184" font-size="9" fill="#3c4043" text-anchor="middle">audio_bursts</text>
+<line x1="701" y1="124" x2="976" y2="240" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="778" y="174" width="120" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="838" y="184" font-size="9" fill="#3c4043" text-anchor="middle">detection_candidates</text>
+<line x1="1013" y1="236" x2="876" y2="124" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="914" y="172" width="60" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="944" y="182" font-size="9" fill="#3c4043" text-anchor="middle">candidates</text>
+<line x1="876" y1="124" x2="1013" y2="236" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="884" y="172" width="120" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="944" y="182" font-size="9" fill="#3c4043" text-anchor="middle">confirmed detections</text>
+<line x1="976" y1="307" x2="874" y2="345" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="877" y="318" width="96" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="925" y="328" font-size="9" fill="#3c4043" text-anchor="middle">audio_bursts_owa</text>
+<line x1="874" y1="345" x2="976" y2="307" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="844" y="318" width="162" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="925" y="328" font-size="9" fill="#3c4043" text-anchor="middle">detections (direct publish)</text>
+<line x1="976" y1="307" x2="464" y2="503" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="660" y="397" width="120" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="720" y="407" font-size="9" fill="#3c4043" text-anchor="middle">audio tap (parallel)</text>
+<line x1="464" y1="503" x2="976" y2="307" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="666" y="397" width="108" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="720" y="407" font-size="9" fill="#3c4043" text-anchor="middle">voice:&lt;id&gt; verdict</text>
+<line x1="982" y1="314" x2="698" y2="456" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="759" y="377" width="162" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="840" y="387" font-size="9" fill="#3c4043" text-anchor="middle">audio_bursts (grp archiver)</text>
+<line x1="1013" y1="314" x2="671" y2="596" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="794" y="447" width="96" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="842" y="457" font-size="9" fill="#3c4043" text-anchor="middle">audio_bursts_owa</text>
+<line x1="704" y1="497" x2="976" y2="503" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="756" y="492" width="168" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="840" y="502" font-size="9" fill="#3c4043" text-anchor="middle">hourly FLAC (voice-stripped)</text>
+<line x1="704" y1="468" x2="1216" y2="302" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="921" y="377" width="78" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="960" y="387" font-size="9" fill="#3c4043" text-anchor="middle">audio_catalog</text>
+<line x1="704" y1="608" x2="976" y2="529" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="789" y="561" width="102" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="840" y="571" font-size="9" fill="#3c4043" text-anchor="middle">hourly FLAC (owa)</text>
+<line x1="1059" y1="236" x2="1056" y2="154" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1028" y="187" width="60" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1058" y="197" font-size="9" fill="#3c4043" text-anchor="middle">detections</text>
+<line x1="1056" y1="154" x2="1059" y2="236" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1024" y="187" width="66" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1058" y="197" font-size="9" fill="#3c4043" text-anchor="middle">tracks:live</text>
+<line x1="1104" y1="236" x2="1231" y2="124" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1138" y="172" width="60" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1168" y="182" font-size="9" fill="#3c4043" text-anchor="middle">detections</text>
+<line x1="1344" y1="91" x2="1466" y2="94" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1366" y="85" width="78" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1405" y="95" font-size="9" fill="#3c4043" text-anchor="middle">CoT XML (TCP)</text>
+<line x1="1103" y1="314" x2="1237" y2="436" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1068" y="367" width="204" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1170" y="377" font-size="9" fill="#3c4043" text-anchor="middle">live detections / sensors / tracks</text>
+<line x1="1296" y1="314" x2="1284" y2="436" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1218" y="367" width="144" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1290" y="377" font-size="9" fill="#3c4043" text-anchor="middle">detections / SoH / audit</text>
+<line x1="1144" y1="494" x2="1196" y2="486" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1071" y="482" width="198" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1170" y="492" font-size="9" fill="#3c4043" text-anchor="middle">rd-playback (private, auth-gated)</text>
+<line x1="1475" y1="364" x2="1349" y2="436" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1310" y="392" width="204" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1412" y="402" font-size="9" fill="#3c4043" text-anchor="middle">HTTPS login (Argon2id / Entra SSO)</text>
+<line x1="1078" y1="314" x2="1257" y2="696" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1066" y="497" width="204" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1168" y="507" font-size="9" fill="#3c4043" text-anchor="middle">LIVE spectrogram tap (XREAD rings)</text>
+<line x1="1298" y1="314" x2="1277" y2="696" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1216" y="497" width="144" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1288" y="507" font-size="9" fill="#3c4043" text-anchor="middle">shared detections (read)</text>
+<line x1="1134" y1="748" x2="1196" y2="742" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1075" y="737" width="180" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1165" y="747" font-size="9" fill="#3c4043" text-anchor="middle">qst_users / audit / signatures</text>
+<line x1="1466" y1="735" x2="1354" y2="735" stroke="#5f6368" stroke-width="1.3" marker-end="url(#ah)" opacity="0.75"/>
+<rect x="1362" y="727" width="96" height="14" rx="3" fill="#ffffff" opacity="0.82"/>
+<text x="1410" y="737" font-size="9" fill="#3c4043" text-anchor="middle">HTTPS / WS login</text>
+<rect x="40" y="90" width="150" height="70" rx="3" fill="#eceff1" stroke="#5f6368" stroke-width="1.6"/>
+<text x="115.0" y="118" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Field Sensor Phone</text>
+<text x="115.0" y="132" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(Android GRANITE/BENCH)</text>
+<circle cx="190" cy="90" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="190" y="91" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">3</text>
+<circle cx="94" cy="173" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="94" y="174" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<text x="105" y="174" font-size="7.5" fill="#3c4043" dominant-baseline="middle">S</text>
+<circle cx="115" cy="173" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="115" y="174" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<text x="126" y="174" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<circle cx="136" cy="173" r="8.5" fill="#7f8c8d" stroke="#fff" stroke-width="1"/>
+<text x="136" y="174" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">3</text>
+<text x="147" y="174" font-size="7.5" fill="#3c4043" dominant-baseline="middle">R</text>
+<rect x="40" y="340" width="150" height="70" rx="3" fill="#eceff1" stroke="#5f6368" stroke-width="1.6"/>
+<text x="115.0" y="368" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Gov Feed Provider</text>
+<text x="115.0" y="382" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(RedVox / ENSCO)</text>
+<circle cx="190" cy="340" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="190" y="341" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="104" cy="423" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="104" y="424" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">4</text>
+<text x="116" y="424" font-size="7.5" fill="#3c4043" dominant-baseline="middle">S</text>
+<circle cx="126" cy="423" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="126" y="424" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">5</text>
+<text x="136" y="424" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<rect x="40" y="600" width="150" height="70" rx="3" fill="#eceff1" stroke="#5f6368" stroke-width="1.6"/>
+<text x="115.0" y="628" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Stillhouse Edge Sensor</text>
+<text x="115.0" y="642" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(on-device detect)</text>
+<circle cx="190" cy="600" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="190" y="601" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="104" cy="683" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="104" y="684" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">6</text>
+<text x="116" y="684" font-size="7.5" fill="#3c4043" dominant-baseline="middle">S</text>
+<circle cx="126" cy="683" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="126" y="684" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">7</text>
+<text x="136" y="684" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<rect x="1470" y="300" width="130" height="60" rx="3" fill="#eceff1" stroke="#5f6368" stroke-width="1.6"/>
+<text x="1535.0" y="330" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Ops / Admin User</text>
+<circle cx="1600" cy="300" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="1600" y="301" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="1535" cy="373" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="1535" y="374" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">8</text>
+<text x="1546" y="374" font-size="7.5" fill="#3c4043" dominant-baseline="middle">S</text>
+<rect x="1470" y="700" width="130" height="70" rx="3" fill="#eceff1" stroke="#5f6368" stroke-width="1.6"/>
+<text x="1535.0" y="728" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">QST Operator</text>
+<text x="1535.0" y="742" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(co-tenant)</text>
+<rect x="1470" y="60" width="130" height="70" rx="3" fill="#eceff1" stroke="#5f6368" stroke-width="1.6"/>
+<text x="1535.0" y="88" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">TAK Client</text>
+<text x="1535.0" y="102" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(consumer)</text>
+<circle cx="1600" cy="60" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="1600" y="61" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="1535" cy="143" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1535" y="144" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">9</text>
+<text x="1546" y="144" font-size="7.5" fill="#3c4043" dominant-baseline="middle">I</text>
+<ellipse cx="375.0" cy="115.0" rx="75.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="375.0" y="108" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Ingest — Site Router</text>
+<text x="375.0" y="122" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(FastAPI, verify JWS)</text>
+<circle cx="450" cy="80" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="450" y="81" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">3</text>
+<circle cx="354" cy="163" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="354" y="164" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">10</text>
+<text x="365" y="164" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<circle cx="375" cy="163" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="375" y="164" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">11</text>
+<text x="386" y="164" font-size="7.5" fill="#3c4043" dominant-baseline="middle">D</text>
+<circle cx="396" cy="163" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="396" y="164" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">12</text>
+<text x="407" y="164" font-size="7.5" fill="#3c4043" dominant-baseline="middle">E</text>
+<ellipse cx="380.0" cy="255.0" rx="80.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="380.0" y="248" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Signed Mgmt API</text>
+<text x="380.0" y="262" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">/v1/* (enroll·rotate·SoH·OTA)</text>
+<circle cx="460" cy="220" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="460" y="221" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="370" cy="303" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="370" y="304" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">13</text>
+<text x="380" y="304" font-size="7.5" fill="#3c4043" dominant-baseline="middle">E</text>
+<circle cx="390" cy="303" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="390" y="304" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">14</text>
+<text x="402" y="304" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<ellipse cx="310.0" cy="390.0" rx="70.0" ry="30.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="310.0" y="390" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">gov_receiver — Dispatch</text>
+<circle cx="380" cy="360" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="380" y="361" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="310" cy="433" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="310" y="434" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">15</text>
+<text x="321" y="434" font-size="7.5" fill="#3c4043" dominant-baseline="middle">D</text>
+<ellipse cx="855.0" cy="505.0" rx="75.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="855.0" y="498" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">gov-worker — Geo Router</text>
+<text x="855.0" y="512" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(KEDA, unzip)</text>
+<circle cx="930" cy="470" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="930" y="471" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="855" cy="553" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="855" y="554" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">16</text>
+<text x="866" y="554" font-size="7.5" fill="#3c4043" dominant-baseline="middle">S</text>
+<ellipse cx="620.0" cy="90.0" rx="80.0" ry="30.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="620.0" y="84" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Detector</text>
+<text x="620.0" y="96" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(Angels Envy / Specter-16k)</text>
+<circle cx="700" cy="60" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="700" y="61" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="620" cy="133" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="620" y="134" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">17</text>
+<text x="631" y="134" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<ellipse cx="835.0" cy="90.0" rx="75.0" ry="30.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="835.0" y="84" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Validator — GANON</text>
+<text x="835.0" y="96" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(quad only)</text>
+<circle cx="910" cy="60" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="910" y="61" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="835" cy="133" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="835" y="134" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">18</text>
+<text x="846" y="134" font-size="7.5" fill="#3c4043" dominant-baseline="middle">D</text>
+<ellipse cx="795.0" cy="375.0" rx="75.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="795.0" y="368" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Thrifty — OWA Detector</text>
+<text x="795.0" y="382" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(direct publish)</text>
+<circle cx="870" cy="340" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="870" y="341" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="784" cy="423" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="784" y="424" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">19</text>
+<text x="796" y="424" font-size="7.5" fill="#3c4043" dominant-baseline="middle">D</text>
+<circle cx="806" cy="423" r="8.5" fill="#7f8c8d" stroke="#fff" stroke-width="1"/>
+<text x="806" y="424" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">20</text>
+<text x="816" y="424" font-size="7.5" fill="#3c4043" dominant-baseline="middle">R</text>
+<ellipse cx="380.0" cy="535.0" rx="80.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="380.0" y="528" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Voice Filter — Silero VAD</text>
+<text x="380.0" y="542" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(PII sidecar)</text>
+<circle cx="460" cy="500" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="460" y="501" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="370" cy="583" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="370" y="584" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">21</text>
+<text x="380" y="584" font-size="7.5" fill="#3c4043" dominant-baseline="middle">I</text>
+<circle cx="390" cy="583" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="390" y="584" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">22</text>
+<text x="402" y="584" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<ellipse cx="620.0" cy="495.0" rx="80.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="620.0" y="488" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Archiver — quad</text>
+<text x="620.0" y="502" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(hourly FLAC, voice-strip)</text>
+<ellipse cx="630.0" cy="630.0" rx="70.0" ry="30.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="630.0" y="624" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Archiver-OWA</text>
+<text x="630.0" y="636" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(dedicated)</text>
+<rect x="980" y="240" width="160" height="70" fill="#fef7e0" stroke="none"/>
+<line x1="980" y1="240" x2="1140" y2="240" stroke="#f29900" stroke-width="2"/>
+<line x1="980" y1="310" x2="1140" y2="310" stroke="#f29900" stroke-width="2"/>
+<text x="1060.0" y="268" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Redis — rings / candidates</text>
+<text x="1060.0" y="282" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">/ detections / tracks</text>
+<circle cx="1140" cy="240" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="1140" y="241" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">3</text>
+<circle cx="1039" cy="323" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="1039" y="324" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">23</text>
+<text x="1050" y="324" font-size="7.5" fill="#3c4043" dominant-baseline="middle">I</text>
+<circle cx="1060" cy="323" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1060" y="324" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">24</text>
+<text x="1071" y="324" font-size="7.5" fill="#3c4043" dominant-baseline="middle">D</text>
+<circle cx="1081" cy="323" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1081" y="324" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">25</text>
+<text x="1092" y="324" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<rect x="1220" y="240" width="160" height="70" fill="#fef7e0" stroke="none"/>
+<line x1="1220" y1="240" x2="1380" y2="240" stroke="#f29900" stroke-width="2"/>
+<line x1="1220" y1="310" x2="1380" y2="310" stroke="#f29900" stroke-width="2"/>
+<text x="1300.0" y="268" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Cosmos DB</text>
+<text x="1300.0" y="282" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(detections·SoH·keys·audit)</text>
+<circle cx="1380" cy="240" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="1380" y="241" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="1290" cy="323" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="1290" y="324" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">26</text>
+<text x="1300" y="324" font-size="7.5" fill="#3c4043" dominant-baseline="middle">I</text>
+<circle cx="1310" cy="323" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1310" y="324" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">27</text>
+<text x="1322" y="324" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<rect x="980" y="470" width="160" height="70" fill="#fef7e0" stroke="none"/>
+<line x1="980" y1="470" x2="1140" y2="470" stroke="#f29900" stroke-width="2"/>
+<line x1="980" y1="540" x2="1140" y2="540" stroke="#f29900" stroke-width="2"/>
+<text x="1060.0" y="498" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Azure Blob — Archive</text>
+<text x="1060.0" y="512" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(FLAC + rd-playback)</text>
+<circle cx="1140" cy="470" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="1140" y="471" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="1050" cy="553" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="1050" y="554" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">28</text>
+<text x="1060" y="554" font-size="7.5" fill="#3c4043" dominant-baseline="middle">I</text>
+<circle cx="1070" cy="553" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1070" y="554" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">29</text>
+<text x="1082" y="554" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<rect x="440" y="360" width="140" height="60" fill="#fef7e0" stroke="none"/>
+<line x1="440" y1="360" x2="580" y2="360" stroke="#f29900" stroke-width="2"/>
+<line x1="440" y1="420" x2="580" y2="420" stroke="#f29900" stroke-width="2"/>
+<text x="510.0" y="384" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Storage Queue</text>
+<text x="510.0" y="396" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(gov-inbound-events)</text>
+<rect x="980" y="720" width="150" height="70" fill="#fef7e0" stroke="none"/>
+<line x1="980" y1="720" x2="1130" y2="720" stroke="#f29900" stroke-width="2"/>
+<line x1="980" y1="790" x2="1130" y2="790" stroke="#f29900" stroke-width="2"/>
+<text x="1055.0" y="748" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Cosmos qst_*</text>
+<text x="1055.0" y="762" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(users·audit·signatures)</text>
+<ellipse cx="1055.0" cy="115.0" rx="75.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="1055.0" y="108" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Bloodhound Tracker</text>
+<text x="1055.0" y="122" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(multi-sensor fusion)</text>
+<circle cx="1130" cy="80" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="1130" y="81" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="1055" cy="163" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1055" y="164" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">30</text>
+<text x="1066" y="164" font-size="7.5" fill="#3c4043" dominant-baseline="middle">T</text>
+<ellipse cx="1270.0" cy="90.0" rx="70.0" ry="30.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="1270.0" y="84" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">tak_publisher</text>
+<text x="1270.0" y="96" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(→ CoT XML / TCP)</text>
+<circle cx="1340" cy="60" r="11" fill="#e67e22" stroke="#fff" stroke-width="1.5"/>
+<text x="1340" y="61" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">1</text>
+<circle cx="1270" cy="133" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1270" y="134" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">31</text>
+<text x="1281" y="134" font-size="7.5" fill="#3c4043" dominant-baseline="middle">S</text>
+<ellipse cx="1280.0" cy="475.0" rx="80.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="1280.0" y="468" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">Admin Web App</text>
+<text x="1280.0" y="482" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(ops dashboard + TAK tab)</text>
+<circle cx="1360" cy="440" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="1360" y="441" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">3</text>
+<circle cx="1259" cy="523" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="1259" y="524" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">32</text>
+<text x="1270" y="524" font-size="7.5" fill="#3c4043" dominant-baseline="middle">E</text>
+<circle cx="1280" cy="523" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1280" y="524" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">33</text>
+<text x="1291" y="524" font-size="7.5" fill="#3c4043" dominant-baseline="middle">I</text>
+<circle cx="1301" cy="523" r="8.5" fill="#7f8c8d" stroke="#fff" stroke-width="1"/>
+<text x="1301" y="524" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">34</text>
+<text x="1312" y="524" font-size="7.5" fill="#3c4043" dominant-baseline="middle">R</text>
+<ellipse cx="1275.0" cy="735.0" rx="75.0" ry="35.0" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.6"/>
+<text x="1275.0" y="728" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">QST Backend API</text>
+<text x="1275.0" y="742" font-size="11" font-weight="600" fill="#202124" text-anchor="middle" dominant-baseline="middle">(co-tenant)</text>
+<circle cx="1350" cy="700" r="11" fill="#c0392b" stroke="#fff" stroke-width="1.5"/>
+<text x="1350" y="701" font-size="11" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">2</text>
+<circle cx="1264" cy="783" r="8.5" fill="#c0392b" stroke="#fff" stroke-width="1"/>
+<text x="1264" y="784" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">35</text>
+<text x="1276" y="784" font-size="7.5" fill="#3c4043" dominant-baseline="middle">I</text>
+<circle cx="1286" cy="783" r="8.5" fill="#e67e22" stroke="#fff" stroke-width="1"/>
+<text x="1286" y="784" font-size="9" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">36</text>
+<text x="1296" y="784" font-size="7.5" fill="#3c4043" dominant-baseline="middle">S</text>
+<text x="4" y="806" font-size="11" font-weight="700" fill="#3c4043">Legend</text>
+<ellipse cx="14" cy="822" rx="12" ry="8" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.5"/>
+<text x="34" y="826" font-size="11" fill="#3c4043">Process</text>
+<rect x="92.4" y="814" width="24" height="16" fill="#fef7e0"/>
+<line x1="92.4" y1="814" x2="116.4" y2="814" stroke="#f29900" stroke-width="2"/>
+<line x1="92.4" y1="830" x2="116.4" y2="830" stroke="#f29900" stroke-width="2"/>
+<text x="124.4" y="826" font-size="11" fill="#3c4043">Data store</text>
+<rect x="204.4" y="814" width="24" height="16" rx="2" fill="#eceff1" stroke="#5f6368" stroke-width="1.5"/>
+<text x="236.4" y="826" font-size="11" fill="#3c4043">External actor</text>
+<line x1="345.20000000000005" y1="822" x2="369.20000000000005" y2="822" stroke="#c0392b" stroke-width="2" stroke-dasharray="8 5"/>
+<text x="377.20000000000005" y="826" font-size="11" fill="#3c4043">Trust boundary</text>
+<circle cx="496.00000000000006" cy="822" r="9" fill="#c0392b"/><text x="496.00000000000006" y="823" font-size="10" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="middle">N</text>
+<text x="510.00000000000006" y="826" font-size="11" fill="#3c4043">threat count (color = max severity)</text>
+</svg>
