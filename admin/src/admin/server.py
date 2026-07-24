@@ -1603,6 +1603,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     except Exception:  # noqa: BLE001
                         a_ms = None
                 aud_age = int(now - a_ms / 1000) if a_ms else None
+                # `location` can arrive as a stringified object (some phones send its
+                # Kotlin toString() "{lat=…, lon=…}" instead of JSON) — guard so a
+                # non-dict value never 500s the whole /api/soh/status request.
+                _loc = d.get("location")
+                _loc = _loc if isinstance(_loc, dict) else {}
                 devices.append({
                     "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
                     "bt": bt, "amb": air,
@@ -1628,8 +1633,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # Last GPS fix time + accuracy (from the location object the phone
                     # reports). loc_ms is the fix timestamp, distinct from the SoH
                     # time — a held GPS fix can be older than the heartbeat.
-                    "loc_ms": (d.get("location") or {}).get("ts"),
-                    "loc_acc": (d.get("location") or {}).get("accM"),
+                    "loc_ms": _loc.get("ts"),
+                    "loc_acc": _loc.get("accM"),
                 })
             devices.sort(key=lambda x: str(x["id"]))
             air_val = round(sum(livevals) / len(livevals), 1) if livevals else None
