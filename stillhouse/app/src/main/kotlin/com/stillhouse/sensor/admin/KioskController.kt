@@ -59,10 +59,18 @@ class KioskController(private val context: Context) {
             }.onFailure { Log.w(TAG, "setKeyguardDisabled failed: ${it.message}") }
         }
 
-        // Keep screen on whenever the device is on any charger (AC=1, USB=2, wireless=4 → 7=all).
+        // Do NOT keep the screen on while charging — let the display sleep on its
+        // timeout (capture runs on a PARTIAL_WAKE_LOCK, independent of the screen).
         runCatching {
-            mgr.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "7")
+            mgr.setGlobalSetting(admin, Settings.Global.STAY_ON_WHILE_PLUGGED_IN, "0")
         }.onFailure { Log.w(TAG, "setGlobalSetting STAY_ON_WHILE_PLUGGED_IN failed: ${it.message}") }
+
+        // Cap the display timeout at 60 s. Best-effort: a Device Owner holding
+        // WRITE_SETTINGS can write it; if the platform refuses, the screen still
+        // sleeps on its default (we no longer force it on).
+        runCatching {
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 60_000)
+        }.onFailure { Log.w(TAG, "set SCREEN_OFF_TIMEOUT failed: ${it.message}") }
 
         // Seal the lock-task surface: strip status bar, nav bar, and global-action menu
         // so there is no UI path out of the kiosk. API 28+ only; silently skipped below.

@@ -16,8 +16,8 @@ android {
         applicationId = "com.stillhouse.sensor"
         minSdk = 28
         targetSdk = 34
-        versionCode = 7
-        versionName = "SH 1.7"
+        versionCode = 10
+        versionName = "SH 1.10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Provisioning baked at build time (gradle -P). Only the ingest URL is
@@ -48,14 +48,18 @@ android {
 
     // Two distributions (mirror phone/): USB/ADB provisioning vs Knox MDM.
     //   standard -> assembleStandardRelease  (USB kit; debug-signable with -PdebugSign)
-    //   knox     -> assembleKnoxRelease       (Knox Mobile Enrollment; separate
-    //               applicationId + innocuous "Connectivity Agent" label)
+    //   knox     -> assembleKnoxRelease       (Knox Mobile Enrollment; distinct
+    //               applicationId com.stillhouse.agent, label "Stillhouse")
     flavorDimensions += "distribution"
     productFlavors {
         create("standard") { dimension = "distribution" }
         create("knox") {
             dimension = "distribution"
-            applicationId = "com.connectivity.agent"
+            // Own the com.stillhouse.* namespace (matches the standard flavor).
+            // The label is openly "Stillhouse" now, so the old innocuous
+            // com.connectivity.agent id bought nothing; no Knox unit was ever
+            // enrolled on it (Stillhouse fleet is USB/standard).
+            applicationId = "com.stillhouse.agent"
         }
     }
 

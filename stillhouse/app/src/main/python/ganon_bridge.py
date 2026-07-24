@@ -74,7 +74,7 @@ def _install_numpy_gate():
         gc.joblib.load = patched_load
 
 
-def init(detection_config="drone_8.2WAV.json",
+def init(detection_config="cascade_SF_drone_8.2WAV_stage10.0_stage20.0.json",
          template_bank="templates_shaw_drones_2temps.npz",
          config="ganon_config_8.2s.json"):
     """Load config + detection config + template bank ONCE, and install the

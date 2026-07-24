@@ -85,6 +85,26 @@ class AppConfig private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_SETUP_COMPLETE, false)
         set(value) = prefs.edit { putBoolean(KEY_SETUP_COMPLETE, value) }
 
+    // Kiosk (lock-task) on/off — cloud-toggleable via signed device-config
+    // ("kiosk_enabled"). Default TRUE (fail-safe to kiosk). When false the app
+    // stays Device-Owner (OTA/streaming intact) but does not lock the launcher,
+    // so an operator can use Settings/Wi-Fi to debug.
+    var kioskEnabled: Boolean
+        get() = prefs.getBoolean(KEY_KIOSK_ENABLED, true)
+        set(value) = prefs.edit { putBoolean(KEY_KIOSK_ENABLED, value) }
+
+    // Last OTA attempt outcome, surfaced in SoH so a stuck update is diagnosable
+    // remotely (the old IoT twin sink is decommissioned). phase/error/targetVc.
+    var lastOtaPhase: String
+        get() = prefs.getString(KEY_OTA_PHASE, "")!!
+        set(value) = prefs.edit { putString(KEY_OTA_PHASE, value) }
+    var lastOtaError: String
+        get() = prefs.getString(KEY_OTA_ERROR, "")!!
+        set(value) = prefs.edit { putString(KEY_OTA_ERROR, value) }
+    var lastOtaTargetVc: Int
+        get() = prefs.getInt(KEY_OTA_TARGET_VC, 0)
+        set(value) = prefs.edit { putInt(KEY_OTA_TARGET_VC, value) }
+
     var lastRebootMs: Long
         get() = prefs.getLong(KEY_LAST_REBOOT_MS, 0L)
         set(value) = prefs.edit { putLong(KEY_LAST_REBOOT_MS, value) }
@@ -188,6 +208,10 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_LAST_COMMAND = "last_command_id"
         private const val KEY_LAST_OTP = "last_consumed_otp"
         private const val KEY_IOT_ENABLED = "iot_enabled"
+        private const val KEY_KIOSK_ENABLED = "kiosk_enabled"
+        private const val KEY_OTA_PHASE = "last_ota_phase"
+        private const val KEY_OTA_ERROR = "last_ota_error"
+        private const val KEY_OTA_TARGET_VC = "last_ota_target_vc"
 
         @Volatile private var instance: AppConfig? = null
 
