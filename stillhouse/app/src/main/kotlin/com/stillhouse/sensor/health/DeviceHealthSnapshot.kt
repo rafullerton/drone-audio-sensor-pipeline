@@ -157,6 +157,11 @@ object DeviceHealthSnapshot {
                     "lat" to location.latitude,
                     "lon" to location.longitude,
                     "altitude" to location.altitude,
+                    // Fix time + accuracy so the dashboard can show "last GPS fix"
+                    // age (distinct from SoH time — a held fix can be older) and
+                    // flag coarse network fixes vs. real GPS.
+                    "ts" to location.timestampMs,
+                    "accM" to location.accuracyM,
                 ))
             }
         }
