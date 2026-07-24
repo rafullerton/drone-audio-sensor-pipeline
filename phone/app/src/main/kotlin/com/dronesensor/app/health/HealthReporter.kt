@@ -73,6 +73,24 @@ class HealthReporter(
         }
     }
 
+    /** Post one signed SoH immediately, out-of-band from the [intervalMs] loop —
+     *  used right after a forced GPS fix (`locate` command) so the fresh, accurate
+     *  coord reaches the dashboard at once instead of waiting up to a full cycle. */
+    fun reportNow() {
+        scope.launch {
+            val location = locationProvider?.state?.value
+            val reportedSoh = DeviceHealthSnapshot.reportedSoh(
+                context, location, CrashReporter.take(context),
+                captureActive = producer.isActive.value,
+                captureRestarts = watchdog?.restartCount?.value,
+                captureEscalations = watchdog?.escalationCount?.value,
+                captureRecycles = watchdog?.recycleCount?.value,
+                audioInput = producer.audioInput.value,
+            )
+            runCatching { sohUploader.post(reportedSoh, System.currentTimeMillis(), location) }
+        }
+    }
+
     fun stop() {
         job?.cancel()
         job = null

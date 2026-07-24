@@ -11,6 +11,7 @@ sealed class DeviceCommand {
     data object Wipe : DeviceCommand()
     data class SetState(val state: String) : DeviceCommand()
     data object Reboot : DeviceCommand()
+    data object Locate : DeviceCommand()   // force a fresh high-accuracy GPS fix
     data class Unknown(val name: String) : DeviceCommand()
 
     companion object {
@@ -21,6 +22,7 @@ sealed class DeviceCommand {
             return when ((name ?: body.optString("command")).lowercase()) {
                 "wipe", "wipe_device", "revoke" -> Wipe
                 "reboot" -> Reboot
+                "locate", "gps", "gps_fix", "fix" -> Locate
                 "set_state", "setstate" -> SetState(body.optString("state", "active"))
                 else -> Unknown(name ?: "")
             }

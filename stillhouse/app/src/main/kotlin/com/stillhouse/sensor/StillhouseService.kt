@@ -181,7 +181,17 @@ class StillhouseService : Service() {
     private fun startSoh() {
         mgmtJob = scope.launch {
             while (isActive) {
-                runCatching {
+                postSohOnce()
+                updateNotification()
+                delay(60_000)
+            }
+        }
+    }
+
+    /** Build + POST one signed SoH heartbeat. Extracted so the `locate` command can
+     *  push a fresh coord immediately instead of waiting for the 60 s loop. */
+    private suspend fun postSohOnce() {
+        runCatching {
                     val loc = location.state.value
                     val soh = DeviceHealthSnapshot.reportedSoh(this@StillhouseService, loc, CrashReporter.take(this@StillhouseService))
                         .toMutableMap().apply {
@@ -214,10 +224,6 @@ class StillhouseService : Service() {
                     if (sohUploader.post(soh, timeSync.nowMs(), loc))
                         lastSohOkMs = System.currentTimeMillis()   // "connected" + last-upload clock
                 }
-                updateNotification()
-                delay(60_000)
-            }
-        }
     }
 
     private fun updateNotification() {
@@ -257,6 +263,13 @@ class StillhouseService : Service() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N)
                     dpm.reboot(android.content.ComponentName(this, com.stillhouse.sensor.admin.DeviceOwnerReceiver::class.java))
             }.onFailure { Log.w(TAG, "reboot failed: ${it.message}") }
+            "locate", "gps", "gps_fix", "fix" -> {
+                Log.i(TAG, "remote locate — forcing high-accuracy GPS fix")
+                location.forceHighAccuracyFix(timeoutMs = 60_000) { fix ->
+                    Log.i(TAG, "locate: ${fix?.let { "${it.latitude},${it.longitude} ±${it.accuracyM}m" } ?: "no GPS fix (timeout)"}")
+                    scope.launch { postSohOnce() }   // push the fresh coord at once
+                }
+            }
             else -> Log.w(TAG, "unknown remote command: $action")
         }
     }
