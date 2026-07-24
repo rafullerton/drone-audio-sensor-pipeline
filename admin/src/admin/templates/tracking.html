@@ -17,6 +17,14 @@
     <option value="uncertain">Uncertain</option>
   </select>
   <span id="trk-count" class="muted"></span>
+  <span class="trk-colors" id="trk-colors">
+    <span class="muted trk-colors-lbl">Colors</span>
+    <label class="cw"><input type="color" data-cls="quad"><i>Quad</i></label>
+    <label class="cw"><input type="color" data-cls="owa"><i>OWA</i></label>
+    <label class="cw"><input type="color" data-cls="car"><i>Car</i></label>
+    <label class="cw"><input type="color" data-cls="uncertain"><i>Uncertain</i></label>
+    <button type="button" id="trk-colors-reset" class="trk-reset" title="Reset track colors to defaults">Reset</button>
+  </span>
   {% if dev_tools and principal is defined and principal.is_admin %}
   <button id="trk-clear" class="btn-ghost" title="Wipe live + history tracks and reset the tracker window">Clear tracks</button>
   {% endif %}
@@ -55,6 +63,16 @@
   .trk-bar select { background:var(--bg); color:var(--text); border:1px solid var(--line);
     border-radius:6px; padding:4px 8px; font-size:13px; }
   #trk-count { font-size:12px; margin-left:4px; }
+  .trk-colors { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .trk-colors .trk-colors-lbl { font-size:11px; text-transform:uppercase; letter-spacing:.05em; }
+  .trk-colors .cw { display:inline-flex; align-items:center; gap:4px; color:var(--muted);
+    font-size:11.5px; margin:0; }
+  .trk-colors .cw input[type=color] { width:24px; height:22px; padding:0; margin:0; display:inline-block;
+    border:1px solid var(--line); border-radius:4px; background:none; cursor:pointer; }
+  .trk-colors .cw i { font-style:normal; }
+  .trk-reset { background:transparent; color:var(--muted); border:1px solid var(--line);
+    border-radius:6px; padding:3px 10px; font-size:11.5px; cursor:pointer; }
+  .trk-reset:hover { border-color:var(--yellow); color:var(--text); }
   .btn-ghost { background:transparent; color:var(--muted); border:1px solid var(--line);
     border-radius:6px; padding:4px 12px; font-size:12.5px; cursor:pointer; margin-left:auto; }
   .btn-ghost:hover { color:#ef4444; border-color:#ef4444; }
@@ -103,7 +121,24 @@
   "use strict";
   var MC      = {{ map_cfg | tojson }};
   var POLL_MS = {{ poll_ms }};
-  var TRKCOL = { quad:"#22d3ee", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+  // Track colors by class. Operators can recolor them (persisted in localStorage)
+  // to make classes stand out on their display; defaults below.
+  var DEFCOL = { quad:"#22d3ee", owa:"#ff2e63", car:"#f59e0b", uncertain:"#8b98a5" };
+  var CKEY = "admin.trk.colors";
+  function loadColors() {
+    var s = {};
+    try { s = JSON.parse(localStorage.getItem(CKEY) || "{}") || {}; } catch (e) {}
+    return { quad: s.quad || DEFCOL.quad, owa: s.owa || DEFCOL.owa,
+             car: s.car || DEFCOL.car, uncertain: s.uncertain || DEFCOL.uncertain };
+  }
+  var TRKCOL = loadColors();
+  function saveColors() { try { localStorage.setItem(CKEY, JSON.stringify(TRKCOL)); } catch (e) {} }
+  function hexA(hex, a) {   // "#rrggbb" -> "rgba(r,g,b,a)" for the table pill fill
+    var h = String(hex || "").replace("#", "");
+    if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+    var n = parseInt(h, 16); if (isNaN(n)) return hex;
+    return "rgba(" + ((n>>16)&255) + "," + ((n>>8)&255) + "," + (n&255) + "," + a + ")";
+  }
 
   // Directional head marker: a chevron rotated to heading_deg (bearing from N).
   // Hovering / near-zero speed or no heading -> a plain dot (direction is
@@ -307,7 +342,7 @@
       if (pr.state === "tentative") st += ' <span class="st-pill st-poss">POSSIBLE</span>';
       return '<tr data-id="' + id + '" class="' + cls.trim() + '">' +
         '<td>' + st + '</td>' +
-        '<td><span class="cls-pill cls-' + c + '">' + c + '</span></td>' +
+        '<td><span class="cls-pill" style="background:' + hexA(col(c), 0.18) + ';color:' + col(c) + '">' + c + '</span></td>' +
         '<td>' + (pr.site || "—") + '</td>' +
         '<td>' + (pr.speed_mps != null ? pr.speed_mps.toFixed(1) + " m/s" : "—") + '</td>' +
         '<td>' + (pr.heading_deg != null ? Math.round(pr.heading_deg) + "°" : "—") + '</td>' +
@@ -369,6 +404,38 @@
     Object.keys(trkMap).forEach(function (id) { applyMapViz(id, trkMap[id]); });
     renderTable();
   });
+
+  // Track-color pickers: restyle live + history features and the table pills in place.
+  function recolorAll() {
+    Object.keys(trkMap).forEach(function (id) {
+      var tr = trkMap[id], pr = tr.props || {}, c = col(pr["class"]);
+      tr.line.setStyle({ color:c, fillColor:c });
+      tr.ctr.setStyle({ color:c });
+      try { tr.head.setIcon(headMarker(tr.head.getLatLng(), pr, c)); } catch (e) {}
+    });
+    if (activeId && !trkMap[activeId]) {   // active track is an ended one — redraw its corridor
+      var f = histFeatures.find(function (x) { return (x.properties || {}).track_id === activeId; });
+      if (f) drawHistory(f);
+    }
+    renderTable();
+  }
+  (function initColorPickers() {
+    var inputs = document.querySelectorAll("#trk-colors input[type=color]");
+    inputs.forEach(function (inp) {
+      var cls = inp.getAttribute("data-cls");
+      inp.value = TRKCOL[cls] || DEFCOL[cls];
+      inp.addEventListener("input", function () {
+        TRKCOL[cls] = inp.value; saveColors(); recolorAll();
+      });
+    });
+    var reset = document.getElementById("trk-colors-reset");
+    if (reset) reset.addEventListener("click", function () {
+      TRKCOL = { quad:DEFCOL.quad, owa:DEFCOL.owa, car:DEFCOL.car, uncertain:DEFCOL.uncertain };
+      saveColors();
+      inputs.forEach(function (inp) { inp.value = TRKCOL[inp.getAttribute("data-cls")]; });
+      recolorAll();
+    });
+  })();
 
   setTimeout(function () { map.invalidateSize(); }, 0);
 
