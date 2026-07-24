@@ -1433,7 +1433,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         now = time.time()
         devices, air_val, air_live, air_at = [], None, False, 0
         if site:
-            members = [s for s in allsen if str(s.get("site")) == str(site)]
+            # Simulated feeders (origin="sim") carry no real SoH and only clutter
+            # the health page — keep them off /soh (they remain on the main Sensors
+            # view / detector-comparison tooling).
+            members = [s for s in allsen
+                       if str(s.get("site")) == str(site) and s.get("origin") != "sim"]
             r = getattr(sensors, "_r", None)
             try:
                 audio = await r.hgetall("sensors:audio") if r is not None else {}
