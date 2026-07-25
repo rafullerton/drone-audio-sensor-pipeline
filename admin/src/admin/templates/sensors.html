@@ -66,11 +66,15 @@
 .lat-bad { color: #e05c42; font-weight: 600; }     /* >20s or clock-ahead */
 .soh-detail { color: var(--muted, #8b98a5); font-size: 0.85em; }
 .soh-warn { color: #e05c42; }
+.summary { align-items: center; }   /* don't stretch the pills to the tallest control */
 #site-filter, #age-filter { background: var(--bg); color: var(--text); border: 1px solid var(--line);
   border-radius: 6px; padding: 6px 10px; font-size: 13px; }
-#hide-bench-lbl, #hide-stale-lbl { display: inline-flex; align-items: center; gap: 5px; color: var(--muted);
-  font-size: 13px; cursor: pointer; }
-#hide-bench-lbl input { cursor: pointer; margin: 0; }
+/* These are <label>s, so override the global label rules (block, 12px margin,
+   full-width block children) that otherwise made the filter controls tall. */
+#hide-bench-lbl, #hide-stale-lbl { display: inline-flex; align-items: center; gap: 5px; margin: 0;
+  color: var(--muted); font-size: 13px; cursor: pointer; }
+#hide-bench-lbl input { display: inline; width: auto; margin: 0; cursor: pointer; }
+#hide-stale-lbl select { display: inline-block; width: auto; margin: 0; }
 .meta-toggle { cursor: pointer; border: 1px solid var(--line); background: transparent;
   color: var(--muted); border-radius: 4px; font-size: 11px; padding: 1px 7px; margin-top: 3px; }
 .meta-toggle:hover { color: var(--text); }
