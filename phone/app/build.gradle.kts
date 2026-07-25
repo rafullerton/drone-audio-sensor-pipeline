@@ -67,12 +67,15 @@ android {
         create("standard") {
             dimension = "distribution"
         }
-        // knox: Knox Mobile Enrollment deployment build — release-signed, separate
-        // applicationId, "Connectivity Agent" label + signal-bars icon.
+        // knox: Knox Mobile Enrollment deployment build — release-signed. Own the
+        // com.dronesensor.* namespace (matches the standard flavor); the label is
+        // openly "Bonded" now, so the old innocuous com.connectivity.agent id
+        // bought nothing and no Knox unit was ever enrolled on it (fleet is
+        // USB/standard, com.dronesensor.app).
         // Build: ./gradlew :app:assembleKnoxRelease -PingestUrl=...
         create("knox") {
             dimension = "distribution"
-            applicationId = "com.connectivity.agent"
+            applicationId = "com.dronesensor.agent"
             // Version inherits defaultConfig (single source of truth) so the Knox
             // lane never drifts from the standard/OTA track again. (Previously
             // pinned to a stale 48 while the default advanced 44→45→46.)
