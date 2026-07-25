@@ -129,7 +129,7 @@ def classify_routing(origin: str | None = None, device_id: str | None = None) ->
     if d.startswith("ARGOS-"):
         return "Pull — QST/Shaw"
     if d.startswith("HNL"):
-        return "Pull — gov blob"
+        return "Moonraker"
     # Multivox network stations: audio-only ENSCO feeders (MV#### ids) that report
     # no self-SoH — their health comes from a co-located Gauger monitor. Tag the
     # source as the hardware family rather than the generic gov-blob delivery model.
@@ -146,7 +146,7 @@ def classify_routing(origin: str | None = None, device_id: str | None = None) ->
     if o == "argos":
         return "Pull — QST/Shaw"
     if o in ("gov", "gov-noarchive"):
-        return "Pull — gov blob"
+        return "Moonraker"
     if o == "webcam":
         return "Pull — stream"
     if o == "sim":
