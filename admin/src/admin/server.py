@@ -346,6 +346,72 @@ def _attach_ambient(points: list[dict], amb_pts: list[dict]) -> None:
             pt["amb"] = cur
 
 
+# ── SOH: gov audio sensor ⟷ co-located Bench (Gauger) monitor ────────────────
+# The Kuwait/Israel gov phones report only basic SoH (battery temp); their
+# co-located Bench monitor is a backdoor with the rich thermal SoH. On the SOH
+# page we key by the AUDIO sensor (name + site) and overlay the bench fields, and
+# don't surface the bench id on its own. Pairing source of truth: sensors:pairing
+# (auto co-location); _RD_MATCH is the fallback for known kit not yet pinned.
+_BENCH_RICH_KEYS = ("cpuTempC", "gpuTempC", "thermalHeadroom", "batteryCurrentNowUa",
+                    "thermalState", "screenOn", "networkType", "wifiRssiDbm",
+                    "cellularRssiDbm")
+
+
+def _is_bench(device_id) -> bool:
+    return str(device_id or "").upper().startswith("BENCH")
+
+
+async def _gov_bench_pairing(r) -> dict:
+    """gov audio-sensor id -> co-located Bench (Gauger) monitor id."""
+    out: dict = {}
+    if r is not None:
+        try:
+            for pv in (await r.hgetall("sensors:pairing")).values():
+                rec = json.loads(pv)
+                if rec.get("gov_id") and rec.get("gauger_id"):
+                    out[rec["gov_id"]] = rec["gauger_id"]
+        except Exception:  # noqa: BLE001
+            pass
+    for bench, gm in _RD_MATCH.items():   # fallback for known, not-yet-pinned kit
+        out.setdefault(gm[0], bench)
+    return out
+
+
+def _merge_bench_soh(gov: dict, bench: dict) -> dict:
+    """Overlay a Bench monitor's rich thermal SoH onto a gov sensor's basic SoH.
+    Gov keeps identity/battery-temp/location/audio/report-time; bench supplies
+    CPU/GPU/headroom/current/thermal-state/screen/network."""
+    if not bench:
+        return gov
+    out = dict(gov or {})
+    for k in _BENCH_RICH_KEYS:
+        v = bench.get(k)
+        if v is not None:
+            out[k] = v
+    if out.get("batteryPercent") is None and bench.get("batteryPercent") is not None:
+        out["batteryPercent"] = bench["batteryPercent"]
+    return out
+
+
+def _overlay_bench_series(gov_pts: list[dict], bench_pts: list[dict]) -> None:
+    """Fill a gov sensor's decimated series with the paired Bench monitor's rich
+    metrics (cpu/hr/cur/st) by nearest time (both oldest-first by `t` seconds).
+    Only fills where the gov point lacks the metric; mutates gov_pts in place."""
+    if not bench_pts:
+        return
+    j, n = 0, len(bench_pts)
+    for pt in gov_pts:
+        while j + 1 < n and bench_pts[j + 1]["t"] <= pt["t"]:
+            j += 1
+        cand = bench_pts[j]
+        if j + 1 < n and abs(bench_pts[j + 1]["t"] - pt["t"]) < abs(cand["t"] - pt["t"]):
+            cand = bench_pts[j + 1]
+        if abs(cand["t"] - pt["t"]) <= 1800:
+            for k in ("cpu", "hr", "cur", "st"):
+                if pt.get(k) is None and cand.get(k) is not None:
+                    pt[k] = cand[k]
+
+
 class _AuthChallenge(HTTPException):
     """401 when no identity (browser -> redirect to /login), distinct from a 403
     when the caller IS authenticated but not provisioned/authorized."""
@@ -1566,7 +1632,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/api/soh/sites", response_class=JSONResponse)
     async def soh_sites_api(request: Request):
         p = await require(request)
-        sites = sorted({s["site"] for s in filter_by_site(await sensors.list_sensors(), p) if s.get("site")},
+        # Bench (Gauger) monitors are a backdoor SoH source shown under their paired
+        # gov audio sensor — not a site of their own, so drop them from the picker.
+        sites = sorted({s["site"] for s in filter_by_site(await sensors.list_sensors(), p)
+                        if s.get("site") and not _is_bench(s.get("device_id"))},
                        key=lambda x: (int(x) if str(x).isdigit() else 9999, str(x)))
         return JSONResponse({"sites": sites})
 
@@ -1587,6 +1656,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # narrows to one device (its dropdown is filled from site_members below).
         site_members = [s for s in allsen
                         if s.get("origin") != "sim"
+                        and not _is_bench(s.get("device_id"))   # bench = backdoor, shown under its gov sensor
                         and (not site or str(s.get("site")) == str(site))]
         members = [s for s in site_members if not sensor or s.get("device_id") == sensor]
         if members:
@@ -1595,9 +1665,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 audio = await r.hgetall("sensors:audio") if r is not None else {}
             except Exception:  # noqa: BLE001
                 audio = {}
+            gov2bench = await _gov_bench_pairing(r)
             parsed, coords = [], set()
             for s in members:
                 d = (await sensors.read_soh_raw(s["device_id"])) or {}
+                _bench = gov2bench.get(s["device_id"])   # overlay the co-located bench's rich SoH
+                if _bench:
+                    d = _merge_bench_soh(d, (await sensors.read_soh_raw(_bench)) or {})
                 lat, lon = d.get("latitude"), d.get("longitude")
                 wll = None
                 if (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
@@ -1681,7 +1755,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         p = await require(request)
         hours = max(0.25, min(48.0, hours))
         out = []
-        allsen = filter_by_site(await sensors.list_sensors(), p)
+        allsen = [s for s in filter_by_site(await sensors.list_sensors(), p)
+                  if not _is_bench(s.get("device_id"))]   # bench shown under its gov sensor
         if sensor:
             members = [s for s in allsen if s.get("device_id") == sensor]
         elif site:
@@ -1689,6 +1764,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         else:
             members = []
         if members:
+            gov2bench = await _gov_bench_pairing(getattr(sensors, "_r", None))
             for s in members:
                 dev = s["device_id"]
                 try:
@@ -1711,6 +1787,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                    "pct": pt.get("battery_percent")})
                 if series:
                     dec = _decimate_soh(series)
+                    # Overlay the paired Bench monitor's rich metrics (cpu/hr/cur/st)
+                    # — the gov feed doesn't report them; bench is the backdoor source.
+                    _bench = gov2bench.get(dev)
+                    if _bench:
+                        try:
+                            bser = [{"t": int(b["at_ms"] / 1000), "cpu": b.get("cpu_temp_c"),
+                                     "hr": b.get("thermal_headroom"),
+                                     "cur": b.get("battery_current_ma"),
+                                     "st": (b.get("thermal_state") if b.get("thermal_state") is not None
+                                            else (_rd_state(b.get("thermal_headroom"), b.get("battery_temp_c"))
+                                                  if b.get("thermal_headroom") is not None else None))}
+                                    for b in await soh_history.history(_bench, hours=hours)
+                                    if b.get("at_ms") is not None]
+                            _overlay_bench_series(dec, _decimate_soh(bser))
+                        except Exception:  # noqa: BLE001
+                            pass
                     # Join stored hourly ambient so Δ-above-ambient plots across the
                     # window (the live poll only carries current air). Best-effort.
                     if ambient_history.configured:
