@@ -1372,49 +1372,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         ]
         return JSONResponse({"tracks": feats})
 
-    # /rd/playback is a normal admin page (so it carries the shared nav "top line");
-    # the self-contained offline playback is served raw at /rd/playback/raw and embedded
-    # in an isolated iframe, keeping its dark full-page styling from clashing with the
-    # admin chrome. Cache the (large, ~5 MB) raw HTML by blob etag; a re-upload busts it.
-    _rd_playback_cache: dict = {"etag": None, "html": None}
-
-    @app.get("/rd/playback", response_class=HTMLResponse)
-    async def rd_playback_page(request: Request):
-        """R&D Thermal Playback — admin-framed wrapper (shared nav) around the raw
-        scrubbable playback embedded from /rd/playback/raw."""
-        p = await require(request)
-        return templates.TemplateResponse(request, "rd_playback.html", {
-            "cfg": cfg, "principal": p, "no_auto_refresh": True})
-
-    @app.get("/rd/playback/raw", response_class=HTMLResponse)
-    async def rd_playback_raw(request: Request):
-        """The self-contained offline playback (embedded bench telemetry) from private
-        blob. Framed by /rd/playback, so it permits same-origin embedding."""
-        await require(request)
-        if not cfg.replay_blob_connection_string:
-            raise HTTPException(status_code=503, detail="playback storage not configured")
-        from azure.core.exceptions import ResourceNotFoundError
-        from azure.storage.blob.aio import BlobClient
-        try:
-            async with BlobClient.from_connection_string(
-                    cfg.replay_blob_connection_string,
-                    cfg.rd_playback_container, cfg.rd_playback_blob) as bc:
-                props = await bc.get_blob_properties()
-                if _rd_playback_cache["etag"] == props.etag and _rd_playback_cache["html"]:
-                    html = _rd_playback_cache["html"]
-                else:
-                    data = await (await bc.download_blob()).readall()
-                    html = data.decode("utf-8")
-                    _rd_playback_cache["etag"], _rd_playback_cache["html"] = props.etag, html
-        except ResourceNotFoundError as exc:
-            raise HTTPException(status_code=404, detail="playback not uploaded yet") from exc
-        resp = HTMLResponse(html)
-        # Global policy is X-Frame-Options: DENY / frame-ancestors 'none'; relax to
-        # same-origin so the /rd/playback wrapper can embed this in its iframe.
-        resp.headers["X-Frame-Options"] = "SAMEORIGIN"
-        resp.headers["Content-Security-Policy"] = _CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
-        return resp
-
     # ── SOH — generic per-site sensor health (R&D card layout, any site) ────────
     @app.get("/soh", response_class=HTMLResponse)
     async def soh_page(request: Request):
