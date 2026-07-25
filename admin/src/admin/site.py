@@ -130,6 +130,11 @@ def classify_routing(origin: str | None = None, device_id: str | None = None) ->
         return "Pull — QST/Shaw"
     if d.startswith("HNL"):
         return "Pull — gov blob"
+    # Multivox network stations: audio-only ENSCO feeders (MV#### ids) that report
+    # no self-SoH — their health comes from a co-located Gauger monitor. Tag the
+    # source as the hardware family rather than the generic gov-blob delivery model.
+    if d.startswith("MV"):
+        return "Multivox"
     # A gateway/relay tag means a phone was RELAYED — this beats the phone-id
     # family (a routed phone still has a PHONE-/GRANITE- id), so check it first.
     if o in ("gateway", "relay", "routed"):
