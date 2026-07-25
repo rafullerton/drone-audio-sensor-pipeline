@@ -87,6 +87,7 @@
     <div class="at">weather<b id="wxsrc" style="font-size:12px">–</b></div>
     <div class="at">graph<select id="sohview" class="rdsel"><option value="bt" selected>Battery temp</option><option value="dt">Δ above ambient</option><option value="cpu">CPU temp</option><option value="hr">Thermal headroom</option><option value="cur">Charge current</option><option value="pct">Battery %</option></select></div>
     <div class="at">window<select id="sohwin" class="rdsel"><option value="1" selected>1 h</option><option value="4">4 h</option><option value="12">12 h</option><option value="24">24 h</option><option value="48">48 h</option></select></div>
+    <div class="at" title="hide sensors whose last SoH is older than this">hide stale<select id="sohstale" class="rdsel"><option value="0">None</option><option value="1">1 day</option><option value="7" selected>7 days</option><option value="14">14 days</option><option value="30">30 days</option></select></div>
     <div class="at">site<select id="sohsite" class="rdsel"><option value="__pick__">— select —</option><option value="">All sites</option></select></div>
     <div class="at">sensor<select id="sohsensor" class="rdsel"><option value="">All sensors</option></select></div>
   </div>
@@ -122,6 +123,7 @@
   const cardsRoot=document.getElementById('cards'), feedEl=document.getElementById('feed'), legend=document.getElementById('legend');
   const cardEls={}, buf={}, prevState={}, prevHealth={}, prevScr={}, prevAud={}, prevNet={};
   let airBuf=[], order=[], events=[], site="__pick__", sensor="", WIN=1*3600, lastAir=null, hoverT=null, sohtip=null;
+  let staleDays=7, staleHidden=new Set();   // hide sensors whose last SoH is older than this (default 7d)
   const VIEWS = {
     bt:  {label:'Battery temp',    get:p=>p.bt,  min:15,   max:60,  step:10,   amb:true, fmt:v=>v.toFixed(1)+'°'},
     dt:  {label:'Δ above ambient', get:p=>(p.bt!=null&&p.amb!=null)?+(p.bt-p.amb).toFixed(1):null, min:-6, max:16, step:5, zero:true, fmt:v=>(v>=0?'+':'')+v.toFixed(1)+'°'},
@@ -295,12 +297,16 @@
       else { wx.textContent='◌ cached'; wx.style.color='#fbbf24'; }
       if(j.air!=null){ lastAir=j.air; airBuf.push({t:now,v:j.air}); if(airBuf.length>500)airBuf.shift(); }
       fillSensors(j.sensors);
-      order=j.devices.map(d=>d.id); relegend();
-      const scope=(site?('site '+site):'all sites')+(sensor?(' · '+sensor):'');
-      document.getElementById('sub').textContent = j.devices.length ? `${scope} · ${j.devices.length} sensor${j.devices.length>1?'s':''} · updates every ${Math.round(POLL_MS/1000)}s` : `${scope} · no SOH reported`;
-      if(!j.devices.length && !cardsRoot.querySelector('.empty')) cardsRoot.innerHTML='<div class="empty">No SOH reported.</div>';
-      for(const d of j.devices){ ensureCard(d); detect(d,now); render(d,now); }
-      layout(j.devices); updateFeed(); draw();
+      // Hide stale: drop sensors whose last SoH (d.age, seconds) is older than the window.
+      const cut=staleDays*86400;
+      staleHidden=new Set(staleDays ? j.devices.filter(d=>!(d.age!=null && d.age<=cut)).map(d=>d.id) : []);
+      const devs=j.devices.filter(d=>!staleHidden.has(d.id));
+      order=devs.map(d=>d.id); relegend();
+      const scope=(site?('site '+site):'all sites')+(sensor?(' · '+sensor):'')+(staleDays&&staleHidden.size?` · ${staleHidden.size} stale hidden`:'');
+      document.getElementById('sub').textContent = devs.length ? `${scope} · ${devs.length} sensor${devs.length>1?'s':''} · updates every ${Math.round(POLL_MS/1000)}s` : `${scope} · no SOH reported`;
+      if(!devs.length && !cardsRoot.querySelector('.empty')) cardsRoot.innerHTML='<div class="empty">No SOH in window.</div>';
+      for(const d of devs){ ensureCard(d); detect(d,now); render(d,now); }
+      layout(devs); updateFeed(); draw();
     }catch(e){ /* transient */ }
   }
   async function loadSites(){
@@ -324,7 +330,7 @@
       }
       for(const dev of j.devices){
         const arr=[]; for(const p of dev.pts){ if(p.t!=null) arr.push({t:p.t,bt:p.bt,cpu:p.cpu,hr:p.hr,cur:p.cur,pct:p.pct,amb:(p.amb!=null?p.amb:lastAir),st:p.st}); }
-        buf[dev.id]=arr; if(!order.includes(dev.id)) order.push(dev.id);
+        buf[dev.id]=arr; if(!order.includes(dev.id) && !staleHidden.has(dev.id)) order.push(dev.id);
       }
       lastN=-1; relegend(); draw();
     }catch(e){ /* transient */ }
@@ -333,6 +339,7 @@
   document.getElementById('sohsite').addEventListener('change', async e=>{ site=e.target.value; sensor=''; document.getElementById('sohsensor').value=''; resetView(); await poll(); await backfill(WIN/3600); });
   document.getElementById('sohsensor').addEventListener('change', async e=>{ sensor=e.target.value; resetView(); await poll(); await backfill(WIN/3600); });
   document.getElementById('sohwin').addEventListener('change', async e=>{ WIN=(+e.target.value)*3600; await backfill(WIN/3600); draw(); });
+  document.getElementById('sohstale').addEventListener('change', async e=>{ staleDays=+e.target.value||0; resetView(); await poll(); await backfill(WIN/3600); });
   // Admin-only: force a fresh high-accuracy GPS fix on one device (locate command).
   if(IS_ADMIN) cardsRoot.addEventListener('click', async ev=>{
     const b=ev.target.closest('.gpsbtn'); if(!b) return;

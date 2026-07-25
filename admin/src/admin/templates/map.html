@@ -23,6 +23,14 @@
     <option value="">All sites</option>
     {% for s in sites %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
   </select>
+  <label for="stale-select" title="hide sensors whose last report is older than this">Hide stale</label>
+  <select id="stale-select">
+    <option value="0">None</option>
+    <option value="1">1 day</option>
+    <option value="7" selected>7 days</option>
+    <option value="14">14 days</option>
+    <option value="30">30 days</option>
+  </select>
   <span id="map-count" class="muted"></span>
   <span class="map-legend-wrap">
     <button type="button" id="legend-toggle" class="legend-toggle" onclick="toggleMapLegend()"
@@ -140,15 +148,17 @@
                        iconSize: [20, 20], iconAnchor: [10, 10] });
   }
   var site    = "";    // "" = all sites
+  var staleDays = 7;   // hide sensors whose last report is older than this (default 7d)
   var lastNow = 0;     // server ms of the last poll (detection cursor)
 
   function colorFor(s) { return STATUS[s] || "#8b98a5"; }
   function inSite(rec) { return site === "" || (rec && rec.site === site); }
+  function notStale(rec) { return !staleDays || (rec && rec.last_ms > 0 && (Date.now() - rec.last_ms) <= staleDays * 86400000); }
   function hasLoc(s)   { return typeof s.lat === "number" && typeof s.lon === "number"; }
 
   function applyVisibility(dev) {
     var m = markers[dev]; if (!m) return;
-    var show = inSite(byDev[dev]);
+    var show = inSite(byDev[dev]) && notStale(byDev[dev]);
     if (show) { if (!sensorLayer.hasLayer(m)) sensorLayer.addLayer(m); }
     else if (sensorLayer.hasLayer(m)) sensorLayer.removeLayer(m);
     var rc = radii[dev]; if (!rc) return;
@@ -335,6 +345,14 @@
     Object.keys(tracks).forEach(function (id) {          // re-apply track visibility
       applyTrackVisibility(tracks[id]);
     });
+    updateCount();
+    fitVisible();
+  });
+
+  var staleSel = document.getElementById("stale-select");
+  staleSel.addEventListener("change", function () {
+    staleDays = +staleSel.value || 0;
+    Object.keys(markers).forEach(applyVisibility);       // re-apply the age filter to every marker
     updateCount();
     fitVisible();
   });

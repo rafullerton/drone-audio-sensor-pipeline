@@ -1066,6 +1066,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "lon": lon if isinstance(lon, (int, float)) else None,
                 "status": s.get("online"),
                 "ring": s.get("ring", "quad"),
+                # last report (audio delivery, or SoH for edge) — for the map's hide-stale filter
+                "last_ms": max(int(s.get("last_audio_ms") or 0), int(s.get("last_soh_ms") or 0)),
             })
         return out
 
