@@ -354,7 +354,7 @@ def _attach_ambient(points: list[dict], amb_pts: list[dict]) -> None:
 # (auto co-location); _RD_MATCH is the fallback for known kit not yet pinned.
 _BENCH_RICH_KEYS = ("cpuTempC", "gpuTempC", "thermalHeadroom", "batteryCurrentNowUa",
                     "thermalState", "screenOn", "networkType", "wifiRssiDbm",
-                    "cellularRssiDbm")
+                    "cellularRssiDbm", "batteryHealth")
 
 
 def _is_bench(device_id) -> bool:
