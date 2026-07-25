@@ -67,6 +67,13 @@
 .soh-tip .tt{font-weight:700;margin-bottom:3px;color:#38bdf8;font-variant-numeric:tabular-nums}
 .soh-tip .row{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .soh-tip .row i{width:10px;height:3px;border-radius:2px;display:inline-block}
+.rd-root .badge.st{cursor:help}
+.status-key{position:fixed;z-index:60;background:#0b1020f2;border:1px solid #26304f;border-radius:8px;padding:8px 10px;font:11.5px/1.55 -apple-system,'Segoe UI',Roboto,sans-serif;color:#e6ecff;pointer-events:none;display:none;box-shadow:0 4px 18px #000a;max-width:280px}
+.status-key .kh{font-weight:700;color:#38bdf8;margin-bottom:5px}
+.status-key .kr{display:flex;align-items:center;gap:6px}
+.status-key .kr i{width:10px;height:10px;border-radius:2px;display:inline-block;flex:none}
+.status-key .kr b{width:80px;display:inline-block;text-transform:uppercase;font-size:10.5px;font-weight:700}
+.status-key .kf{color:#8b96b8;margin-top:6px;font-size:10.5px}
 @media(max-width:980px){.rd-root .wrap{grid-template-columns:1fr}}
 </style>
 
@@ -337,6 +344,23 @@
     }catch(e){ b.textContent='✕ error'; }
     setTimeout(()=>{ b.textContent=t; b.disabled=false; }, 4000);
   });
+  // Hover key explaining the thermal-status badge (.st) on each sensor block.
+  const STATE_MEANING=['no throttling','minimal','throttling active','heavy throttling','near thermal limit','shutdown imminent'];
+  let statusKey=null;
+  function showStatusKey(x,y){
+    if(!statusKey){ statusKey=document.createElement('div'); statusKey.className='status-key';
+      statusKey.innerHTML='<div class="kh">Thermal status — device throttling</div>'+
+        STATES.map((s,i)=>`<div class="kr"><i style="background:${STATE_COLOR[i]}"></i><b>${s}</b>${STATE_MEANING[i]}</div>`).join('')+
+        '<div class="kr"><i style="background:#3b2f66"></i><b>provisioned</b>approved, awaiting first SoH</div>'+
+        '<div class="kf">Android PowerManager thermal level, derived from thermal headroom / battery temp. Higher = hotter / more throttling.</div>';
+      document.body.appendChild(statusKey); }
+    statusKey.style.display='block';
+    statusKey.style.left=Math.min(x+14, innerWidth-statusKey.offsetWidth-8)+'px';
+    statusKey.style.top=Math.min(y+12, innerHeight-statusKey.offsetHeight-8)+'px';
+  }
+  cardsRoot.addEventListener('mouseover', ev=>{ if(ev.target.closest('.badge.st')) showStatusKey(ev.clientX,ev.clientY); });
+  cardsRoot.addEventListener('mousemove', ev=>{ if(statusKey && statusKey.style.display==='block' && ev.target.closest('.badge.st')) showStatusKey(ev.clientX,ev.clientY); });
+  cardsRoot.addEventListener('mouseout', ev=>{ if(ev.target.closest('.badge.st') && statusKey) statusKey.style.display='none'; });
   document.getElementById('bandkey').innerHTML='<b style="color:#8b96b8">state bands:</b> '+STATES.map((s,i)=>`<span><i style="background:${STATE_COLOR[i]}"></i>${s}</span>`).join('');
   (async()=>{ await loadSites(); poll(); setInterval(poll, POLL_MS); setInterval(loadSites, 60000); })();
 })();
