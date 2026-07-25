@@ -1755,6 +1755,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         p = await require(request)
         hours = max(0.25, min(48.0, hours))
         out = []
+        air_by_hour: dict = {}   # at_ms -> [ambient_c,...] across the site's sensors
         allsen = [s for s in filter_by_site(await sensors.list_sensors(), p)
                   if not _is_bench(s.get("device_id"))]   # bench shown under its gov sensor
         if sensor:
@@ -1767,6 +1768,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             gov2bench = await _gov_bench_pairing(getattr(sensors, "_r", None))
             for s in members:
                 dev = s["device_id"]
+                # Stored hourly ambient for this sensor — reused for the per-point Δ
+                # join AND aggregated into the site-level air line below.
+                amb_pts = []
+                if ambient_history.configured:
+                    try:
+                        amb_pts = await ambient_history.history(dev, hours=hours)
+                    except Exception:  # noqa: BLE001
+                        amb_pts = []
+                for _a in amb_pts:
+                    air_by_hour.setdefault(_a["at_ms"], []).append(_a["ambient_c"])
                 try:
                     pts = await soh_history.history(dev, hours=hours)
                 except Exception:  # noqa: BLE001
@@ -1803,15 +1814,17 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                             _overlay_bench_series(dec, _decimate_soh(bser))
                         except Exception:  # noqa: BLE001
                             pass
-                    # Join stored hourly ambient so Δ-above-ambient plots across the
-                    # window (the live poll only carries current air). Best-effort.
-                    if ambient_history.configured:
-                        try:
-                            _attach_ambient(dec, await ambient_history.history(dev, hours=hours))
-                        except Exception:  # noqa: BLE001
-                            pass
+                    # Join stored hourly ambient onto each point so Δ-above-ambient
+                    # plots across the window (the live poll only carries current air).
+                    _attach_ambient(dec, amb_pts)
                     out.append({"id": dev, "pts": dec})
-        return JSONResponse({"hours": hours, "site": site, "sensor": sensor, "devices": out})
+        # Site air line = hourly mean ambient across the site's sensors, so the
+        # graph's "site air" dashed line spans the window instead of only the live
+        # in-session buffer. Grows one point/hour as the ambient-filler Job runs.
+        air = [{"t": int(ms / 1000), "v": round(sum(v) / len(v), 1)}
+               for ms, v in sorted(air_by_hour.items())]
+        return JSONResponse({"hours": hours, "site": site, "sensor": sensor,
+                             "devices": out, "air": air})
 
     @app.post("/api/soh/locate/{device_id}", response_class=JSONResponse)
     async def soh_locate(request: Request, device_id: str):

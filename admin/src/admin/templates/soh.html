@@ -308,6 +308,13 @@
       const res=await fetch('/api/soh/history?site='+encodeURIComponent(site)+'&sensor='+encodeURIComponent(sensor)+'&hours='+hours,{credentials:'same-origin',cache:'no-store'});
       if(res.redirected){location.reload();return;} if(!res.ok)return;
       const j=await res.json();
+      // Seed the site-air line from stored hourly ambient so it spans the window
+      // (not just the live session); keep any live points newer than the history.
+      if(j.air && j.air.length){
+        const hist=j.air.filter(a=>a.t!=null).map(a=>({t:a.t,v:a.v}));
+        const lastT=hist.length?hist[hist.length-1].t:0;
+        airBuf=hist.concat(airBuf.filter(p=>p.t>lastT));
+      }
       for(const dev of j.devices){
         const arr=[]; for(const p of dev.pts){ if(p.t!=null) arr.push({t:p.t,bt:p.bt,cpu:p.cpu,hr:p.hr,cur:p.cur,pct:p.pct,amb:(p.amb!=null?p.amb:lastAir),st:p.st}); }
         buf[dev.id]=arr; if(!order.includes(dev.id)) order.push(dev.id);
