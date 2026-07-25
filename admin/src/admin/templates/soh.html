@@ -188,7 +188,12 @@
     else if(d.net==='cellular'){ nb.textContent='📱 Cellular'+rs; nb.style.background='#3b2f66'; nb.style.color='#c4b5fd'; }
     else if(d.net==='none'){ nb.textContent='⚠ NO NETWORK'; nb.style.background='#7f1d1d'; nb.style.color='#fecaca'; }
     else { nb.textContent='NET '+(d.net?d.net:'n/a'); nb.style.background='#222b47'; nb.style.color='#8b96b8'; }
-    const bhb=q('.bh'); bhb.textContent=HEALTH[d.bh]||d.bh||'–'; bhb.style.background=d.bh===2?'#14532d':'#7f1d1d'; bhb.style.color=d.bh===2?'#86efac':'#fecaca';
+    const bhb=q('.bh'); bhb.textContent=HEALTH[d.bh]||d.bh||'–';
+    // GOOD -> green; a real bad state (overheat/dead/over_v/cold) -> red;
+    // not reported (–, e.g. gov feeds) -> neutral grey, NOT a fault.
+    if(d.bh==null){ bhb.style.background='#222b47'; bhb.style.color='#8b96b8'; }
+    else if(d.bh===2){ bhb.style.background='#14532d'; bhb.style.color='#86efac'; }
+    else { bhb.style.background='#7f1d1d'; bhb.style.color='#fecaca'; }
     const scr=q('.scrb'); scr.textContent='SCREEN '+(d.scr===1?'ON':d.scr===0?'OFF':'n/a');
     if(d.scr===1){scr.style.background='#713f12';scr.style.color='#fef08a';}else{scr.style.background='#222b47';scr.style.color='#8b96b8';}
     const ab=q('.aud');
@@ -396,8 +401,8 @@
         '<div class="kr"><i style="background:#7f1d1d"></i><b>dead</b>cell failed</div>'+
         '<div class="kr"><i style="background:#7f1d1d"></i><b>over_v</b>over-voltage</div>'+
         '<div class="kr"><i style="background:#7f1d1d"></i><b>cold</b>battery too cold</div>'+
-        '<div class="kr"><i style="background:#7f1d1d"></i><b>–</b>not reported (gov feeds etc.) — not a fault</div>'+
-        '<div class="kf">Green only when the device reports GOOD; every other value — including "not reported" — shows red.</div>';
+        '<div class="kr"><i style="background:#222b47"></i><b>–</b>not reported (gov feeds etc.) — grey, not a fault</div>'+
+        '<div class="kf">Green = GOOD, red = a real bad state, grey (–) = the device doesn\'t report battery health.</div>';
       document.body.appendChild(bhKey); }
     bhKey.style.display='block';
     bhKey.style.left=Math.min(x+14, innerWidth-bhKey.offsetWidth-8)+'px';
