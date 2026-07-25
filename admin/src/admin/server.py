@@ -600,6 +600,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         resp.headers.setdefault("Referrer-Policy", "no-referrer")
         resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         resp.headers.setdefault("Content-Security-Policy", _CSP)
+        # Admin pages are dynamic and have no ETag/Last-Modified — never let a browser
+        # serve a stale cached page after a deploy (this hid recent UI fixes).
+        if resp.headers.get("content-type", "").startswith("text/html"):
+            resp.headers["Cache-Control"] = "no-store"
         return resp
 
     @app.exception_handler(HTTPException)
