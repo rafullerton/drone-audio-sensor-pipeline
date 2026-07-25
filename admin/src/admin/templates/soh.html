@@ -67,7 +67,7 @@
 .soh-tip .tt{font-weight:700;margin-bottom:3px;color:#38bdf8;font-variant-numeric:tabular-nums}
 .soh-tip .row{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .soh-tip .row i{width:10px;height:3px;border-radius:2px;display:inline-block}
-.rd-root .badge.st{cursor:help}
+.rd-root .badge.st,.rd-root .badge.det{cursor:help}
 .status-key{position:fixed;z-index:60;background:#0b1020f2;border:1px solid #26304f;border-radius:8px;padding:8px 10px;font:11.5px/1.55 -apple-system,'Segoe UI',Roboto,sans-serif;color:#e6ecff;pointer-events:none;display:none;box-shadow:0 4px 18px #000a;max-width:280px}
 .status-key .kh{font-weight:700;color:#38bdf8;margin-bottom:5px}
 .status-key .kr{display:flex;align-items:center;gap:6px}
@@ -361,6 +361,24 @@
   cardsRoot.addEventListener('mouseover', ev=>{ if(ev.target.closest('.badge.st')) showStatusKey(ev.clientX,ev.clientY); });
   cardsRoot.addEventListener('mousemove', ev=>{ if(statusKey && statusKey.style.display==='block' && ev.target.closest('.badge.st')) showStatusKey(ev.clientX,ev.clientY); });
   cardsRoot.addEventListener('mouseout', ev=>{ if(ev.target.closest('.badge.st') && statusKey) statusKey.style.display='none'; });
+  // Hover key explaining the detection-backend badge (.det) on each sensor block.
+  let detKey=null;
+  function showDetKey(x,y){
+    if(!detKey){ detKey=document.createElement('div'); detKey.className='status-key';
+      detKey.innerHTML='<div class="kh">Detection backend — where detection runs</div>'+
+        '<div class="kr"><i style="background:#1f2937"></i><b>☁ cloud</b>audio → cloud cascade (server-side)</div>'+
+        '<div class="kr"><i style="background:#1e3a5f"></i><b>🧠 ganon</b>on-device (Stillhouse edge)</div>'+
+        '<div class="kr"><i style="background:#3b2f66"></i><b>🧠 specter</b>on-device (16 kHz edge)</div>'+
+        '<div class="kr"><i style="background:#222b47"></i><b>🧠 edge</b>edge unit, backend not reported</div>'+
+        '<div class="kf">Cloud = phone/gov audio analyzed by the pipeline; edge = a Stillhouse unit runs the detector on the device.</div>';
+      document.body.appendChild(detKey); }
+    detKey.style.display='block';
+    detKey.style.left=Math.min(x+14, innerWidth-detKey.offsetWidth-8)+'px';
+    detKey.style.top=Math.min(y+12, innerHeight-detKey.offsetHeight-8)+'px';
+  }
+  cardsRoot.addEventListener('mouseover', ev=>{ if(ev.target.closest('.badge.det')) showDetKey(ev.clientX,ev.clientY); });
+  cardsRoot.addEventListener('mousemove', ev=>{ if(detKey && detKey.style.display==='block' && ev.target.closest('.badge.det')) showDetKey(ev.clientX,ev.clientY); });
+  cardsRoot.addEventListener('mouseout', ev=>{ if(ev.target.closest('.badge.det') && detKey) detKey.style.display='none'; });
   document.getElementById('bandkey').innerHTML='<b style="color:#8b96b8">state bands:</b> '+STATES.map((s,i)=>`<span><i style="background:${STATE_COLOR[i]}"></i>${s}</span>`).join('');
   (async()=>{ await loadSites(); poll(); setInterval(poll, POLL_MS); setInterval(loadSites, 60000); })();
 })();
