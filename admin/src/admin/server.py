@@ -361,6 +361,27 @@ def _is_bench(device_id) -> bool:
     return str(device_id or "").upper().startswith("BENCH")
 
 
+def _supports_locate(app_version) -> bool:
+    """Whether a device's software can action the `locate` (Force GPS) command.
+    Only Bonded (phone) Gen 3.51+ and Stillhouse SH 1.11+ implement it — gov feeds
+    (no app), Gauger monitors ("GG"), and older app builds can't, so the SOH page
+    hides the button for them. `app_version` is the SoH `appVersion` string, e.g.
+    "Gen 3.51" / "SH 1.11"."""
+    parts = str(app_version or "").strip().split()
+    if len(parts) < 2:
+        return False
+    fam, nums = parts[0].lower(), parts[1].split(".")
+    try:
+        ver = (int(nums[0]), int(nums[1]))
+    except (ValueError, IndexError):
+        return False
+    if fam == "gen":                       # Bonded phone app
+        return ver >= (3, 51)
+    if fam in ("sh", "stillhouse"):        # Stillhouse edge
+        return ver >= (1, 11)
+    return False
+
+
 async def _gov_bench_pairing(r) -> dict:
     """gov audio-sensor id -> co-located Bench (Gauger) monitor id."""
     out: dict = {}
@@ -1493,6 +1514,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # Approved in the admin but no SoH heartbeat yet — show as
                     # "provisioned" instead of a dead/offline sensor.
                     "awaiting": bool(s.get("awaiting_soh")),
+                    # Only show Force GPS where the device's software can action the
+                    # locate command (Bonded Gen 3.51+ / Stillhouse SH 1.11+).
+                    "can_locate": _supports_locate(d.get("appVersion")),
                     # On-device detector backend (Stillhouse edge units report
                     # "ganon"/"specter-native"; Bonded has none — audio is processed
                     # in the cloud cascade). `edge` flags a Stillhouse-class unit.

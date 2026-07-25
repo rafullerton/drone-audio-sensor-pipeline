@@ -140,7 +140,7 @@
       <div class="badges"><span class="badge st">–</span><span class="badge det">–</span><span class="badge net">NET –</span><span class="badge bh">–</span><span class="badge aud">AUDIO –</span><span class="badge scrb">SCREEN –</span></div>
       <div class="hrwrap"><div class="hrlabel"><span>thermal headroom</span><span class="hrv">–</span></div>
         <div class="hrbar"><div class="hfill"></div><div class="mark" style="left:83.3%"></div></div></div>
-      <div class="gpsrow"><span class="gps">📍 –</span>${IS_ADMIN ? `<button class="gpsbtn" data-id="${d.id}">Force GPS</button>` : ''}</div>
+      <div class="gpsrow"><span class="gps">📍 –</span>${(IS_ADMIN && d.can_locate) ? `<button class="gpsbtn" data-id="${d.id}">Force GPS</button>` : ''}</div>
       <div class="foot"><span class="chg">–</span><span class="pct">–</span></div>`;
     cardsRoot.appendChild(el); cardEls[d.id]=el; buf[d.id]=buf[d.id]||[]; relegend();
   }
