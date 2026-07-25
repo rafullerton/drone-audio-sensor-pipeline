@@ -145,12 +145,14 @@
   // meaningless). Tentative (2-sensor hint) tracks draw dimmer, matching the
   // corridor. CSP-clean: inline SVG divIcon, no external assets.
   var HEAD_MIN_SPEED = 1.5;  // m/s below this, heading is noise -> show a dot
-  function headMarker(pt, pr, color) {
+  // forceDir: show the heading chevron even at low speed (used for ended tracks,
+  // whose overall travel direction is meaningful even if the final speed is low).
+  function headMarker(pt, pr, color, forceDir) {
     var tent = pr.state === "tentative";
     var op = tent ? 0.55 : 1.0;
     var hdg = pr.heading_deg, spd = pr.speed_mps;
     var html;
-    if (hdg == null || spd == null || spd < HEAD_MIN_SPEED) {
+    if (hdg == null || (!forceDir && (spd == null || spd < HEAD_MIN_SPEED))) {
       html = '<div style="width:12px;height:12px;border-radius:50%;background:' +
              color + ';border:1.5px solid #0b0f14;opacity:' + op + '"></div>';
     } else {
@@ -373,6 +375,10 @@
     historyLayer.addLayer(poly);
     if (ctr.length) historyLayer.addLayer(
       L.polyline(ctr, { color:c, weight:2, opacity:0.5, dashArray:"1 6" }));
+    // Direction marker at the track head — ended tracks previously drew only the
+    // corridor, so their travel direction wasn't shown. Force the heading chevron.
+    var headPt = pr.head ? [pr.head[1], pr.head[0]] : (ctr.length ? ctr[ctr.length - 1] : latlngs[0]);
+    historyLayer.addLayer(L.marker(headPt, { icon: headMarker(headPt, pr, c, true) }));
     return poly;
   }
 
