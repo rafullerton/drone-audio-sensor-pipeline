@@ -47,6 +47,34 @@ class DeviceConfigRepo:
         await self._container.upsert_item(doc)
         return doc["config_version"]
 
+    async def set_capture_mode(self, device_id: str, mode: str, by: str = "") -> int | None:
+        """Set capture_mode ('raw' = Data / stream, 'edge' = on-device detection, or
+        'both'), bumping config_version. The phone reads it Azure-signed via
+        /v1/device-config (same channel as capture_enabled). Only the unified
+        (Gen 4.x) build acts on it — inert on the current Gen 3.x fleet."""
+        if self._container is None:
+            return None
+        try:
+            doc = await self._container.read_item(device_id, partition_key=device_id)
+        except Exception:  # noqa: BLE001 — first write / missing doc
+            doc = {"id": device_id, "device_id": device_id, "config_version": 0}
+        doc["capture_mode"] = mode
+        doc["config_version"] = int(doc.get("config_version", 0)) + 1
+        doc["updated_ms"] = int(time.time() * 1000)
+        doc["updated_by"] = by
+        await self._container.upsert_item(doc)
+        return doc["config_version"]
+
+    async def get_capture_mode(self, device_id: str) -> str | None:
+        """The desired capture_mode set in device_config (None if unset/unavailable)."""
+        if self._container is None:
+            return None
+        try:
+            doc = await self._container.read_item(device_id, partition_key=device_id)
+            return doc.get("capture_mode")
+        except Exception:  # noqa: BLE001
+            return None
+
     async def set_command(self, device_id: str, action: str, by: str = "") -> str | None:
         """Queue a remote command (wipe/reboot/active/inactive) the phone reads via
         signed /v1/device-config — the C2D replacement. The id makes it run once."""
