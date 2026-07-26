@@ -76,6 +76,13 @@ class MonitorService : Service() {
 
     private var sohJob: Job? = null
     private var locJob: Job? = null
+    private var earlyLocateJob: Job? = null
+    // A forced (on-demand or early-boot) high-accuracy fix is in flight — don't
+    // stack another provider request on top of it.
+    @Volatile private var forceFixInFlight = false
+    // reportOnce() is normally serialized on sohJob; the locate path also calls it,
+    // so guard the sample+upload+spool body so the two callers can't interleave.
+    private val reportLock = Any()
     private val throttleLog = ArrayDeque<String>()   // bounded; accessed on tick + listener
 
     override fun onCreate() {
@@ -112,6 +119,7 @@ class MonitorService : Service() {
         configPoller.start()
         startSohLoop()
         startLocationLoop()
+        startEarlyLocate()
         val host = runCatching { java.net.URI(AppConfig.get(this).ingestUrl).host }.getOrNull() ?: "?"
         Log.i(TAG, "Gauger ${BuildConfig.VERSION_NAME} up → ingest host=$host "
               + "(enrollment attempts log as [EnrollmentProvisioner]; uplink transitions log below)")
@@ -166,7 +174,7 @@ class MonitorService : Service() {
         return false
     }
 
-    private fun reportOnce() {
+    private fun reportOnce() = synchronized(reportLock) {
         val uptime = System.currentTimeMillis() - serviceStartMs
         val log = synchronized(throttleLog) { throttleLog.toList() }
         // Freshest of the last active fix and the (free) cached last-known.
@@ -230,6 +238,70 @@ class MonitorService : Service() {
         }
     }
 
+    /** Force a fresh, HIGH-ACCURACY fix on demand — the remote `locate` command and
+     *  the early post-boot attempt both route here. Unlike [requestFreshFix]'s
+     *  low-power NETWORK-first poll (which may never resolve on a bench with no
+     *  Wi-Fi geolocation), this prefers GPS so a just-rebooted monitor actually
+     *  delivers coordinates, then pushes an immediate SoH so the fix reaches the
+     *  cloud without waiting for the next heartbeat or the 6 h refresh. Timeboxed
+     *  so GPS can never stay powered; single-flight so requests don't stack. */
+    private fun forceHighAccuracyFix(reason: String) {
+        if (!hasLocationPerm()) { Log.i(TAG, "locate[$reason]: no location permission"); return }
+        if (forceFixInFlight) { Log.i(TAG, "locate[$reason]: fix already in flight — skipping"); return }
+        val lm = locationManager ?: return
+        val provider = when {                         // GPS for accuracy; NETWORK only if GPS is off
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            else -> { Log.w(TAG, "locate[$reason]: no location provider enabled"); return }
+        }
+        // Push a fresh SoH once the attempt resolves (with the fix, or the freshest
+        // location we still have if it times out) so the admin sees an update either way.
+        fun reportAfter() = scope.launch {
+            runCatching { reportOnce() }.onFailure { Log.w(TAG, "locate[$reason] report failed: ${it.message}") }
+        }
+        forceFixInFlight = true
+        Log.i(TAG, "locate[$reason]: requesting $provider fix")
+        if (Build.VERSION.SDK_INT >= 30) {
+            val cancel = CancellationSignal()
+            scope.launch { delay(MonitorConfig.LOCATION_FIX_TIMEOUT_MS); runCatching { cancel.cancel() } }
+            runCatching {
+                lm.getCurrentLocation(provider, cancel, mainExecutor) { loc ->
+                    forceFixInFlight = false
+                    if (loc != null) {
+                        lastLocation = freshest(lastLocation, loc)
+                        Log.i(TAG, "locate[$reason]: fix ${loc.latitude},${loc.longitude} " +
+                              "±${if (loc.hasAccuracy()) loc.accuracy else -1f}m — reporting now")
+                    } else {
+                        Log.w(TAG, "locate[$reason]: no fix within timeout — reporting last-known")
+                    }
+                    reportAfter()
+                }
+            }.onFailure { forceFixInFlight = false; Log.w(TAG, "locate[$reason] request failed: ${it.message}") }
+        } else {
+            // API 28–29: no getCurrentLocation — settle for the cached last-known and report.
+            forceFixInFlight = false
+            lastLocation = freshest(lastLocation, lastKnownFree())
+            reportAfter()
+        }
+    }
+
+    /** One-shot early locate. Fixed monitors that just rebooted (post-OTA) start
+     *  with an empty last-known cache and won't refresh for 6 h, so the admin sees
+     *  no position. Make a few GPS-first attempts within the first [MonitorConfig
+     *  .EARLY_LOCATE_WINDOW_MS] so a fresh install delivers coordinates promptly,
+     *  then let the 6 h cadence own the long tail. Stops as soon as we hold a fix. */
+    private fun startEarlyLocate() {
+        earlyLocateJob = scope.launch {
+            delay(MonitorConfig.EARLY_LOCATE_FIRST_DELAY_MS)
+            val deadline = System.currentTimeMillis() + MonitorConfig.EARLY_LOCATE_WINDOW_MS
+            while (isActive && System.currentTimeMillis() < deadline) {
+                if (lastLocation != null) { Log.i(TAG, "early-locate: already have a fix — done"); return@launch }
+                if (hasLocationPerm()) forceHighAccuracyFix("early-boot")
+                delay(MonitorConfig.EARLY_LOCATE_RETRY_MS)
+            }
+        }
+    }
+
     /** Cheapest possible position: the cached fix from any provider, freshest wins.
      *  Never requests a fix, so it never powers a provider. */
     private fun lastKnownFree(): Location? {
@@ -273,6 +345,7 @@ class MonitorService : Service() {
 
     private fun onRemoteCommand(action: String) {
         when (action.lowercase()) {
+            "locate" -> forceHighAccuracyFix("remote-locate")
             "wipe" -> WipeHandler(this).execute("remote-wipe-command")
             "reboot" -> runCatching {
                 val dpm = getSystemService(DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
