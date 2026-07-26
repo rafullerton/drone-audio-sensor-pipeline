@@ -1509,7 +1509,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         `site` scopes to a site. All-sites history is intentionally skipped (too
         heavy — the live poll covers it, and a detailed page will serve raw points)."""
         p = await require(request)
-        hours = max(0.25, min(48.0, hours))
+        hours = max(0.25, min(336.0, hours))   # up to 14 days (soh_history bucketed for wide windows)
         out = []
         air_by_hour: dict = {}   # at_ms -> [ambient_c,...] across the site's sensors
         allsen = [s for s in filter_by_site(await sensors.list_sensors(), p)
