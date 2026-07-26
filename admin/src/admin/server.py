@@ -363,10 +363,11 @@ def _is_bench(device_id) -> bool:
 
 def _supports_locate(app_version) -> bool:
     """Whether a device's software can action the `locate` (Force GPS) command.
-    Only Bonded (phone) Gen 3.51+ and Stillhouse SH 1.11+ implement it — gov feeds
-    (no app), Gauger monitors ("GG"), and older app builds can't, so the SOH page
-    hides the button for them. `app_version` is the SoH `appVersion` string, e.g.
-    "Gen 3.51" / "SH 1.11"."""
+    Bonded (phone) Gen 3.51+, Stillhouse SH 1.11+, and Gauger GG 1.17+ implement it;
+    gov feeds (no app) and older builds can't, so the SOH page hides the button for
+    them. A gov audio sensor with no app of its own can still be located via its
+    co-located Gauger (GG 1.17+) — see soh_status_api. `app_version` is the SoH
+    `appVersion` string, e.g. "Gen 3.51" / "SH 1.11" / "GG 1.17"."""
     parts = str(app_version or "").strip().split()
     if len(parts) < 2:
         return False
@@ -379,6 +380,8 @@ def _supports_locate(app_version) -> bool:
         return ver >= (3, 51)
     if fam in ("sh", "stillhouse"):        # Stillhouse edge
         return ver >= (1, 11)
+    if fam in ("gg", "gauger"):            # Gauger health monitor
+        return ver >= (1, 17)
     return False
 
 
@@ -1423,17 +1426,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             for s in members:
                 d = (await sensors.read_soh_raw(s["device_id"])) or {}
                 _bench = gov2bench.get(s["device_id"])   # overlay the co-located bench's rich SoH
+                _bench_soh = ((await sensors.read_soh_raw(_bench)) or {}) if _bench else {}
                 if _bench:
-                    d = _merge_bench_soh(d, (await sensors.read_soh_raw(_bench)) or {})
+                    d = _merge_bench_soh(d, _bench_soh)
                 lat, lon = d.get("latitude"), d.get("longitude")
                 wll = None
                 if (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
                         and not (lat == 0 and lon == 0)):
                     wll = (round(lat, 2), round(lon, 2)); coords.add(wll)
-                parsed.append((s, d, wll))
+                parsed.append((s, d, wll, _bench, _bench_soh))
             temps, air_live, air_at = await _rd_airwx(r, coords, now) if coords else ({}, False, 0)
             livevals = []
-            for s, d, wll in parsed:
+            for s, d, wll, _bench, _bench_soh in parsed:
                 dev = s["device_id"]
                 ck = f"{wll[0]},{wll[1]}" if wll else None
                 air = round(temps[ck], 1) if (ck and ck in temps) else None
@@ -1460,6 +1464,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 # non-dict value never 500s the whole /api/soh/status request.
                 _loc = d.get("location")
                 _loc = _loc if isinstance(_loc, dict) else {}
+                # Force GPS: the device's own app can locate (Bonded Gen 3.51+ /
+                # Stillhouse SH 1.11+), or a co-located Gauger (GG 1.17+) can force a
+                # fix on the gov sensor's behalf — the command then targets the Gauger.
+                can_locate = _supports_locate(d.get("appVersion"))
+                locate_target = dev
+                if not can_locate and _bench and _supports_locate(_bench_soh.get("appVersion")):
+                    can_locate, locate_target = True, _bench
                 devices.append({
                     "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
                     "bt": bt, "amb": air,
@@ -1477,9 +1488,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # Approved in the admin but no SoH heartbeat yet — show as
                     # "provisioned" instead of a dead/offline sensor.
                     "awaiting": bool(s.get("awaiting_soh")),
-                    # Only show Force GPS where the device's software can action the
-                    # locate command (Bonded Gen 3.51+ / Stillhouse SH 1.11+).
-                    "can_locate": _supports_locate(d.get("appVersion")),
+                    # Show Force GPS where the device — or its co-located Gauger
+                    # (GG 1.17+) — can action the locate command. locate_target is
+                    # the device the command is sent to (the Gauger for gov feeds).
+                    "can_locate": can_locate,
+                    "locate_target": locate_target,
                     # On-device detector backend (Stillhouse edge units report
                     # "ganon"/"specter-native"; Bonded has none — audio is processed
                     # in the cloud cascade). `edge` flags a Stillhouse-class unit.
