@@ -55,6 +55,12 @@ class AudioCaptureService : Service() {
     private var producer: AudioFrameProducer? = null
     private var timeSync: TimeSync? = null
     private var uploader: AudioUploader? = null
+
+    // Unified-app capture gating: cloud capture_enabled AND capture_mode together
+    // decide whether the raw uploader streams. "raw"/"both" stream; "edge" doesn't.
+    // (On-device detector start/stop for edge/both lands in Phase 2.)
+    @Volatile private var captureEnabled = true
+    @Volatile private var captureMode = "raw"
     private var iotHub: IotHubManager? = null
     private var ota: OtaUpdater? = null
     private var locationProvider: LocationProvider? = null
@@ -137,9 +143,12 @@ class AudioCaptureService : Service() {
             // on/off, OTA descriptor, and remote commands (wipe/reboot).
             val cp = com.dronesensor.app.identity.ConfigPoller(
                 this,
-                onConfig = { enabled -> if (enabled) up.start() else up.stop() },
+                onConfig = { enabled -> captureEnabled = enabled; applyCapture() },
                 onOta = { desired -> otaUpdater.onDesired(desired) },
                 onCommand = { action -> executeRemoteAction(action) },
+                // Unified-app capture mode (raw|edge|both). Phase 1 gates the raw
+                // uploader; the on-device detector wiring lands in Phase 2.
+                onMode = { mode -> captureMode = mode; applyCapture() },
                 onTuning = { cfg ->
                     // Cloud-toggled kiosk. Default true (fail-safe to kiosk) so a
                     // config that omits the field never drops lock-task. The UI
@@ -177,7 +186,10 @@ class AudioCaptureService : Service() {
 
             loc.start()
             p.start()
-            up.start()
+            // Resume the persisted capture mode before the first config poll, so a
+            // reboot honours the last cloud value (raw streams; edge stays silent).
+            captureMode = config.captureMode
+            applyCapture()
             hub?.start()
             wd.start()
             hr.start()
@@ -230,6 +242,17 @@ class AudioCaptureService : Service() {
         }
 
         return START_STICKY
+    }
+
+    /**
+     * Apply the current capture gate: stream raw audio only when capture is enabled
+     * AND the mode wants raw ("raw"/"both"); "edge" keeps the uploader stopped.
+     * Phase 2 extends this with the on-device detector (edge/both -> start it).
+     */
+    private fun applyCapture() {
+        val streamRaw = captureEnabled && (captureMode == "raw" || captureMode == "both")
+        if (streamRaw) uploader?.start() else uploader?.stop()
+        Log.i(TAG, "applyCapture: enabled=$captureEnabled mode=$captureMode -> streamRaw=$streamRaw")
     }
 
     /**
