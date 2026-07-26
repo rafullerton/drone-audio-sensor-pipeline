@@ -121,11 +121,17 @@ object DeviceHealthSnapshot {
             "lastCrash" to pendingCrash,
         ).apply {
             if (location != null) {
-                put("location", linkedMapOf<String, Any?>(
-                    "lat" to location.latitude,
-                    "lon" to location.longitude,
-                    "altitude" to location.altitude,
-                ))
+                // A REAL JSON object (org.json.JSONObject), not a Kotlin map — a map
+                // value serializes as a "{lat=…, lon=…}" toString on Android's org.json,
+                // which the admin can't parse. ts + accM come straight from the provider
+                // fix (GeoPoint), so the admin can show fix age + ±accuracy on the paired
+                // gov sensor. Top-level latitude/longitude are still added in SohUploader.
+                put("location", JSONObject()
+                    .put("ts", location.timestampMs)                          // fix time, epoch ms
+                    .put("accM", location.accuracyM ?: JSONObject.NULL)        // horizontal accuracy, m
+                    .put("lat", location.latitude)
+                    .put("lon", location.longitude)
+                    .put("altitude", location.altitude ?: JSONObject.NULL))
             }
         }
     }

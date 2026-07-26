@@ -2,5 +2,5 @@
 <resources>
     <!-- Innocuous on-device label (destination/mission concealment), consistent
          with the com.connectivity.* family. -->
-    <string name="app_name">Connectivity Monitor</string>
+    <string name="app_name">Gauger</string>
 </resources>
