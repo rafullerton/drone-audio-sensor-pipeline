@@ -420,8 +420,10 @@ async def _gov_bench_pairing(r) -> dict:
 
 def _merge_bench_soh(gov: dict, bench: dict) -> dict:
     """Overlay a Bench monitor's rich thermal SoH onto a gov sensor's basic SoH.
-    Gov keeps identity/battery-temp/location/audio/report-time; bench supplies
-    CPU/GPU/headroom/current/thermal-state/screen/network."""
+    Gov keeps identity/battery-temp/audio/report-time; bench supplies CPU/GPU/
+    headroom/current/thermal-state/screen/network. A gov feed has no real GPS of
+    its own (its lat/lon is a static pin at best), so the co-located Gauger's live
+    position is authoritative — overlay it whenever the bench actually has a fix."""
     if not bench:
         return gov
     out = dict(gov or {})
@@ -431,6 +433,18 @@ def _merge_bench_soh(gov: dict, bench: dict) -> dict:
             out[k] = v
     if out.get("batteryPercent") is None and bench.get("batteryPercent") is not None:
         out["batteryPercent"] = bench["batteryPercent"]
+    # Co-located Gauger GPS wins for the gov sensor. Overlay the bench's position
+    # (lat/lon + altitude/accuracy/location object) when it reports a real fix;
+    # the SoH report time rides along as the fix time for the synthesized 📍 below.
+    blat, blon = bench.get("latitude"), bench.get("longitude")
+    if (isinstance(blat, (int, float)) and isinstance(blon, (int, float))
+            and not (blat == 0 and blon == 0)):
+        out["latitude"], out["longitude"] = blat, blon
+        for k in ("altitude", "gpsAccuracyM", "location"):
+            if bench.get(k) is not None:
+                out[k] = bench[k]
+        if bench.get("sohReportedAtMs") is not None:
+            out["_loc_fix_ms"] = bench["sohReportedAtMs"]   # Gauger fix time (≠ gov report-time)
     return out
 
 
@@ -1481,6 +1495,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 # non-dict value never 500s the whole /api/soh/status request.
                 _loc = d.get("location")
                 _loc = _loc if isinstance(_loc, dict) else {}
+                # A structured location:{ts,accM} object (Bonded phones) drives the 📍
+                # fix line. Gov feeds and Gaugers report bare latitude/longitude with
+                # no object, so synthesize the fix from the report time + gpsAccuracyM
+                # — a real position shows as a dated fix instead of "no GPS fix".
+                _loc_ms = _loc.get("ts")
+                _loc_acc = _loc.get("accM")
+                if (_loc_ms is None and isinstance(d.get("latitude"), (int, float))
+                        and isinstance(d.get("longitude"), (int, float))
+                        and not (d.get("latitude") == 0 and d.get("longitude") == 0)):
+                    _loc_ms = d.get("_loc_fix_ms") or rep      # Gauger fix time, else own report
+                    if _loc_acc is None:
+                        _loc_acc = d.get("gpsAccuracyM")
                 # Force GPS: the device's own app can locate (Bonded Gen 3.51+ /
                 # Stillhouse SH 1.11+), or a co-located Gauger (GG 1.17+) can force a
                 # fix on the gov sensor's behalf — the command then targets the Gauger.
@@ -1523,8 +1549,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # Last GPS fix time + accuracy (from the location object the phone
                     # reports). loc_ms is the fix timestamp, distinct from the SoH
                     # time — a held GPS fix can be older than the heartbeat.
-                    "loc_ms": _loc.get("ts"),
-                    "loc_acc": _loc.get("accM"),
+                    "loc_ms": _loc_ms,
+                    "loc_acc": _loc_acc,
                 })
             devices.sort(key=lambda x: str(x["id"]))
             # For mode-capable devices that haven't reported a capture_mode via SoH
