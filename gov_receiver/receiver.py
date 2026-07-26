@@ -384,20 +384,35 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
         pass
 
     data, sr = sf.read(io.BytesIO(wav_bytes), dtype="int16", always_2d=True)
-    data = data[:, 0]  # mono (channel 0)
     sr = int(meta.get("sample_rate") or sr)  # json wav-info wins if present
     step = int(sr * BURST_S)
+    # Multi-channel packets (MV stations carry num_channels>1) are stored as SEPARATE
+    # channels on the same physical sensor: each channel gets its own device id,
+    # suffixed _1.._N, sharing the base station's site + location. A single-channel
+    # packet keeps the bare device_id (unchanged behavior). The WAV's real channel
+    # count is authoritative; meta.num_channels is a cross-check only.
+    n_ch = data.shape[1]
+    _mnch = meta.get("num_channels")
+    if _mnch is not None and str(_mnch).isdigit() and int(_mnch) != n_ch:
+        log.warning("[%s] %s: num_channels meta=%s != WAV %d channel(s); using WAV",
+                    path_tag, src, _mnch, n_ch)
+    ch_devices = ([device_id] if n_ch == 1
+                  else ["%s_%d" % (device_id, c + 1) for c in range(n_ch)])
     n = 0
-    for i in range(0, len(data), step):
-        chunk = data[i:i + step]
-        if len(chunk) < step // 2:  # drop a tiny trailing remainder
-            break
-        _xadd(stream=stream, device_id=device_id, seq=n, sr=sr,
-              captured_ms=captured_ms + int(i / sr * 1000),  # offset by real samples
-              audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
-              duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
-              lat=lat, lon=lon, alt=alt)
-        n += 1
+    for ci, ch_device in enumerate(ch_devices):
+        ch = data[:, ci]
+        seq = 0
+        for i in range(0, len(ch), step):
+            chunk = ch[i:i + step]
+            if len(chunk) < step // 2:  # drop a tiny trailing remainder
+                break
+            _xadd(stream=stream, device_id=ch_device, seq=seq, sr=sr,
+                  captured_ms=captured_ms + int(i / sr * 1000),  # offset by real samples
+                  audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
+                  duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
+                  lat=lat, lon=lon, alt=alt)
+            seq += 1
+        n = seq  # bursts per channel (equal across channels; used by stamps/logs below)
     ring_label = ("quad" if stream == QUAD_STREAM
                   else "hold" if stream == HOLD_STREAM else "owa")
     # Audio-delivery liveness for the admin Sensors page. The AST voice gate
@@ -417,8 +432,9 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
                 "ring": ring_label,  # "owa" detected · "hold" stored-only (no GPS, no detection)
             })
             p = _r.pipeline(transaction=False)
-            p.hset(b"sensors:audio", device_id.encode(), hb.encode())
-            p.hincrby(b"sensors:audio_count", device_id.encode(), n)
+            for ch_device in ch_devices:   # each channel is its own sensor row
+                p.hset(b"sensors:audio", ch_device.encode(), hb.encode())
+                p.hincrby(b"sensors:audio_count", ch_device.encode(), n)
             p.execute()
         except Exception:  # noqa: BLE001 — liveness stamp is best-effort, never blocks ingest
             pass
@@ -446,7 +462,9 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
                 rec["longitude"] = lon
             if isinstance(alt, (int, float)):
                 rec["altitude"] = alt
-            _r.hset(b"sensors:soh", device_id.encode(), jsonlib.dumps(rec).encode())
+            blob = jsonlib.dumps(rec).encode()
+            for ch_device in ch_devices:   # SoH per channel-sensor
+                _r.hset(b"sensors:soh", ch_device.encode(), blob)
         except Exception:  # noqa: BLE001
             pass
     ingress_lat = int(time.time() * 1000) - ingress_ms
