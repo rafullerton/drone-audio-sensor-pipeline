@@ -45,6 +45,13 @@
 .rd-root .gpsbtn{font-size:10.5px;font-weight:600;padding:3px 9px;border-radius:6px;border:1px solid #3a4667;background:#182036;color:#cbd5e1;cursor:pointer;white-space:nowrap}
 .rd-root .gpsbtn:hover:not(:disabled){background:#1e3a5f;border-color:#3b82f6;color:#93c5fd}
 .rd-root .gpsbtn:disabled{opacity:.6;cursor:default}
+.rd-root .moderow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--dim);margin-top:6px}
+.rd-root .modeseg{display:inline-flex;border:1px solid #3a4667;border-radius:6px;overflow:hidden}
+.rd-root .modebtn{font-size:10.5px;font-weight:600;padding:3px 9px;border:none;border-left:1px solid #3a4667;background:#182036;color:#cbd5e1;cursor:pointer;white-space:nowrap;min-width:34px}
+.rd-root .modebtn:first-child{border-left:none}
+.rd-root .modebtn:hover:not(:disabled){background:#1e3a5f;color:#93c5fd}
+.rd-root .modebtn.active{background:#1e3a5f;color:#93c5fd}
+.rd-root .modebtn:disabled{opacity:.6;cursor:default}
 .rd-root .wrap{display:grid;grid-template-columns:1fr 250px;gap:10px}
 .rd-root .chartpanel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px}
 .rd-root canvas{display:block;width:100%}
@@ -150,6 +157,13 @@
       <div class="hrwrap"><div class="hrlabel"><span>thermal headroom</span><span class="hrv">–</span></div>
         <div class="hrbar"><div class="hfill"></div><div class="mark" style="left:83.3%"></div></div></div>
       <div class="gpsrow"><span class="gps">📍 –</span>${(IS_ADMIN && d.can_locate) ? `<button class="gpsbtn" data-id="${d.locate_target||d.id}">Force GPS</button>` : ''}</div>
+      ${(IS_ADMIN && d.can_mode) ? `<div class="moderow" title="Capture mode — Data streams raw audio to the cloud cascade; Edge runs detection on-device. Edge requires the unified Gen 4.x build; inert on the current Gen 3.x fleet until it ships.">
+        <span>capture</span>
+        <span class="modeseg">
+          <button class="modebtn" data-id="${d.id}" data-mode="raw">Data</button>
+          <button class="modebtn" data-id="${d.id}" data-mode="edge">Edge</button>
+          <button class="modebtn" data-id="${d.id}" data-mode="both">Both</button>
+        </span></div>` : ''}
       <div class="foot"><span class="chg">–</span><span class="pct">–</span></div>`;
     cardsRoot.appendChild(el); cardEls[d.id]=el; buf[d.id]=buf[d.id]||[]; relegend();
   }
@@ -217,6 +231,9 @@
       g.textContent='📍 '+fmt(d.loc_ms/1000)+' ('+agefmt(age)+' ago'+(d.loc_acc!=null?` · ±${Math.round(d.loc_acc)}m`:'')+')';
       g.style.color=(d.loc_acc!=null&&d.loc_acc>100)?'#fbbf24':(age>3600?'#8b96b8':'#86efac'); }
     else { g.textContent='📍 no GPS fix'; g.style.color='#8b96b8'; }
+    // capture-mode segmented control — highlight the phone's / desired mode
+    const mr=el.querySelector('.moderow');
+    if(mr) mr.querySelectorAll('.modebtn').forEach(b=>b.classList.toggle('active', b.dataset.mode===d.capture_mode));
   }
   function layout(devices){ for(const id in cardEls) cardEls[id].style.display='none';
     for(const d of devices){ const el=cardEls[d.id]; if(el){ el.style.display=''; cardsRoot.appendChild(el); } } }
@@ -355,6 +372,19 @@
       b.textContent = res.ok && j.ok ? '✓ queued' : '✕ '+(j.error||res.status);
     }catch(e){ b.textContent='✕ error'; }
     setTimeout(()=>{ b.textContent=t; b.disabled=false; }, 4000);
+  });
+  // Admin-only: flip a Bonded phone's capture_mode (Data / Edge / Both) via device_config.
+  if(IS_ADMIN) cardsRoot.addEventListener('click', async ev=>{
+    const mb=ev.target.closest('.modebtn'); if(!mb) return;
+    const id=mb.dataset.id, mode=mb.dataset.mode, seg=mb.parentElement, prev=mb.textContent;
+    seg.querySelectorAll('.modebtn').forEach(x=>x.disabled=true);
+    try{
+      const res=await fetch('/api/soh/mode/'+encodeURIComponent(id)+'?mode='+mode,{method:'POST',credentials:'same-origin'});
+      const j=await res.json().catch(()=>({}));
+      if(res.ok && j.ok){ seg.querySelectorAll('.modebtn').forEach(x=>x.classList.toggle('active', x.dataset.mode===mode)); mb.textContent='✓'; }
+      else { mb.textContent='✕'; }
+    }catch(e){ mb.textContent='✕'; }
+    setTimeout(()=>{ mb.textContent=prev; seg.querySelectorAll('.modebtn').forEach(x=>x.disabled=false); }, 1500);
   });
   // Hover key explaining the thermal-status badge (.st) on each sensor block.
   const STATE_MEANING=['no throttling','minimal','throttling active','heavy throttling','near thermal limit','shutdown imminent'];

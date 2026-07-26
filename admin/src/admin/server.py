@@ -385,6 +385,23 @@ def _supports_locate(app_version) -> bool:
     return False
 
 
+def _supports_capture_mode(app_version) -> bool:
+    """Whether a device can act on the `capture_mode` config (Data / Edge / Both).
+    Only Bonded (phone) Gen 3.52+ — the field is read from signed /v1/device-config.
+    NOTE: currently inert on-device — capture_mode support + the ingest allowlist
+    passthrough ship with the unified Gen 4.x build (gen4-capture-mode, unmerged);
+    Edge mode in particular requires that build. Gauger/Stillhouse/gov never get it."""
+    parts = str(app_version or "").strip().split()
+    if len(parts) < 2:
+        return False
+    fam, nums = parts[0].lower(), parts[1].split(".")
+    try:
+        ver = (int(nums[0]), int(nums[1]))
+    except (ValueError, IndexError):
+        return False
+    return fam == "gen" and ver >= (3, 52)
+
+
 async def _gov_bench_pairing(r) -> dict:
     """gov audio-sensor id -> co-located Bench (Gauger) monitor id."""
     out: dict = {}
@@ -1493,6 +1510,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # the device the command is sent to (the Gauger for gov feeds).
                     "can_locate": can_locate,
                     "locate_target": locate_target,
+                    # Capture-mode switch (Data/Edge/Both) — Bonded Gen 3.52+ only.
+                    # capture_mode is what the phone reports; the device_config desired
+                    # value is filled in below when the phone hasn't reported one yet.
+                    "capture_mode": d.get("capture_mode"),
+                    "can_mode": (s.get("origin") == "device") and _supports_capture_mode(d.get("appVersion")),
                     # On-device detector backend (Stillhouse edge units report
                     # "ganon"/"specter-native"; Bonded has none — audio is processed
                     # in the cloud cascade). `edge` flags a Stillhouse-class unit.
@@ -1505,6 +1527,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "loc_acc": _loc.get("accM"),
                 })
             devices.sort(key=lambda x: str(x["id"]))
+            # For mode-capable devices that haven't reported a capture_mode via SoH
+            # yet (until gen4 ships, that's all of them), fall back to the desired
+            # value set in device_config so the switch reflects what an admin picked.
+            for dv in devices:
+                if dv.get("can_mode") and dv.get("capture_mode") is None:
+                    dv["capture_mode"] = await device_config.get_capture_mode(dv["id"])
             air_val = round(sum(livevals) / len(livevals), 1) if livevals else None
         return JSONResponse({
             "now": now, "site": site, "sensor": sensor, "sites": sites,
@@ -1608,6 +1636,25 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "error": "device_config unavailable"}, status_code=503)
         log.info("locate command queued for %s by %s (id=%s)", device_id, p.email, cmd_id)
         return JSONResponse({"ok": True, "device_id": device_id, "command_id": cmd_id})
+
+    @app.post("/api/soh/mode/{device_id}", response_class=JSONResponse)
+    async def soh_mode(request: Request, device_id: str, mode: str = ""):
+        """Admin-only: set a Bonded phone's capture_mode — `raw` (Data / stream raw
+        audio), `edge` (on-device detection), or `both`. Writes it to device_config
+        + bumps config_version; the phone reads it via signed /v1/device-config, the
+        same channel as capture_enabled. NOTE: only the unified (Gen 4.x) build acts
+        on it — inert on the current Gen 3.x fleet (Edge needs the unified build)."""
+        p = await require(request, admin=True)
+        mode = (mode or "").strip().lower()
+        if mode not in ("raw", "edge", "both"):
+            return JSONResponse({"ok": False, "error": "mode must be raw|edge|both"}, status_code=400)
+        ver = await device_config.set_capture_mode(device_id, mode, by=p.email)
+        await auth.audit.record(actor=p.email, action="capture_mode:" + mode, target=device_id,
+                                ip=client_ip(request))
+        if ver is None:
+            return JSONResponse({"ok": False, "error": "device_config unavailable"}, status_code=503)
+        log.info("capture_mode=%s set for %s by %s (config v%s)", mode, device_id, p.email, ver)
+        return JSONResponse({"ok": True, "device_id": device_id, "mode": mode, "config_version": ver})
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
