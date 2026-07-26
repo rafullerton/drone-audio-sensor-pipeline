@@ -462,6 +462,14 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
                 rec["longitude"] = lon
             if isinstance(alt, (int, float)):
                 rec["altitude"] = alt
+            # Same normalization as the /v1/soh writer: gov feeds report bare
+            # lat/lon with no location object, so synthesize one (ts = capture time)
+            # — else the admin fix-time indicator reads "no GPS fix" despite real
+            # coordinates. 0/0 and non-numeric coords are not a real fix.
+            if (isinstance(lat, (int, float)) and isinstance(lon, (int, float))
+                    and not (lat == 0 and lon == 0)):
+                rec["location"] = {"ts": captured_ms, "accM": None,
+                                   "lat": lat, "lon": lon}
             blob = jsonlib.dumps(rec).encode()
             for ch_device in ch_devices:   # SoH per channel-sensor
                 _r.hset(b"sensors:soh", ch_device.encode(), blob)

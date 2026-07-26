@@ -339,6 +339,23 @@ class RedisSink:
         if self._client is None or not device_id:
             return
         rec = {**soh, "at": int(time.time())}
+        # Normalize a bare latitude/longitude SoH into a structured location object
+        # {ts,accM,lat,lon}. The admin fix-time indicator keys off location.ts, so a
+        # device that reports scalar coords with no location object (Gaugers, gov
+        # feeds — the shape only Bonded phones DON'T use) otherwise reads "no GPS
+        # fix" despite real coordinates. Never clobber an existing location object
+        # (Bonded already send one); 0/0 (Null Island) is not a real fix. Applies to
+        # ALL device types, so the fix time is correct everywhere (Map/Tracking too),
+        # not just the SoH view.
+        _lat, _lon = rec.get("latitude"), rec.get("longitude")
+        if (not isinstance(rec.get("location"), dict)
+                and isinstance(_lat, (int, float)) and isinstance(_lon, (int, float))
+                and not (_lat == 0 and _lon == 0)):
+            rec["location"] = {
+                "ts": rec.get("captured_ms") or rec.get("capturedMs") or rec.get("sohReportedAtMs"),
+                "accM": rec.get("gpsAccuracyM"),
+                "lat": _lat, "lon": _lon,
+            }
         try:
             await self._client.hset(self._cfg.soh_hash, device_id,
                                     json.dumps(rec, separators=(",", ":")))
