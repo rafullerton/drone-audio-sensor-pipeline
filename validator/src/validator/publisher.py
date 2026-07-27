@@ -62,7 +62,8 @@ class DetectionPublisher:
         extra = getattr(result, "extra", None) or {}
         if extra:
             for k in ("prob_tp", "prob_tp_stage1", "prob_tp_stage2", "n_candidates",
-                      "platform", "min_freq", "max_freq", "start_seconds", "end_seconds"):
+                      "platform", "min_freq", "max_freq", "start_seconds", "end_seconds",
+                      "window_start_ms"):
                 v = extra.get(k)
                 if v is not None:
                     fields[f"ganon_{k}".encode()] = str(v).encode()
