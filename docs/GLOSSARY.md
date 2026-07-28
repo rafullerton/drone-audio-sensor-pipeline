@@ -9,6 +9,12 @@ codename is added, renamed, or retired.
 > device IDs, or the external TAK feed — an outside consumer sees them. Those must be rationalized (or
 > deliberately accepted) before any external handoff. Names marked **internal** are safe nicknames.
 
+## The platform (umbrella name)
+
+| Codename | Plain meaning | Owner / where | Prod-facing? |
+|---|---|---|---|
+| **Bourbon Trail** (**BT**) | The whole Azure Government pipeline/system — ingest → Angels Envy → GANON → detections → TAK/admin. The umbrella codename for this repo's cloud + device build. | entire repo (Azure deploy) | internal — platform nickname; not baked into detection records or the TAK feed |
+
 ## Detectors / models / validators
 
 | Codename | Plain meaning | Owner / where | Prod-facing? |
