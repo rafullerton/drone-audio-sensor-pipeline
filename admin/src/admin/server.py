@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .auth import Authenticator
-from .auth.models import ALL_SITES, ROLE_ADMIN, ROLE_VIEWER, User
+from .auth.models import ALL_SITES, ROLE_ADMIN, ROLE_VIEWER, Principal, User
 from .auth.passwords import policy_error
 from .auth.principal import client_ip
 from .auth.sessions import COOKIE_NAME
@@ -29,6 +29,7 @@ from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
 from .site import KNOWN_SITES, SITE_CODEWORDS, filter_by_site, normalize_site
+from . import authz
 
 log = logging.getLogger("admin")
 
@@ -1756,6 +1757,66 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 log.warning("device_config set_capture failed: %s", e)
             await devices.set_state(device_id, state)
         return RedirectResponse("/registered", status_code=303)
+
+    # ── Authorization (RBAC/ABAC) — test page + policy API ───────────────────
+    # A read-only scaffold over admin/authz.py. Nothing here changes enforcement;
+    # it makes the current model (role + allowed_sites + source) explicit and lets
+    # us prototype decisions before moving call sites onto authz.authorize().
+    @app.get("/authz/test", response_class=HTMLResponse)
+    async def authz_test_page(request: Request):
+        p = await require(request, admin=True)
+        sample_sites = sorted(KNOWN_SITES)[:6]
+        matrix = []
+        for a in authz.ACTIONS:
+            matrix.append({
+                "action": a,
+                "role_grants": a in authz.ROLE_PERMS.get(p.role, set()),
+                "nosite": authz.authorize(p, a).to_dict(),
+                "cells": [{**authz.authorize(p, a, site=s).to_dict(), "site": s}
+                          for s in sample_sites],
+            })
+        return templates.TemplateResponse(request, "authz_test.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "actions": authz.ACTIONS, "role_perms": authz.ROLE_PERMS,
+            "roles": sorted(authz.ROLE_PERMS), "sample_sites": sample_sites,
+            "matrix": matrix, "perms": authz.effective_permissions(p),
+            "known_sites": sorted(KNOWN_SITES),
+        })
+
+    @app.get("/api/authz/whoami", response_class=JSONResponse)
+    async def authz_whoami(request: Request):
+        """The caller's authenticated identity + role-granted permissions."""
+        p = await require(request)
+        return JSONResponse({
+            "email": p.email, "role": p.role, "source": p.source,
+            "is_admin": p.is_admin, "sees_all": p.sees_all,
+            "allowed_sites": p.allowed_sites, "sites_label": p.sites_label,
+            "permissions": authz.effective_permissions(p),
+        })
+
+    @app.get("/api/authz/check", response_class=JSONResponse)
+    async def authz_check(request: Request, action: str, site: str = ""):
+        """Decision for the CURRENT principal on (action, site)."""
+        p = await require(request)
+        d = authz.authorize(p, action, site=site or None)
+        return JSONResponse({"action": action, "site": site or None, **d.to_dict()})
+
+    @app.get("/api/authz/simulate", response_class=JSONResponse)
+    async def authz_simulate(request: Request, role: str, action: str,
+                             sites: str = "", site: str = "", source: str = "local"):
+        """Admin what-if: evaluate the policy for a SYNTHETIC principal (no login
+        as that user needed). The core seam for testing RBAC/ABAC changes."""
+        await require(request, admin=True)
+        synthetic = Principal(
+            email="(simulated)", role=role, source=source,
+            allowed_sites=[s.strip() for s in sites.split(",") if s.strip()],
+        )
+        d = authz.authorize(synthetic, action, site=site or None)
+        return JSONResponse({
+            "role": role, "sites": synthetic.allowed_sites, "source": source,
+            "action": action, "site": site or None,
+            "permissions": authz.effective_permissions(synthetic), **d.to_dict(),
+        })
 
     @app.get("/pending", response_class=HTMLResponse)
     async def pending_page(request: Request):

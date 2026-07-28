@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Authz Test — RBAC/ABAC{% endblock %}
+{% block head %}
+<style>
+  .az{max-width:1100px;margin:0 auto;padding:8px 4px 40px}
+  .az h2{font-size:15px;margin:22px 0 8px;color:#cbd5e1}
+  .az .sub{color:#8b96b8;font-size:12px;margin:2px 0 10px}
+  .card{background:#141a2e;border:1px solid #26304d;border-radius:10px;padding:14px 16px;margin:8px 0}
+  .kv{display:grid;grid-template-columns:150px 1fr;gap:4px 12px;font-size:13px}
+  .kv b{color:#93a4c8;font-weight:600}
+  .pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;margin:2px 4px 2px 0;border:1px solid #3a4667;background:#182036;color:#cbd5e1}
+  .pill.yes{background:#0f2c1e;border-color:#1f7a4d;color:#86efac}
+  .pill.no{background:#2c1518;border-color:#7a2b34;color:#fca5a5}
+  table.az-t{border-collapse:collapse;width:100%;font-size:12px;margin-top:6px}
+  table.az-t th,table.az-t td{border:1px solid #26304d;padding:5px 8px;text-align:center}
+  table.az-t th{background:#182036;color:#93a4c8;font-weight:600}
+  table.az-t td.act{text-align:left;font-family:ui-monospace,monospace;color:#cbd5e1}
+  .allow{color:#86efac;font-weight:600}
+  .deny{color:#fca5a5;font-weight:600}
+  .rp td,.rp th{border:1px solid #26304d;padding:5px 8px}
+  .rp{border-collapse:collapse;font-size:12px;margin-top:6px}
+  .sandbox{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+  .sandbox label{display:block;font-size:11px;color:#93a4c8;margin-bottom:3px}
+  .sandbox input,.sandbox select{width:100%;box-sizing:border-box;background:#0e1424;border:1px solid #2c3a5c;border-radius:6px;color:#e2e8f0;padding:6px 8px;font-size:13px}
+  .sandbox button{background:#1e3a5f;border:1px solid #3b82f6;border-radius:6px;color:#bfdbfe;font-weight:600;padding:7px 14px;cursor:pointer;font-size:13px}
+  #simout{margin-top:12px;font-size:13px}
+  .note{color:#8b96b8;font-size:11.5px;margin-top:6px}
+  code{background:#0e1424;border:1px solid #26304d;border-radius:4px;padding:1px 5px;font-size:11.5px;color:#cbd5e1}
+</style>
+{% endblock %}
+{% block content %}
+<div class="az">
+  <h2>Authorization test — RBAC / ABAC</h2>
+  <div class="sub">Read-only scaffold over <code>admin/authz.py</code>. This does not change enforcement — it makes the current model (role + <code>allowed_sites</code> + source) explicit and lets you prototype decisions. Backed by <code>/api/authz/whoami</code>, <code>/api/authz/check</code>, <code>/api/authz/simulate</code>.</div>
+
+  <h2>Current principal</h2>
+  <div class="card kv">
+    <b>email</b><span>{{ principal.email }}</span>
+    <b>role</b><span>{{ principal.role }}</span>
+    <b>source</b><span>{{ principal.source }}</span>
+    <b>is_admin</b><span>{{ principal.is_admin }}</span>
+    <b>sees_all</b><span>{{ principal.sees_all }}</span>
+    <b>allowed_sites</b><span>{{ principal.sites_label }}</span>
+    <b>role grants</b><span>{% for a in perms %}<span class="pill yes">{{ a }}</span>{% endfor %}{% if not perms %}<span class="pill no">none</span>{% endif %}</span>
+  </div>
+
+  <h2>Role → permission matrix (RBAC core)</h2>
+  <div class="sub">What each role's <em>role</em> grants, before per-resource attributes (site/source) are applied.</div>
+  <table class="rp">
+    <tr><th>role</th>{% for a in actions %}<th>{{ a }}</th>{% endfor %}</tr>
+    {% for r in roles %}
+    <tr><td><b>{{ r }}</b></td>{% for a in actions %}<td style="text-align:center">{% if a in role_perms[r] %}<span class="allow">✓</span>{% else %}<span class="deny">·</span>{% endif %}</td>{% endfor %}</tr>
+    {% endfor %}
+  </table>
+
+  <h2>Live decisions for <em>you</em> (RBAC + ABAC)</h2>
+  <div class="sub">Each cell is a real <code>authorize()</code> call for the current principal. Hover a cell for the reason.</div>
+  <table class="az-t">
+    <tr><th style="text-align:left">action</th><th>no site</th>{% for s in sample_sites %}<th>{{ s }}</th>{% endfor %}</tr>
+    {% for row in matrix %}
+    <tr>
+      <td class="act">{{ row.action }}</td>
+      <td title="{{ row.nosite.reason }}">{% if row.nosite.allow %}<span class="allow">ALLOW</span>{% else %}<span class="deny">DENY</span>{% endif %}</td>
+      {% for c in row.cells %}
+      <td title="{{ c.reason }}">{% if c.allow %}<span class="allow">ALLOW</span>{% else %}<span class="deny">DENY</span>{% endif %}</td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+  <div class="note">“no site” = an action with no site-scoped resource (e.g. <code>manage_users</code>). Site columns apply the <code>allowed_sites</code> attribute.</div>
+
+  <h2>What-if sandbox (simulate any principal)</h2>
+  <div class="sub">Evaluate the policy for a synthetic principal — no need to log in as them. Calls <code>/api/authz/simulate</code>.</div>
+  <div class="card">
+    <div class="sandbox">
+      <div><label>role</label><select id="s_role">{% for r in roles %}<option>{{ r }}</option>{% endfor %}</select></div>
+      <div><label>source</label><select id="s_source"><option>local</option><option>entra</option><option>anonymous</option></select></div>
+      <div><label>allowed_sites (csv, * = all)</label><input id="s_sites" placeholder="Patrick,Shaw or *"></div>
+      <div><label>action</label><select id="s_action">{% for a in actions %}<option>{{ a }}</option>{% endfor %}</select></div>
+      <div><label>resource site</label><input id="s_site" placeholder="(optional)" list="sitelist"></div>
+      <div><button id="s_go">Evaluate</button></div>
+    </div>
+    <datalist id="sitelist">{% for s in known_sites %}<option value="{{ s }}">{% endfor %}</datalist>
+    <div id="simout"></div>
+  </div>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  async function simulate(){
+    const q = new URLSearchParams({
+      role: $('s_role').value, source: $('s_source').value,
+      sites: $('s_sites').value, action: $('s_action').value, site: $('s_site').value,
+    });
+    $('simout').textContent = 'evaluating…';
+    try{
+      const r = await fetch('/api/authz/simulate?'+q, {credentials:'same-origin'});
+      const j = await r.json();
+      if(!r.ok){ $('simout').innerHTML = '<span class="deny">'+(j.detail||r.status)+'</span>'; return; }
+      const verdict = j.allow ? '<span class="allow">ALLOW</span>' : '<span class="deny">DENY</span>';
+      $('simout').innerHTML = verdict + ' — ' + j.reason +
+        '<div class="note">role='+j.role+' · source='+j.source+' · sites=['+(j.sites.join(', ')||'—')+
+        '] · action='+j.action+' · site='+(j.site||'—')+' · role grants: '+(j.permissions.join(', ')||'none')+'</div>';
+    }catch(e){ $('simout').innerHTML = '<span class="deny">error: '+e+'</span>'; }
+  }
+  $('s_go').addEventListener('click', simulate);
+</script>
+{% endblock %}
