@@ -3,7 +3,8 @@
 A fleet of edge sensors (Android phones, SDRs, API/stream bridges) continuously
 capture audio, a two-stage ML cascade detects drones, and confirmed detections
 are disseminated to TAK as Cursor-on-Target. This repo is the **cloud + device
-build for Azure Government**.
+build for Azure Government**, codenamed **Bourbon Trail** (**BT** for short) — the
+umbrella name for the whole Azure pipeline.
 
 > **This README is the developer guide** — architecture, build/deploy, and the
 > common "how do I…" tasks. For the detailed change history, live deploy status,
