@@ -41,6 +41,7 @@
             {% if replay_enabled %}<a href="/replay">Replay</a>{% endif %}
             <a href="/pipeline">Pipeline Status</a>
             <a href="/soh">SOH</a>
+            {% if principal is defined and principal.is_admin %}<a href="/edge-config">Edge Config</a>{% endif %}
             {% if principal is defined and principal.is_admin %}<a href="/users">Users</a>{% endif %}
             {% if principal is defined and principal.is_admin %}<a href="/authz/test">Authz Test</a>{% endif %}
             <span class="src">detections: {{ detections_source or '—' }} · devices: {{ devices_source or '—' }} · Detections last hour: {{ det_last_hour if det_last_hour is defined and det_last_hour is not none else '—' }}</span>

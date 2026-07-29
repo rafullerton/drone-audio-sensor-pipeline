@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Edge Config · Drone Sensor Admin{% endblock %}
+{% block head %}
+<style>
+.ec-root{--bg:#0b1020;--panel:#131a2e;--line:#26304f;--txt:#e6ecff;--dim:#8b96b8;--accent:#38bdf8;
+  background:var(--bg);color:var(--txt);font:14px/1.4 -apple-system,'Segoe UI',Roboto,sans-serif;padding:14px 18px;border-radius:12px;margin-top:4px}
+.ec-root *{box-sizing:border-box}
+.ec-root header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.ec-root h1{font-size:17px;font-weight:600;display:flex;align-items:center;gap:8px}
+.ec-root .sub{color:var(--dim);font-size:12px;max-width:640px}
+.ec-root .rbtn{margin-left:auto;background:#182036;border:1px solid #3a4667;border-radius:6px;color:#cbd5e1;font-size:12px;padding:5px 12px;cursor:pointer}
+.ec-root .rbtn:hover{background:#1e3a5f;border-color:#3b82f6;color:#93c5fd}
+.ec-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.ec-root .empty{grid-column:1/-1;color:var(--dim);text-align:center;padding:44px 0;font-size:14px}
+.ec-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.ec-card .hd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
+.ec-card .hd b{font-size:14px}
+.ec-card .hd .sub{font-size:11px;color:var(--dim);text-align:right}
+.ec-card .run{font-size:12px;margin-bottom:10px;border-bottom:1px solid #1c2542;padding-bottom:9px}
+.ec-card .run .line{margin-bottom:3px}
+.ec-card .run .line.dim{color:var(--dim);font-style:italic}
+.ec-card .run .kv{display:grid;grid-template-columns:34px 1fr;gap:8px;color:#cbd5e1;font-size:11.5px;padding:1px 0;word-break:break-all}
+.ec-card .run .kv span{color:var(--dim)}
+.ec-card .pending{color:#fbbf24;font-size:11.5px;margin-top:5px}
+.ec-card .synced{color:#4ade80;font-size:11.5px;margin-top:5px}
+.ec-card .frm label{display:block;font-size:11px;color:#93a4c8;margin:6px 0 2px}
+.ec-card .frm label .opt{color:#6b7280}
+.ec-card .frm input{width:100%;background:#0e1424;border:1px solid #2c3a5c;border-radius:6px;color:#e2e8f0;padding:6px 8px;font-size:12.5px;font-family:ui-monospace,monospace}
+.ec-card .act{display:flex;align-items:center;gap:10px;margin-top:9px}
+.ec-card .push{background:#1e3a5f;border:1px solid #3b82f6;border-radius:6px;color:#bfdbfe;font-weight:600;padding:6px 14px;cursor:pointer;font-size:12.5px}
+.ec-card .push:hover:not(:disabled){background:#25467a}
+.ec-card .push:disabled{opacity:.6;cursor:default}
+.ec-card .msg{font-size:11.5px}
+.ec-card .msg.ok{color:#86efac}
+.ec-card .msg.err{color:#fca5a5}
+.ec-card .note{color:#6b7280;font-size:10.5px;margin-top:7px}
+.ec-card .note code{background:#0e1424;border:1px solid #26304f;border-radius:4px;padding:0 4px}
+</style>
+{% endblock %}
+{% block content %}
+<div class="ec-root">
+  <header>
+    <div>
+      <h1>Edge Config — GANON</h1>
+      <div class="sub">Per-phone on-device GANON config for <b>Bonded 4.x</b> edge phones. Push a <b>config-only</b> update (a baked detection config, and optionally an already-baked template bank) — this writes <code>device_config.ganon</code>, the same mechanism as <code>scripts/ganon_push.py</code>. The phone applies it on its next config poll (~2 min). Uploading a <b>new</b> template bank (.npz) still uses the CLI (<code>--template</code>, per-device blob + SAS).</div>
+    </div>
+    <button class="rbtn" id="refresh">Refresh</button>
+  </header>
+  <div id="cards" class="ec-cards"><div class="empty">loading…</div></div>
+</div>
+<datalist id="cfgs">{% for c in config_files %}<option value="{{ c }}">{% endfor %}</datalist>
+<datalist id="tpls">{% for t in template_files %}<option value="{{ t }}">{% endfor %}</datalist>
+<script>
+(function(){
+  const cardsRoot=document.getElementById('cards'), cardEls={};
+  const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fmtActive=a=>a===true?'active':(a===false?'idle':'—');
+  function ensureCard(ph){
+    if(cardEls[ph.id]) return cardEls[ph.id];
+    const el=document.createElement('div'); el.className='ec-card'; el.dataset.id=ph.id;
+    const r=ph.running||{}, d=ph.desired||{};
+    const detVal=r.detection_config||d.detection_config||'';
+    const tplVal=r.template_bank||d.template_bank||'';
+    el.innerHTML=`
+      <div class="hd"><b>${esc(ph.id)}</b><span class="sub">${esc(ph.site||'?')}<br>${esc(ph.app_version||'')}${ph.capture_mode?' · '+esc(ph.capture_mode):''}</span></div>
+      <div class="run"></div>
+      <div class="frm">
+        <label>detection config <input class="det" list="cfgs" value="${esc(detVal)}" placeholder="cascade_….json" spellcheck="false"></label>
+        <label>template bank <span class="opt">(baked; blank = keep current)</span> <input class="tpl" list="tpls" value="${esc(tplVal)}" placeholder="templates_….npz" spellcheck="false"></label>
+        <div class="act"><button class="push">Push config</button><span class="msg"></span></div>
+        <div class="note">New .npz bank → <code>scripts/ganon_push.py &lt;v&gt; --template …</code></div>
+      </div>`;
+    cardsRoot.appendChild(el); cardEls[ph.id]=el;
+    el.querySelector('.push').addEventListener('click', ()=>push(ph.id, el));
+    return el;
+  }
+  function updateCard(ph){
+    const el=ensureCard(ph), run=el.querySelector('.run'), r=ph.running, d=ph.desired;
+    let h='';
+    if(r){
+      h+=`<div class="line"><b>${esc(r.name||'GANON')} ${esc(r.version||'')}</b> · config v${r.config_version==null?'?':r.config_version}${r.config_source?` (${esc(r.config_source)})`:''} · ${esc(r.phase||'')} · ${fmtActive(r.active)}</div>`;
+      h+=`<div class="kv"><span>det</span>${esc(r.detection_config||'—')}</div>`;
+      h+=`<div class="kv"><span>tpl</span>${esc(r.template_bank||'—')}</div>`;
+      const ex=[];
+      if(r.threshold!=null) ex.push('thr '+r.threshold);
+      if(r.window_ms!=null) ex.push('win '+r.window_ms+'/'+(r.hop_ms==null?'?':r.hop_ms)+'ms');
+      if(r.correlation!=null) ex.push('corr '+r.correlation);
+      if(ex.length) h+=`<div class="kv"><span></span>${esc(ex.join(' · '))}</div>`;
+    } else {
+      h+=`<div class="line dim">no edge detector running (Data mode / not built)</div>`;
+    }
+    if(ph.pending && d){
+      h+=`<div class="pending">⏳ pushed v${d.config_version==null?'?':d.config_version} — not yet applied${d.detection_config?` · ${esc(d.detection_config)}`:''}</div>`;
+    } else if(d && r && d.config_version!=null && r.config_version!=null && +d.config_version===+r.config_version){
+      h+=`<div class="synced">✓ in sync (v${r.config_version})</div>`;
+    }
+    run.innerHTML=h;
+  }
+  async function push(id, el){
+    const det=el.querySelector('.det').value.trim(), tpl=el.querySelector('.tpl').value.trim();
+    const msg=el.querySelector('.msg'), btn=el.querySelector('.push');
+    if(!det){ msg.textContent='detection config required'; msg.className='msg err'; return; }
+    btn.disabled=true; msg.textContent='pushing…'; msg.className='msg';
+    try{
+      const q=new URLSearchParams({detection_config:det, template_bank:tpl});
+      const res=await fetch('/api/edge/ganon/'+encodeURIComponent(id)+'?'+q,{method:'POST',credentials:'same-origin'});
+      const j=await res.json().catch(()=>({}));
+      if(res.ok && j.ok){ msg.textContent='✓ pushed v'+j.config_version+' — applies in ~2 min'; msg.className='msg ok'; await load(); }
+      else { msg.textContent='✕ '+(j.error||res.status); msg.className='msg err'; }
+    }catch(e){ msg.textContent='✕ error'; msg.className='msg err'; }
+    btn.disabled=false;
+  }
+  async function load(){
+    let data;
+    try{ const res=await fetch('/api/edge/config',{credentials:'same-origin'}); data=await res.json(); }catch(e){ return; }
+    const phones=(data&&data.phones)||[];
+    if(!phones.length){ cardsRoot.innerHTML='<div class="empty">No Bonded 4.x edge phones reporting.</div>'; for(const k in cardEls) delete cardEls[k]; return; }
+    const emp=cardsRoot.querySelector('.empty'); if(emp) emp.remove();
+    for(const ph of phones) updateCard(ph);
+  }
+  document.getElementById('refresh').addEventListener('click', load);
+  load(); setInterval(load, 15000);
+})();
+</script>
+{% endblock %}

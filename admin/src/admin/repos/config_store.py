@@ -75,6 +75,47 @@ class DeviceConfigRepo:
         except Exception:  # noqa: BLE001
             return None
 
+    async def set_ganon_config(self, device_id: str, detection_config: str,
+                               template_bank: str = "", by: str = "") -> int | None:
+        """Config-only GANON push — mirrors scripts/ganon_push.py's
+        write_device_config_ganon (the CONFIG-ONLY shape, no new .npz upload): set
+        ``device_config[dev].ganon = {config_version, detection_config, template_bank?}``
+        and bump the doc config_version. The phone's ConfigPoller applies it and the
+        edge detector reloads (baked-in fallback on failure). The ganon config_version
+        is auto-incremented from the last pushed value so it always increases (the
+        phone acts only on an increase). Returns the new ganon config_version.
+
+        Uploading a NEW template bank (.npz) still goes through the CLI script — that
+        needs a per-device blob + SAS. Here ``template_bank`` names an ALREADY-BAKED
+        bank (or is left blank to keep the phone's current one)."""
+        if self._container is None:
+            return None
+        try:
+            doc = await self._container.read_item(device_id, partition_key=device_id)
+        except Exception:  # noqa: BLE001 — first write / missing doc
+            doc = {"id": device_id, "device_id": device_id, "config_version": 0}
+        prev = int((doc.get("ganon") or {}).get("config_version") or 0)
+        gver = prev + 1
+        ganon = {"config_version": gver, "detection_config": detection_config}
+        if template_bank:
+            ganon["template_bank"] = template_bank
+        doc["ganon"] = ganon
+        doc["config_version"] = int(doc.get("config_version", 0)) + 1
+        doc["updated_ms"] = int(time.time() * 1000)
+        doc["updated_by"] = by
+        await self._container.upsert_item(doc)
+        return gver
+
+    async def get_ganon(self, device_id: str) -> dict | None:
+        """The desired GANON descriptor set in device_config (None if unset)."""
+        if self._container is None:
+            return None
+        try:
+            doc = await self._container.read_item(device_id, partition_key=device_id)
+            return doc.get("ganon")
+        except Exception:  # noqa: BLE001
+            return None
+
     async def set_command(self, device_id: str, action: str, by: str = "") -> str | None:
         """Queue a remote command (wipe/reboot/active/inactive) the phone reads via
         signed /v1/device-config — the C2D replacement. The id makes it run once."""
