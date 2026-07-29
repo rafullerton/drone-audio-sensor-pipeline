@@ -20,7 +20,7 @@
 .rd-root .empty{grid-column:1/-1;color:var(--dim);text-align:center;padding:40px 0;font-size:14px}
 .rd-root .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;position:relative}
 .rd-root .card.offline{opacity:.45}
-.rd-root .card h2{font-size:13px;display:flex;align-items:center;gap:6px}
+.rd-root .card h2{font-size:13px;display:flex;align-items:center;gap:6px;cursor:help}
 .rd-root .dot{width:9px;height:9px;border-radius:50%}
 .rd-root .card .loc{color:var(--dim);font-size:11px;margin-bottom:6px}
 .rd-root .bigrow{display:flex;align-items:center;gap:10px}
@@ -81,6 +81,10 @@
 .status-key .kr i{width:10px;height:10px;border-radius:2px;display:inline-block;flex:none}
 .status-key .kr b{width:80px;display:inline-block;text-transform:uppercase;font-size:10.5px;font-weight:700}
 .status-key .kf{color:#8b96b8;margin-top:6px;font-size:10.5px}
+.info-key{max-width:340px}
+.info-key .ir{display:grid;grid-template-columns:82px 1fr;gap:1px 10px;padding:1px 0}
+.info-key .ir b{color:#8b96b8;font-weight:600;font-size:10.5px}
+.info-key .un{color:#6b7280;font-style:italic}
 @media(max-width:980px){.rd-root .wrap{grid-template-columns:1fr}}
 </style>
 
@@ -146,7 +150,7 @@
     + `<span><i style="background:${AIR_COLOR};height:0;border-top:2px dashed ${AIR_COLOR}"></i>site air</span>`; }
   function ensureCard(d){
     if(cardEls[d.id])return;
-    const el=document.createElement('div'); el.className='card';
+    const el=document.createElement('div'); el.className='card'; el.dataset.id=d.id;
     el.innerHTML=`<h2><span class="dot" style="background:${palette(d.id)}"></span>${d.id}</h2>
       <div class="loc">${d.origin||''} · site ${d.site||'?'}</div>
       <div class="bigrow"><div class="glyph"><div class="scr"></div><div class="fill"></div></div>
@@ -184,7 +188,7 @@
   function updateFeed(){ const v=events.slice(-40).reverse();
     feedEl.innerHTML=v.map(e=>`<div class="ev ${e.type}"><span class="t">${fmt(e.t)}</span><span class="d" style="color:${palette(e.dev)}">${e.dev}</span> ${e.msg}</div>`).join('') || '<div class="ev" style="color:var(--dim)">no changes yet — watching…</div>'; }
   function render(d,now){
-    ensureCard(d); const el=cardEls[d.id], q=s=>el.querySelector(s);
+    ensureCard(d); infoData[d.id]=d; const el=cardEls[d.id], q=s=>el.querySelector(s);
     el.classList.toggle('offline', d.bt==null || (d.age!=null && d.age>900));
     if(d.bt!=null){ q('.bt').textContent=d.bt.toFixed(1); q('.bt').parentElement.style.color=tempColor(d.bt);
       const fl=q('.glyph .fill'); fl.style.height=Math.min(100,Math.max(6,(d.bt-15)/43*100))+'%'; fl.style.background=tempColor(d.bt);
@@ -446,6 +450,57 @@
   cardsRoot.addEventListener('mouseover', ev=>{ if(ev.target.closest('.badge.bh')) showBhKey(ev.clientX,ev.clientY); });
   cardsRoot.addEventListener('mousemove', ev=>{ if(bhKey && bhKey.style.display==='block' && ev.target.closest('.badge.bh')) showBhKey(ev.clientX,ev.clientY); });
   cardsRoot.addEventListener('mouseout', ev=>{ if(ev.target.closest('.badge.bh') && bhKey) bhKey.style.display='none'; });
+  // Per-device info tooltip — hover the device NAME. Model / software / OS /
+  // identity, only what's known; kept off the card face to avoid clutter.
+  const infoData={}; let infoKey=null;
+  const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fmtBytes=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':(n/1e6).toFixed(0)+' MB';
+  function infoRows(d){
+    const i=d.info||{};
+    const capMap={raw:'Data (stream raw → cloud)',edge:'Edge (on-device)',both:'Both (on-device + stream)'};
+    const backend=d.detector ? (/ganon/i.test(d.detector)?'GANON (on-device)':d.detector)
+      : (d.gen4 && d.capture_mode==='edge') ? 'on-device (Edge)'
+      : (d.gen4 && d.capture_mode==='both') ? 'on-device + cloud (Both)'
+      : d.edge ? 'on-device (edge unit)' : 'cloud cascade';
+    const sw=i.sw ? (i.sw+(i.vc?` (build ${i.vc})`:'')) : null;
+    const os=i.os ? ('Android '+i.os+(i.sdk?` · API ${i.sdk}`:'')) : null;
+    const net=d.net ? (d.net.toUpperCase()+(i.data_gen && i.data_gen!=='none'?` ${i.data_gen}`:'')+(d.rssi!=null?` · ${d.rssi} dBm`:'')) : null;
+    const ram=(i.ram_avail!=null && i.ram_total!=null) ? `${fmtBytes(i.ram_avail)} free / ${fmtBytes(i.ram_total)}` : null;
+    const mic=i.mic ? (i.mic==='builtin'?'built-in':(i.mic==='wired-headset'?'external (wired 3.5mm)':i.mic)) : null;
+    const up=i.uptime_ms!=null ? agefmt(Math.round(i.uptime_ms/1000)) : null;
+    return [                                   // [label, value, alwaysShow]
+      ['Site', d.site, true],
+      ['Model', i.model, true],
+      ['Software', sw, true],
+      ['OS', os],
+      ['Sec patch', i.patch],
+      ['Knox', i.knox],
+      ['Origin', d.origin],
+      ['Capture', capMap[d.capture_mode]||d.capture_mode||null],
+      ['Detection', backend],
+      ['Mic', mic],
+      ['Network', net],
+      ['RAM', ram],
+      ['Uptime', up],
+      ['Enroll ID', i.enroll],
+      ['Last SoH', d.age!=null?agefmt(d.age)+' ago':null],
+    ];
+  }
+  function showInfo(id,x,y){
+    const d=infoData[id]; if(!d) return;
+    if(!infoKey){ infoKey=document.createElement('div'); infoKey.className='status-key info-key'; document.body.appendChild(infoKey); }
+    const rows=infoRows(d).map(([label,val,always])=>{
+      if(val==null||val===''){ return always?`<div class="ir"><b>${label}</b><span class="un">unknown</span></div>`:''; }
+      return `<div class="ir"><b>${esc(label)}</b><span>${esc(val)}</span></div>`;
+    }).join('');
+    infoKey.innerHTML=`<div class="kh">${esc(id)} — device info</div>`+rows;
+    infoKey.style.display='block';
+    infoKey.style.left=Math.min(x+14, innerWidth-infoKey.offsetWidth-8)+'px';
+    infoKey.style.top=Math.min(y+12, innerHeight-infoKey.offsetHeight-8)+'px';
+  }
+  cardsRoot.addEventListener('mouseover', ev=>{ const h=ev.target.closest('.card h2'); if(h){ const c=h.closest('.card'); if(c) showInfo(c.dataset.id, ev.clientX, ev.clientY); } });
+  cardsRoot.addEventListener('mousemove', ev=>{ if(infoKey && infoKey.style.display==='block'){ const h=ev.target.closest('.card h2'); if(h){ const c=h.closest('.card'); showInfo(c.dataset.id, ev.clientX, ev.clientY); } } });
+  cardsRoot.addEventListener('mouseout', ev=>{ if(ev.target.closest('.card h2') && infoKey) infoKey.style.display='none'; });
   document.getElementById('bandkey').innerHTML='<b style="color:#8b96b8">state bands:</b> '+STATES.map((s,i)=>`<span><i style="background:${STATE_COLOR[i]}"></i>${s}</span>`).join('');
   (async()=>{ await loadSites(); poll(); setInterval(poll, POLL_MS); setInterval(loadSites, 60000); })();
 })();
