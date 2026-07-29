@@ -980,19 +980,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:  # noqa: BLE001
             log.warning("live coverage failed: %s", e)
             live = {"devices": {}}
-        # Four stages, freshest first — Live (Redis) then the archive tiers.
-        UNIT = {"Live": "bursts buffered", "Hot": "hours", "Cool": "hours", "Archive": "hours"}
-        SRC = {"Live": f"Redis (recent {cfg.live_scan} bursts)", "Hot": "catalog",
-               "Cool": "catalog", "Archive": "catalog"}
+        # Live (Redis) first, then the archive tiers freshest-first. Build the
+        # archive list from what's ACTUALLY in the catalog (Hot/Cool/Cold/Archive —
+        # Azure has a Cold tier between Cool and Archive, and the archiver stamps it)
+        # plus any future tier name, so no tier is ever silently dropped.
+        _AGE_ORDER = ["Hot", "Cool", "Cold", "Archive"]
+        archive_tiers = ([t for t in _AGE_ORDER if t in cov]
+                         + sorted(t for t in cov if t not in _AGE_ORDER))
         rows = []
-        for tier in ("Live", "Hot", "Cool", "Archive"):
+        for tier in ["Live"] + archive_tiers:
             devs = live.get("devices", {}) if tier == "Live" else (cov.get(tier) or {})
+            unit = "bursts buffered" if tier == "Live" else "hours"
+            src = f"Redis (recent {cfg.live_scan} bursts)" if tier == "Live" else "catalog"
             kept = {}
             for dev, d in devs.items():
                 ns = normalize_site(d.get("site"), dev, None)
                 if p.sees_all or p.can_see(ns):
                     kept[dev] = {**d, "norm_site": ns}
-            rows.append({"tier": tier, "unit": UNIT[tier], "src": SRC[tier],
+            rows.append({"tier": tier, "unit": unit, "src": src,
                          "ndevices": len(kept),
                          "hours": sum(x["hours"] for x in kept.values()),
                          "bytes": sum(x.get("bytes", 0) for x in kept.values()),

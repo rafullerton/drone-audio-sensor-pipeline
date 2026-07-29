@@ -147,6 +147,12 @@ class Config:
     # Availability "Live" stage: the live audio stream + how many recent bursts to
     # scan (bounded — each burst carries ~100 KB of FLAC, so this caps page-load I/O).
     live_stream: str = field(default_factory=lambda: _env("LIVE_STREAM", "audio_bursts"))
+    # The OWA/OCONUS ring split off from audio_bursts (gov overseas feeds) and the
+    # hold ring (no-position, archive-only stations) are SEPARATE Redis streams —
+    # the Live availability tier must scan them too or every OWA/hold device is
+    # invisible until the hourly archive flush. "" disables either.
+    live_owa_stream: str = field(default_factory=lambda: _env("LIVE_OWA_STREAM", "audio_bursts_owa"))
+    live_hold_stream: str = field(default_factory=lambda: _env("LIVE_HOLD_STREAM", "audio_bursts_hold"))
     # Edge-detection event audio (Stillhouse /v1/segments) lives on its own ring
     # that bypasses the cascade — the Live availability tier must scan it too or
     # edge audio is invisible until the hourly archive flush. "" disables.

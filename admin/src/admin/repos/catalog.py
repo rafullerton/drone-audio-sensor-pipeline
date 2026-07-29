@@ -100,10 +100,16 @@ async def live_coverage(cfg) -> dict:
     try:
         await client.ping()
         devices: dict[str, dict] = {}
+        # Scan EVERY live burst ring, not just the quad stream: the OWA/OCONUS ring
+        # and the hold ring split off from audio_bursts, so scanning only
+        # cfg.live_stream drops every overseas/no-position device from Live.
         streams = [cfg.live_stream]
-        seg = getattr(cfg, "live_segments_stream", "") or ""
-        if seg:
-            streams.append(seg)
+        for extra in (getattr(cfg, "live_owa_stream", ""),
+                      getattr(cfg, "live_hold_stream", ""),
+                      getattr(cfg, "live_segments_stream", "")):
+            extra = (extra or "").strip()
+            if extra and extra not in streams:
+                streams.append(extra)
         for stream in streams:
             try:
                 entries = await client.xrevrange(stream, count=cfg.live_scan)
