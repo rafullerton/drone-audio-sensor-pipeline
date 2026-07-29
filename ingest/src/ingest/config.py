@@ -53,7 +53,7 @@ class Config:
     # Label edge detections carry into the `detections` schema (distinct from the
     # cloud validators Phantom/Specter so admin/TAK can tell it came from the phone).
     edge_validator_name: str = field(default_factory=lambda: _env("EDGE_VALIDATOR_NAME", "Cask"))
-    edge_detection_model: str = field(default_factory=lambda: _env("EDGE_DETECTION_MODEL", "stillhouse-specter"))
+    edge_detection_model: str = field(default_factory=lambda: _env("EDGE_DETECTION_MODEL", "bonded-edge-ganon"))
     # Cosmos `detections` container for the admin mirror (same db as the registry).
     cosmos_detections_container: str = field(default_factory=lambda: _env("COSMOS_DETECTIONS_CONTAINER", "detections"))
     edge_detection_ttl_s: int = field(default_factory=lambda: _env_int("EDGE_DETECTION_TTL_S", 31_536_000))
