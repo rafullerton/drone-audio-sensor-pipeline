@@ -39,7 +39,12 @@ class AudioFrameProducer(
     // Burst-capture wall clock. Defaults to the device clock; the service injects
     // TimeSync.nowMs() so WiFi-only phones (no cellular NITZ, drifting RTC) get a
     // corrected timestamp.
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    // Bonded 4.0 tee: called with the freshest block of decimated 16 kHz samples
+    // (the SAME stream the raw uploader sees, post anti-alias) so the edge detector
+    // ring can consume off the single AudioRecord. Null in raw-only mode. The
+    // callback MUST copy synchronously (decBuf is reused each iteration) — RingBuffer.append does.
+    private val onDecimated: ((samples: ShortArray, count: Int) -> Unit)? = null,
 ) {
 
     private val frameSamples: Int = sampleRateHz * frameDurationMs / 1000
@@ -136,6 +141,10 @@ class AudioFrameProducer(
                     } else {
                         System.arraycopy(nativeChunk, 0, decBuf, 0, n); n
                     }
+                    // Tee to the edge ring (edge/both modes) BEFORE we consume decBuf
+                    // into the burst accumulator. Same 16 kHz post-anti-alias samples
+                    // the uploader gets → detector numerics match the cloud cascade.
+                    onDecimated?.invoke(decBuf, m)
                     System.arraycopy(decBuf, 0, out, outLen, m)
                     outLen += m
                     while (outLen >= frameSamples) {

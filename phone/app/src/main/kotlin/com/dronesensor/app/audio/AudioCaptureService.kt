@@ -23,9 +23,17 @@ import com.dronesensor.app.MainActivity
 import com.dronesensor.app.R
 import com.dronesensor.app.admin.DeviceOwnerReceiver
 import com.dronesensor.app.admin.WipeHandler
+import com.dronesensor.app.EdgeConfig
 import com.dronesensor.app.config.AppConfig
+import com.dronesensor.app.detect.DetectionResult
+import com.dronesensor.app.detect.DetectorHarness
+import com.dronesensor.app.detect.EdgeDetector
+import com.dronesensor.app.detect.GanonChaquopyDetector
+import com.dronesensor.app.event.Distiller
+import com.dronesensor.app.event.EventAudioPump
 import com.dronesensor.app.health.HealthReporter
 import com.dronesensor.app.identity.DeviceIdentity
+import com.dronesensor.app.net.EventUploadQueue
 import com.dronesensor.app.iot.ConnectionStatus
 import com.dronesensor.app.iot.DeviceCommand
 import com.dronesensor.app.iot.IotHubManager
@@ -42,6 +50,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,10 +67,26 @@ class AudioCaptureService : Service() {
     private var uploader: AudioUploader? = null
 
     // Unified-app capture gating: cloud capture_enabled AND capture_mode together
-    // decide whether the raw uploader streams. "raw"/"both" stream; "edge" doesn't.
-    // (On-device detector start/stop for edge/both lands in Phase 2.)
+    // decide whether the raw uploader streams AND whether the on-device detector
+    // runs. "raw"=stream only; "edge"=detect only; "both"=stream + detect.
     @Volatile private var captureEnabled = true
     @Volatile private var captureMode = "raw"
+
+    // Bonded 4.0 edge chain — built LAZILY on first edge/both (GANON via Chaquopy is
+    // heavy, so raw-only phones never pay for it) and kept warm across mode toggles;
+    // closed only in onDestroy. The ring is fed off the producer's onDecimated tee,
+    // but only while detectorActive so raw mode costs no RAM/CPU.
+    private var ring: RingBuffer? = null
+    private var detector: EdgeDetector? = null
+    private var harness: DetectorHarness? = null
+    private var distiller: Distiller? = null
+    private var pump: EventAudioPump? = null
+    private var eventQueue: EventUploadQueue? = null
+    private var pumpJob: Job? = null
+    private var tickJob: Job? = null
+    @Volatile private var detectorActive = false
+    @Volatile private var detectorBackend = "none"      // which edge backend started (SoH)
+    @Volatile private var latestResult = DetectionResult(false, 0f, 0f, 0f, 0, 0)
     private var iotHub: IotHubManager? = null
     private var ota: OtaUpdater? = null
     private var locationProvider: LocationProvider? = null
@@ -99,12 +125,19 @@ class AudioCaptureService : Service() {
                     android.util.Log.i("AudioCaptureService", "system clock corrected via SNTP")
                 }
             }).also { it.start() }
+            // Edge ring (Bonded 4.0): a RAM ring the detector pulls windows from,
+            // fed off the SAME decimated 16 kHz stream the uploader sees via the
+            // producer's onDecimated tee — one AudioRecord, numerics match the cloud
+            // cascade. Only appended while detectorActive so raw mode pays nothing.
+            val edgeRing = RingBuffer(config.sampleRateHz, EdgeConfig.RING_SECONDS) { ts.nowMs() }
+            ring = edgeRing
             val p = AudioFrameProducer(
                 context = this,
                 sampleRateHz = config.sampleRateHz,
                 frameDurationMs = config.burstDurationMs,   // 5-second bursts
                 queueCapacity = config.maxLocalQueueBursts,
                 clock = ts::nowMs,
+                onDecimated = { buf, n -> if (detectorActive) edgeRing.append(buf, n) },
             )
             val up = AudioUploader(this, p, loc)
 
@@ -245,14 +278,93 @@ class AudioCaptureService : Service() {
     }
 
     /**
-     * Apply the current capture gate: stream raw audio only when capture is enabled
-     * AND the mode wants raw ("raw"/"both"); "edge" keeps the uploader stopped.
-     * Phase 2 extends this with the on-device detector (edge/both -> start it).
+     * Apply the current capture gate. The mode + capture_enabled together decide
+     * two independent sinks off the single AudioRecord:
+     *  - raw uploader streams when enabled AND mode in {raw, both}
+     *  - on-device detector runs when enabled AND mode in {edge, both}
      */
     private fun applyCapture() {
         val streamRaw = captureEnabled && (captureMode == "raw" || captureMode == "both")
+        val runDetector = captureEnabled && (captureMode == "edge" || captureMode == "both")
         if (streamRaw) uploader?.start() else uploader?.stop()
-        Log.i(TAG, "applyCapture: enabled=$captureEnabled mode=$captureMode -> streamRaw=$streamRaw")
+        if (runDetector) startEdgeDetector() else stopEdgeDetector()
+        Log.i(TAG, "applyCapture: enabled=$captureEnabled mode=$captureMode streamRaw=$streamRaw runDetector=$runDetector")
+    }
+
+    /** Start the on-device GANON edge chain (edge/both). The chain is built lazily on
+     *  first use — GANON via Chaquopy is heavy — then kept warm across toggles
+     *  (closed only in onDestroy). If GANON can't start (pkg missing / OOM) it logs
+     *  and leaves the detector off; the raw path is unaffected. */
+    private fun startEdgeDetector() {
+        if (detectorActive) return
+        val theRing = ring ?: return
+        val loc = locationProvider
+        val ts = timeSync
+        if (loc == null || ts == null) { Log.w(TAG, "edge: service not ready yet"); return }
+        if (detector == null) {
+            val d = createDetector() ?: return   // GANON failed — stay raw-capable, no crash
+            detector = d
+            val q = EventUploadQueue(this, filesDir, EdgeConfig.SPOOL_MAX_BYTES, loc)
+            eventQueue = q
+            val pmp = EventAudioPump(this, theRing, q, loc)
+            pump = pmp
+            distiller = Distiller(pmp) { ts.nowMs() }
+            harness = DetectorHarness(theRing, d, ::onDetectorResult)
+        }
+        eventQueue?.start()
+        harness?.start()
+        startPump()
+        startTick()
+        detectorActive = true
+        Log.i(TAG, "edge detector started (backend=$detectorBackend)")
+    }
+
+    /** Stop the detector chain (mode -> raw, or capture disabled). Keeps the built
+     *  objects warm so switching back to edge is instant (no Chaquopy re-init). */
+    private fun stopEdgeDetector() {
+        if (!detectorActive) return
+        detectorActive = false
+        harness?.stop()
+        eventQueue?.stop()
+        pumpJob?.cancel(); pumpJob = null
+        tickJob?.cancel(); tickJob = null
+        Log.i(TAG, "edge detector stopped")
+    }
+
+    /** GANON (Chaquopy) is the only edge backend in Bonded 4.0 — no native fallback. */
+    private fun createDetector(): EdgeDetector? =
+        runCatching { GanonChaquopyDetector.create(this).also { detectorBackend = "ganon" } }
+            .onFailure { Log.e(TAG, "GANON edge backend failed to start: ${it.message}") }
+            .getOrNull()
+
+    /** Detector verdict -> event engine (single-threaded Distiller). */
+    private fun onDetectorResult(r: DetectionResult) {
+        latestResult = r
+        distiller?.onResult(r)
+    }
+
+    private var lastPumpErrMs = 0L
+    /** Extract + enqueue newly-available event audio on a short timer. Failures are
+     *  logged (rate-limited) — a bare catch here once hid a dead audio path. */
+    private fun startPump() {
+        if (pumpJob?.isActive == true) return
+        pumpJob = scope.launch {
+            while (isActive) {
+                try { pump?.pump() } catch (t: Throwable) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastPumpErrMs > 30_000) { lastPumpErrMs = now; Log.e(TAG, "event-audio pump failed", t) }
+                }
+                delay(1_000)
+            }
+        }
+    }
+
+    /** Distiller housekeeping — still-active heartbeats + event close — on the detector cadence. */
+    private fun startTick() {
+        if (tickJob?.isActive == true) return
+        tickJob = scope.launch {
+            while (isActive) { runCatching { distiller?.tick() }; delay(EdgeConfig.HOP_MS) }
+        }
     }
 
     /**
@@ -410,6 +522,10 @@ class AudioCaptureService : Service() {
         connectivityMonitor?.stop()
         healthReporter?.stop()
         watchdog?.stop()
+        // Tear down the edge chain + release the embedded-Python detector.
+        stopEdgeDetector()
+        detector?.runCatching { close() }
+        detector = null; harness = null; distiller = null; pump = null; eventQueue = null; ring = null
         uploader?.stop()
         iotHub?.stop()
         producer?.stop()
