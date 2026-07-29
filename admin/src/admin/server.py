@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from contextlib import asynccontextmanager
@@ -454,6 +455,51 @@ def _friendly_model(device_type):
     maker = (s[:m.start()].strip().title() or "Samsung")
     raw = s[m.start():].split()[0]                # full model token, e.g. SM-G766U1
     return f"{maker} {name} ({raw})"
+
+
+# GANON edge-config keys the phone reports in SoH (present only when the detector
+# is built — edge/both). Shared by the SOH tooltip and the Edge Config page.
+_GANON_KEYS = ("captureMode", "ganonBackend", "ganonActive", "ganonName",
+               "ganonVersion", "ganonConfigVersion", "ganonConfigSource",
+               "ganonDetectionConfig", "ganonTemplateBank", "ganonProbTpThreshold",
+               "ganonWindowMs", "ganonHopMs", "edgePhase", "edgeSpoolBytes",
+               "edgePendingMsgs", "edgeCorrelation")
+
+
+def _ganon_pkg_files(cfg) -> dict:
+    """Best-effort list of GANON detection configs (*.json) and template banks
+    (*.npz) bundled in the ganon package dir — hints for the Edge Config form. The
+    baked set on a phone may differ; these are suggestions, not a hard allowlist."""
+    root = getattr(cfg, "replay_pkg_root", "") or ""
+    out = {"configs": [], "templates": []}
+    try:
+        for fn in sorted(os.listdir(root)):
+            if fn.endswith(".npz"):
+                out["templates"].append(fn)
+            elif fn.endswith(".json"):
+                out["configs"].append(fn)
+    except Exception:  # noqa: BLE001 — dir may be absent in some builds
+        pass
+    return out
+
+
+def _ganon_running(d: dict) -> dict | None:
+    """Normalize a phone's reported GANON SoH keys into the Edge Config shape.
+    None when the phone reports no edge detector (raw-only / not built)."""
+    if not any(d.get(k) is not None for k in
+               ("ganonBackend", "ganonName", "ganonActive", "ganonConfigVersion")):
+        return None
+    return {
+        "name": d.get("ganonName"), "version": d.get("ganonVersion"),
+        "active": d.get("ganonActive"), "backend": d.get("ganonBackend"),
+        "config_version": d.get("ganonConfigVersion"),
+        "config_source": d.get("ganonConfigSource"),
+        "detection_config": d.get("ganonDetectionConfig"),
+        "template_bank": d.get("ganonTemplateBank"),
+        "threshold": d.get("ganonProbTpThreshold"),
+        "window_ms": d.get("ganonWindowMs"), "hop_ms": d.get("ganonHopMs"),
+        "phase": d.get("edgePhase"), "correlation": d.get("edgeCorrelation"),
+    }
 
 
 async def _gov_bench_pairing(r) -> dict:
@@ -1574,12 +1620,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 # hidden. Passed through verbatim for the hover tooltip so an admin
                 # can verify each edge phone's running config + that a ganon_push
                 # landed (ganonConfigVersion + ganonConfigSource == "pushed").
-                _gk = ("captureMode", "ganonBackend", "ganonActive", "ganonName",
-                       "ganonVersion", "ganonConfigVersion", "ganonConfigSource",
-                       "ganonDetectionConfig", "ganonTemplateBank", "ganonProbTpThreshold",
-                       "ganonWindowMs", "ganonHopMs", "edgePhase", "edgeSpoolBytes",
-                       "edgePendingMsgs", "edgeCorrelation")
-                _g = {k: d.get(k) for k in _gk if d.get(k) is not None}
+                _g = {k: d.get(k) for k in _GANON_KEYS if d.get(k) is not None}
                 devices.append({
                     "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
                     "bt": bt, "amb": air,
@@ -1771,6 +1812,71 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "error": "device_config unavailable"}, status_code=503)
         log.info("capture_mode=%s set for %s by %s (config v%s)", mode, device_id, p.email, ver)
         return JSONResponse({"ok": True, "device_id": device_id, "mode": mode, "config_version": ver})
+
+    # ── Edge Config — per-phone GANON config for Bonded 4.x edge phones ───────
+    # Shows each Bonded 4.x phone's running GANON config and lets an admin push a
+    # config-only update (writes device_config.ganon — the same mechanism as
+    # scripts/ganon_push.py). Uploading a NEW template bank (.npz) stays on the CLI.
+    @app.get("/edge-config", response_class=HTMLResponse)
+    async def edge_config_page(request: Request):
+        p = await require(request, admin=True)
+        files = _ganon_pkg_files(cfg)
+        return templates.TemplateResponse(request, "edge_config.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "config_files": files["configs"], "template_files": files["templates"],
+        })
+
+    @app.get("/api/edge/config", response_class=JSONResponse)
+    async def edge_config_api(request: Request):
+        """Every Bonded 4.x phone with its running GANON config (from SoH) + the
+        desired config pushed via device_config, and whether the push has landed."""
+        p = await require(request, admin=True)
+        allsen = filter_by_site(await sensors.list_sensors(), p)
+        phones = []
+        for s in allsen:
+            if s.get("origin") != "device" or _is_bench(s.get("device_id")):
+                continue
+            d = (await sensors.read_soh_raw(s["device_id"])) or {}
+            if not _is_bonded4(d.get("appVersion")):
+                continue
+            running = _ganon_running(d)
+            desired = await device_config.get_ganon(s["device_id"])
+            rv = (running or {}).get("config_version")
+            dv = (desired or {}).get("config_version")
+            pending = bool(desired and (rv is None or (dv is not None and int(dv) > int(rv))))
+            phones.append({
+                "id": s["device_id"], "site": s.get("site"),
+                "app_version": d.get("appVersion"),
+                "capture_mode": d.get("captureMode") or d.get("capture_mode"),
+                "running": running, "desired": desired, "pending": pending,
+            })
+        phones.sort(key=lambda x: str(x["id"]))
+        return JSONResponse({"phones": phones})
+
+    @app.post("/api/edge/ganon/{device_id}", response_class=JSONResponse)
+    async def edge_ganon_push(request: Request, device_id: str,
+                              detection_config: str = "", template_bank: str = ""):
+        """Admin-only config-only GANON push (the CONFIG-ONLY shape of ganon_push):
+        set device_config.ganon.detection_config (+ optional already-baked
+        template_bank) and auto-bump the ganon config_version. The phone's
+        ConfigPoller applies it on its next poll (~2 min) and the edge detector
+        reloads (baked-in fallback on failure)."""
+        p = await require(request, admin=True)
+        detection_config = (detection_config or "").strip()
+        template_bank = (template_bank or "").strip()
+        if not detection_config:
+            return JSONResponse({"ok": False, "error": "detection_config required"}, status_code=400)
+        gver = await device_config.set_ganon_config(
+            device_id, detection_config, template_bank, by=p.email)
+        await auth.audit.record(actor=p.email, action="ganon_push", target=device_id,
+                                detail=f"det={detection_config} tpl={template_bank or '-'} v={gver}",
+                                ip=client_ip(request))
+        if gver is None:
+            return JSONResponse({"ok": False, "error": "device_config unavailable"}, status_code=503)
+        log.info("ganon config-only push for %s by %s (det=%s tpl=%s v=%s)",
+                 device_id, p.email, detection_config, template_bank or "-", gver)
+        return JSONResponse({"ok": True, "device_id": device_id, "config_version": gver,
+                             "detection_config": detection_config, "template_bank": template_bank or None})
 
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
