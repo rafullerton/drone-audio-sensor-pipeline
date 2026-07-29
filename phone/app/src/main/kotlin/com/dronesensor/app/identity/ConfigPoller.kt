@@ -38,6 +38,9 @@ class ConfigPoller(
     /** Unified-app capture mode ("raw"|"edge"|"both") from the signed config. Fired
      *  only on change; default no-op so classic apps ignore it. */
     private val onMode: (mode: String) -> Unit = {},
+    /** Phase 3: pushed GANON config/template descriptor (`ganon` block). Fired only
+     *  when its config_version increases; default no-op so classic apps ignore it. */
+    private val onGanon: (ganon: JSONObject) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val config = AppConfig.get(context)
@@ -45,6 +48,7 @@ class ConfigPoller(
     private var job: Job? = null
     @Volatile private var lastCapture: Boolean? = null
     @Volatile private var lastMode: String? = null
+    @Volatile private var lastGanonVersion = 0
 
     fun start() {
         if (job?.isActive == true) return
@@ -98,6 +102,18 @@ class ConfigPoller(
                 config.captureMode = mode
                 Log.i(TAG, "config: capture_mode=$mode (v${cfg.optInt("config_version", 0)})")
                 onMode(mode)
+            }
+            // Pushed GANON config/template (Phase 3). Version-gated: only act when
+            // config_version increases, so the heavy reload (+ maybe a template
+            // download) runs once per push, not every poll. The edge chain applies
+            // it with a baked-in fallback if the reload fails.
+            cfg.optJSONObject("ganon")?.let { g ->
+                val v = g.optInt("config_version", 0)
+                if (v > 0 && v != lastGanonVersion) {
+                    lastGanonVersion = v
+                    Log.i(TAG, "config: ganon config_version=$v")
+                    onGanon(g)
+                }
             }
             // OTA descriptor (IoT-twin-OTA replacement). The server uses snake_case
             // version_code; translate to the desired shape OtaDescriptor expects.

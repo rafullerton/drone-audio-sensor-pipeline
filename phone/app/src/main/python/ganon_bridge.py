@@ -22,6 +22,39 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _PKG = os.path.join(_HERE, "ganon_pkg")
 
 _det = None
+# The currently-loaded GANON config identity — reported to the admin via SoH
+# (config_info) so a Phase 3 push can be verified per phone. `source` is "baked-in"
+# until a pushed config successfully loads, then "pushed"; config_version gates reloads.
+_config = {
+    "config_version": 0,
+    "config": "ganon_config_8.2s.json",
+    "detection_config": "cascade_SF_drone_8.2WAV_stage10.0_stage20.0.json",
+    "template_bank": "templates_shaw_drones_2temps.npz",
+    "source": "baked-in",
+}
+
+
+def _resolve(path):
+    """A pushed config may live at an ABSOLUTE path (downloaded to the app's
+    writable dir — the bundled ganon_pkg in the APK assets is read-only); a baked
+    name resolves inside ganon_pkg."""
+    return path if os.path.isabs(path) else os.path.join(_PKG, path)
+
+
+def _build(config, detection_config, template_bank):
+    """Construct a GanonDetector from the given config/template (absolute paths or
+    ganon_pkg-relative names). Shared by init() and reload()."""
+    if _PKG not in sys.path:
+        sys.path.insert(0, _PKG)
+    _numpy_pickle_compat()
+    _install_numpy_gate()
+    from ganon_cli_v4 import GanonDetector  # noqa: E402 — path set above
+    return GanonDetector(
+        config=_resolve(config),
+        detection_config=_resolve(detection_config),
+        template_bank=_resolve(template_bank),
+        module_root=_PKG,
+    )
 
 
 def _numpy_pickle_compat():
@@ -77,23 +110,39 @@ def _install_numpy_gate():
 def init(detection_config="cascade_SF_drone_8.2WAV_stage10.0_stage20.0.json",
          template_bank="templates_shaw_drones_2temps.npz",
          config="ganon_config_8.2s.json"):
-    """Load config + detection config + template bank ONCE, and install the
-    numpy gate. Paths resolve inside the staged ganon_pkg dir. Idempotent."""
+    """Load config + detection config + template bank ONCE (the baked-in config),
+    and install the numpy gate. Paths resolve inside the staged ganon_pkg dir.
+    Idempotent — a Phase 3 push uses reload() to swap config after init."""
     global _det
     if _det is not None:
         return "already-initialized"
-    if _PKG not in sys.path:
-        sys.path.insert(0, _PKG)
-    _numpy_pickle_compat()
-    _install_numpy_gate()
-    from ganon_cli_v4 import GanonDetector  # noqa: E402 — path set above
-    _det = GanonDetector(
-        config=os.path.join(_PKG, config),
-        detection_config=os.path.join(_PKG, detection_config),
-        template_bank=os.path.join(_PKG, template_bank),
-        module_root=_PKG,
-    )
+    _det = _build(config, detection_config, template_bank)
     return "initialized"
+
+
+def reload(detection_config, template_bank, config="", config_version=0):
+    """Phase 3: swap in a PUSHED GANON config/template bank. Builds the new
+    detector FIRST and only replaces the running one on success, so a bad push
+    (missing/corrupt template, unreadable config) raises WITHOUT touching the live
+    detector — the phone keeps running its current config (baked-in fallback).
+    Absolute paths are honored (pushed templates live in the app's writable dir);
+    bare names resolve inside ganon_pkg. Returns "reloaded" or raises."""
+    global _det
+    cfg = config or _config.get("config") or "ganon_config_8.2s.json"
+    new_det = _build(cfg, detection_config, template_bank)   # raises here on failure -> _det untouched
+    _det = new_det
+    _config.update(config=cfg, detection_config=detection_config,
+                   template_bank=template_bank, config_version=int(config_version),
+                   source="pushed")
+    return "reloaded"
+
+
+def config_info():
+    """The currently-loaded GANON config identity, as a JSON string (crosses the
+    Chaquopy boundary cleanly). The Kotlin side surfaces it in SoH so the admin can
+    confirm which config a phone is actually running (and whether a push landed)."""
+    import json
+    return json.dumps(_config)
 
 
 def score(pcm_bytes, sample_rate):
