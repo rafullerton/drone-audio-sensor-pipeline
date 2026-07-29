@@ -56,6 +56,17 @@ object EdgeConfig {
     // Edge detections are tagged distinctly from the cloud validators (Phantom /
     // Specter) so the operator can see they came from the phone. They DO fire TAK.
     const val EDGE_VALIDATOR_NAME = "Cask"
+    // The on-device GANON generation, reported in SoH alongside the config identity.
+    const val GANON_VERSION = "v6p"
+
+    // ---- GANON config identity (SoH read-back) ----
+    // Mirrors the defaults ganon_bridge.init() loads. Reported per-phone in SoH so
+    // the admin can see each edge phone's running GANON config. Phase 3 (the
+    // `_ganon_target` config push) replaces these with the *actually loaded* config
+    // reported from the bridge, and GANON_CONFIG_SOURCE flips "baked-in" -> "pushed".
+    const val GANON_DETECTION_CONFIG = "cascade_SF_drone_8.2WAV_stage10.0_stage20.0.json"
+    const val GANON_TEMPLATE_BANK = "templates_shaw_drones_2temps.npz"
+    const val GANON_CONFIG_SOURCE = "baked-in"
 
     /** `…/v1/bursts` -> `…/v1/detections` (the new signed edge-detection endpoint). */
     fun detectionUrl(ctx: Context): String? {

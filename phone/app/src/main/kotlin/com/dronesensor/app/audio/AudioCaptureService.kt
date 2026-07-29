@@ -165,7 +165,8 @@ class AudioCaptureService : Service() {
             ) else null
 
             val wd = AudioWatchdog(p, onUnrecoverable = { escalateCaptureRecovery() })
-            val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs, wd)
+            val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs, wd,
+                edgeSoh = ::buildEdgeSoh)
             // Enrollment owner — created here so KeyRotator can hand off to it when
             // the server reports this device was deprovisioned (→ reset + re-enroll).
             val ep = com.dronesensor.app.identity.EnrollmentProvisioner(this)
@@ -365,6 +366,33 @@ class AudioCaptureService : Service() {
         tickJob = scope.launch {
             while (isActive) { runCatching { distiller?.tick() }; delay(EdgeConfig.HOP_MS) }
         }
+    }
+
+    /** Edge/GANON SoH block (Bonded 4.0), merged into every HealthReporter heartbeat.
+     *  `captureMode` is always present so the admin sees which mode each phone is in;
+     *  the GANON config/state block appears once the detector has been built (edge/
+     *  both). The config identity is BAKED in Phase 2 (mirrors ganon_bridge defaults);
+     *  Phase 3's config push reports the actually-loaded config from the bridge and
+     *  flips ganonConfigSource "baked-in" -> "pushed". This is the read-back that
+     *  confirms, per phone, which GANON config is really running. */
+    private fun buildEdgeSoh(): Map<String, Any?> {
+        val m = mutableMapOf<String, Any?>("captureMode" to captureMode)
+        if (detector != null) {
+            m["ganonBackend"] = detectorBackend                       // "ganon" (only backend in 4.0)
+            m["ganonActive"] = detectorActive
+            m["ganonName"] = EdgeConfig.EDGE_VALIDATOR_NAME           // "Cask"
+            m["ganonVersion"] = EdgeConfig.GANON_VERSION              // "v6p"
+            m["ganonConfigSource"] = EdgeConfig.GANON_CONFIG_SOURCE   // "baked-in" (Phase 3 -> "pushed")
+            m["ganonDetectionConfig"] = EdgeConfig.GANON_DETECTION_CONFIG
+            m["ganonTemplateBank"] = EdgeConfig.GANON_TEMPLATE_BANK
+            m["ganonProbTpThreshold"] = EdgeConfig.PROB_TP_THRESHOLD
+            m["ganonWindowMs"] = EdgeConfig.WINDOW_MS
+            m["ganonHopMs"] = EdgeConfig.HOP_MS
+            distiller?.let { m["edgePhase"] = it.phase.name }
+            eventQueue?.let { m["edgeSpoolBytes"] = it.spoolBytes(); m["edgePendingMsgs"] = it.pendingMessages() }
+            m["edgeCorrelation"] = latestResult.correlation
+        }
+        return m
     }
 
     /**
