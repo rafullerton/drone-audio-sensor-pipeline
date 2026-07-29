@@ -403,6 +403,22 @@ def _supports_capture_mode(app_version) -> bool:
     return fam == "gen" and ver >= (3, 52)
 
 
+def _is_bonded4(app_version) -> bool:
+    """Bonded phone on the unified Gen 4.x build — the first Bonded build that runs
+    detection ON-DEVICE (the Edge/Both capture modes). Gen 3.x always streams to the
+    cloud cascade, so the SOH detector badge derives a phone's backend from
+    capture_mode only for Gen 4.x."""
+    parts = str(app_version or "").strip().split()
+    if len(parts) < 2:
+        return False
+    fam, nums = parts[0].lower(), parts[1].split(".")
+    try:
+        major = int(nums[0])
+    except (ValueError, IndexError):
+        return False
+    return fam == "gen" and major >= 4
+
+
 async def _gov_bench_pairing(r) -> dict:
     """gov audio-sensor id -> co-located Bench (Gauger) monitor id."""
     out: dict = {}
@@ -1542,11 +1558,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # value is filled in below when the phone hasn't reported one yet.
                     "capture_mode": d.get("capture_mode"),
                     "can_mode": (s.get("origin") == "device") and _supports_capture_mode(d.get("appVersion")),
-                    # On-device detector backend (Stillhouse edge units report
-                    # "ganon"/"specter-native"; Bonded has none — audio is processed
-                    # in the cloud cascade). `edge` flags a Stillhouse-class unit.
+                    # On-device detector backend. Stillhouse edge units report
+                    # "ganon"/"specter-native"; Bonded phones report none, so the SOH
+                    # badge derives a Bonded 4.x phone's backend from capture_mode
+                    # (Edge/Both = on-device, Data = cloud cascade). `edge` flags a
+                    # Stillhouse unit; `gen4` flags a Bonded 4.x phone (runs on-device).
                     "detector": d.get("detectorBackend"),
                     "edge": bool(s.get("edge")),
+                    "gen4": _is_bonded4(d.get("appVersion")),
                     # Last GPS fix time + accuracy (from the location object the phone
                     # reports). loc_ms is the fix timestamp, distinct from the SoH
                     # time — a held GPS fix can be older than the heartbeat.

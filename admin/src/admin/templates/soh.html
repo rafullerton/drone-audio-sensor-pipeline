@@ -218,11 +218,15 @@
     const hf=q('.hfill'); hf.style.width=Math.min(100,(hr||0)/1.2*100)+'%'; hf.style.background=hr>=1?'#ef4444':(hr>=.85?'#eab308':'#22c55e');
     q('.chg').textContent=d.cur==null?'plugged':(d.cur>25?`⚡ +${d.cur} mA`:d.cur<-25?`▽ ${d.cur} mA`:'⏸ held');
     q('.pct').textContent='🔋 '+(d.pct==null?'–':d.pct)+'%';
-    // detector backend — Stillhouse edge units report ganon/specter; Bonded has
-    // no on-device detector (audio -> cloud cascade).
+    // detector backend — where detection runs. Stillhouse edge units report a
+    // backend (ganon/specter). Bonded phones report none: Gen 3.x always streams to
+    // the cloud cascade, but Bonded 4.x runs on-device in Edge/Both — derive from
+    // capture_mode (edge = on-device, both = on-device + cloud, data = cloud).
     const det=q('.det');
     if(d.detector){ const g=/ganon/i.test(d.detector); det.textContent='🧠 '+(g?'GANON':d.detector.toUpperCase());
       det.style.background=g?'#1e3a5f':'#3b2f66'; det.style.color=g?'#93c5fd':'#c4b5fd'; }
+    else if(d.gen4 && d.capture_mode==='edge'){ det.textContent='🧠 EDGE'; det.style.background='#1e3a5f'; det.style.color='#93c5fd'; }
+    else if(d.gen4 && d.capture_mode==='both'){ det.textContent='🧠☁ BOTH'; det.style.background='#3b2f66'; det.style.color='#c4b5fd'; }
     else if(d.edge){ det.textContent='🧠 edge –'; det.style.background='#222b47'; det.style.color='#8b96b8'; }
     else { det.textContent='☁ CLOUD'; det.style.background='#1f2937'; det.style.color='#9ca3af'; }
     // last GPS fix time + accuracy (fix time, not SoH time — a held fix can be older)
@@ -408,11 +412,12 @@
   function showDetKey(x,y){
     if(!detKey){ detKey=document.createElement('div'); detKey.className='status-key';
       detKey.innerHTML='<div class="kh">Detection backend — where detection runs</div>'+
-        '<div class="kr"><i style="background:#1f2937"></i><b>☁ cloud</b>audio → cloud cascade (server-side)</div>'+
-        '<div class="kr"><i style="background:#1e3a5f"></i><b>🧠 ganon</b>on-device (Stillhouse edge)</div>'+
-        '<div class="kr"><i style="background:#3b2f66"></i><b>🧠 specter</b>on-device (16 kHz edge)</div>'+
-        '<div class="kr"><i style="background:#222b47"></i><b>🧠 edge</b>edge unit, backend not reported</div>'+
-        '<div class="kf">Cloud = phone/gov audio analyzed by the pipeline; edge = a Stillhouse unit runs the detector on the device.</div>';
+        '<div class="kr"><i style="background:#1f2937"></i><b>☁ cloud</b>audio → cloud cascade (Bonded Data mode, Gen 3.x, or gov feeds)</div>'+
+        '<div class="kr"><i style="background:#1e3a5f"></i><b>🧠 edge</b>on-device detection (Bonded 4.x Edge mode, or a Stillhouse unit)</div>'+
+        '<div class="kr"><i style="background:#3b2f66"></i><b>🧠☁ both</b>Bonded 4.x Both — on-device detection AND streams to cloud</div>'+
+        '<div class="kr"><i style="background:#1e3a5f"></i><b>🧠 ganon</b>on-device backend reported (Stillhouse / edge)</div>'+
+        '<div class="kr"><i style="background:#3b2f66"></i><b>🧠 specter</b>on-device backend reported (16 kHz edge)</div>'+
+        '<div class="kf">Bonded 4.x runs detection on-device in Edge/Both (set via Capture mode); Gen 3.x and Data mode stream audio to the cloud cascade.</div>';
       document.body.appendChild(detKey); }
     detKey.style.display='block';
     detKey.style.left=Math.min(x+14, innerWidth-detKey.offsetWidth-8)+'px';
