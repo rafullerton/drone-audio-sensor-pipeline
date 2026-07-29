@@ -85,6 +85,7 @@
 .info-key .ir{display:grid;grid-template-columns:82px 1fr;gap:1px 10px;padding:1px 0}
 .info-key .ir b{color:#8b96b8;font-weight:600;font-size:10.5px}
 .info-key .un{color:#6b7280;font-style:italic}
+.info-key .gh{margin-top:7px;border-top:1px solid #26304f;padding-top:6px;color:#93c5fd}
 @media(max-width:980px){.rd-root .wrap{grid-template-columns:1fr}}
 </style>
 
@@ -454,7 +455,7 @@
   // identity, only what's known; kept off the card face to avoid clutter.
   const infoData={}; let infoKey=null;
   const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  const fmtBytes=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':(n/1e6).toFixed(0)+' MB';
+  const fmtBytes=n=>n>=1e9?(n/1e9).toFixed(1)+' GB':n>=1e6?(n/1e6).toFixed(0)+' MB':(n/1e3).toFixed(0)+' KB';
   function infoRows(d){
     const i=d.info||{};
     const capMap={raw:'Data (stream raw → cloud)',edge:'Edge (on-device)',both:'Both (on-device + stream)'};
@@ -486,6 +487,29 @@
       ['Last SoH', d.age!=null?agefmt(d.age)+' ago':null],
     ];
   }
+  // On-device GANON edge config (Bonded 4.1 edge/both). Only rendered when the
+  // phone reports it (d.ganon present) — raw-only phones show no GANON section.
+  function ganonSection(g){
+    if(!g) return '';
+    // Only render for a real edge detector — a raw-only phone that reports just
+    // captureMode has no GANON build, so skip the (otherwise empty) section.
+    if(g.ganonBackend==null && g.ganonName==null && g.ganonActive==null) return '';
+    const line=(label,val)=> (val==null||val==='')?'':`<div class="ir"><b>${esc(label)}</b><span>${esc(val)}</span></div>`;
+    const active=g.ganonActive===true?'active':(g.ganonActive===false?'idle':null);
+    const running=[g.ganonName,g.ganonVersion].filter(Boolean).join(' ')+(active?` · ${active}`:'');
+    const phase=(g.edgePhase||'')+(g.edgeCorrelation!=null?` · corr ${g.edgeCorrelation}`:'');
+    const cfg=(g.ganonConfigVersion!=null?`v${g.ganonConfigVersion}`:'')+(g.ganonConfigSource?` (${g.ganonConfigSource})`:'')+(g.ganonProbTpThreshold!=null?` · thr ${g.ganonProbTpThreshold}`:'');
+    const win=(g.ganonWindowMs!=null?`${g.ganonWindowMs}ms`:'')+(g.ganonHopMs!=null?` / hop ${g.ganonHopMs}ms`:'');
+    const spool=(g.edgeSpoolBytes!=null?fmtBytes(g.edgeSpoolBytes):'')+(g.edgePendingMsgs!=null?` · pending ${g.edgePendingMsgs}`:'');
+    return '<div class="kh gh">Edge detector — GANON</div>'+
+      line('Running', running.trim()||null)+
+      line('Phase', phase.trim()||null)+
+      line('Config', cfg.trim()||null)+
+      line('Window', win.trim()||null)+
+      line('Det cfg', g.ganonDetectionConfig)+
+      line('Templates', g.ganonTemplateBank)+
+      line('Spool', spool.trim()||null);
+  }
   function showInfo(id,x,y){
     const d=infoData[id]; if(!d) return;
     if(!infoKey){ infoKey=document.createElement('div'); infoKey.className='status-key info-key'; document.body.appendChild(infoKey); }
@@ -493,7 +517,7 @@
       if(val==null||val===''){ return always?`<div class="ir"><b>${label}</b><span class="un">unknown</span></div>`:''; }
       return `<div class="ir"><b>${esc(label)}</b><span>${esc(val)}</span></div>`;
     }).join('');
-    infoKey.innerHTML=`<div class="kh">${esc(id)} — device info</div>`+rows;
+    infoKey.innerHTML=`<div class="kh">${esc(id)} — device info</div>`+rows+ganonSection(d.ganon);
     infoKey.style.display='block';
     infoKey.style.left=Math.min(x+14, innerWidth-infoKey.offsetWidth-8)+'px';
     infoKey.style.top=Math.min(y+12, innerHeight-infoKey.offsetHeight-8)+'px';

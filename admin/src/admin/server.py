@@ -1568,6 +1568,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 locate_target = dev
                 if not can_locate and _bench and _supports_locate(_bench_soh.get("appVersion")):
                     can_locate, locate_target = True, _bench
+                # On-device GANON edge config (Bonded 4.1 edge/both only). These keys
+                # are present in SoH ONLY when the detector is built, so raw-only
+                # phones contribute nothing and the tooltip's GANON section stays
+                # hidden. Passed through verbatim for the hover tooltip so an admin
+                # can verify each edge phone's running config + that a ganon_push
+                # landed (ganonConfigVersion + ganonConfigSource == "pushed").
+                _gk = ("captureMode", "ganonBackend", "ganonActive", "ganonName",
+                       "ganonVersion", "ganonConfigVersion", "ganonConfigSource",
+                       "ganonDetectionConfig", "ganonTemplateBank", "ganonProbTpThreshold",
+                       "ganonWindowMs", "ganonHopMs", "edgePhase", "edgeSpoolBytes",
+                       "edgePendingMsgs", "edgeCorrelation")
+                _g = {k: d.get(k) for k in _gk if d.get(k) is not None}
                 devices.append({
                     "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
                     "bt": bt, "amb": air,
@@ -1603,6 +1615,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "detector": d.get("detectorBackend"),
                     "edge": bool(s.get("edge")),
                     "gen4": _is_bonded4(d.get("appVersion")),
+                    "ganon": _g or None,
                     # Last GPS fix time + accuracy (from the location object the phone
                     # reports). loc_ms is the fix timestamp, distinct from the SoH
                     # time — a held GPS fix can be older than the heartbeat.
