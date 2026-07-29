@@ -89,7 +89,7 @@ def build_config_provider(cfg: Config):
         except Exception:  # noqa: BLE001 — missing doc/container => defaults
             return {}
         return {k: doc[k] for k in ("capture_enabled", "soh_interval_s", "config_version",
-                                    "kiosk_enabled", "capture_mode", "ota", "command") if k in doc}
+                                    "kiosk_enabled", "capture_mode", "ganon", "ota", "command") if k in doc}
 
     return provider
 

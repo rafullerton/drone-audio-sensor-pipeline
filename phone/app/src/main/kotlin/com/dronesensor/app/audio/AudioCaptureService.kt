@@ -38,6 +38,7 @@ import com.dronesensor.app.iot.ConnectionStatus
 import com.dronesensor.app.iot.DeviceCommand
 import com.dronesensor.app.iot.IotHubManager
 import com.dronesensor.app.location.LocationProvider
+import com.dronesensor.app.net.TlsClients
 import com.dronesensor.app.setup.ConnectionPhase
 import com.dronesensor.app.setup.ConnectivityMonitor
 import com.dronesensor.app.setup.ConnectivityWatchdog
@@ -87,6 +88,9 @@ class AudioCaptureService : Service() {
     @Volatile private var detectorActive = false
     @Volatile private var detectorBackend = "none"      // which edge backend started (SoH)
     @Volatile private var latestResult = DetectionResult(false, 0f, 0f, 0f, 0, 0)
+    // Phase 3: last pushed GANON config (applied on arrival if the detector is up,
+    // else re-applied when the detector is next built).
+    @Volatile private var pendingGanon: JSONObject? = null
     private var iotHub: IotHubManager? = null
     private var ota: OtaUpdater? = null
     private var locationProvider: LocationProvider? = null
@@ -180,9 +184,11 @@ class AudioCaptureService : Service() {
                 onConfig = { enabled -> captureEnabled = enabled; applyCapture() },
                 onOta = { desired -> otaUpdater.onDesired(desired) },
                 onCommand = { action -> executeRemoteAction(action) },
-                // Unified-app capture mode (raw|edge|both). Phase 1 gates the raw
-                // uploader; the on-device detector wiring lands in Phase 2.
+                // Unified-app capture mode (raw|edge|both): gates raw uploader + detector.
                 onMode = { mode -> captureMode = mode; applyCapture() },
+                // Phase 3: pushed GANON config/template — reload the running detector
+                // (or stash until one is built) with a baked-in fallback on failure.
+                onGanon = { g -> onGanonPush(g) },
                 onTuning = { cfg ->
                     // Cloud-toggled kiosk. Default true (fail-safe to kiosk) so a
                     // config that omits the field never drops lock-task. The UI
@@ -317,6 +323,8 @@ class AudioCaptureService : Service() {
         startPump()
         startTick()
         detectorActive = true
+        // Apply any GANON config that was pushed while the detector was idle.
+        (detector as? GanonChaquopyDetector)?.let { d -> pendingGanon?.let { applyGanonConfig(d, it) } }
         Log.i(TAG, "edge detector started (backend=$detectorBackend)")
     }
 
@@ -377,14 +385,21 @@ class AudioCaptureService : Service() {
      *  confirms, per phone, which GANON config is really running. */
     private fun buildEdgeSoh(): Map<String, Any?> {
         val m = mutableMapOf<String, Any?>("captureMode" to captureMode)
-        if (detector != null) {
+        val d = detector
+        if (d != null) {
             m["ganonBackend"] = detectorBackend                       // "ganon" (only backend in 4.0)
             m["ganonActive"] = detectorActive
             m["ganonName"] = EdgeConfig.EDGE_VALIDATOR_NAME           // "Cask"
             m["ganonVersion"] = EdgeConfig.GANON_VERSION              // "v6p"
-            m["ganonConfigSource"] = EdgeConfig.GANON_CONFIG_SOURCE   // "baked-in" (Phase 3 -> "pushed")
-            m["ganonDetectionConfig"] = EdgeConfig.GANON_DETECTION_CONFIG
-            m["ganonTemplateBank"] = EdgeConfig.GANON_TEMPLATE_BANK
+            // LIVE config identity from the bridge — reflects a pushed config so the
+            // admin can confirm a Phase 3 push landed (config_version + source
+            // "pushed"). Falls back to the baked constants if the query fails.
+            val info = (d as? GanonChaquopyDetector)
+                ?.let { runCatching { JSONObject(it.configInfo()) }.getOrNull() }
+            m["ganonConfigVersion"] = info?.optInt("config_version", 0) ?: 0
+            m["ganonConfigSource"] = info?.optString("source") ?: EdgeConfig.GANON_CONFIG_SOURCE
+            m["ganonDetectionConfig"] = info?.optString("detection_config") ?: EdgeConfig.GANON_DETECTION_CONFIG
+            m["ganonTemplateBank"] = info?.optString("template_bank") ?: EdgeConfig.GANON_TEMPLATE_BANK
             m["ganonProbTpThreshold"] = EdgeConfig.PROB_TP_THRESHOLD
             m["ganonWindowMs"] = EdgeConfig.WINDOW_MS
             m["ganonHopMs"] = EdgeConfig.HOP_MS
@@ -393,6 +408,65 @@ class AudioCaptureService : Service() {
             m["edgeCorrelation"] = latestResult.correlation
         }
         return m
+    }
+
+    /** Phase 3: a pushed GANON config arrived (ConfigPoller, version-gated). Apply it
+     *  now if the detector is up, else stash it for when the detector is next built. */
+    private fun onGanonPush(g: JSONObject) {
+        pendingGanon = g
+        val d = detector as? GanonChaquopyDetector
+        if (d != null && detectorActive) applyGanonConfig(d, g)
+        else Log.i(TAG, "ganon push v${g.optInt("config_version")} stashed (detector idle) — applies on edge/both")
+    }
+
+    /** Reload the running GANON detector with a pushed config/template. A pushed
+     *  template bank is downloaded to a content-addressed cache in filesDir (the
+     *  bundled ganon_pkg in the APK assets is read-only) and sha256-verified before
+     *  use. Any failure logs and leaves the running config intact — the bridge swaps
+     *  only on a successful build, so a bad push can't brick the detector. */
+    private fun applyGanonConfig(d: GanonChaquopyDetector, g: JSONObject) {
+        scope.launch {
+            runCatching {
+                val version = g.optInt("config_version", 0)
+                val detConfig = g.optString("detection_config").ifBlank { EdgeConfig.GANON_DETECTION_CONFIG }
+                var templateBank = g.optString("template_bank").ifBlank { EdgeConfig.GANON_TEMPLATE_BANK }
+                g.optJSONObject("templates_blob")?.let { blob ->
+                    val url = blob.optString("url"); val sha = blob.optString("sha256")
+                    if (url.isNotBlank() && sha.isNotBlank()) templateBank = fetchTemplate(url, sha)
+                }
+                val status = d.reload(detConfig, templateBank, version)
+                Log.i(TAG, "ganon reload v$version -> $status (config=$detConfig bank=$templateBank)")
+            }.onFailure { Log.e(TAG, "ganon reload failed (keeping current config): ${it.message}") }
+        }
+    }
+
+    /** Download a pushed template bank to filesDir/ganon_pushed/<sha>.npz (content-
+     *  addressed — a cache hit skips the download) and sha256-verify it. Returns the
+     *  absolute path; throws on download/verify failure so the caller keeps the
+     *  current config. */
+    private fun fetchTemplate(url: String, sha256: String): String {
+        val want = sha256.lowercase()
+        val dir = java.io.File(filesDir, "ganon_pushed").apply { mkdirs() }
+        val dest = java.io.File(dir, "$want.npz")
+        if (dest.exists() && sha256Hex(dest) == want) return dest.absolutePath   // cache hit
+        val req = okhttp3.Request.Builder().url(url).build()
+        TlsClients.forHost(url).newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("template download HTTP ${r.code}")
+            val body = r.body ?: error("empty template body")
+            dest.outputStream().use { out -> body.byteStream().copyTo(out) }
+        }
+        val got = sha256Hex(dest)
+        if (got != want) { dest.delete(); error("template sha256 mismatch (want $want got $got)") }
+        return dest.absolutePath
+    }
+
+    private fun sha256Hex(f: java.io.File): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { ins ->
+            val buf = ByteArray(8192)
+            while (true) { val n = ins.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**

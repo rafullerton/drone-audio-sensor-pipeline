@@ -39,6 +39,18 @@ class GanonChaquopyDetector private constructor(private val bridge: PyObject) : 
         )
     }
 
+    /** Phase 3: swap in a pushed config/template bank. `detectionConfig`/`templateBank`
+     *  may be absolute paths (a template downloaded to the app's writable dir) or
+     *  bare ganon_pkg names. The bridge builds the new detector first and only swaps
+     *  on success, so a failed reload keeps the running config (baked-in fallback);
+     *  this call still throws on failure so the caller can log + leave state as-is. */
+    fun reload(detectionConfig: String, templateBank: String, configVersion: Int): String =
+        bridge.callAttr("reload", detectionConfig, templateBank, "", configVersion).toString()
+
+    /** The currently-loaded GANON config identity as a JSON string (config_version,
+     *  config/detection_config/template_bank names, source) — surfaced in SoH. */
+    fun configInfo(): String = bridge.callAttr("config_info").toString()
+
     override fun close() { /* Python stays warm for the process lifetime */ }
 
     companion object {

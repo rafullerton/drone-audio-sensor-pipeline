@@ -19,8 +19,8 @@ android {
         // monotonic integer encoding it as major*10000 + minor*100 + patch. So
         // 4.0 -> 40000, 4.1 -> 40100, 5.0 -> 50000. Must exceed the old flat line
         // (Gen 3.52 = 52) so in-place OTA still sees this as newer.
-        versionCode = 40000
-        versionName = "Bonded 4.0"
+        versionCode = 40100
+        versionName = "Bonded 4.1"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
