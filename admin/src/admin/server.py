@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -417,6 +418,42 @@ def _is_bonded4(app_version) -> bool:
     except (ValueError, IndexError):
         return False
     return fam == "gen" and major >= 4
+
+
+# Samsung model number -> common marketing name (the fleet is rugged Samsungs).
+# Keyed by the base SM-G###; the trailing region/variant suffix (U/U1/B/…) is
+# stripped before lookup. Unknown models fall back to the raw string.
+_MODEL_NAMES = {
+    "SM-G766": "Galaxy XCover7 Pro",
+    "SM-G736": "Galaxy XCover6 Pro",
+    "SM-G715": "Galaxy XCover Pro",
+    "SM-G525": "Galaxy XCover5",
+    "SM-G950": "Galaxy S8",
+    "SM-G955": "Galaxy S8+",
+    "SM-G973": "Galaxy S10",
+    "SM-G991": "Galaxy S21 5G",
+    "SM-G780": "Galaxy S20 FE",
+    "SM-G781": "Galaxy S20 FE 5G",
+}
+_MODEL_RE = re.compile(r"SM-[A-Z]\d{3,4}")
+
+
+def _friendly_model(device_type):
+    """Map a phone's raw deviceType ('<maker> <model>', e.g. 'samsung SM-G766U1')
+    to a common name ('Samsung Galaxy XCover7 Pro (SM-G766U1)'). Non-phone or
+    unknown values (e.g. 'ENSCO station') pass through unchanged."""
+    s = str(device_type or "").strip()
+    if not s:
+        return None
+    m = _MODEL_RE.search(s.upper())
+    if not m:
+        return s                                  # already descriptive
+    name = _MODEL_NAMES.get(m.group(0))
+    if not name:
+        return s                                  # unknown model -> raw string
+    maker = (s[:m.start()].strip().title() or "Samsung")
+    raw = s[m.start():].split()[0]                # full model token, e.g. SM-G766U1
+    return f"{maker} {name} ({raw})"
 
 
 async def _gov_bench_pairing(r) -> dict:
@@ -1531,6 +1568,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 locate_target = dev
                 if not can_locate and _bench and _supports_locate(_bench_soh.get("appVersion")):
                     can_locate, locate_target = True, _bench
+                # On-device GANON edge config (Bonded 4.1 edge/both only). These keys
+                # are present in SoH ONLY when the detector is built, so raw-only
+                # phones contribute nothing and the tooltip's GANON section stays
+                # hidden. Passed through verbatim for the hover tooltip so an admin
+                # can verify each edge phone's running config + that a ganon_push
+                # landed (ganonConfigVersion + ganonConfigSource == "pushed").
+                _gk = ("captureMode", "ganonBackend", "ganonActive", "ganonName",
+                       "ganonVersion", "ganonConfigVersion", "ganonConfigSource",
+                       "ganonDetectionConfig", "ganonTemplateBank", "ganonProbTpThreshold",
+                       "ganonWindowMs", "ganonHopMs", "edgePhase", "edgeSpoolBytes",
+                       "edgePendingMsgs", "edgeCorrelation")
+                _g = {k: d.get(k) for k in _gk if d.get(k) is not None}
                 devices.append({
                     "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
                     "bt": bt, "amb": air,
@@ -1566,11 +1615,32 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "detector": d.get("detectorBackend"),
                     "edge": bool(s.get("edge")),
                     "gen4": _is_bonded4(d.get("appVersion")),
+                    "ganon": _g or None,
                     # Last GPS fix time + accuracy (from the location object the phone
                     # reports). loc_ms is the fix timestamp, distinct from the SoH
                     # time — a held GPS fix can be older than the heartbeat.
                     "loc_ms": _loc_ms,
                     "loc_acc": _loc_acc,
+                    # Extra device metadata for the SOH card's hover tooltip (model,
+                    # software, OS, identity, …) — surfaced on demand, kept off the
+                    # card face. Best-effort; only known fields render in the tooltip.
+                    "info": {
+                        "model": _friendly_model(d.get("deviceType")),
+                        "sw": d.get("appVersion"),
+                        "vc": d.get("appVersionCode"),
+                        "os": d.get("osRelease"),
+                        "sdk": d.get("sdkInt"),
+                        "patch": d.get("securityPatch"),
+                        "knox": d.get("knoxVersion"),
+                        "mic": d.get("audioInput"),
+                        "data_gen": d.get("cellDataGen"),
+                        "ram_total": d.get("ramTotalBytes"),
+                        "ram_avail": d.get("ramAvailBytes"),
+                        "uptime_ms": d.get("bootUptimeMs"),
+                        "enroll": d.get("enrollmentId"),
+                        "kiosk": d.get("kioskEnabled"),
+                        "doze": d.get("dozeExempt"),
+                    },
                 })
             devices.sort(key=lambda x: str(x["id"]))
             # For mode-capable devices that haven't reported a capture_mode via SoH
