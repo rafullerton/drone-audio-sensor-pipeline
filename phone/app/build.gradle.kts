@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("com.chaquo.python")   // embeds CPython to run the REAL GANON on-device (edge/both modes)
 }
 
 android {
@@ -13,11 +14,13 @@ android {
         applicationId = "com.dronesensor.app"
         minSdk = 28
         targetSdk = 34
-        // Gen 3.X scheme for the Azure build — X = versionCode, bumped each
-        // release. Rendered on-device as "Gen 3.${VERSION_CODE}" and reported
-        // to IoT Hub so the OTA path can compare against a desired version.
-        versionCode = 52
-        versionName = "Gen 3.52"
+        // Version scheme (from Bonded 4.0 — the unified edge app): versionName
+        // carries the human major.minor ("Bonded <maj>.<min>"); versionCode is a
+        // monotonic integer encoding it as major*10000 + minor*100 + patch. So
+        // 4.0 -> 40000, 4.1 -> 40100, 5.0 -> 50000. Must exceed the old flat line
+        // (Gen 3.52 = 52) so in-place OTA still sees this as newer.
+        versionCode = 40000
+        versionName = "Bonded 4.0"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
@@ -35,6 +38,14 @@ android {
         buildConfigField("String", "DEFAULT_INGEST_URL", "\"$pIngestUrl\"")
         buildConfigField("String", "DEFAULT_INGEST_TOKEN", "\"$pIngestToken\"")
         buildConfigField("String", "DEFAULT_ORIGIN", "\"$pOrigin\"")
+
+        // arm64-only for the Samsung fleet (all field phones are arm64-v8a). This
+        // is what Chaquopy bundles CPython + numpy/scipy/scikit-image for, and
+        // dropping x86_64 roughly halves the fat APK (~164MB -> ~80MB) so the OTA
+        // payload stays sane over cellular. Add x86_64 back only if an emulator
+        // (connectedAndroidTest) build is needed, or an ABI split if a 32-bit unit
+        // ever appears.
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildFeatures {
@@ -128,6 +139,29 @@ android {
                 "META-INF/DEPENDENCIES",
                 "META-INF/*.kotlin_module",
             )
+        }
+    }
+}
+
+// ---- Chaquopy: the REAL GANON matcher runs in embedded CPython (edge/both) ----
+// The ganon-v4 package is staged into src/main/python/ganon_pkg by
+// tools/stage_ganon.sh (gitignored, proprietary). Only the MATCHER needs Python —
+// numpy/scipy/scikit-image (scipy.signal.spectrogram, skimage.feature.match_template).
+// We DELIBERATELY do NOT install scikit-learn/joblib/onnxruntime: the TP/FP gate
+// ships as a pure-numpy RandomForest evaluator (ganon_gate_np.py + gate_rf.npz),
+// bit-identical to sklearn end-to-end.
+//
+// Python 3.10: the only version Chaquopy has scipy 1.8.1 + scikit-image 0.18.3 +
+// numpy wheels for across arm64, AND new enough for ganon-v4's `X | None` hints.
+// scipy 1.8.1 pins numpy<1.25 -> numpy 1.23.3.
+chaquopy {
+    defaultConfig {
+        version = "3.10"
+        buildPython("python3.10")
+        pip {
+            install("numpy==1.23.3")
+            install("scipy==1.8.1")
+            install("scikit-image==0.18.3")
         }
     }
 }
