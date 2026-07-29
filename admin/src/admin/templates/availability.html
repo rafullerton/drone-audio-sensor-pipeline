@@ -5,10 +5,11 @@
     <h2>Audio availability</h2>
     <p class="hint">Coverage across the storage stages, freshest first:
         <strong>Live</strong> (buffered in Redis, not yet archived) →
-        <strong>Hot</strong> (&lt;1d) → <strong>Cool</strong> (&lt;30d) →
-        <strong>Archive</strong>. Hot/Cool/Archive come from the Cosmos
-        <code>audio_catalog</code> (age/tier-derived — no blob walk, no Archive
-        rehydration); Live is a scan of the live stream tail.
+        <strong>Hot</strong> → <strong>Cool</strong> → <strong>Cold</strong> →
+        <strong>Archive</strong>. The archive tiers come from the Cosmos
+        <code>audio_catalog</code> (tier stamped by the archiver — no blob walk, no
+        Archive rehydration); Live scans every live burst ring (quad + OWA + hold +
+        edge segments).
         {% if not principal.sees_all %}Filtered to your sites.{% endif %}</p>
     {% if not catalog_ok %}<p class="err">Audio catalog not configured / unreachable.</p>{% endif %}
     <div class="cards">
