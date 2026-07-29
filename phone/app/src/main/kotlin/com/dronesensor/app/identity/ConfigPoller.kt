@@ -35,12 +35,16 @@ class ConfigPoller(
     /** The full signed config object, for apps that read extra tunables (e.g.
      *  Gauger's adaptive SoH cadence). Default no-op — Bonded/Stillhouse ignore it. */
     private val onTuning: (config: JSONObject) -> Unit = {},
+    /** Unified-app capture mode ("raw"|"edge"|"both") from the signed config. Fired
+     *  only on change; default no-op so classic apps ignore it. */
+    private val onMode: (mode: String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val config = AppConfig.get(context)
     private val identity = DeviceIdentity.get(context)
     private var job: Job? = null
     @Volatile private var lastCapture: Boolean? = null
+    @Volatile private var lastMode: String? = null
 
     fun start() {
         if (job?.isActive == true) return
@@ -84,6 +88,16 @@ class ConfigPoller(
                 lastCapture = enabled
                 Log.i(TAG, "config: capture_enabled=$enabled (v${cfg.optInt("config_version", 0)})")
                 onConfig(enabled)
+            }
+            // Capture mode (unified-app switch): raw | edge | both. Default "raw" so a
+            // config that omits it keeps classic Bonded behaviour. Persist + fire on change.
+            val mode = cfg.optString("capture_mode", "raw").lowercase().ifBlank { "raw" }
+                .let { if (it in setOf("raw", "edge", "both")) it else "raw" }
+            if (mode != lastMode) {
+                lastMode = mode
+                config.captureMode = mode
+                Log.i(TAG, "config: capture_mode=$mode (v${cfg.optInt("config_version", 0)})")
+                onMode(mode)
             }
             // OTA descriptor (IoT-twin-OTA replacement). The server uses snake_case
             // version_code; translate to the desired shape OtaDescriptor expects.

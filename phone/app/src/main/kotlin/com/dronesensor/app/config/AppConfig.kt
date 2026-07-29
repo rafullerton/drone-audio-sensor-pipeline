@@ -91,6 +91,15 @@ class AppConfig private constructor(context: Context) {
         get() = prefs.getBoolean(KEY_KIOSK_ENABLED, true)
         set(value) = prefs.edit { putBoolean(KEY_KIOSK_ENABLED, value) }
 
+    // Unified-app capture mode, cloud-set via the signed config ("capture_mode"):
+    //   "raw"  -> stream raw audio bursts (classic Bonded) + SoH   [default]
+    //   "edge" -> run the on-device detector, ship events only (Stillhouse behaviour)
+    //   "both" -> stream raw AND run the detector
+    // Persisted so a restart resumes the last mode before the first config poll.
+    var captureMode: String
+        get() = prefs.getString(KEY_CAPTURE_MODE, "raw")!!
+        set(value) = prefs.edit { putString(KEY_CAPTURE_MODE, value) }
+
     // Last OTA attempt outcome, surfaced in SoH so a stuck update is diagnosable
     // remotely (the old IoT twin sink is decommissioned). phase/error/targetVc.
     var lastOtaPhase: String
@@ -207,6 +216,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_LAST_OTP = "last_consumed_otp"
         private const val KEY_IOT_ENABLED = "iot_enabled"
         private const val KEY_KIOSK_ENABLED = "kiosk_enabled"
+        private const val KEY_CAPTURE_MODE = "capture_mode"
         private const val KEY_OTA_PHASE = "last_ota_phase"
         private const val KEY_OTA_ERROR = "last_ota_error"
         private const val KEY_OTA_TARGET_VC = "last_ota_target_vc"

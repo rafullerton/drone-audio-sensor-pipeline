@@ -8,3 +8,6 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+# GANON on-device package — staged at build time by tools/stage_ganon.sh from the
+# proprietary ganon-v4 pkg; never committed.
+/app/src/main/python/ganon_pkg/

@@ -28,6 +28,10 @@ class HealthReporter(
     private val locationProvider: LocationProvider?,
     private val intervalMs: Long,
     private val watchdog: AudioWatchdog? = null,
+    // Bonded 4.0: extra SoH fields describing the on-device edge detector + its
+    // GANON config (capture_mode, ganon backend/config/thresholds, phase, spool).
+    // Default empty — a raw-only phone reports no edge block.
+    private val edgeSoh: () -> Map<String, Any?> = { emptyMap() },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -58,7 +62,7 @@ class HealthReporter(
                     captureEscalations = watchdog?.escalationCount?.value,
                     captureRecycles = watchdog?.recycleCount?.value,
                     audioInput = producer.audioInput.value,
-                )
+                ) + edgeSoh()   // merge the on-device edge/GANON-config block (empty if raw-only)
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
                 // the loop before the signed SoH path runs. This decoupling is the
                 // point of the cutover: the new path must not depend on IoT working.
@@ -86,7 +90,7 @@ class HealthReporter(
                 captureEscalations = watchdog?.escalationCount?.value,
                 captureRecycles = watchdog?.recycleCount?.value,
                 audioInput = producer.audioInput.value,
-            )
+            ) + edgeSoh()
             runCatching { sohUploader.post(reportedSoh, System.currentTimeMillis(), location) }
         }
     }
