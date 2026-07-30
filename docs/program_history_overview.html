@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Program Overview · Two Systems, Built Fast</title>
+<style>
+  :root{
+    --bg:#e9eef4; --surface:#f5f8fb; --surface2:#eef3f8;
+    --ink:#101b29; --muted:#4c5c70; --faint:#7b8a9d;
+    --accent:#0a6ea8; --accent-soft:#2189c9;
+    --qst:#0a6ea8; --qst-soft:#2189c9; --pipe:#a55f0d; --pipe-soft:#c07d22;
+    --line:#d3dde7; --line-strong:#b9c8d6; --ok:#0a7a5c;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+    --maxw:920px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --bg:#0a0f15; --surface:#101720; --surface2:#151e29; --ink:#dce6f1; --muted:#93a4b8; --faint:#61758c;
+      --accent:#41b1ee; --accent-soft:#7fcdf6; --qst:#41b1ee; --qst-soft:#7fcdf6; --pipe:#f0b429; --pipe-soft:#f6cd6a;
+      --line:#1c2733; --line-strong:#2a3846; --ok:#37cf9f; } }
+  :root[data-theme="dark"]{ --bg:#0a0f15; --surface:#101720; --surface2:#151e29; --ink:#dce6f1; --muted:#93a4b8; --faint:#61758c;
+    --accent:#41b1ee; --accent-soft:#7fcdf6; --qst:#41b1ee; --qst-soft:#7fcdf6; --pipe:#f0b429; --pipe-soft:#f6cd6a;
+    --line:#1c2733; --line-strong:#2a3846; --ok:#37cf9f; }
+  :root[data-theme="light"]{ --bg:#e9eef4; --surface:#f5f8fb; --surface2:#eef3f8; --ink:#101b29; --muted:#4c5c70; --faint:#7b8a9d;
+    --accent:#0a6ea8; --accent-soft:#2189c9; --qst:#0a6ea8; --qst-soft:#2189c9; --pipe:#a55f0d; --pipe-soft:#c07d22;
+    --line:#d3dde7; --line-strong:#b9c8d6; --ok:#0a7a5c; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.6;-webkit-font-smoothing:antialiased;font-size:16.5px}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
+  .spectro-rule{height:4px;border-radius:2px;max-width:220px;margin:22px 0 26px;
+    background:linear-gradient(90deg,#0b1b3a 0%,#134e6f 22%,#1d9a9a 48%,#7dd36b 70%,#f2c744 88%,#f7f0a0 100%)}
+  header{padding:60px 0 30px;border-bottom:1px solid var(--line)}
+  .eyebrow{font-family:var(--mono);font-size:11.5px;letter-spacing:.24em;text-transform:uppercase;color:var(--accent);margin:0 0 18px}
+  h1{font-size:clamp(2.2rem,6vw,3.3rem);line-height:1.06;margin:0;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
+  h1 .sub{display:block;color:var(--faint);font-size:.36em;font-weight:400;margin-top:.7em;letter-spacing:0;line-height:1.35}
+  .lead{font-size:1.1rem;color:var(--muted);margin:0;max-width:68ch}
+  .lead b{color:var(--ink)}
+  .lead .pw{color:var(--pipe);font-weight:600} .lead .qw{color:var(--qst);font-weight:600}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:32px 0 4px}
+  .stat{background:var(--surface);padding:15px 17px}
+  .stat .n{font-family:var(--mono);font-size:1.35rem;color:var(--accent);line-height:1.15;font-variant-numeric:tabular-nums}
+  .stat .n.p{color:var(--pipe)} .stat .n.q{color:var(--qst)}
+  .stat .l{font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin-top:8px}
+  section{padding:44px 0;border-top:1px solid var(--line)}
+  .chapnum{font-family:var(--mono);font-size:11.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+  h2{font-size:1.85rem;margin:0 0 8px;letter-spacing:-.02em;font-weight:700}
+  .intro{font-size:1.04rem;color:var(--muted);margin:0 0 24px;max-width:70ch}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:6px}
+  @media (max-width:640px){.two{grid-template-columns:1fr}}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px;border-top:3px solid var(--accent)}
+  .card.pipe{border-top-color:var(--pipe)} .card.qst{border-top-color:var(--qst)}
+  .card .tag{font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;font-weight:600}
+  .card.pipe .tag{color:var(--pipe)} .card.qst .tag{color:var(--qst)}
+  .card h3{margin:6px 0 6px;font-size:1.12rem}
+  .card p{margin:0;color:var(--muted);font-size:14.5px}
+  .beat{display:grid;grid-template-columns:116px 1fr;gap:20px;padding:16px 0;border-top:1px solid var(--line)}
+  .beat:first-of-type{border-top:none}
+  @media (max-width:640px){.beat{grid-template-columns:1fr;gap:6px}}
+  .beat .date{font-family:var(--mono);font-size:12.5px;padding-top:4px;font-weight:600;white-space:nowrap;color:var(--faint)}
+  .sys{font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;display:inline-block;margin-bottom:5px;padding:2px 7px;border-radius:4px}
+  .sys.pipe{color:var(--pipe);background:color-mix(in srgb,var(--pipe) 13%,transparent)}
+  .sys.qst{color:var(--qst);background:color-mix(in srgb,var(--qst) 13%,transparent)}
+  .sys.both{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+  .beat h3{margin:0 0 5px;font-size:1.08rem;font-weight:650;letter-spacing:-.01em}
+  .beat p{margin:0;color:var(--muted);font-size:15px}
+  .beat.big{background:linear-gradient(90deg,color-mix(in srgb,var(--ok) 9%,transparent),transparent);border-radius:8px;padding-left:12px;margin-left:-12px}
+  .beat.big.pdate .date{color:var(--pipe)} .beat.big.qdate .date{color:var(--qst)}
+  .nutshell{background:var(--surface);border:1px solid var(--line-strong);border-radius:10px;padding:22px 26px;margin-top:8px}
+  .nutshell h3{margin:0 0 10px;font-size:1.05rem}
+  .nutshell ul{margin:0 0 4px;padding-left:20px;color:var(--muted);font-size:15px}
+  .nutshell li{margin-bottom:8px}
+  .costnote{color:var(--muted);font-size:15px;margin:18px 0 0;max-width:72ch}
+  .costnote.flag{border-left:3px solid var(--accent);padding-left:15px}
+  .fineprint{font-family:var(--mono);font-size:11px;color:var(--faint);margin-top:14px;line-height:1.6}
+  footer{padding:30px 0 70px;color:var(--faint);font-size:13px;border-top:1px solid var(--line)}
+  .toggle{position:fixed;top:16px;right:16px;background:var(--surface);color:var(--muted);border:1px solid var(--line-strong);border-radius:6px;padding:7px 12px;cursor:pointer;font-family:var(--mono);font-size:11px;letter-spacing:.1em}
+  @media print{
+    :root,:root[data-theme="dark"]{ --bg:#e9eef4;--surface:#f5f8fb;--surface2:#eef3f8;--ink:#101b29;--muted:#42536a;--faint:#71819a;
+      --accent:#085a8a;--accent-soft:#0a6ea8;--qst:#085a8a;--qst-soft:#0a6ea8;--pipe:#8a4e0a;--pipe-soft:#a55f0d;--line:#cdd8e2;--line-strong:#b1c1d0;--ok:#086b50; }
+    html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body{font-size:10.5pt;line-height:1.5}.toggle{display:none}
+    header{padding:24px 0 18px}section{padding:22px 0}.beat{padding:11px 0}.stat{padding:11px 13px}.stat .n{font-size:1.1rem}
+    .beat,.stat,.card,.nutshell li{break-inside:avoid}h1,h2,h3,.chapnum{break-after:avoid}.nutshell,.two{break-inside:avoid}
+    @page{size:Letter;margin:12mm 11mm}
+  }
+</style>
+</head>
+<body>
+<button class="toggle" onclick="var r=document.documentElement;r.setAttribute('data-theme',r.getAttribute('data-theme')==='dark'?'light':'dark')">THEME</button>
+<div class="wrap">
+<header>
+  <p class="eyebrow">Program Overview · Two Systems, One Fast Program</p>
+  <h1>Built Fast, Together
+    <span class="sub">the detection network and the tool analysts use to read it — both stood up on Azure Government in days</span>
+  </h1>
+  <div class="spectro-rule"></div>
+  <p class="lead">The program has two halves. The <span class="pw">detection pipeline</span> is the ears and the
+    brain — fielded sensors that listen for drones and decide what's real. <span class="qw">QST</span> is the eyes —
+    the tool analysts use to <b>see the sound</b> and confirm it. In summer 2026 <b>both moved to Microsoft's
+    government cloud</b>: the pipeline was rebuilt and running the <b>same evening it began</b>, and QST went live on
+    its <b>first attempt about a week later</b>. Then both kept shipping features all summer. This is how two
+    complementary systems went fast — without cutting corners.</p>
+  <div class="stats">
+    <div class="stat"><div class="n">2 systems</div><div class="l">Detection + analysis</div></div>
+    <div class="stat"><div class="n p">~8 hrs</div><div class="l">Pipeline · call → live on Azure</div></div>
+    <div class="stat"><div class="n q">~1 wk</div><div class="l">QST · provider → production</div></div>
+    <div class="stat"><div class="n q">5/5</div><div class="l">QST readiness checks, first try</div></div>
+    <div class="stat"><div class="n">0</div><div class="l">Known CVEs</div></div>
+  </div>
+  <p style="margin:24px 0 0;font-size:1.07rem;color:var(--ink);border-left:3px solid var(--ok);padding-left:15px">
+    The result has been <b>demonstrated at the highest levels of the U.S. government</b> — to praise at every turn.</p>
+</header>
+
+<section>
+  <p class="chapnum">The two halves</p>
+  <h2>What each system does</h2>
+  <p class="intro">They're built and owned separately, and they meet at one clean seam: QST reads what the pipeline
+    produces, and never writes back to it.</p>
+  <div class="two">
+    <div class="card pipe"><div class="tag">The detection pipeline</div><h3>Listens &amp; decides</h3>
+      <p>Ruggedized phones and fixed sensors capture audio; a fast AI flags possible drones and a careful second
+      stage confirms them, feeding a tactical map. It runs the sensors and the automatic detectors.</p></div>
+    <div class="card qst"><div class="tag">QST · the analyst tool</div><h3>Shows &amp; confirms</h3>
+      <p>Turns that audio into a spectrogram — a picture of sound a trained analyst reads like an X-ray — so a person
+      can mark, review, and confirm findings, with the automatic detections drawn on top as they happen.</p></div>
+  </div>
+</section>
+
+<section>
+  <p class="chapnum">Chapter 1</p>
+  <h2>Both were built to move</h2>
+  <p class="intro">Neither system was rushed onto Azure blind. Each had already been built to be <b>portable</b> —
+    and that upfront investment is the reason the government-cloud move took days, not months.</p>
+  <div class="beat"><div class="date">2025 → early ’26</div><div><span class="sys qst">QST</span>
+    <h3>An analysis tool with a swappable core</h3>
+    <p>QST grew from a 2025 prototype into a serious tool, with one deliberate decision: the cloud-storage details
+    were isolated behind a single interface. It proved this by running on two different clouds on one codebase.</p></div></div>
+  <div class="beat"><div class="date">May 2026</div><div><span class="sys pipe">PIPELINE</span>
+    <h3>A working prototype, cloud-native from day one</h3>
+    <p>The detection pipeline proved the core idea on Google's cloud — ordinary phones can hear and recognize
+    drones — and was tested with simulated fleets of up to a thousand phones.</p></div></div>
+</section>
+
+<section>
+  <p class="chapnum">Chapter 2 · the centerpiece</p>
+  <h2>June: both on Azure Government in days</h2>
+  <p class="intro">The program moved to Microsoft's government cloud. Within a single week, <b>both halves</b> —
+    detection and analysis — were running there.</p>
+  <div class="beat big pdate"><div class="date">Jun 5 · 1 PM</div><div><span class="sys pipe">PIPELINE</span>
+    <h3>A phone call at 1 PM → live by 9 PM</h3>
+    <p>A 1 PM call with the Azure BattleLab kicked it off — and <b>before the call was even over</b>, accounts had
+    been provisioned for the team. By that <b>same evening, around 9 PM</b>, the whole detection system had been
+    rebuilt for the new cloud and was <b>deployed and running</b>.</p></div></div>
+  <div class="beat big qdate"><div class="date">Jun 11</div><div><span class="sys qst">QST</span>
+    <h3>Live on the government cloud — first attempt</h3>
+    <p>QST added its Azure connector and went into production, and <b>all five production-readiness checks passed on
+    the first try</b> — health, access control, authentication, sign-in. The cloud-specific differences were resolved
+    during the launch itself.</p></div></div>
+  <div class="beat"><div class="date">Jun 20–23</div><div><span class="sys both">BOTH</span>
+    <h3>Secured, in the same window</h3>
+    <p>The pipeline replaced its rented device-management with a custom system where every phone
+    <b>cryptographically proves its identity</b>, and switched the old one off. QST moved to a minimal, fully-patched
+    foundation with <b>zero known security vulnerabilities</b> and automatic scanning on every release.</p></div></div>
+  <div class="beat big qdate"><div class="date">Jun 30</div><div><span class="sys qst">QST</span>
+    <h3>Fixed live, mid-demo — and it earned medals</h3>
+    <p>During a live demonstration the airmen were giving to the Marines, they spotted that the drones were making
+    sound in a <b>higher frequency band than the tool was showing</b> — the display was capped at 4&nbsp;kHz. The
+    sensors were already capturing the full range, so <b>by that same evening</b> QST was updated to reveal it, and
+    the drone's higher-frequency signature came into view. The airmen's work through the demonstration was
+    recognized with <b>new medals</b>.</p></div></div>
+</section>
+
+<section>
+  <p class="chapnum">Chapter 3</p>
+  <h2>July: both grew fast, in parallel</h2>
+  <p class="intro">With the foundation in place, the two systems shipped continuously — the pipeline getting
+    smarter in the field, QST getting sharper for the analyst.</p>
+  <div class="beat"><div class="date">Early Jul</div><div><span class="sys pipe">PIPELINE</span>
+    <h3>A second threat, and sensors that work alone</h3>
+    <p>A second detector was added for overseas one-way-attack drones, a live government sensor feed was connected,
+    and — the breakthrough — phones learned to <b>detect drones on the device itself</b>, so coverage continues even
+    with no connection.</p></div></div>
+  <div class="beat"><div class="date">Jul 1–2</div><div><span class="sys qst">QST</span>
+    <h3>Faster, and trustworthy measurements</h3>
+    <p>A routine wait dropped from up to two seconds to a few thousandths, and the spectrogram's brightness scale
+    was <b>calibrated</b> so a reading means the same thing on every analyst's screen.</p></div></div>
+  <div class="beat big qdate"><div class="date">Jul 21</div><div><span class="sys qst">QST</span>
+    <h3>Detections now arrive live on the analyst's screen</h3>
+    <p>Automatic detections used to be something you looked up on a page. They're now <b>pushed directly onto the
+    analyst's sound picture with an alert</b> — while cutting network chatter by roughly 98 percent.</p></div></div>
+  <div class="beat"><div class="date">Jul 22</div><div><span class="sys qst">QST</span>
+    <h3>The map became an operations picture</h3>
+    <p>The map now draws <b>live tracks</b> — the estimated path of something moving, pieced together from several
+    sensors at once, with the uncertainty shown honestly rather than as a false-precision line.</p></div></div>
+  <div class="beat"><div class="date">Late Jul</div><div><span class="sys pipe">PIPELINE</span>
+    <h3>One phone app to do it all</h3>
+    <p>The pipeline's two phone apps were <b>merged into one</b> that can stream audio, detect on the device, or
+    both — switchable remotely, and re-tunable over the air without touching the phone.</p></div></div>
+</section>
+
+<section>
+  <p class="chapnum">The team</p>
+  <h2>How it actually got done</h2>
+  <p class="intro">The pace above didn't come from a tool or a cloud. It came from an unusually close team — and that's worth naming plainly.</p>
+  <div class="nutshell">
+    <h3>Sleeves rolled up, together</h3>
+    <ul>
+      <li><b>Government civilians — including senior leaders — did the hands-on work</b>, not just the oversight. Calls that normally take weeks were made together, in the room, the same day.</li>
+      <li><b>Airmen were the core of proving it works.</b> They ran the field tests — putting the sensors and the apps into real conditions, day after day — and gave constant, specific feedback that shaped nearly every release. The hard, unglamorous work of showing the software actually holds up in the field was theirs.</li>
+      <li><b>The right contractors worked shoulder-to-shoulder</b> with the government team and the airmen — a small group in close collaboration, not vendors held at arm's length.</li>
+    </ul>
+    <p style="margin:15px 0 0;color:var(--muted);font-size:15px">Everything on this page held up because the people who operate it were in the loop the entire way. Improvements are routinely made <b>between demonstrations, on the same day</b> — the feedback loop runs in hours, not weeks.</p>
+  </div>
+</section>
+
+<section>
+  <p class="chapnum">The takeaway</p>
+  <h2>Why the whole program moved this fast</h2>
+  <p class="intro">Beyond the team, three things about how the software itself was built kept the pace up.</p>
+  <div class="nutshell">
+    <ul>
+      <li><b>Both were designed to be portable before Azure was the target.</b> The pipeline was cloud-native; QST kept its cloud storage behind a swappable interface. That upfront work is why the move took days.</li>
+      <li><b>Speed didn't cost security.</b> Zero known vulnerabilities, first-try readiness, a custom identity system a captured device can't fake.</li>
+      <li><b>Both kept shipping after go-live.</b> On-device detection, live alerts, the operations map, calibrated measurements — all landed in the weeks after launch, each release checked against the live system.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <p class="chapnum">The bottom line</p>
+  <h2>What it costs to run</h2>
+  <p class="intro">Both halves are inexpensive to operate — and deliberately so.</p>
+  <div class="two">
+    <div class="card pipe"><div class="tag">Detection pipeline</div><h3>~$10k/yr today · ~$70k/yr at 1,000 sensors</h3>
+      <p>Recalculated on the live system. The first estimate for a thousand sensors was ~$1.66&nbsp;million/year;
+      measuring what the AI actually costs cut it <b>~24×</b>. Storing only detections + a rolling 90 days of audio
+      keeps it flat instead of climbing.</p></div>
+    <div class="card qst"><div class="tag">QST · analyst tool</div><h3>~$1k/yr</h3>
+      <p>QST reads the program's data <b>where it already lives</b> — no second copy, no export jobs, no separate
+      system of record. The marginal cost of the analyst tool is essentially just the application itself.</p></div>
+  </div>
+  <p class="fineprint">Modeled government-cloud estimates as of 2026-07-30 from the live deployed footprints and
+    current Azure Government rates; confirm against the Government price sheet before formal quoting.</p>
+</section>
+
+<footer>Program overview — detection pipeline + QST analyst tool — through July 2026. Companion technical history available.
+  <div style="font-family:var(--mono);font-size:11px;margin-top:8px">two complementary systems · one government-cloud program · built fast</div>
+</footer>
+</div>
+</body>
+</html>

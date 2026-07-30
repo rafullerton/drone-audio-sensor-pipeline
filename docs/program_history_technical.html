@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Program · Architectural History (Pipeline + QST)</title>
+<style>
+  :root{
+    --bg:#e9eef4; --surface:#f5f8fb; --surface2:#eef3f8; --ink:#101b29; --muted:#4c5c70; --faint:#7b8a9d;
+    --accent:#0a6ea8; --accent-soft:#2189c9; --qst:#0a6ea8; --qst-soft:#2189c9; --pipe:#a55f0d; --pipe-soft:#c07d22;
+    --line:#d3dde7; --line-strong:#b9c8d6; --ok:#0a7a5c;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace; --maxw:960px;
+  }
+  @media (prefers-color-scheme:dark){:root{ --bg:#0a0f15;--surface:#101720;--surface2:#151e29;--ink:#dce6f1;--muted:#93a4b8;--faint:#61758c;
+    --accent:#41b1ee;--accent-soft:#7fcdf6;--qst:#41b1ee;--qst-soft:#7fcdf6;--pipe:#f0b429;--pipe-soft:#f6cd6a;--line:#1c2733;--line-strong:#2a3846;--ok:#37cf9f; }}
+  :root[data-theme="dark"]{ --bg:#0a0f15;--surface:#101720;--surface2:#151e29;--ink:#dce6f1;--muted:#93a4b8;--faint:#61758c;
+    --accent:#41b1ee;--accent-soft:#7fcdf6;--qst:#41b1ee;--qst-soft:#7fcdf6;--pipe:#f0b429;--pipe-soft:#f6cd6a;--line:#1c2733;--line-strong:#2a3846;--ok:#37cf9f; }
+  :root[data-theme="light"]{ --bg:#e9eef4;--surface:#f5f8fb;--surface2:#eef3f8;--ink:#101b29;--muted:#4c5c70;--faint:#7b8a9d;
+    --accent:#0a6ea8;--accent-soft:#2189c9;--qst:#0a6ea8;--qst-soft:#2189c9;--pipe:#a55f0d;--pipe-soft:#c07d22;--line:#d3dde7;--line-strong:#b9c8d6;--ok:#0a7a5c; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.55;-webkit-font-smoothing:antialiased;font-size:16px}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 22px}
+  code{font-family:var(--mono);font-size:.85em;background:var(--surface2);padding:1px 5px;border-radius:4px;color:var(--pipe)}
+  .spectro-rule{height:4px;border-radius:2px;max-width:230px;margin:20px 0 0;background:linear-gradient(90deg,#0b1b3a 0%,#134e6f 22%,#1d9a9a 48%,#7dd36b 70%,#f2c744 88%,#f7f0a0 100%)}
+  header{padding:62px 0 30px;border-bottom:1px solid var(--line)}
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent);margin:0 0 18px}
+  h1{font-weight:700;font-size:clamp(2.1rem,5.4vw,3.2rem);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+  h1 .sub{display:block;font-family:var(--mono);color:var(--faint);font-size:.3em;font-weight:400;margin-top:.9em;letter-spacing:.12em;text-transform:uppercase}
+  .thesis{max-width:70ch;color:var(--muted);font-size:1.04rem;margin:24px 0 0}
+  .thesis b{color:var(--ink)} .thesis .pw{color:var(--pipe);font-weight:600} .thesis .qw{color:var(--qst);font-weight:600}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:30px 0 4px}
+  .stat{background:var(--surface);padding:14px 16px}
+  .stat .n{font-family:var(--mono);font-size:1.4rem;color:var(--accent);line-height:1.1;font-variant-numeric:tabular-nums}
+  .stat .n.p{color:var(--pipe)} .stat .n.q{color:var(--qst)}
+  .stat .l{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);margin-top:8px}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin:18px 0 0;font-family:var(--mono);font-size:11px;color:var(--faint)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:9px;height:9px;border-radius:2px;display:inline-block}
+  .dot.p{background:var(--pipe)} .dot.q{background:var(--qst)} .dot.b{background:var(--ok)}
+  section{padding:40px 0}
+  .kicker{font-family:var(--mono);font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--faint);margin:0 0 6px}
+  h2{font-weight:700;font-size:1.6rem;margin:0 0 4px;letter-spacing:-.015em}
+  .lead{color:var(--muted);max-width:72ch;margin:.5em 0 0;font-size:.95rem}
+  .ghead{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin:24px 0 0;font-weight:600}
+  .ghead.p{color:var(--pipe)} .ghead.q{color:var(--qst)}
+  .gloss{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:12px 26px;margin-top:16px}
+  .gloss>div{border-left:2px solid var(--line-strong);padding:2px 0 2px 14px}
+  .gloss.p>div{border-left-color:var(--pipe-soft)} .gloss.q>div{border-left-color:var(--qst-soft)}
+  .gloss dt{font-family:var(--mono);font-size:12.5px;font-weight:600}
+  .gloss.p dt{color:var(--pipe)} .gloss.q dt{color:var(--qst)}
+  .gloss dd{margin:3px 0 0;font-size:13.5px;color:var(--muted)}
+  .era-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;padding:22px 0 6px;border-top:1px solid var(--line-strong)}
+  .era-head .tag{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;padding:4px 9px;border-radius:5px;background:var(--surface2);color:var(--accent);border:1px solid var(--line)}
+  .era-head.early .tag{color:var(--faint)}
+  .era-head h3{font-size:1.3rem;font-weight:700;margin:0;letter-spacing:-.01em}
+  .era-head .span{font-family:var(--mono);font-size:12px;color:var(--faint);margin-left:auto}
+  .era-note{color:var(--muted);font-size:.92rem;margin:4px 0 12px;max-width:74ch}
+  .row{display:grid;grid-template-columns:96px 1fr;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
+  .row:first-of-type{border-top:none}
+  .row{border-left:3px solid transparent;padding-left:11px;margin-left:-14px}
+  .row.p{border-left-color:color-mix(in srgb,var(--pipe) 55%,transparent)}
+  .row.q{border-left-color:color-mix(in srgb,var(--qst) 55%,transparent)}
+  .row.b{border-left-color:color-mix(in srgb,var(--ok) 60%,transparent)}
+  .date{font-family:var(--mono);font-size:12px;color:var(--faint);padding-top:2px;font-weight:600;white-space:nowrap}
+  .row.p .date{color:var(--pipe-soft)} .row.q .date{color:var(--qst-soft)}
+  .body .txt{font-size:14px;color:var(--muted)} .body .txt b{font-weight:650;color:var(--ink)}
+  .sys{font-family:var(--mono);font-size:9px;letter-spacing:.1em;font-weight:700;padding:1px 6px;border-radius:3px;margin-right:7px;vertical-align:1px}
+  .sys.p{color:var(--pipe);background:color-mix(in srgb,var(--pipe) 14%,transparent)}
+  .sys.q{color:var(--qst);background:color-mix(in srgb,var(--qst) 14%,transparent)}
+  .sys.b{color:var(--ok);background:color-mix(in srgb,var(--ok) 15%,transparent)}
+  .row.big .body .txt b:first-child{color:var(--ok)}
+  .tbl-scroll{overflow-x:auto;margin-top:16px}
+  table{border-collapse:collapse;width:100%;font-size:13.5px;min-width:540px}
+  th{text-align:left;font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:600;padding:0 14px 9px 0;border-bottom:1px solid var(--line-strong)}
+  td{padding:9px 14px 9px 0;border-bottom:1px solid var(--line);vertical-align:top;color:var(--muted)}
+  td:first-child{white-space:nowrap;font-family:var(--mono);font-size:12px;color:var(--accent);width:1%}
+  .evo{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px;margin-top:18px}
+  .evo>div{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:13px 15px;border-top:3px solid var(--line-strong)}
+  .evo>div.p{border-top-color:var(--pipe)} .evo>div.q{border-top-color:var(--qst)}
+  .evo dt{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:5px}
+  .evo>div.p dt{color:var(--pipe)} .evo>div.q dt{color:var(--qst)}
+  .evo dd{margin:0;font-size:13.5px;color:var(--muted)}
+  footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--faint);font-size:12px;font-family:var(--mono)}
+  .toggle{position:fixed;top:16px;right:16px;background:var(--surface);color:var(--muted);border:1px solid var(--line-strong);border-radius:6px;padding:7px 12px;cursor:pointer;font-family:var(--mono);font-size:11px;letter-spacing:.1em}
+  @media (max-width:620px){.row{grid-template-columns:1fr;gap:4px}.date{padding-top:0}}
+  @media print{
+    :root,:root[data-theme="dark"]{ --bg:#e9eef4;--surface:#f5f8fb;--surface2:#eef3f8;--ink:#101b29;--muted:#42536a;--faint:#71819a;
+      --accent:#085a8a;--accent-soft:#0a6ea8;--qst:#085a8a;--qst-soft:#0a6ea8;--pipe:#8a4e0a;--pipe-soft:#a55f0d;--line:#cdd8e2;--line-strong:#b1c1d0;--ok:#086b50; }
+    html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    body{font-size:10pt;line-height:1.42}.toggle{display:none}
+    header{padding:24px 0 16px}section{padding:20px 0}.row{padding:8px 0 8px 10px}.stat{padding:10px 12px}.stat .n{font-size:1.15rem}
+    .row,.stat,.gloss>div,.evo>div{break-inside:avoid}h1,h2,h3,.era-head,.kicker{break-after:avoid}table{min-width:0;font-size:8.5pt}.tbl-scroll{overflow:visible}
+    @page{size:Letter;margin:11mm 10mm}
+  }
+</style>
+</head>
+<body>
+<button class="toggle" onclick="var r=document.documentElement;r.setAttribute('data-theme',r.getAttribute('data-theme')==='dark'?'light':'dark')">THEME</button>
+<div class="wrap">
+  <header>
+    <p class="eyebrow">Architectural History · One Program, Two Systems</p>
+    <h1>Detection Pipeline + QST
+      <span class="sub">two Azure-Gov-native systems, built in parallel</span>
+    </h1>
+    <div class="spectro-rule"></div>
+    <p class="thesis">One acoustic drone-detection program, two complementary systems developed on separate tracks
+      that meet at a single read-only seam. The <span class="pw">detection pipeline</span> ("Bourbon Trail") runs the
+      sensors and the automated detectors; <span class="qw">QST</span> is the analyst platform that reads what the
+      pipeline produces and turns it into spectrograms, findings, and an ops map. Both are <b>backend-portable by
+      design</b> — the pipeline cloud-native, QST behind a single <code>DataProvider</code> contract — and in
+      June 2026 both stood up on <b>Azure Government within one week</b>: the pipeline rebuilt and deployed the same
+      evening it began; QST live on its first attempt. Both shipped continuously through July.</p>
+    <div class="stats">
+      <div class="stat"><div class="n">2</div><div class="l">Systems, one program</div></div>
+      <div class="stat"><div class="n p">1 evening</div><div class="l">Pipeline · rebuilt + deployed</div></div>
+      <div class="stat"><div class="n q">~1 wk</div><div class="l">QST · provider → prod</div></div>
+      <div class="stat"><div class="n q">733</div><div class="l">QST commits</div></div>
+      <div class="stat"><div class="n">0</div><div class="l">Known CVEs</div></div>
+    </div>
+    <div class="legend"><span><i class="dot p"></i>Detection pipeline</span><span><i class="dot q"></i>QST</span><span><i class="dot b"></i>Both / shared window</span></div>
+  </header>
+
+  <!-- GLOSSARY -->
+  <section>
+    <p class="kicker">Reference</p>
+    <h2>Glossary</h2>
+    <p class="lead">Two vocabularies: the pipeline's detection stack, and QST's analyst terms (plus the pipeline terms QST surfaces but does not own).</p>
+    <p class="ghead p">Detection pipeline</p>
+    <dl class="gloss p">
+      <div><dt>Angels Envy (AE)</dt><dd>Fast first-pass detector (YAMNet head), cascade stage 1. "Triple Oak" = AE with a −50 dBFS loudness floor.</dd></div>
+      <div><dt>GANON · Phantom · Specter</dt><dd>Template-matcher validator (stage 2). Phantom = 8 kHz; Specter = 16 kHz.</dd></div>
+      <div><dt>Thrifty</dt><dd>Lean ONNX detector for the OWA / OCONUS ring.</dd></div>
+      <div><dt>Bloodhound</dt><dd>Multi-sensor track-fusion engine behind the Map track layer.</dd></div>
+      <div><dt>Barrel Proof</dt><dd>Device-signing management plane that replaced Azure IoT Hub.</dd></div>
+      <div><dt>Bonded</dt><dd>The phone app (raw audio + SoH); Bonded 4.x folds in on-device edge detection.</dd></div>
+    </dl>
+    <p class="ghead q">QST</p>
+    <dl class="gloss q">
+      <div><dt>Signature</dt><dd>A finding an analyst draws by hand. Mutable, versioned, review levels Initial→Peer→Expert→Final.</dd></div>
+      <div><dt>Detection</dt><dd>An automated pipeline record surfaced by QST. Immutable, read-only.</dd></div>
+      <div><dt>Provider</dt><dd>QST's backend abstraction — object store, BigQuery, or Azure Cosmos/Redis/Blob behind one contract.</dd></div>
+      <div><dt>dBFS</dt><dd>Calibrated spectrogram intensity scale; 0 dBFS = full-scale tone at every FFT window, which makes saved color ranges portable.</dd></div>
+    </dl>
+  </section>
+
+  <!-- ERA 0 -->
+  <section>
+    <div class="era-head early"><span class="tag">Era 0</span><h3>Origins &amp; portable cores</h3><span class="span">2025 → May 2026</span></div>
+    <p class="era-note">Each system proved its portability before Azure was a requirement — QST's provider seam and the pipeline's cloud-native rebuild are why the June move took days.</p>
+    <div class="row q"><div class="date">Apr 2025</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Prototype web app</b>, containerized day one; server-side spectrograms in a restricted on-prem environment.</div></div></div>
+    <div class="row q"><div class="date">Dec 2025</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Custom WebGL renderer</b> replaces the charting library — purpose-built for time-frequency data, still in use today.</div></div></div>
+    <div class="row q"><div class="date">Feb 2026</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Client-side FFT</b> (compute moves to the browser → backend stays I/O-bound and scales horizontally), live streaming, and the move onto GCP.</div></div></div>
+    <div class="row q"><div class="date">Mar 2026</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Second backend (BigQuery)</b> built behind the existing provider contract — the abstraction proven in practice.</div></div></div>
+    <div class="row p"><div class="date">May 21 2026</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span><b>GCP prototype inception</b> — proto + streaming, YAMNet detection worker, TAK publisher; the YAMNet head named "Angels Envy"; simulated fleets to 1,000 phones.</div></div></div>
+  </section>
+
+  <!-- ERA 1 JUNE -->
+  <section>
+    <div class="era-head"><span class="tag">Era 1 · June</span><h3>Azure Government, in one week</h3><span class="span">5 → 30 Jun 2026</span></div>
+    <p class="era-note">The centerpiece: both systems stand up on Azure Gov within days of each other — the pipeline rebuilt in an evening, QST live first-try.</p>
+    <div class="row p big"><div class="date">Jun 5</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span><b>1 PM BattleLab call → deployed by ~9 PM.</b> Full stack rebuilt native to Azure (ingest→Redis, Angels Envy detector, GANON validator, archiver, tak_publisher, Cosmos "Firestore parity"); audio shifts 1-sec frames → 5-sec bursts. Core services live on Container Apps the same evening.</div></div></div>
+    <div class="row q big"><div class="date">Jun 10-11</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Azure provider + GO-LIVE (<code>qst:v1</code>), first attempt.</b> Provider contract extended to Redis (live audio/state), Cosmos (detections + QST records), Blob (archive); Postgres-free registry, codec-aware decode, IaC. <b>All five production-readiness checks passed on the first try.</b></div></div></div>
+    <div class="row p"><div class="date">Jun 12-13</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span>GANON v6p promoted to <b>"Phantom"</b>; AE <b>"Triple Oak" −50 dBFS floor</b>; ingest per-device auth enforced; admin auth live.</div></div></div>
+    <div class="row p"><div class="date">Jun 18-20</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span>Voice sidecar to prod; <b>Azure IoT Hub decommissioned → "Barrel Proof" device-signing</b> (signed enrollment/SoH/config; phone runs IoT-free).</div></div></div>
+    <div class="row q"><div class="date">Jun 23</div><div class="body"><div class="txt"><span class="sys q">QST</span>Alpine + Python 3.12, dependency/container scans <b>0 known CVEs</b>; CI security gates + automated dependency updates; regional data-plane transition with QST records preserved.</div></div></div>
+    <div class="row q"><div class="date">Jun 24-29</div><div class="body"><div class="txt"><span class="sys q">QST</span>Sensor Inventory rebuilt (honest hourly coverage, storage tiers, archive-only sensors); Workspace detections panel + review modal; <b>container sized for live streaming</b> (0.5→1.0 vCPU, 2→6 replicas, ~10 req/replica concurrency), WebGL2 context-loss recovery.</div></div></div>
+    <div class="row q big"><div class="date">Jun 30</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>16 kHz full-rate audio decode — shipped mid-demo.</b> During a live airmen demonstration to the Marines, drone harmonics were identified <b>above the 4 kHz Nyquist</b> of the 8 kHz path. The sensors were already delivering 16 kHz, so QST moved its default to the <b>canonical full-rate 16 kHz stream</b> the <b>same evening</b>, exposing the &gt;4 kHz content live. The effort earned the airmen new medals.</div></div></div>
+  </section>
+
+  <!-- ERA 1 JULY -->
+  <section>
+    <div class="era-head"><span class="tag">Era 1 · July</span><h3>Parallel rapid development</h3><span class="span">1 → 29 Jul 2026</span></div>
+    <p class="era-note">Both systems ship continuously — the pipeline getting smarter in the field, QST sharper for the analyst; the two meeting at the detection/track/audio contracts.</p>
+    <div class="row q"><div class="date">Jul 1-2</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Pooled connections</b> cut fetch setup 0.8-2.1 s → 2-7 ms; <b>dB scale calibrated to dBFS</b> in both producers (saved color ranges portable across FFT settings).</div></div></div>
+    <div class="row p"><div class="date">Jul 1-4</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span><b>Specter 16 kHz branch</b>; SoH history; <b>Thrifty OWA detector</b> + live gov sensor feed; per-site Quad-vs-OWA routing.</div></div></div>
+    <div class="row q"><div class="date">Jul 5-9</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Backend-neutral external audio API</b> (scoped bearer tokens, deny-by-default, rate-limited, revocable); decoded-hour LRU cache; production image halved <b>604 → 316 MB</b>.</div></div></div>
+    <div class="row p"><div class="date">Jul 9-12</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span><b>Stillhouse edge app</b> (on-device GANON via Chaquopy, bit-exact); <b>Bloodhound</b> track fusion; Redis <b>C1→P1</b>; gov queue architecture; Kilo detector retired.</div></div></div>
+    <div class="row q"><div class="date">Jul 10-14</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Honest sparse-hour coverage + ring-aware discovery</b>; contract refresh — one "All Sensors" source across rings, validator-correlation + event-detection mappings, allowlisted metadata protecting internal pipeline fields.</div></div></div>
+    <div class="row p"><div class="date">Jul 19-21</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span>gov-worker KEDA autoscale; <b>archiver split</b> (OWA + quad); GANON <code>s1_0.0_prod</code> config; per-detection payload persisted; admin auto-deploy-on-merge.</div></div></div>
+    <div class="row q big"><div class="date">Jul 21</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Automated detections became a live overlay</b> — WebSocket push off a shared read-only pipeline tail; markers/boxes/dedup alerts across surfaces; request volume on 9 sensors fell ~54/min → 1 socket + ~1/min (−98%). Deployed same day.</div></div></div>
+    <div class="row q"><div class="date">Jul 22-23</div><div class="body"><div class="txt"><span class="sys q">QST</span><b>Map = ops surface</b> — live fused-corridor tracks with honest uncertainty, range rings, 48 h history; Workspace/Analyze resolution parity; validator-is-the-detector UI. <code>qst:v35</code>.</div></div></div>
+    <div class="row p"><div class="date">Jul 22-29</div><div class="body"><div class="txt"><span class="sys p">PIPELINE</span>Gen 3.50 "Bonded" brand; RBAC/ABAC (Keycloak) proposal; <b>Bonded 4.0/4.1 unified edge app</b> — folds Stillhouse in (embedded Chaquopy), 3 capture modes, remote GANON config push.</div></div></div>
+  </section>
+
+  <!-- INTEGRATION -->
+  <section>
+    <p class="kicker">The seam</p>
+    <h2>How the two systems meet</h2>
+    <p class="lead">QST is strictly <b>downstream and read-only</b> on every pipeline-owned surface — non-destructive reads, no ownership of message consumption. It writes only its own application records. This clean contract is why the two tracks could move independently at speed.</p>
+    <div class="tbl-scroll">
+    <table>
+      <tr><th>System</th><th>What QST reads / stores</th><th>Role</th></tr>
+      <tr><td><b>Redis — pipeline</b></td><td>Live audio across rings, device health/discovery, current detections + live tracks</td><td>Low-latency live views</td></tr>
+      <tr><td><b>Cosmos — pipeline</b></td><td>Detection history, audio catalog, device inventory, sensor metadata</td><td>Historical search + inventory</td></tr>
+      <tr><td><b>Blob — pipeline</b></td><td>Hourly audio archives + placement metadata</td><td>Historical audio reconstruction</td></tr>
+      <tr><td><b>Cosmos — QST</b></td><td>Analyst findings + review history, users/audit, credentials, preferences</td><td>QST's own durable state</td></tr>
+    </table>
+    </div>
+  </section>
+
+  <!-- EVOLUTION -->
+  <section>
+    <p class="kicker">Synthesis</p>
+    <h2>Component evolution (both systems)</h2>
+    <div class="evo">
+      <div class="p"><dt>Pipeline · detector</dt><dd>Angels Envy → Kilo → AE first-pass + Kilo validator → AE "Triple Oak". Validator: GANON v4 → v6p Phantom (8k) → +Specter (16k).</dd></div>
+      <div class="p"><dt>Pipeline · management</dt><dd>Azure IoT Hub → decommissioned → Barrel Proof device-signing + Rickhouse enrollment.</dd></div>
+      <div class="p"><dt>Pipeline · phone/edge</dt><dd>Gen 2.x (GCP) → Gen 3.x → Stillhouse edge app → Bonded 4.x unified (on-device GANON, remote config push).</dd></div>
+      <div class="q"><dt>QST · backend</dt><dd>Postgres+S3 → +BigQuery → +Azure Cosmos/Redis/Blob (today). One <code>DataProvider</code> contract throughout.</dd></div>
+      <div class="q"><dt>QST · rendering</dt><dd>Charting lib → custom WebGL renderer → WebGL2 with context-loss recovery + High-detail mode.</dd></div>
+      <div class="q"><dt>QST · detections surface</dt><dd>A page you visit → Workspace panel + review modal → live push overlays, toasts, map ripples.</dd></div>
+    </div>
+  </section>
+
+  <!-- CURRENT -->
+  <section>
+    <p class="kicker">Current state</p>
+    <h2>Where the program stands</h2>
+    <div class="evo">
+      <div class="p"><dt>Pipeline</dt><dd>Bonded 4.1 unified edge app; ~$10k/yr today, ~$70k/yr at 1,000 sensors (Gov, ~24× below the first estimate). Azure Gov production.</dd></div>
+      <div class="q"><dt>QST</dt><dd><code>qst:v35</code>, 733 commits; ~$1k/yr (reads pipeline data in place — no duplication). Azure Gov production; on-prem + GCP deployments retired.</dd></div>
+    </div>
+  </section>
+
+  <footer>Program architectural history — detection pipeline (Bourbon Trail) + QST — through July 2026. Two systems, one read-only seam, built in parallel on Azure Government.</footer>
+</div>
+</body>
+</html>
