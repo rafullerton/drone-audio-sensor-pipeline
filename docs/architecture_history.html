@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drone Audio Sensor — Architectural History</title>
+<style>
+  :root{
+    --bg:#f3ede2; --surface:#fbf7ef; --surface2:#f7f0e4;
+    --ink:#241c13; --muted:#6c6153; --faint:#8f8574;
+    --accent:#9a5a1f; --accent-soft:#b9793a; --copper:#7c4a2a;
+    --line:#e2d8c6; --line-strong:#d3c6ae;
+    --incident:#a5381f; --slate:#5f6b74; --slate-soft:#7d8994;
+    --serif:"Iowan Old Style",Georgia,"Palatino Linotype",Palatino,serif;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+    --maxw:940px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#16120d; --surface:#1f1913; --surface2:#241d15;
+      --ink:#ece2d3; --muted:#a89b88; --faint:#7d7263;
+      --accent:#e3a862; --accent-soft:#cf9455; --copper:#c88c54;
+      --line:#332619; --line-strong:#443320;
+      --incident:#e0805e; --slate:#8b95a0; --slate-soft:#6d7883;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#16120d; --surface:#1f1913; --surface2:#241d15;
+    --ink:#ece2d3; --muted:#a89b88; --faint:#7d7263;
+    --accent:#e3a862; --accent-soft:#cf9455; --copper:#c88c54;
+    --line:#332619; --line-strong:#443320;
+    --incident:#e0805e; --slate:#8b95a0; --slate-soft:#6d7883;
+  }
+  :root[data-theme="light"]{
+    --bg:#f3ede2; --surface:#fbf7ef; --surface2:#f7f0e4;
+    --ink:#241c13; --muted:#6c6153; --faint:#8f8574;
+    --accent:#9a5a1f; --accent-soft:#b9793a; --copper:#7c4a2a;
+    --line:#e2d8c6; --line-strong:#d3c6ae;
+    --incident:#a5381f; --slate:#5f6b74; --slate-soft:#7d8994;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    line-height:1.55;-webkit-font-smoothing:antialiased;font-size:16px}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 22px}
+  a{color:var(--accent)}
+
+  /* ---- header ---- */
+  header{padding:64px 0 30px;border-bottom:1px solid var(--line)}
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--accent);margin:0 0 18px}
+  h1{font-family:var(--serif);font-weight:600;font-size:clamp(2.1rem,5.6vw,3.5rem);
+    line-height:1.04;letter-spacing:-.01em;margin:0;text-wrap:balance}
+  h1 .sub{display:block;color:var(--faint);font-style:italic;font-size:.5em;font-weight:400;margin-top:.5em;letter-spacing:0}
+  .thesis{max-width:60ch;color:var(--muted);font-size:1.06rem;margin:22px 0 0}
+  .thesis b{color:var(--ink);font-weight:600}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;
+    background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:34px 0 4px}
+  .stat{background:var(--surface);padding:16px 18px}
+  .stat .n{font-family:var(--serif);font-size:1.7rem;color:var(--accent);line-height:1;font-variant-numeric:tabular-nums}
+  .stat .l{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:8px}
+
+  /* ---- section ---- */
+  section{padding:44px 0}
+  .kicker{font-family:var(--mono);font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--faint);margin:0 0 6px}
+  h2{font-family:var(--serif);font-weight:600;font-size:1.7rem;margin:0 0 4px;letter-spacing:-.01em}
+  .lead{color:var(--muted);max-width:66ch;margin:.5em 0 0;font-size:.97rem}
+
+  /* ---- glossary ---- */
+  .gloss{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px 26px;margin-top:22px}
+  .gloss div{border-left:2px solid var(--line-strong);padding:2px 0 2px 14px}
+  .gloss dt{font-family:var(--mono);font-size:12.5px;color:var(--accent);font-weight:600}
+  .gloss dd{margin:3px 0 0;font-size:13.5px;color:var(--muted)}
+
+  /* ---- timeline ---- */
+  .era{margin-top:10px}
+  .era-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;padding:22px 0 6px;border-top:1px solid var(--line-strong)}
+  .era-head .tag{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+    padding:4px 9px;border-radius:5px;background:var(--surface2);color:var(--accent);border:1px solid var(--line)}
+  .era-head.gcp .tag{color:var(--slate)}
+  .era-head h3{font-family:var(--serif);font-size:1.35rem;font-weight:600;margin:0}
+  .era-head .span{font-family:var(--mono);font-size:12px;color:var(--faint);margin-left:auto}
+  .era-note{color:var(--muted);font-size:.92rem;margin:4px 0 12px;max-width:70ch}
+
+  .tl{position:relative;margin:6px 0 8px;padding-left:0}
+  .row{position:relative;display:grid;grid-template-columns:78px 1fr;gap:18px;padding:13px 0;border-top:1px solid var(--line)}
+  .row:first-child{border-top:none}
+  .date{font-family:var(--mono);font-size:12px;color:var(--accent-soft);padding-top:2px;font-weight:600;white-space:nowrap}
+  .gcp .date{color:var(--slate-soft)}
+  .body .txt{font-size:14.5px}
+  .body .txt b{font-weight:600}
+  .body .txt code{font-family:var(--mono);font-size:12px;background:var(--surface2);padding:1px 5px;border-radius:4px;color:var(--copper)}
+  .tags{margin-top:7px;display:flex;flex-wrap:wrap;gap:5px}
+  .tag2{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--faint);border:1px solid var(--line-strong);border-radius:4px;padding:2px 6px}
+  .row.inc .date{color:var(--incident)}
+  .row.inc .body .txt::before{content:"▲ incident  ";font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;
+    text-transform:uppercase;color:var(--incident);font-weight:700}
+  .row.milestone{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 8%,transparent),transparent);
+    border-radius:8px;padding-left:10px;margin-left:-10px}
+  .row.milestone .date{color:var(--accent)}
+
+  /* ---- evolution ---- */
+  .evo{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:20px}
+  .evo div{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:13px 15px}
+  .evo dt{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin-bottom:5px}
+  .evo dd{margin:0;font-size:13.5px;color:var(--muted)}
+  .evo dd code{font-family:var(--mono);font-size:11.5px;color:var(--copper)}
+
+  /* ---- footer facts ---- */
+  .facts{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:18px}
+  .facts ul{margin:8px 0 0;padding-left:18px}
+  .facts li{font-size:13px;color:var(--muted);margin:5px 0}
+  .facts h4{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);margin:0}
+  footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--faint);font-size:12px;font-family:var(--mono)}
+
+  @media (max-width:620px){
+    .row{grid-template-columns:1fr;gap:5px}
+    .date{padding-top:0}
+    .facts{grid-template-columns:1fr}
+    header{padding:44px 0 24px}
+  }
+  @media (prefers-reduced-motion:no-preference){
+    .row,.stat,.evo div{transition:border-color .2s}
+  }
+</style>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header>
+    <p class="eyebrow">Architectural History · Bourbon Trail</p>
+    <h1>Drone Audio Sensor System
+      <span class="sub">built twice in ten weeks</span>
+    </h1>
+    <p class="thesis">An acoustic drone-detection pipeline that went from a <b>GCP proof-of-concept</b>
+      (21 May 2026) to a completely re-architected <b>Azure Government rebuild</b> (5 June) — then hardened
+      fast: IoT Hub ripped out for a custom device-signing plane, a second OWA/OCONUS pipeline stood up,
+      and the phone app absorbing <b>on-device detection</b> to become the unified Bonded 4.x edge app.</p>
+
+    <div class="stats">
+      <div class="stat"><div class="n">2</div><div class="l">Clouds · GCP → Azure</div></div>
+      <div class="stat"><div class="n">~10</div><div class="l">Weeks end-to-end</div></div>
+      <div class="stat"><div class="n">~830</div><div class="l">Commits, both repos</div></div>
+      <div class="stat"><div class="n">258</div><div class="l">Merged PRs (Azure)</div></div>
+      <div class="stat"><div class="n">2.x→4.1</div><div class="l">Phone app generations</div></div>
+    </div>
+  </header>
+
+  <!-- GLOSSARY -->
+  <section>
+    <p class="kicker">Reference</p>
+    <h2>Codename → function</h2>
+    <p class="lead">The system's codenames are all whiskey terms. Only the ones needed to read the timeline are listed.</p>
+    <dl class="gloss">
+      <div><dt>Angels Envy (AE)</dt><dd>Primary fast detector (YAMNet head + dense classifier), cascade stage 1. “Triple Oak” = AE with a −50&nbsp;dBFS loudness floor.</dd></div>
+      <div><dt>GANON</dt><dd>Template-matcher validator, stage 2. <b>Phantom</b> = GANON on 8&nbsp;kHz; <b>Specter</b> = GANON on 16&nbsp;kHz.</dd></div>
+      <div><dt>Thrifty</dt><dd>Lightweight ONNX detector for OWA / OCONUS audio.</dd></div>
+      <div><dt>Kilo Lani</dt><dd>Spectrogram-CNN detector (retired).</dd></div>
+      <div><dt>Cask</dt><dd>On-device (edge) detector label — distinct from cloud Phantom/Specter.</dd></div>
+      <div><dt>Bloodhound</dt><dd>Multi-sensor track-fusion engine (map track layer).</dd></div>
+      <div><dt>Barrel Proof · Rickhouse</dt><dd>Device-signing management plane that replaced Azure IoT Hub; Rickhouse = enrollment.</dd></div>
+      <div><dt>Bonded · Stillhouse · Gauger</dt><dd>Phone apps: raw-audio sensor · on-device edge (folded into Bonded) · device-health monitor.</dd></div>
+      <div><dt>Moonraker · Multivox</dt><dd>Gov data-source labels (blob feed · multi-channel station).</dd></div>
+      <div><dt>OWA</dt><dd>One-Way Attack — UAS/drones for one-way strike missions (the OCONUS threat class).</dd></div>
+    </dl>
+  </section>
+
+  <!-- ERA 0 -->
+  <section class="era">
+    <div class="era-head gcp">
+      <span class="tag">Era 0</span>
+      <h3>GCP origin — proof of concept</h3>
+      <span class="span">21 May → 5 Jun 2026</span>
+    </div>
+    <p class="era-note">A fundamentally different architecture: phones held a persistent bidirectional gRPC stream to a
+      Cloud Run gateway, sending 16&nbsp;kHz PCM in <b>1-second frames</b>; Firestore = registry + detections; Memorystore Redis
+      = hot state; Pub/Sub → TAK. Phone versioning was Gen&nbsp;2.x. This repo still exists read-only on disk.</p>
+    <div class="tl gcp">
+      <div class="row milestone"><div class="date">May 21</div><div class="body"><div class="txt"><b>Inception.</b> GCP repo initial commit; Sessions 1–5 land day one — proto + Android streaming core, gRPC gateway + Terraform, YAMNet inference worker + detection pipeline, TAK publisher + Android hardening, device auth + kiosk + monitoring.</div><div class="tags"><span class="tag2">all</span></div></div></div>
+      <div class="row"><div class="date">May 22–23</div><div class="body"><div class="txt">Admin dashboard + device lifecycle state machine; connectivity watchdog + setup flow; Leaflet/OSM status map; Cloud Build deploy; 10 pinned perimeter sensors.</div><div class="tags"><span class="tag2">admin</span><span class="tag2">phone</span><span class="tag2">sim</span></div></div></div>
+      <div class="row"><div class="date">May 27</div><div class="body"><div class="txt">Trained <b>YAMNet + dense drone classifier</b> embedded; simulator streams <b>5-second</b> audio/cycle; drone-subtype characterization.</div><div class="tags"><span class="tag2">inference</span></div></div></div>
+      <div class="row"><div class="date">May 28–30</div><div class="body"><div class="txt">YAMNet heads expanded to 6 subtypes, then <b>retrained on 17.9k embeddings</b> (DroneAudioset + confounders); “Unknown drone” vs “Unknown source”; GCP recreate runbook + Firestore re-import.</div><div class="tags"><span class="tag2">inference</span></div></div></div>
+      <div class="row"><div class="date">Jun 1</div><div class="body"><div class="txt"><b>Lossless FLAC</b> via <code>AudioFrame.codec</code>; FLAC→WAV for NiFi; replay-fleet harness; sim stations moved to Patrick SFB; <b>seconds-of-evidence (cadence-aware) gate</b>; <code>argos-bridge</code> pull for 33 SH-* stations.</div><div class="tags"><span class="tag2">audio</span><span class="tag2">inference</span></div></div></div>
+      <div class="row"><div class="date">Jun 3</div><div class="body"><div class="txt">Gen&nbsp;2.3 phone; SoH expansion; seed <b>500-phone</b> test; argos-live-pull on Argos Pub/Sub; the YAMNet head is named <b>Angels Envy</b>; prep 1,000-phone test; detection TTL 1&nbsp;h→24&nbsp;h.</div><div class="tags"><span class="tag2">phone</span><span class="tag2">inference</span></div></div></div>
+      <div class="row"><div class="date">Jun 4</div><div class="body"><div class="txt">Cross-project gRPC egress-cost test; <b>AE hard-negative retune 0.5→0.70</b>; AudioSet confounder veto (frog / insect / train).</div><div class="tags"><span class="tag2">inference</span></div></div></div>
+      <div class="row milestone"><div class="date">Jun 5</div><div class="body"><div class="txt"><b>Migration point.</b> Last GCP commit — the same day the Azure repo's first commits land. GCP → Azure cutover.</div><div class="tags"><span class="tag2">migration</span></div></div></div>
+    </div>
+  </section>
+
+  <!-- ERA 1 JUNE -->
+  <section class="era">
+    <div class="era-head">
+      <span class="tag">Era 1 · June</span>
+      <h3>Azure rebuild — cutover</h3>
+      <span class="span">5 → 30 Jun 2026</span>
+    </div>
+    <p class="era-note">Azure US Government. The stack is re-built native to Azure, the audio pipeline shifts to
+      <b>5-second bursts</b>, and by month-end Azure IoT Hub is gone entirely — replaced by a custom device-signing plane.</p>
+    <div class="tl">
+      <div class="row milestone"><div class="date">Jun 5</div><div class="body"><div class="txt"><b>Full stack ported in one day:</b> ingest (HTTPS burst → Redis stream), detector (Angels Envy), validator (GANON v4), resampler (16k→8k), archiver (hourly FLAC + tiered lifecycle), tak_publisher, admin (Cosmos detections, “Firestore parity”), simulator, phone Azure port. Audio: <b>1-sec frames → 5-sec bursts.</b></div><div class="tags"><span class="tag2">all</span></div></div></div>
+      <div class="row"><div class="date">Jun 6–8</div><div class="body"><div class="txt">Region pins (Texas compute after Virginia AKS capacity failures); cascade = <b>AE first pass + Kilo validator</b>; <b>GANON v4 warm in-process</b>; voice gate AST → Silero VAD; policy tag-not-strip + strip-at-archive.</div><div class="tags"><span class="tag2">infra</span><span class="tag2">validator</span><span class="tag2">voice</span></div></div></div>
+      <div class="row"><div class="date">Jun 9–10</div><div class="body"><div class="txt">Auth + site-scoped RBAC (Entra + local); Replay tab; scale sim fleet 10→50→500; de-vendor models → model-agnostic repo; CPU autoscaling.</div><div class="tags"><span class="tag2">admin</span><span class="tag2">sim</span><span class="tag2">infra</span></div></div></div>
+      <div class="row milestone"><div class="date">Jun 11</div><div class="body"><div class="txt"><b>Repo cutover</b> to canonical GitHub origin; <b>Cosmos migrated Virginia → usgovtexas</b> (co-locate with the validator confirm path); archiver PEL-leak / ghost-backlog fix; Pipeline Status page.</div><div class="tags"><span class="tag2">infra</span><span class="tag2">cosmos</span></div></div></div>
+      <div class="row"><div class="date">Jun 12</div><div class="body"><div class="txt"><b>GANON v6p promoted → “Phantom”</b> (byte-identical to two-pool); FreeTAKServer + web UI stood up.</div><div class="tags"><span class="tag2">validator</span><span class="tag2">tak</span></div></div></div>
+      <div class="row milestone"><div class="date">Jun 13</div><div class="body"><div class="txt"><b>AE “Triple Oak” −50&nbsp;dBFS floor live</b>; FreeTAKServer removed → <code>tak_receiver</code> (CoT + admin TAK tab); <b>ingest per-device auth enforced</b>; admin auth live (Entra + Argon2id); <code>review/</code> app retired into admin.</div><div class="tags"><span class="tag2">detector</span><span class="tag2">tak</span><span class="tag2">auth</span></div></div></div>
+      <div class="row"><div class="date">Jun 14–17</div><div class="body"><div class="txt">Voice gate rewired to a <b>parallel sidecar off the hot path</b>; Shaw clean-WAV fix; archiver hourly-blob dedup; heartbeat <code>last_ms=captured_ms</code>.</div><div class="tags"><span class="tag2">voice</span><span class="tag2">archiver</span></div></div></div>
+      <div class="row milestone"><div class="date">Jun 18</div><div class="body"><div class="txt"><b>Voice sidecar rolled to production</b> (Silero, ack-after-durable-verdict); GANON HGB 2-stage cascade added.</div><div class="tags"><span class="tag2">voice</span><span class="tag2">validator</span></div></div></div>
+      <div class="row"><div class="date">Jun 19</div><div class="body"><div class="txt">HGB cascade promoted to prod; <b>10-second GANON window</b> (stitch prev burst → Shaw recall); sensor-security suite (revoke/rotate, per-device OTA SAS, quarantine-watch); phone red-team hardening (encrypted secrets, cert pinning); device-identity obfuscation (codeword IDs; drop site/origin from the phone).</div><div class="tags"><span class="tag2">validator</span><span class="tag2">phone</span><span class="tag2">security</span></div></div></div>
+      <div class="row milestone"><div class="date">Jun 20</div><div class="body"><div class="txt"><b>Azure IoT Hub + DPS fully decommissioned.</b> Management plane is now device-signed HTTPS — <b>“Barrel Proof”</b>: signed enrollment (Rickhouse), <code>/v1/soh</code>, Azure-signed <code>/v1/device-config</code>, signed OTA + remote commands. Phone runs IoT-free.</div><div class="tags"><span class="tag2">signing</span><span class="tag2">infra</span></div></div></div>
+      <div class="row inc"><div class="date">Jun 21<br>→ Jul 2</div><div class="body"><div class="txt">Prod detector silently ran a debug image (<code>debug-blantons2-v1</code>, processed only BLANTONS-002), degrading fleet detection until rolled back — a lingering revision was found ~Jul 8.</div><div class="tags"><span class="tag2">detector</span></div></div></div>
+      <div class="row"><div class="date">Jun 23–30</div><div class="body"><div class="txt">Codeword sites; server-authoritative site at enrollment; prebuilt R8-obfuscated phone kit; <b>Gen 3.30</b> in-app 48k→16k anti-alias decimation.</div><div class="tags"><span class="tag2">phone</span></div></div></div>
+    </div>
+  </section>
+
+  <!-- ERA 1 JULY -->
+  <section class="era">
+    <div class="era-head">
+      <span class="tag">Era 1 · July</span>
+      <h3>OWA, the gov feed, scaling &amp; edge</h3>
+      <span class="span">1 → 30 Jul 2026</span>
+    </div>
+    <p class="era-note">A second detection pipeline for one-way-attack / OCONUS audio, a live government sensor feed,
+      hard scaling work, and the phone app absorbing on-device detection.</p>
+    <div class="tl">
+      <div class="row milestone"><div class="date">Jul 1–2</div><div class="body"><div class="txt"><b>Specter — parallel 16&nbsp;kHz branch deployed</b> (Phantom 8k / Specter 16k). Drift policy (<code>ignore_changes=[image,env]</code>); simulator + Shaw-bridge disabled in cloud; SoH history Cosmos container live.</div><div class="tags"><span class="tag2">validator</span><span class="tag2">infra</span></div></div></div>
+      <div class="row milestone"><div class="date">Jul 3–4</div><div class="body"><div class="txt"><b>Gov poller live</b> (RedVox/ENSCO SAS/blob); <b>Thrifty ONNX OWA detector integrated</b>; <b>two independent detection pipelines deployed</b> — per-site Quad vs OWA routing (US → quad, OCONUS/water → OWA).</div><div class="tags"><span class="tag2">gov</span><span class="tag2">owa</span></div></div></div>
+      <div class="row"><div class="date">Jul 6</div><div class="body"><div class="txt"><b>Kilo Lani deployed as a 3rd quad detector</b> (8k single-pass → <code>detections_kilo</code>).</div><div class="tags"><span class="tag2">detector</span></div></div></div>
+      <div class="row inc"><div class="date">Jul 8</div><div class="body"><div class="txt"><b>First 19 real gov packets destroyed</b> (<code>owa-geo-v2</code> shipped without <code>geo_site.py</code> + a finally-delete); fixed in v3/v4 (quarantine <code>failed/</code>, <code>gov:stats</code>).</div><div class="tags"><span class="tag2">gov</span></div></div></div>
+      <div class="row milestone"><div class="date">Jul 9–10</div><div class="body"><div class="txt"><b>Stillhouse edge-detection app</b> — on-device GANON via embedded CPython (Chaquopy) with a pure-numpy RF gate, bit-exact to the cloud; admin “Cask” edge label; live Map page; <b>Bloodhound</b> multi-sensor track-fusion engine.</div><div class="tags"><span class="tag2">stillhouse</span><span class="tag2">admin</span><span class="tag2">tracker</span></div></div></div>
+      <div class="row milestone"><div class="date">Jul 11</div><div class="body"><div class="txt"><b>Redis scaled Standard C1 (1&nbsp;GB) → Premium P1 (6&nbsp;GB)</b> (candidate-stream eviction); Kilo path parked; detector-owa OOM 2→4&nbsp;GiB; Stillhouse SH 1.2–1.5, event-audio proven end-to-end.</div><div class="tags"><span class="tag2">redis</span><span class="tag2">detector</span><span class="tag2">stillhouse</span></div></div></div>
+      <div class="row"><div class="date">Jul 12</div><div class="body"><div class="txt">Repo cleanup (7 batches, codename sanitization); gov_receiver <b>queue architecture</b> (dispatcher + KEDA workers); <b>Kilo deleted for good</b>; <code>sensor_meta</code> container.</div><div class="tags"><span class="tag2">repo</span><span class="tag2">gov</span><span class="tag2">validator</span></div></div></div>
+      <div class="row inc"><div class="date">Jul 13</div><div class="body"><div class="txt">Deleted zombie resampler + (mistakenly) tak-receiver → broke TAK publish 6.6&nbsp;h → tak-receiver recreated same day (it's tak-publisher's CoT sink); phone clock-sync from ingest HTTP Date.</div><div class="tags"><span class="tag2">gov</span><span class="tag2">phone</span></div></div></div>
+      <div class="row"><div class="date">Jul 14</div><div class="body"><div class="txt"><b>Gov 0/0 fix</b> (<code>STATION_LOC</code> pins no-GPS stations, else Null Island archive-only); <b>detector env-prefix bug fixed → suppression window 60 → 30&nbsp;s</b> (was silently ignored); Gauger device-health app introduced.</div><div class="tags"><span class="tag2">gov</span><span class="tag2">detector</span><span class="tag2">gauger</span></div></div></div>
+      <div class="row"><div class="date">Jul 15–16</div><div class="body"><div class="txt"><code>ota_converge</code> scheduled fleet-roll job; <b>Thrifty MIN_SECONDS_OVER=10</b> FP brake (60→7/hr); OWA → Cosmos mirror; <b>archiver multistream</b> (OWA + hold rings were memory-only ~2 wks); Gen 3.42–3.46 chain.</div><div class="tags"><span class="tag2">owa</span><span class="tag2">archiver</span><span class="tag2">phone</span></div></div></div>
+      <div class="row milestone"><div class="date">Jul 19</div><div class="body"><div class="txt"><b>gov-worker KEDA cutover</b> to azure-blob backlog scaler (poison → quarantine 30&nbsp;d, held → held-drain 14&nbsp;d); admin Servers min/max live via scale-reflector; GANON code review + v6p pool-config regression found.</div><div class="tags"><span class="tag2">gov</span><span class="tag2">ops</span></div></div></div>
+      <div class="row milestone"><div class="date">Jul 20–21</div><div class="body"><div class="txt"><b>Archiver split into two apps</b> (OWA + quad); <b>GANON <code>s1_0.0_prod</code></b> config live (TP gate fully open); GANON per-detection payload persisted to Cosmos; <b>admin auto-deploy-on-merge</b> watcher (ends multi-chat deploy churn).</div><div class="tags"><span class="tag2">archiver</span><span class="tag2">validator</span><span class="tag2">ops</span></div></div></div>
+      <div class="row"><div class="date">Jul 22–24</div><div class="body"><div class="txt">Gen 3.48–3.50 (kiosk toggle, Gauger-parity SoH, Cask icon); replay-inject tool; AE Patrick-DJI ROC (needs head retrain); SH 1.10/1.11 + Bonded 3.51 (accuracy-aware GPS + <code>locate</code>); admin SOH page (window selector, decimated history, thermal bands); threat-model docs.</div><div class="tags"><span class="tag2">phone</span><span class="tag2">detector</span><span class="tag2">admin</span></div></div></div>
+      <div class="row"><div class="date">Jul 25–26</div><div class="body"><div class="txt">Retire R&amp;D Status + Playback pages; gov source classification (Multivox / Moonraker); <b>Gauger GG 1.15–1.17</b> — SoH GPS location object + admin Force-GPS via co-located Gauger; gov multi-channel → per-channel devices.</div><div class="tags"><span class="tag2">admin</span><span class="tag2">gauger</span><span class="tag2">gov</span></div></div></div>
+      <div class="row"><div class="date">Jul 27–28</div><div class="body"><div class="txt">GANON <code>window_start_ms</code> match anchor; GANON detections export; <b>RBAC/ABAC Keycloak redesign</b> proposal + Authz Test page.</div><div class="tags"><span class="tag2">validator</span><span class="tag2">admin</span></div></div></div>
+      <div class="row milestone"><div class="date">Jul 29</div><div class="body"><div class="txt"><b>Bonded 4.0 unified edge app</b> — folds Stillhouse edge GANON into Bonded (embedded Chaquopy), <b>retires Stillhouse</b>; three capture modes (<b>raw / edge / both</b>) off one AudioRecord; arm64-only 82.7&nbsp;MB APK. <b>Bonded 4.1</b>: <code>ganon_push.py</code> — remotely push per-device GANON params/templates with version-gated on-device reload + live SoH config read-back.</div><div class="tags"><span class="tag2">phone</span><span class="tag2">edge</span></div></div></div>
+    </div>
+  </section>
+
+  <!-- EVOLUTION -->
+  <section>
+    <p class="kicker">Synthesis</p>
+    <h2>Component evolution</h2>
+    <p class="lead">What each part became over the ten weeks.</p>
+    <dl class="evo">
+      <div><dt>Primary detector</dt><dd>Angels Envy → briefly Kilo Lani → AE first-pass with Kilo as validator → <b>AE “Triple Oak”</b> (−50&nbsp;dBFS floor). AE stays stage 1.</dd></div>
+      <div><dt>Validator (GANON)</dt><dd>v4 → warm in-process → v6p (<b>Phantom</b>, 8k) → <b>Specter</b> (16k branch); <code>s1_0.0_prod</code> open-TP-gate = live quad config.</dd></div>
+      <div><dt>Kilo Lani</dt><dd>detector → validator → 3rd comparison detector → <b>deleted</b> (Jul&nbsp;12).</dd></div>
+      <div><dt>Voice gate</dt><dd>AST → <b>Silero VAD</b> → parallel <b>sidecar off the hot path</b> → prod (Jun&nbsp;18).</dd></div>
+      <div><dt>Management plane</dt><dd>IoT Hub + DPS → <b>Barrel Proof device-signing + Rickhouse</b>; IoT Hub decommissioned (Jun&nbsp;20).</dd></div>
+      <div><dt>Stillhouse edge app</dt><dd>on-device GANON (Jul&nbsp;9) → SH&nbsp;1.2–1.11 → <b>folded into Bonded 4.0, retired</b> (Jul&nbsp;29).</dd></div>
+      <div><dt>Phone app</dt><dd>Gen&nbsp;2.x (GCP) → Gen&nbsp;3.16–3.52 (Azure) → <b>Bonded 4.0/4.1 unified edge app</b>.</dd></div>
+      <div><dt>gov_receiver</dt><dd>A/B harness → live blob→Redis → <b>dispatcher + KEDA workers</b> → quarantine + azure-blob autoscale → per-channel devices.</dd></div>
+      <div><dt>archiver</dt><dd>one hourly-FLAC app → <b>split into two</b> (OWA + quad, Jul&nbsp;20).</dd></div>
+      <div><dt>resampler</dt><dd>16k→8k split (Jun&nbsp;5) → <b>deleted as an idler</b> (Jul&nbsp;13).</dd></div>
+      <div><dt>Data stores</dt><dd>Cosmos “Firestore parity” → Virginia→<b>usgovtexas</b>; Redis <b>C1→P1</b>.</dd></div>
+      <div><dt>Tracker</dt><dd><b>Bloodhound</b> multi-sensor fusion (Jul&nbsp;10).</dd></div>
+    </dl>
+  </section>
+
+  <!-- FACTS -->
+  <section>
+    <div class="facts">
+      <div>
+        <h4>Standing dated facts</h4>
+        <ul>
+          <li><code>held-drain</code> gov container drains ~2026-08-02 (14-day TTL from Jul&nbsp;19).</li>
+          <li>Gov write-SAS <code>gov-write2</code> expires 2026-09-18; direct-path write-SAS 2027-01-02.</li>
+          <li>OTA APK SAS is 7-day per-device (re-minted by <code>twin_refresh.py</code>).</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Caveats</h4>
+        <ul>
+          <li>The GCP→Azure hand-off (Jun&nbsp;5) is inferred from both repos sharing that last/first commit day.</li>
+          <li>Several changes were applied out-of-band via <code>az</code> (Redis SKU, image/env, worker replicas) — invisible to git/terraform.</li>
+          <li>Reconstructed from both git repos, 258 merged PRs, gitignored session logs, and 42 memory files.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>Drone Audio Sensor System · Bourbon Trail · architectural history through 2026-07-30</footer>
+</div>
+
+</body>
+</html>
