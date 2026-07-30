@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drone Audio Sensor — Program Overview</title>
+<style>
+  :root{
+    --bg:#f3ede2; --surface:#fbf7ef; --surface2:#f7f0e4;
+    --ink:#241c13; --muted:#6c6153; --faint:#8f8574;
+    --accent:#9a5a1f; --accent-soft:#b9793a; --copper:#7c4a2a;
+    --line:#e2d8c6; --line-strong:#d3c6ae;
+    --incident:#a5381f; --slate:#5f6b74; --slate-soft:#7d8994;
+    --serif:"Iowan Old Style",Georgia,"Palatino Linotype",Palatino,serif;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+    --maxw:940px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --bg:#16120d; --surface:#1f1913; --surface2:#241d15;
+      --ink:#ece2d3; --muted:#a89b88; --faint:#7d7263;
+      --accent:#e3a862; --accent-soft:#cf9455; --copper:#c88c54;
+      --line:#332619; --line-strong:#443320;
+      --incident:#e0805e; --slate:#8b95a0; --slate-soft:#6d7883;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#16120d; --surface:#1f1913; --surface2:#241d15;
+    --ink:#ece2d3; --muted:#a89b88; --faint:#7d7263;
+    --accent:#e3a862; --accent-soft:#cf9455; --copper:#c88c54;
+    --line:#332619; --line-strong:#443320;
+    --incident:#e0805e; --slate:#8b95a0; --slate-soft:#6d7883;
+  }
+  :root[data-theme="light"]{
+    --bg:#f3ede2; --surface:#fbf7ef; --surface2:#f7f0e4;
+    --ink:#241c13; --muted:#6c6153; --faint:#8f8574;
+    --accent:#9a5a1f; --accent-soft:#b9793a; --copper:#7c4a2a;
+    --line:#e2d8c6; --line-strong:#d3c6ae;
+    --incident:#a5381f; --slate:#5f6b74; --slate-soft:#7d8994;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;font-size:16px}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 22px}
+  a{color:var(--accent)}
+
+  header{padding:64px 0 30px;border-bottom:1px solid var(--line)}
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--accent);margin:0 0 18px}
+  h1{font-family:var(--serif);font-weight:600;font-size:clamp(2.1rem,5.6vw,3.5rem);
+    line-height:1.04;letter-spacing:-.01em;margin:0;text-wrap:balance}
+  h1 .sub{display:block;color:var(--faint);font-style:italic;font-size:.5em;font-weight:400;margin-top:.5em;letter-spacing:0}
+  .thesis{max-width:62ch;color:var(--muted);font-size:1.1rem;margin:22px 0 0}
+  .thesis b{color:var(--ink);font-weight:600}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;
+    background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:34px 0 4px}
+  .stat{background:var(--surface);padding:16px 18px}
+  .stat .n{font-family:var(--serif);font-size:1.6rem;color:var(--accent);line-height:1.05;font-variant-numeric:tabular-nums}
+  .stat .l{font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-top:8px}
+
+  section{padding:44px 0}
+  .kicker{font-family:var(--mono);font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--faint);margin:0 0 6px}
+  h2{font-family:var(--serif);font-weight:600;font-size:1.7rem;margin:0 0 4px;letter-spacing:-.01em}
+  .lead{color:var(--muted);max-width:66ch;margin:.5em 0 0;font-size:1rem}
+
+  .gloss{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px 26px;margin-top:22px}
+  .gloss div{border-left:2px solid var(--line-strong);padding:2px 0 2px 14px}
+  .gloss dt{font-family:var(--mono);font-size:12.5px;color:var(--accent);font-weight:600}
+  .gloss dd{margin:3px 0 0;font-size:14px;color:var(--muted)}
+
+  .era{margin-top:10px}
+  .era-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;padding:22px 0 6px;border-top:1px solid var(--line-strong)}
+  .era-head .tag{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+    padding:4px 9px;border-radius:5px;background:var(--surface2);color:var(--accent);border:1px solid var(--line)}
+  .era-head.gcp .tag{color:var(--slate)}
+  .era-head h3{font-family:var(--serif);font-size:1.4rem;font-weight:600;margin:0}
+  .era-head .span{font-family:var(--mono);font-size:12px;color:var(--faint);margin-left:auto}
+  .era-note{color:var(--muted);font-size:1rem;margin:6px 0 14px;max-width:72ch}
+  .era-note b{color:var(--ink);font-weight:600}
+
+  .tl{margin:6px 0 8px}
+  .row{display:grid;grid-template-columns:96px 1fr;gap:18px;padding:15px 0;border-top:1px solid var(--line)}
+  .row:first-child{border-top:none}
+  .date{font-family:var(--mono);font-size:12px;color:var(--accent-soft);padding-top:3px;font-weight:600;white-space:nowrap}
+  .gcp .date{color:var(--slate-soft)}
+  .body h4{margin:0 0 3px;font-size:15px;font-weight:600;font-family:var(--serif);letter-spacing:-.005em}
+  .body .txt{font-size:14.5px;color:var(--muted)}
+  .body .txt b{color:var(--ink);font-weight:600}
+  .row.inc h4::before{content:"⚠ ";color:var(--incident)}
+  .row.milestone{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 9%,transparent),transparent);
+    border-radius:8px;padding-left:12px;margin-left:-12px}
+  .row.milestone .date{color:var(--accent)}
+
+  .evo{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:20px}
+  .evo div{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
+  .evo dt{font-family:var(--serif);font-size:15px;color:var(--accent);margin-bottom:5px;font-weight:600}
+  .evo dd{margin:0;font-size:14px;color:var(--muted)}
+
+  footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--faint);font-size:12.5px}
+  .pair{font-family:var(--mono);font-size:11px;color:var(--faint);margin-top:8px}
+
+  @media (max-width:620px){
+    .row{grid-template-columns:1fr;gap:5px}
+    .date{padding-top:0}
+    header{padding:44px 0 24px}
+  }
+</style>
+</head>
+<body>
+
+
+<div class="wrap">
+  <header>
+    <p class="eyebrow">Program Overview · How Fast It Evolved</p>
+    <h1>Ten Weeks, Two Full Builds
+      <span class="sub">how a drone-listening network came together — fast</span>
+    </h1>
+    <p class="thesis">A system that <b>listens for drones</b>. In roughly <b>ten weeks</b> it went from a first idea to
+      a fielded network whose sensors detect threats <b>on their own</b>. Along the way the team <b>rebuilt it from
+      scratch</b> on a more secure government cloud, replaced its entire security backbone, and added a second
+      detector for a new overseas threat. This is that story — how far it moved, how fast — in plain language.</p>
+
+    <div class="stats">
+      <div class="stat"><div class="n">~10 wks</div><div class="l">Idea → self-sufficient sensors</div></div>
+      <div class="stat"><div class="n">Built 2×</div><div class="l">Prototype, then a full rebuild</div></div>
+      <div class="stat"><div class="n">~8 hrs</div><div class="l">1 PM call → deployed on Azure</div></div>
+      <div class="stat"><div class="n">1,000</div><div class="l">Phones in the largest test</div></div>
+      <div class="stat"><div class="n">Cloud → edge</div><div class="l">Detection moved onto the device</div></div>
+    </div>
+  </header>
+
+  <!-- HOW IT WORKS / CODENAMES -->
+  <section>
+    <p class="kicker">The cast</p>
+    <h2>The codenames, in plain English</h2>
+    <p class="lead">The team names its parts after whiskey terms. Here's what they actually do — that's all you need to follow the story.</p>
+    <dl class="gloss">
+      <div><dt>Angels Envy</dt><dd>The <b>fast first listen</b>. An AI that quickly flags any sound that might be a drone.</dd></div>
+      <div><dt>GANON · Phantom · Specter</dt><dd>The <b>careful second opinion</b> that confirms a real drone and weeds out false alarms.</dd></div>
+      <div><dt>Thrifty</dt><dd>A lean detector tuned for a <b>different threat overseas</b> — one-way-attack strike drones.</dd></div>
+      <div><dt>Bloodhound</dt><dd>Combines several sensors to <b>track a drone's path</b> on the map.</dd></div>
+      <div><dt>Barrel Proof</dt><dd>The <b>secure ID system</b> that lets every phone prove it's genuinely ours — a captured phone can't fake it or reveal its mission.</dd></div>
+      <div><dt>Bonded · Stillhouse · Gauger</dt><dd>The phone apps: the <b>main listener</b>, the <b>on-device detector</b> (now merged into the main app), and a <b>health monitor</b>.</dd></div>
+      <div><dt>Cask</dt><dd>The label for a detection made <b>on the phone itself</b>, rather than in the cloud.</dd></div>
+      <div><dt>OWA</dt><dd><b>One-Way Attack</b> drones — the overseas strike-drone threat the second detector was built for.</dd></div>
+    </dl>
+  </section>
+
+  <!-- ERA 0 -->
+  <section class="era">
+    <div class="era-head gcp">
+      <span class="tag">Chapter 1</span>
+      <h3>The prototype</h3>
+      <span class="span">Late May → early June 2026</span>
+    </div>
+    <p class="era-note">A working proof of concept built on Google's cloud. It showed the core idea worked —
+      <b>ordinary phones can hear and recognize drones</b> — and let the team learn what a real system would need.</p>
+    <div class="tl gcp">
+      <div class="row milestone"><div class="date">May 21</div><div class="body"><h4>The idea becomes real</h4><div class="txt">The project starts. In a single push, the team builds the first version end to end: phones that stream audio, a service that listens, an early drone-recognizing AI, and a feed to the tactical map.</div></div></div>
+      <div class="row"><div class="date">Late May</div><div class="body"><h4>Teaching the AI to know a drone</h4><div class="txt">The drone-recognizing AI is trained on tens of thousands of audio examples — and, importantly, taught to <b>ignore look-alikes</b> such as birds, insects, and passing trains so it doesn't cry wolf.</div></div></div>
+      <div class="row"><div class="date">Early June</div><div class="body"><h4>Proving it at scale</h4><div class="txt">The system is stress-tested with simulated fleets — first hundreds, then up to <b>a thousand phones</b> across many bases — to see it hold up under real-world load.</div></div></div>
+      <div class="row milestone"><div class="date">June 5</div><div class="body"><h4>Decision: rebuild it properly</h4><div class="txt">With the concept proven, the team decides to <b>rebuild the whole system on a government cloud</b> — better security, better fit for the mission. The prototype's job is done.</div></div></div>
+    </div>
+  </section>
+
+  <!-- ERA 1 JUNE -->
+  <section class="era">
+    <div class="era-head">
+      <span class="tag">Chapter 2</span>
+      <h3>The real system — secure by design</h3>
+      <span class="span">June 2026</span>
+    </div>
+    <p class="era-note">Rebuilt from the ground up on Microsoft's <b>government cloud</b>. The big theme this month:
+      <b>security and trust</b> — culminating in ripping out the off-the-shelf phone-management system and replacing it
+      with a custom one the team fully controls.</p>
+    <div class="tl">
+      <div class="row milestone"><div class="date">Jun 5 · 1 PM</div><div class="body"><h4>It starts with a phone call</h4><div class="txt">A <b>1&nbsp;PM call with the Azure BattleLab</b> kicks it off — and <b>before the call is even over</b>, cloud accounts have been provisioned for the AFTAC team. The government-cloud environment is ready to build in.</div></div></div>
+      <div class="row milestone"><div class="date">Jun 5 · that evening</div><div class="body"><h4>Rebuilt and running the same night</h4><div class="txt">By that <b>same evening — around 9&nbsp;PM, roughly eight hours after the call</b> — the whole system has been rebuilt for the new cloud and is <b>deployed and running on Azure</b>: the listening service, the detectors, the archive, the map feed. Audio now flows in tidy <b>5-second clips</b> instead of a constant stream.</div></div></div>
+      <div class="row"><div class="date">June 11</div><div class="body"><h4>Faster and consolidated</h4><div class="txt">The database is moved to sit right next to the "brains" of the system, cutting delay, and the project moves onto a single, canonical home.</div></div></div>
+      <div class="row milestone"><div class="date">June 13</div><div class="body"><h4>Sharper detection + secure sign-in</h4><div class="txt">The detector is tuned to <b>ignore near-silence</b> (a big source of false alarms); every phone is now <b>required to sign in securely</b>; and the operator dashboard is locked behind proper login.</div></div></div>
+      <div class="row milestone"><div class="date">June 18</div><div class="body"><h4>Privacy screening, without slowing down</h4><div class="txt">A <b>voice filter</b> runs alongside the detector to screen out human speech — added as a parallel step so it protects privacy <b>without slowing down</b> drone detection.</div></div></div>
+      <div class="row"><div class="date">June 19</div><div class="body"><h4>Hardening the phones</h4><div class="txt">The phones are hardened against capture: secrets encrypted, identities disguised with code-names, and the phone no longer reveals which site or mission it belongs to.</div></div></div>
+      <div class="row milestone"><div class="date">June 20</div><div class="body"><h4>Custom secure identity — off-the-shelf removed</h4><div class="txt">The rented device-management service is <b>switched off entirely</b> and replaced with <b>Barrel Proof</b>: a system where every phone <b>cryptographically proves its own identity</b>. The team now fully owns and controls how devices are trusted.</div></div></div>
+      <div class="row inc"><div class="date">Jun 21–Jul 2</div><div class="body"><h4>A hiccup, caught and fixed</h4><div class="txt">For a stretch, a test version of the detector was accidentally left running in production and only looked at one device — reducing coverage until it was spotted and rolled back. Noted here for an honest record.</div></div></div>
+    </div>
+  </section>
+
+  <!-- ERA 1 JULY -->
+  <section class="era">
+    <div class="era-head">
+      <span class="tag">Chapter 3</span>
+      <h3>Growing up — new threats, live feeds, smarter sensors</h3>
+      <span class="span">July 2026</span>
+    </div>
+    <p class="era-note">With a secure foundation in place, the system expanded fast: a <b>second detector</b> for a
+      different overseas threat, a <b>live government sensor feed</b>, and — the headline — <b>sensors smart enough to
+      detect drones entirely on their own</b>.</p>
+    <div class="tl">
+      <div class="row milestone"><div class="date">Jul 1–4</div><div class="body"><h4>A second threat, and a live feed</h4><div class="txt">A second detection line (<b>Thrifty</b>) is added for <b>overseas one-way-attack drones</b>, and the system connects to a <b>live government sensor feed</b> — automatically sending each region's audio to the right detector.</div></div></div>
+      <div class="row milestone"><div class="date">Jul 9–10</div><div class="body"><h4>Detection moves onto the phone itself</h4><div class="txt">The breakthrough: phones can now run the <b>full drone-confirming AI on the device</b>, with no cloud needed — so detection keeps working even with <b>no connectivity</b>. A tracking view is added to follow a drone across multiple sensors on the map.</div></div></div>
+      <div class="row"><div class="date">Jul 11</div><div class="body"><h4>Room to grow</h4><div class="txt">The system's short-term memory is <b>enlarged six-fold</b> so nothing is dropped under heavy load, and the on-phone detection is proven working end to end on real hardware.</div></div></div>
+      <div class="row"><div class="date">Mid-July</div><div class="body"><h4>Reliable, self-managing, observable</h4><div class="txt">The government feed gets a proper <b>work-queue that scales with demand</b>; bad data is quarantined instead of lost; updates <b>deploy themselves</b>; and a fleet <b>health dashboard</b> shows every device's status at a glance.</div></div></div>
+      <div class="row"><div class="date">Jul 22–26</div><div class="body"><h4>Polish across the fleet</h4><div class="txt">The main phone app gets its <b>“Bonded” identity</b>, richer health reporting, and remote GPS-fix on demand; a third small app (<b>Gauger</b>) monitors device health; and the map/health views are refined for operators.</div></div></div>
+      <div class="row milestone"><div class="date">Jul 29</div><div class="body"><h4>One app to do it all</h4><div class="txt">The two phone apps are <b>merged into one</b>. A single app can now <b>stream audio, detect on the device, or both</b> — switchable remotely — and its detection settings can be <b>re-tuned over the air</b> without touching the phone. The separate on-device app is retired.</div></div></div>
+    </div>
+  </section>
+
+  <!-- WHERE THINGS ENDED UP -->
+  <section>
+    <p class="kicker">Where things ended up</p>
+    <h2>The system today, in a nutshell</h2>
+    <p class="lead">Five things that are true now that weren't at the start.</p>
+    <dl class="evo">
+      <div><dt>It runs on a government cloud</dt><dd>Rebuilt from the prototype onto secure government infrastructure, sized and tuned for the mission.</dd></div>
+      <div><dt>Every device proves who it is</dt><dd>A custom secure-identity system replaced rented tooling — a captured phone can't impersonate the fleet or reveal its mission.</dd></div>
+      <div><dt>It catches two kinds of threat</dt><dd>One detection line for local drones, a second tuned for overseas one-way-attack strike drones, routed automatically by region.</dd></div>
+      <div><dt>Sensors work on their own</dt><dd>Phones can detect drones entirely on-device — so coverage continues even with no network — and feed a live tracking map.</dd></div>
+      <div><dt>It manages itself</dt><dd>Updates deploy automatically, load is handled elastically, bad data is quarantined not lost, and a dashboard shows fleet health at a glance.</dd></div>
+    </dl>
+  </section>
+
+  <!-- COST -->
+  <section>
+    <p class="kicker">The bottom line</p>
+    <h2>What it costs to run</h2>
+    <p class="lead">Estimated annual cost to operate on the government cloud — today, and if the fleet grows to a
+      thousand sensors.</p>
+    <div class="stats" style="margin-top:22px">
+      <div class="stat"><div class="n">~$10k<span style="font-size:.6em;color:var(--faint)"> / yr</span></div><div class="l">Today · ~40 sensors sending</div></div>
+      <div class="stat"><div class="n">~$70k<span style="font-size:.6em;color:var(--faint)"> / yr</span></div><div class="l">Grown to 1,000 sensors</div></div>
+      <div class="stat"><div class="n">~24× cheaper</div><div class="l">Than the first estimate</div></div>
+    </div>
+    <p class="era-note" style="margin-top:20px">Recalculated on <b>today's live system</b> (13 always-on processing
+      cores) and the <b>~40 sensors currently sending data</b>: about <b>$10,000 a year</b>. Grown to a thousand
+      sensors it scales gently to about <b>$70,000 a year</b> — roughly <b>$0.12 per sensor per day</b>.
+      For perspective, the <b>first estimate</b> for a thousand sensors was <b>~$1.66&nbsp;million a year</b>; by
+      measuring what the AI detectors <b>actually</b> cost — instead of guessing — and right-sizing the system, that
+      fell to ~$70k: <b>roughly 24× cheaper</b>. Moving the heavy compute to reserved capacity could trim the
+      thousand-sensor figure further, toward <b>~$59k/year</b>.</p>
+    <p class="era-note" style="margin-top:16px;border-left:3px solid var(--accent);padding-left:15px">
+      <b>The biggest long-term lever is how much audio we keep.</b> Storage is the one cost that grows <i>forever</i>
+      under a “keep everything” policy — at a thousand sensors it climbs past <b>~$50,000 a year by year three</b> and
+      keeps rising. Keeping only the audio <b>around detections</b> plus a rolling <b>90 days of everything else</b>
+      holds storage roughly <b>flat near ~$8,000 a year</b>: it trims the total bill by about <b>~$15k in year one and
+      ~$45k a year by year three</b>, and — more importantly — <b>stops the runaway growth</b>. Detection evidence is
+      preserved; only unremarkable background audio ages out after 90 days.</p>
+    <p class="pair" style="margin-top:10px">Recalculated 2026-07-30 from the live deployed footprint and current
+      sensor load. Modeled government-cloud estimates (built up from Azure unit rates, ±40% band); confirm against
+      the Azure Government price sheet before formal quoting.</p>
+  </section>
+
+  <footer>
+    A plain-language companion to the technical architectural history. Same story, told for a general audience.
+    <div class="pair">Drone Audio Sensor System · program overview · through July 2026</div>
+  </footer>
+</div>
+
+</body>
+</html>
