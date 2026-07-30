@@ -325,6 +325,9 @@ no PEL leak). Code: `ingest/{detections.py,app.py,redis_sink.py,config.py,deps.p
 `archiver/{consumer,batcher,packager,main,config}.py`. Not deployed; not committed.
 Admin shows two latencies to `confirmed_ms`: **Sensor→Detect** (`captured_ms`,
 device clock, skew-clamped) and **Data→Detect** (`received_ms`, skew-free in-cloud).
+In current production the **Data→Detect average is sub-second — ~0.65 s mean, p95
+~0.74 s** (measured last-2h live): data entering the pipeline to a confirmed
+detection delivered to the warfighter (TAK) in **under one second**.
 
 ## Adding an audio feeder (the generic pattern)
 

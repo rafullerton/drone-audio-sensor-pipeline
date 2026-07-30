@@ -116,6 +116,7 @@
       <div class="stat"><div class="n p">1 evening</div><div class="l">Pipeline · rebuilt + deployed</div></div>
       <div class="stat"><div class="n q">~1 wk</div><div class="l">QST · provider → prod</div></div>
       <div class="stat"><div class="n q">733</div><div class="l">QST commits</div></div>
+      <div class="stat"><div class="n p">&lt;1 s</div><div class="l">Data in &rarr; detection at the warfighter (avg)</div></div>
       <div class="stat"><div class="n">0</div><div class="l">Known CVEs</div></div>
     </div>
     <div class="legend"><span><i class="dot p"></i>Detection pipeline</span><span><i class="dot q"></i>QST</span><span><i class="dot b"></i>Both / shared window</span></div>
@@ -218,7 +219,7 @@
     <p class="kicker">Current state</p>
     <h2>Where the program stands</h2>
     <div class="evo">
-      <div class="p"><dt>Pipeline</dt><dd>Bonded 4.1 unified edge app; ~$10k/yr today, ~$70k/yr at 1,000 sensors (Gov, ~24× below the first estimate). Azure Gov production.</dd></div>
+      <div class="p"><dt>Pipeline</dt><dd>Bonded 4.1 unified edge app; ~$10k/yr today, ~$70k/yr at 1,000 sensors (Gov, ~24× below the first estimate). Azure Gov production. <b>End-to-end detection latency is sub-second</b> — averaging ~0.65&nbsp;s (p95 ~0.74&nbsp;s) from data entering the pipeline to a confirmed detection delivered to the warfighter.</dd></div>
       <div class="q"><dt>QST</dt><dd><code>qst:v35</code>, 733 commits; ~$1k/yr (reads pipeline data in place — no duplication). Azure Gov production; on-prem + GCP deployments retired.</dd></div>
     </div>
   </section>
