@@ -116,7 +116,12 @@ curl -s -X POST "https://<admin-fqdn>/api/pipeline/report" \
 
 **Pass criteria at 1,000 (hold ≥ 12 h):** all group lags ~0 sustained, zero
 DROPPING hits, zero evictions, sim cycle on cadence, latency p50 within the
-known infra floor (~1.2 s; don't chase sub-second).
+known infra floor **at saturated 1k load** (~1.2 s; the goal at that scale isn't
+sub-second).
+
+> Note: this ~1.2 s is the **saturated-1,000-sensor** floor, not steady state. At
+> normal production load the pipeline runs **sub-second end-to-end** — ~0.65 s mean
+> (p95 ~0.74 s) data-in → detection delivered to the warfighter.
 
 **Revert after the test:** `simulator_enabled=false` + targeted apply; restore
 the steady-state shape (see the snapshot warning above for current values) via
