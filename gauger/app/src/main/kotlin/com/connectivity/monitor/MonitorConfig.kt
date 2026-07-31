@@ -38,4 +38,20 @@ object MonitorConfig {
 
     /** Give up a single-shot fix after this long so GPS never stays powered. */
     const val LOCATION_FIX_TIMEOUT_MS = 45_000L
+
+    // ---- Early post-boot locate ----
+    // A fixed monitor that just rebooted (e.g. after an OTA) has an empty
+    // last-known cache and won't refresh a fix for 6 h, so the admin sees no
+    // position for hours. And the steady-state refresh prefers low-power NETWORK,
+    // which may never resolve on a bench with no Wi-Fi geolocation. So on startup
+    // we make a few GPS-first, timeboxed attempts within the first 5 minutes and
+    // push an immediate SoH the moment a fix lands — then the 6 h cadence takes over.
+    /** Wait this long after boot before the first early-locate attempt (let
+     *  enrollment + the first uplink settle so the fix rides out on a live path). */
+    const val EARLY_LOCATE_FIRST_DELAY_MS = 20_000L      // 20 s
+    /** Retry the early GPS fix on this cadence until one lands or the window closes. */
+    const val EARLY_LOCATE_RETRY_MS = 60_000L            // 1 min
+    /** Stop the early-locate attempts after this long — the point is "promptly",
+     *  not "forever"; the 6 h refresh owns the long tail. */
+    const val EARLY_LOCATE_WINDOW_MS = 5L * 60_000L      // 5 min
 }
