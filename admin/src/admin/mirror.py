@@ -24,6 +24,8 @@ import logging
 import os
 import time
 
+from .site import normalize_site, org_for
+
 log = logging.getLogger("admin.mirror")
 
 # Activation gate: OFF by default. Joe is holding activation until Thrifty's
@@ -158,5 +160,13 @@ class DetectionMirror:
             "confirmed": True,
             "ttl": TTL_S,
         }
+        # Server-authoritative site + org, same fields the validator (Phantom) and
+        # ingest (Cask) upsert paths stamp — so OWA/thrifty-direct detections are
+        # org-queryable server-side (WHERE c.org = @org) too. Uses the admin's own
+        # canonical normalize_site/org_for (site.py), which is the parity reference
+        # the pipeline copies are checked against. Derived from device_id/site.
+        site_norm = normalize_site(doc["site"], doc["device_id"], doc["origin"])
+        doc["site_norm"] = site_norm
+        doc["org"] = org_for(site_norm)
         await self._cosmos.upsert_item(doc)
         return True
