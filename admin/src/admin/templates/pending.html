@@ -5,6 +5,60 @@
     <div class="pill det">{{ count }} awaiting approval</div>
 </section>
 
+{% if flash %}<p class="empty" style="margin:0 0 1rem;border-left:3px solid #22c55e;padding-left:.6rem;color:#22c55e">Site created: <strong>{{ flash }}</strong></p>{% endif %}
+{% if flash_err %}<p class="empty" style="margin:0 0 1rem;border-left:3px solid #ef4444;padding-left:.6rem;color:#ef4444">Could not create site: {{ flash_err }}</p>{% endif %}
+
+<section style="margin:0 0 1.5rem">
+    <h2>Add a new site</h2>
+    <p class="empty" style="margin:.2rem 0 .6rem">
+        Register a site so phones can be approved into it and its detections route
+        end-to-end. The <strong>codeword</strong> defaults to the site name (uppercased)
+        — override it if you want a different opaque device prefix. Built-in sites can't
+        be redefined.{% if is_super %} As a super-admin you may file it under any org or create a new one.{% endif %}
+    </p>
+    {% if create_orgs or is_super %}
+    <form method="post" action="/pending/site" style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
+        <label>Site
+            <input id="site_name" name="name" type="text" required placeholder="e.g. Fort Example"
+                   style="width:12rem" oninput="syncCodeword()">
+        </label>
+        <label>Codeword
+            <input id="site_cw" name="codeword" type="text" placeholder="AUTO" style="width:9rem"
+                   oninput="this.dataset.touched='1';this.value=this.value.toUpperCase()"
+                   title="Opaque device prefix (&lt;CODEWORD&gt;-NNN). Defaults to the site name; edit to override.">
+        </label>
+        <label>Org
+            <select id="site_org" name="org" onchange="toggleNewOrg()" style="min-width:9rem">
+                {% for o in create_orgs %}<option value="{{ o }}">{{ o }}</option>{% endfor %}
+                {% if is_super %}<option value="__new__">+ new org…</option>{% endif %}
+            </select>
+        </label>
+        {% if is_super %}
+        <input id="site_neworg" name="new_org" type="text" placeholder="new org name"
+               style="width:10rem;display:none">
+        {% endif %}
+        <button type="submit">Create site</button>
+    </form>
+    <script>
+      function syncCodeword() {
+        var n = document.getElementById('site_name'), cw = document.getElementById('site_cw');
+        if (cw.dataset.touched === '1') return;   // stop auto-filling once edited
+        cw.value = (n.value || '').trim().toUpperCase().replace(/\s+/g, '');
+      }
+      function toggleNewOrg() {
+        var sel = document.getElementById('site_org'), inp = document.getElementById('site_neworg');
+        if (!inp) return;
+        var isNew = sel.value === '__new__';
+        inp.style.display = isNew ? '' : 'none';
+        inp.required = isNew;
+        if (isNew) inp.focus();
+      }
+    </script>
+    {% else %}
+    <p class="empty">Your account isn't scoped to an org that can own a site.</p>
+    {% endif %}
+</section>
+
 <p class="empty" style="margin:0 0 1rem">
     Phones that registered <strong>without a valid OTP</strong> (field claim / anomaly)
     land here untrusted — they cannot publish audio or SoH until approved. OTP-batch

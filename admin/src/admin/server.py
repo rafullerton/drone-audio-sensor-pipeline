@@ -10,6 +10,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -31,7 +32,7 @@ from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
 from .site import (AZURE_ORG, KNOWN_SITES, SITE_CODEWORDS, filter_by_site,
-                   normalize_site, org_for)
+                   known_orgs, known_sites, normalize_site, org_for)
 from . import authz
 
 log = logging.getLogger("admin")
@@ -649,6 +650,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     device_config = DeviceConfigRepo(cfg)
     from .repos.pending import PendingRepo
     pending_repo = PendingRepo(cfg)
+    from .repos.site_registry import SiteRegistryRepo
+    site_registry = SiteRegistryRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
     soh_history = SohHistoryRepo(cfg)
     from .repos.ambient_history import AmbientHistoryRepo
@@ -735,6 +738,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         still runs after for the site dimension + defense in depth."""
         return None if p.sees_all_orgs else list(p.allowed_orgs)
 
+    def _scope_sites(p) -> list[str]:
+        """All KNOWN sites (hardcoded + admin registry) the principal's org scope
+        allows — for pickers that must list sites even with zero sensors (the
+        approve-target dropdown). Sensor-independent (unlike _visible_sites); org
+        enforcement reuses filter_by_site so there's one gate."""
+        rows = [{"site": s} for s in known_sites()]
+        return [r["site"] for r in filter_by_site(rows, p)]
+
+    def _creatable_orgs(p) -> list[str]:
+        """Orgs a principal may assign a NEW site to. Super-users: every known org
+        (and they can mint a new one in the form). Org-scoped admins: only their own
+        org(s), never the Azure infra org."""
+        if _full_scope(p) or p.sees_all_orgs:
+            return known_orgs()
+        return [o for o in p.allowed_orgs if o and o not in (AZURE_ORG, "*")]
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         nonlocal devices
@@ -789,6 +808,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:
             log.warning("pending-enrollment queue unavailable (%s); accept-phones degraded", e)
         try:
+            await site_registry.connect()   # merges admin-created sites into the in-process maps
+        except Exception as e:
+            log.warning("site registry unavailable (%s); using hardcoded sites only", e)
+        try:
             await soh_history.connect()
         except Exception as e:
             log.warning("soh history unavailable (%s); Sensors charts degraded", e)
@@ -801,6 +824,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:
             log.warning("sensor_meta unavailable (%s); site dropdown degraded", e)
         yield
+        await site_registry.close()
         await sensor_meta.close()
         await ambient_history.close()
         await soh_history.close()
@@ -2165,11 +2189,56 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:  # pragma: no cover
             log.warning("pending list failed: %s", e)
             rows = []
+        is_super = _full_scope(p) or p.sees_all_orgs
+        my_sites = _scope_sites(p)          # approve targets in the caller's org scope
+        my_orgs = _creatable_orgs(p)        # orgs a new site may be filed under
         return templates.TemplateResponse(
             request, "pending.html",
             {"pending": rows, "count": len(rows), "cfg": cfg, "principal": p,
-             "known_sites": KNOWN_SITES, "site_codewords": SITE_CODEWORDS},
+             "known_sites": my_sites, "site_codewords": SITE_CODEWORDS,
+             "create_orgs": my_orgs, "is_super": is_super,
+             "flash": request.query_params.get("msg"),
+             "flash_err": request.query_params.get("err")},
         )
+
+    @app.post("/pending/site")
+    async def pending_create_site(request: Request, name: str = Form(...),
+                                  codeword: str = Form(""), org: str = Form(""),
+                                  new_org: str = Form("")):
+        """Register a new site under the caller's org (super-admins may pick any org
+        or mint a new one). Routes end-to-end via the Redis `sites:registry` the
+        ingest + validator services also read. Org-scoped admins are pinned to their
+        own org server-side regardless of what the form posts (defense in depth)."""
+        p = await require(request, admin=True)
+        name = name.strip()
+        codeword = (codeword or "").strip() or name.upper().replace(" ", "")
+        is_super = _full_scope(p) or p.sees_all_orgs
+        allowed_orgs = _creatable_orgs(p)
+        # Super-admins may create a brand-new org inline; everyone else is confined
+        # to an org they already hold (never trust the posted org for scoped admins).
+        if is_super and (new_org.strip() or org == "__new__"):
+            org = new_org.strip()   # empty => create_site raises "org is required"
+        org = (org or "").strip()
+        if not is_super:
+            if not allowed_orgs:
+                raise HTTPException(status_code=403, detail="no org to file a site under")
+            if org not in allowed_orgs:
+                org = allowed_orgs[0]   # pin to the caller's own org
+        try:
+            if is_super and org and org not in known_orgs():
+                await site_registry.create_org(org, by=p.email)
+            rec = await site_registry.create_site(name, codeword, org, by=p.email)
+        except (ValueError, RuntimeError) as e:
+            await auth.audit.record(actor=p.email, action="site_create_reject",
+                                    target=name[:32], detail=str(e), ip=client_ip(request))
+            return RedirectResponse(f"/pending?err={quote_plus(str(e))}", status_code=303)
+        await auth.audit.record(actor=p.email, action="site_create", target=name[:32],
+                                detail=f"codeword={rec['codeword']} org={rec['org']}",
+                                ip=client_ip(request))
+        log.info("user=%s created site %s (%s / %s)", p.email, name, rec["codeword"], rec["org"])
+        return RedirectResponse(
+            f"/pending?msg={quote_plus(name + ' → ' + rec['codeword'] + ' (' + rec['org'] + ')')}",
+            status_code=303)
 
     @app.post("/pending/{kid}/approve")
     async def pending_approve(request: Request, kid: str, site: str = Form(...),

@@ -108,6 +108,69 @@ def main() -> int:
             if val != base:
                 errors.append(f"org_for({site!r}): {ref}={base!r} != {other}={val!r}")
 
+    # 4. load_site_registry: an admin-created site (Redis `sites:registry`) must
+    #    route identically on all three copies — a drift here lands a new site in
+    #    the wrong org. Also assert hardcoded-wins and idempotent reset. Run LAST:
+    #    it mutates module globals (steps 1-3 test the pristine hardcoded baseline).
+    baseline_cw = {n: dict(getattr(mods[n], "SITE_CODEWORDS")) for n in names}
+    baseline_org = {n: dict(getattr(mods[n], "SITE_ORG")) for n in names}
+    SAMPLE_SITES = {
+        "Fort Example": {"codeword": "FTEXAMPLE", "org": "Marine"},
+        "Outpost Zulu": {"codeword": "ZULU", "org": "Jackalope"},
+        "Patrick": {"codeword": "HACKED", "org": "Jackalope"},  # hardcoded MUST win
+    }
+    SAMPLE_ORGS = ["Marine", "Jackalope", "NewOrg", ""]
+    missing = [n for n in names if not callable(getattr(mods[n], "load_site_registry", None))]
+    if missing:
+        errors.append(f"load_site_registry missing on: {', '.join(missing)}")
+    else:
+        for n in names:
+            mods[n].load_site_registry(SAMPLE_SITES, SAMPLE_ORGS)
+        # 4a. data maps still identical with the registry merged in.
+        for attr in ("SITE_CODEWORDS", "SITE_ORG"):
+            base = getattr(mods[ref], attr)
+            for other in names[1:]:
+                val = getattr(mods[other], attr)
+                if val != base:
+                    errors.append(f"[registry] {attr}: {ref}={base!r} != {other}={val!r}")
+        # 4b. new site routes identically through normalize_site + org_for.
+        reg_vec = [("Fort Example", "FTEXAMPLE-001", "device"),
+                   ("", "ZULU-9", "device"),
+                   ("Fort Example", None, None),
+                   ("Outpost Zulu", None, None)]
+        for site, dev, origin in reg_vec:
+            base = mods[ref].normalize_site(site, dev, origin)
+            for other in names[1:]:
+                val = mods[other].normalize_site(site, dev, origin)
+                if val != base:
+                    errors.append(
+                        f"[registry] normalize_site({site!r},{dev!r},{origin!r}): "
+                        f"{ref}={base!r} != {other}={val!r}")
+        for site in ("Fort Example", "Outpost Zulu", "Patrick"):
+            base = mods[ref].org_for(site)
+            for other in names[1:]:
+                val = mods[other].org_for(site)
+                if val != base:
+                    errors.append(f"[registry] org_for({site!r}): {ref}={base!r} != {other}={val!r}")
+        # 4c. registry actually took effect (else the test above is vacuous).
+        if mods[ref].SITE_CODEWORDS.get("Fort Example") != "FTEXAMPLE":
+            errors.append("[registry] Fort Example codeword not applied")
+        if mods[ref].org_for("Fort Example") != "Marine":
+            errors.append("[registry] Fort Example org not applied")
+        # 4d. hardcoded site never overridden by a registry collision.
+        if mods[ref].SITE_CODEWORDS.get("Patrick") != baseline_cw[ref].get("Patrick"):
+            errors.append("[registry] hardcoded Patrick codeword was overridden")
+        if mods[ref].org_for("Patrick") != baseline_org[ref].get("Patrick", mods[ref].DEFAULT_ORG):
+            errors.append("[registry] hardcoded Patrick org was overridden")
+        # 4e. idempotent reset: an empty reload restores the hardcoded baseline.
+        for n in names:
+            mods[n].load_site_registry()
+        for n in names:
+            if getattr(mods[n], "SITE_CODEWORDS") != baseline_cw[n]:
+                errors.append(f"[registry] {n}: SITE_CODEWORDS not restored after empty reload")
+            if getattr(mods[n], "SITE_ORG") != baseline_org[n]:
+                errors.append(f"[registry] {n}: SITE_ORG not restored after empty reload")
+
     if errors:
         print("DRIFT: site normalization / org mapping disagrees across services",
               file=sys.stderr)
@@ -117,7 +180,7 @@ def main() -> int:
             print(f"  … and {len(errors) - 40} more", file=sys.stderr)
         return 1
 
-    print(f"OK: site_norm + org in sync across {len(SOURCES)} services "
+    print(f"OK: site_norm + org + registry in sync across {len(SOURCES)} services "
           f"({len(getattr(mods[ref], 'SITE_CODEWORDS'))} sites, "
           f"{len(VECTOR)} vectors, {len(set(org_inputs))} org inputs)")
     return 0
