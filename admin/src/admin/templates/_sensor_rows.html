@@ -12,7 +12,7 @@
     <td><strong>{{ s.device_id }}</strong>{% if s.has_meta %}<br><button class="meta-toggle" data-dev="{{ s.device_id }}" title="Site Tracker: phone · hardware · azimuth · status">site ▾</button>{% endif %}
         {%- if s.paired_with %}<br><span class="pair-badge" data-jump="{{ s.paired_with }}" title="health monitor — paired with gov data sensor {{ s.paired_with }} (co-located). Click to jump.">⇄ {{ s.paired_with }}</span>{% endif %}
         {%- if s.paired_health %}<br><span class="pair-badge" data-jump="{{ s.paired_health }}" title="rich health reported by paired monitor {{ s.paired_health }}. Click to jump.">&#10084; {{ s.paired_health }}</span>{% endif %}</td>
-    <td>{{ s.device_type or '—' }}</td>
+    <td{% if s.device_type and s.device_model != s.device_type %} title="{{ s.device_type }}"{% endif %}>{{ s.device_model or s.device_type or '—' }}</td>
     <td>{{ s.site or '—' }}</td>
     <td>{{ s.routing or '—' }}</td>
     <td>{% if s.lat is number %}{{ '%.6f'|format(s.lat) }}{% else %}—{% endif %}</td>
