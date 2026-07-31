@@ -535,6 +535,12 @@ def _merge_bench_soh(gov: dict, bench: dict) -> dict:
             out[k] = v
     if out.get("batteryPercent") is None and bench.get("batteryPercent") is not None:
         out["batteryPercent"] = bench["batteryPercent"]
+    # A gov feed reports "ENSCO station" (or nothing) for its model; the co-located
+    # Gauger is the real hardware, so its model wins for display. (appVersion is NOT
+    # overlaid here — it drives the locate/gen4 capability logic below; the info
+    # tooltip surfaces the Gauger's appVersion separately.)
+    if bench.get("deviceType") is not None:
+        out["deviceType"] = bench["deviceType"]
     # Co-located Gauger GPS wins for the gov sensor. Overlay the bench's position
     # (lat/lon + altitude/accuracy/location object) when it reports a real fix;
     # the SoH report time rides along as the fix time for the synthesized 📍 below.
@@ -548,6 +554,36 @@ def _merge_bench_soh(gov: dict, bench: dict) -> dict:
         if bench.get("sohReportedAtMs") is not None:
             out["_loc_fix_ms"] = bench["sohReportedAtMs"]   # Gauger fix time (≠ gov report-time)
     return out
+
+
+# Normalized (snake_case, read_soh()) fields a paired Bench/Gauger owns for a gov
+# sensor — hardware / health / position / model / software. The gov keeps its
+# NAME, site, audio liveness (online/last_audio_ms), and signing; everything here
+# comes from the co-located Gauger, which is the only real hardware at the site.
+_BENCH_OWN_NORM = (
+    "device_type", "app_version",
+    "lat", "lon", "altitude",
+    "battery_percent", "battery_temp_c", "battery_health", "battery_voltage_mv",
+    "charging", "power_state",
+    "cpu_temp_c", "gpu_temp_c", "thermal_state", "thermal_zones", "cpu_usage_pct",
+    "network_type", "cell_rssi_dbm", "wifi_rssi_dbm", "free_disk_bytes",
+    "soh_reported_ms", "loc_fix_age_s",
+)
+
+
+def _overlay_bench_norm(row: dict, bench: dict | None) -> bool:
+    """Overlay a paired Gauger's normalized SoH onto a gov sensor row — the bench
+    wins for each field it actually HAS (non-None); the gov keeps everything else
+    (name/site/audio-liveness/signing). Returns True if anything was overlaid."""
+    if not bench:
+        return False
+    hit = False
+    for k in _BENCH_OWN_NORM:
+        v = bench.get(k)
+        if v is not None:
+            row[k] = v
+            hit = True
+    return hit
 
 
 def _overlay_bench_series(gov_pts: list[dict], bench_pts: list[dict]) -> None:
@@ -1084,6 +1120,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     s["paired_health"] = rec["gauger_id"]        # gov row → its health monitor
         except Exception as e:  # pragma: no cover
             log.warning("pairing annotate failed: %s", e)
+        # Bench/Gauger precedence: a co-located Gauger is the only real hardware at a
+        # gov sensor's site, so overlay its position/model/health onto the gov row —
+        # keeping the gov's name, site, and audio liveness. Uses the same gov→Gauger
+        # map as the SOH page (sensors:pairing + known-kit fallback); bench wins per
+        # field only where it HAS a value, so a Gauger with no GPS fix doesn't blank
+        # a gov sensor's pinned coordinates.
+        try:
+            gov2bench = await _gov_bench_pairing(sensors._r)
+            for s in sensor_list:
+                g = gov2bench.get(s["device_id"])
+                if g and _overlay_bench_norm(s, soh_by_id.get(g)):
+                    s["device_model"] = _friendly_model(s.get("device_type"), with_model=False)
+                    s["bench_source"] = g
+        except Exception as e:  # pragma: no cover
+            log.warning("bench overlay failed: %s", e)
         # Site-Tracker metadata presence → the per-row "site" toggle. One cached
         # id-set query, not a per-sensor join (the card lazy-loads on click).
         meta_ids = await sensor_meta.ids()
@@ -1199,11 +1250,20 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:  # pragma: no cover
             log.warning("map SoH read failed: %s", e)
             soh = {}
+        try:
+            gov2bench = await _gov_bench_pairing(getattr(sensors, "_r", None))
+        except Exception:  # noqa: BLE001
+            gov2bench = {}
         out = []
         for s in rows:
             d = soh.get(s["device_id"]) or {}
-            lat = d.get("lat") if d.get("lat") is not None else s.get("lat")
-            lon = d.get("lon") if d.get("lon") is not None else s.get("lon")
+            # A co-located Gauger's live GPS is authoritative for a gov sensor —
+            # prefer it when it has a fix, else the gov's own SoH, else list_sensors.
+            bd = soh.get(gov2bench.get(s["device_id"])) or {}
+            lat = (bd.get("lat") if bd.get("lat") is not None
+                   else (d.get("lat") if d.get("lat") is not None else s.get("lat")))
+            lon = (bd.get("lon") if bd.get("lon") is not None
+                   else (d.get("lon") if d.get("lon") is not None else s.get("lon")))
             out.append({
                 "dev": s["device_id"], "site": s.get("site"),
                 "lat": lat if isinstance(lat, (int, float)) else None,
@@ -1677,7 +1737,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     # card face. Best-effort; only known fields render in the tooltip.
                     "info": {
                         "model": _friendly_model(d.get("deviceType")),
-                        "sw": d.get("appVersion"),
+                        # Software: the paired Gauger's build when present (a gov feed
+                        # has none) — display only; the capability logic still keys off
+                        # the device's own appVersion, not this.
+                        "sw": _bench_soh.get("appVersion") or d.get("appVersion"),
                         "vc": d.get("appVersionCode"),
                         "os": d.get("osRelease"),
                         "sdk": d.get("sdkInt"),
