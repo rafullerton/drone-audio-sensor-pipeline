@@ -575,3 +575,37 @@ readiness costs almost nothing and enabling it is a toggle, not a rebuild:
 Net: MFA is a **latent capability** — the enforcement point and the IdP support are
 provisioned now; the switch is a Keycloak flow toggle + a one-line policy change when
 you are ready.
+
+### 14.9 Initial org assignment + per-org endpoints (decided 2026-07-31)
+
+**Initial orgs (4)** — cardinality **1:N** (a site belongs to one org; joint bases get
+distinct site names). This mapping is a **config artifact** for now — **not yet wired to
+routing** (that's the Phase-1 build):
+
+| Org | Sites |
+|---|---|
+| **Jackalope** | Jordan, Israel, Kuwait, Germany, Saudi Arabia, Palestinian Territories (the OWA-ring / OCONUS gov feed) |
+| **Shaw** | Shaw (the `SH###` gov feed) |
+| **Marine** | Camp Lejeune (display name kept; codeword `LEJEUNE`, legacy `MESO`) + future Lejeune-area sites |
+| **Patrick** | Patrick, R&D, + the gov-but-quad sites (Florida, New York, Hawaii, Honolulu, Null Island) + unmapped |
+
+**Codeword cleanup (done 2026-07-31 — maintenance, not org-wiring).** `SITE_CODEWORDS`
+is now `{Patrick: PATRICK, Camp Lejeune: LEJEUNE, R&D: BENCH}`. Retired Shaw's `IRONWOOD`
+(Shaw is the `SH###` gov feed now → `FEED_SITES`) and Buffalo Trace's `COOPER` (dead R&D).
+Camp Lejeune's codeword renamed `MESO → LEJEUNE` (display name unchanged); the 8 legacy
+`MESO-###` phones map via a `normalize_site` alias and stay signature-enforced (`MESO-`
+kept in `ENFORCE_SIGNED_PREFIXES` alongside the new `LEJEUNE-`).
+
+**Per-org endpoints:**
+- **Reporting / TAK** — always **separate per org** (the org's own CoT feed).
+- **Admin / operator access** — **Option 2 recommended**: a separate Container App from
+  the *same image*, its own ingress hostname/port + its own **SCIF-CIDR `ip-restrictions`**,
+  `ADMIN_ORG=<org>`. (Container Apps `ip-restrictions` are per-app ingress, not
+  per-hostname, so a single app with extra hostnames **cannot** carry per-org network
+  ACLs.) This is the network boundary that complements the **RBAC-only Cosmos** isolation.
+  **Option 1** (one app, extra hostname, org pinned by `Host` header) is the lightweight
+  alternative — a scoped front door sharing one network policy. Either way, pin `org` from
+  the **URL** and cross-check against the user's `allowed_orgs`; a super-user
+  (`allowed_orgs=["*"]`) may use any org's URL.
+- **Ingest** — **never** per-org (device-facing; `org` is derived server-side from
+  `device_id`).

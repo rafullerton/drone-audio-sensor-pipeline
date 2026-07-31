@@ -32,21 +32,24 @@ from __future__ import annotations
 # real-site table: docs/GLOSSARY.md.
 SITE_CODEWORDS = {
     "Patrick": "PATRICK",
-    "Shaw": "IRONWOOD",
-    "Buffalo Trace": "COOPER",
-    "Camp Lejeune": "MESO",
+    "Camp Lejeune": "LEJEUNE",   # codeword renamed from MESO (dropped "Camp"); site name unchanged
     "R&D": "BENCH",
 }
+# Retired 2026-07-31: Shaw's IRONWOOD phone codeword (Shaw is now the SH### gov
+# feed — see FEED_SITES) and Buffalo Trace's COOPER (a dead R&D effort). The 8
+# legacy MESO-### Camp Lejeune phones keep mapping via normalize_site below.
 
 # Feed sites — token-auth feeders with NO phone codeword (a device delivers here
 # via a bridge/blob, not a signed phone). They're still first-class sites for
 # grouping + RBAC; normalize_site maps their records by device-id / origin below.
+#   Shaw: the SH### gov feed (origin "gov"); was a phone-codeword site (IRONWOOD)
+#             but is delivered via the gov feed now — codeword retired 2026-07-31.
 #   Honolulu: the gov RedVox/ENSCO blob feed (group "HI", HNL station ids, origin
 #             "gov"; gov_receiver maps group->site).
 #   Null Island: catch-all for stations with no usable position (0/0 or missing)
 #             that have no fixed-location override — gov_receiver bins them here
 #             and ARCHIVES ONLY (no detection). Named for the 0N/0E point.
-FEED_SITES = ["Honolulu", "Null Island"]
+FEED_SITES = ["Shaw", "Honolulu", "Null Island"]
 
 # Canonical sites an operator can be granted in the admin RBAC. normalize_site
 # maps every record into one of these (or a raw label / "—").
@@ -83,15 +86,15 @@ def normalize_site(site: str | None = None, device_id: str | None = None,
     for name, cw in SITE_CODEWORDS.items():
         if d.startswith(cw.upper() + "-") or d == cw.upper():
             return name
+    # Legacy: Camp Lejeune's codeword was MESO before the 2026-07-31 rename to
+    # LEJEUNE; keep the 8 existing MESO-### phones mapped to the site.
+    if d.startswith("MESO-") or d == "MESO":
+        return "Camp Lejeune"
     # Shaw: legacy pull sensors carry ARGOS-SH### / "Shaw" in the label.
     if "SHAW" in d or "SHAW" in s or d.startswith("ARGOS-"):
         return "Shaw"
     if "PATRICK" in d or "PATRICK" in s:
         return "Patrick"
-    # Simulated data keeps its REAL site (e.g. Buffalo Trace) — the "Sim" SOURCE
-    # (origin=sim) is the archive-prevention flag, not a reason to hide the site.
-    if "BUFFALO TRACE" in s or d.startswith("BLANTONS"):
-        return "Buffalo Trace"
     # Honolulu: the gov RedVox/ENSCO blob feed (group "HI" / HNL station ids).
     # Match by group/station ONLY — NOT by origin=="gov": gov stations now get
     # per-station sites (mapped group, or geolocated US-state/country/water when
