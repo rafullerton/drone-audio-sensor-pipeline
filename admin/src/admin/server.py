@@ -993,7 +993,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         voice = filter_by_site(voice, p)
         # Site dropdown = every site the caller can see (not only sites with data
         # in the window); then narrow both tables to the picked one.
-        sites = await _visible_sites(p)
+        sites = sorted(set(await _visible_sites(p)) | set(_scope_sites(p)))
         if site:
             dets = [d for d in dets if d.get("site") == site]
             voice = [v for v in voice if v.get("site") == site]
@@ -1022,7 +1022,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p), orgs=_query_orgs(p)), p)
         # Site dropdown = every site the caller can see (not only sites with data
         # in the window); then narrow the rows to the picked one.
-        sites = await _visible_sites(p)
+        sites = sorted(set(await _visible_sites(p)) | set(_scope_sites(p)))
         if site:
             dets = [d for d in dets if d.get("site") == site]
         total = (await detections.count_recent(secs)) if (_full_scope(p) and not site) else len(dets)
@@ -1251,7 +1251,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def sensors_page(request: Request):
         p = await require(request)
         sensor_list, counts = await _sensors_with_soh(p)
-        sites = sorted({s.get("site") for s in sensor_list if s.get("site")})
+        sites = sorted({s.get("site") for s in sensor_list if s.get("site")} | set(_scope_sites(p)))
         # no_auto_refresh: this page updates its table in place via /sensors/rows
         # (JS poll), so it opts out of base.html's whole-page meta refresh.
         return templates.TemplateResponse(
@@ -1581,7 +1581,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def tracking_page(request: Request):
         p = await require(request)
         smap = await _map_sensors(p)
-        sites = sorted({s["site"] for s in smap if s.get("site")})
+        sites = sorted({s["site"] for s in smap if s.get("site")} | set(_scope_sites(p)))
         return templates.TemplateResponse(request, "tracking.html", {
             "cfg": cfg, "principal": p, "no_auto_refresh": True,
             "map_cfg": _map_cfg(), "sites": sites, "sensors": smap,
@@ -1593,7 +1593,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def map_page(request: Request):
         p = await require(request)
         smap = await _map_sensors(p)
-        sites = sorted({s["site"] for s in smap if s.get("site")})
+        sites = sorted({s["site"] for s in smap if s.get("site")} | set(_scope_sites(p)))
         # no_auto_refresh: the map manages its own live state via /api/map/state.
         return templates.TemplateResponse(request, "map.html", {
             "cfg": cfg, "principal": p, "no_auto_refresh": True,
@@ -1682,7 +1682,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # Bench (Gauger) monitors are a backdoor SoH source shown under their paired
         # gov audio sensor — not a site of their own, so drop them from the picker.
         sites = sorted({s["site"] for s in filter_by_site(await sensors.list_sensors(), p)
-                        if s.get("site") and not _is_bench(s.get("device_id"))},
+                        if s.get("site") and not _is_bench(s.get("device_id"))}
+                       | set(_scope_sites(p)),
                        key=lambda x: (int(x) if str(x).isdigit() else 9999, str(x)))
         return JSONResponse({"sites": sites})
 
@@ -1694,7 +1695,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         one-device filter."""
         p = await require(request)
         allsen = filter_by_site(await sensors.list_sensors(), p)
-        sites = sorted({s["site"] for s in allsen if s.get("site")},
+        sites = sorted({s["site"] for s in allsen if s.get("site")} | set(_scope_sites(p)),
                        key=lambda x: (int(x) if str(x).isdigit() else 9999, str(x)))
         now = time.time()
         devices, air_val, air_live, air_at = [], None, False, 0
