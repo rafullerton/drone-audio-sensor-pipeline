@@ -670,6 +670,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # Expose the dev/prod gate flags to every template (nav-link gating in base.html).
     templates.env.globals["dev_tools"] = cfg.dev_tools
     templates.env.globals["replay_enabled"] = cfg.replay_enabled
+    templates.env.globals["tak_enabled"] = cfg.tak_enabled
 
     def _dev_only() -> None:
         """Guard for dev-only endpoints: 404 them in a production deployment
@@ -679,6 +680,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         the nav link."""
         if not cfg.dev_tools:
             raise HTTPException(status_code=404)
+
+    async def _require_super(request: Request):
+        """Auth + admin + FULL scope (all sites AND all orgs) — a 'super user'.
+        Gates tools that must not reach org-scoped admins (e.g. Track Sim, which
+        injects fabricated detections into the shared detections store)."""
+        p = await require(request, admin=True)
+        if not _full_scope(p):
+            raise HTTPException(status_code=403,
+                                detail="restricted to unrestricted (all-orgs) admins")
+        return p
 
     async def require(request: Request, *, admin: bool = False, entra: bool = False):
         """Resolve the authorized Principal or raise. 401 (no identity) ->
@@ -1027,6 +1038,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/tak", response_class=HTMLResponse)
     async def tak_page(request: Request):
         p = await require(request)
+        if not cfg.tak_enabled:
+            raise HTTPException(status_code=503, detail="TAK is temporarily unavailable")
         # Presence heartbeats (publisher liveness) are summarized as a single
         # "last heartbeat" at the top — they don't belong on the map/table, which
         # show actual detection CoT.
@@ -1049,6 +1062,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/api/tak/state")
     async def tak_state_api(request: Request):
         p = await require(request)  # noqa: F841 — enforces auth on the poll endpoint
+        if not cfg.tak_enabled:
+            raise HTTPException(status_code=503, detail="TAK is temporarily unavailable")
         all_events = await cot.recent(200)
         last_hb_ms = max((int(e.get("received_ms") or 0) for e in all_events if _tak_is_hb(e)), default=0)
         events = [e for e in all_events if not _tak_is_hb(e)]
@@ -1335,7 +1350,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/test/track", response_class=HTMLResponse)
     async def test_track_page(request: Request):
         _dev_only()
-        p = await require(request, admin=True)
+        p = await _require_super(request)
         # Build sensor list per-site for the picker, with lat/lon for map init
         site_sensors: dict[str, list[dict]] = {}
         for s in await sensors.list_sensors():
@@ -1420,7 +1435,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/api/test/track/start")
     async def test_track_start(request: Request):
         _dev_only()
-        await require(request, admin=True)
+        await _require_super(request)
         if track_sim._r is None:
             raise HTTPException(status_code=503, detail="Redis not connected")
         if track_sim.running:
@@ -1511,7 +1526,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """Forget the last finished run (state + path) so the sim page loads
         clean — e.g. before recording a fresh take."""
         _dev_only()
-        await require(request, admin=True)
+        await _require_super(request)
         if track_sim.running:
             return JSONResponse({"ok": False, "reason": "sim is running"})
         if track_sim._r is not None:
@@ -1521,14 +1536,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.post("/api/test/track/stop")
     async def test_track_stop(request: Request):
         _dev_only()
-        await require(request, admin=True)
+        await _require_super(request)
         track_sim.stop()
         return JSONResponse({"ok": True})
 
     @app.get("/api/test/track/state")
     async def test_track_state(request: Request):
         _dev_only()
-        await require(request, admin=True)
+        await _require_super(request)
         if track_sim._r is None:
             return JSONResponse({"status": "idle", "running": False})
         state_raw = await track_sim._r.get("test:track:state")

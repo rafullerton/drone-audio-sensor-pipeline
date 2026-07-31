@@ -33,11 +33,11 @@
             <a href="/map">Map</a>
             <a href="/tracking">Tracking</a>
             <a href="/availability">Availability</a>
-            <a href="/tak">TAK</a>
+            {% if tak_enabled %}<a href="/tak">TAK</a>{% endif %}
             <a href="/sensors">Sensors</a>
             <a href="/registered">Registered</a>
             {% if principal is defined and principal.is_admin %}<a href="/pending">Pending Phones</a>{% endif %}
-            {% if dev_tools and principal is defined and principal.is_admin %}<a href="/test/track">Track Sim</a>{% endif %}
+            {% if dev_tools and principal is defined and principal.is_admin and principal.sees_all and principal.sees_all_orgs %}<a href="/test/track">Track Sim</a>{% endif %}
             {% if replay_enabled %}<a href="/replay">Replay</a>{% endif %}
             {% if principal is defined and principal.is_admin and (principal.sees_all_orgs or 'Azure' in principal.allowed_orgs) %}<a href="/pipeline">Pipeline Status</a>{% endif %}
             <a href="/soh">SOH</a>
