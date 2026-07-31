@@ -37,7 +37,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.android.gms.tasks.Tasks
 import java.util.ArrayDeque
+import java.util.concurrent.TimeUnit
 
 /**
  * The always-on, LIGHT health reporter. No mic, no detection — just the shared
@@ -67,6 +73,12 @@ class MonitorService : Service() {
     private var powerManager: PowerManager? = null
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var locationManager: LocationManager? = null
+    // GG 1.19: the FUSED provider (Play Services). On a GMS device this is where the
+    // OS keeps the current fix — the legacy LocationManager GPS/NETWORK last-known
+    // caches are empty for an app that never drives the raw providers, which is why
+    // a demonstrably-located phone was reporting err-no-fix. Null on a non-GMS unit
+    // (or if Play Services is missing) — then every read falls back to LocationManager.
+    private var fused: FusedLocationProviderClient? = null
     @Volatile private var lastLocation: Location? = null
     // Adaptive cadence (overridable via signed device-config).
     @Volatile private var sohIdleMs = MonitorConfig.SOH_INTERVAL_IDLE_MS
@@ -110,7 +122,9 @@ class MonitorService : Service() {
         )
         powerManager = getSystemService(POWER_SERVICE) as? PowerManager
         locationManager = getSystemService(LOCATION_SERVICE) as? LocationManager
-        lastLocation = lastKnownFree()          // free seed; refreshed rarely below
+        fused = runCatching { LocationServices.getFusedLocationProviderClient(this) }.getOrNull()
+        lastLocation = lastKnownFree()          // cheap seed; fused primed async below
+        primeFusedLastLocation()                // pull the fused cache (Knox's fix) in
         registerThermalListener()
 
         timeSync.start()
@@ -177,8 +191,10 @@ class MonitorService : Service() {
     private fun reportOnce() = synchronized(reportLock) {
         val uptime = System.currentTimeMillis() - serviceStartMs
         val log = synchronized(throttleLog) { throttleLog.toList() }
-        // Freshest of the last active fix and the (free) cached last-known.
-        val loc = freshest(lastLocation, lastKnownFree())
+        // Freshest across: fused cache FIRST (the GMS provider where a Knox-managed
+        // device's fix actually lives), then the last active fix, then the legacy
+        // LocationManager last-known. lastKnownFused() blocks briefly — fine here (IO).
+        val loc = freshest(freshest(lastLocation, lastKnownFused()), lastKnownFree())
         val soh = GaugerHealth.rich(this, uptime, log, CrashReporter.take(this), loc)
         val capturedMs = timeSync.nowMs()
 
@@ -218,6 +234,11 @@ class MonitorService : Service() {
     }
 
     private fun requestFreshFix() {
+        // Fused first (balanced power) — resolves off the GMS provider that has the
+        // fix; only touch the legacy LocationManager if there is no fused client.
+        if (fusedCurrent(Priority.PRIORITY_BALANCED_POWER_ACCURACY) { loc ->
+                if (loc != null) lastLocation = freshest(lastLocation, loc)
+            }) return
         val lm = locationManager ?: return
         val provider = when {                       // NETWORK first — far lower power than GPS
             lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
@@ -239,38 +260,54 @@ class MonitorService : Service() {
     }
 
     /** Force a fresh, HIGH-ACCURACY fix on demand — the remote `locate` command and
-     *  the early post-boot attempt both route here. Unlike [requestFreshFix]'s
-     *  low-power NETWORK-first poll (which may never resolve on a bench with no
-     *  Wi-Fi geolocation), this prefers GPS so a just-rebooted monitor actually
-     *  delivers coordinates, then pushes an immediate SoH so the fix reaches the
-     *  cloud without waiting for the next heartbeat or the 6 h refresh. Timeboxed
-     *  so GPS can never stay powered; single-flight so requests don't stack. */
+     *  the early post-boot attempt both route here. Prefers the FUSED provider
+     *  (PRIORITY_HIGH_ACCURACY), which returns the GMS fix the device already holds
+     *  almost immediately on a located phone; only a non-GMS unit falls back to raw
+     *  GPS via LocationManager. Either way it pushes an immediate SoH so the fix (or,
+     *  on timeout, the freshest location we still have) reaches the cloud without
+     *  waiting for the next heartbeat. Timeboxed so no provider stays powered;
+     *  single-flight so requests don't stack. */
     private fun forceHighAccuracyFix(reason: String) {
         if (!hasLocationPerm()) { Log.i(TAG, "locate[$reason]: no location permission"); return }
         if (forceFixInFlight) { Log.i(TAG, "locate[$reason]: fix already in flight — skipping"); return }
-        val lm = locationManager ?: return
-        val provider = when {                         // GPS for accuracy; NETWORK only if GPS is off
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-            else -> { Log.w(TAG, "locate[$reason]: no location provider enabled"); return }
-        }
         // Push a fresh SoH once the attempt resolves (with the fix, or the freshest
         // location we still have if it times out) so the admin sees an update either way.
         fun reportAfter() = scope.launch {
             runCatching { reportOnce() }.onFailure { Log.w(TAG, "locate[$reason] report failed: ${it.message}") }
         }
         forceFixInFlight = true
-        Log.i(TAG, "locate[$reason]: requesting $provider fix")
+
+        // FUSED first — the GMS provider that has the fix on a Knox-managed device.
+        val dispatched = fusedCurrent(Priority.PRIORITY_HIGH_ACCURACY) { loc ->
+            forceFixInFlight = false
+            if (loc != null) {
+                lastLocation = freshest(lastLocation, loc)
+                Log.i(TAG, "locate[$reason]: fused fix ${loc.latitude},${loc.longitude} " +
+                      "±${if (loc.hasAccuracy()) loc.accuracy else -1f}m — reporting now")
+            } else {
+                Log.w(TAG, "locate[$reason]: fused returned no fix — reporting last-known")
+            }
+            reportAfter()
+        }
+        if (dispatched) { Log.i(TAG, "locate[$reason]: requested fused HIGH_ACCURACY fix"); return }
+
+        // No fused client (non-GMS unit) — fall back to raw GPS via LocationManager.
+        val lm = locationManager
+        val provider = when {                         // GPS for accuracy; NETWORK only if GPS is off
+            lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true -> LocationManager.GPS_PROVIDER
+            lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true -> LocationManager.NETWORK_PROVIDER
+            else -> { forceFixInFlight = false; Log.w(TAG, "locate[$reason]: no location provider enabled"); return }
+        }
+        Log.i(TAG, "locate[$reason]: requesting $provider fix (LocationManager fallback)")
         if (Build.VERSION.SDK_INT >= 30) {
             val cancel = CancellationSignal()
             scope.launch { delay(MonitorConfig.LOCATION_FIX_TIMEOUT_MS); runCatching { cancel.cancel() } }
             runCatching {
-                lm.getCurrentLocation(provider, cancel, mainExecutor) { loc ->
+                lm!!.getCurrentLocation(provider, cancel, mainExecutor) { loc ->
                     forceFixInFlight = false
                     if (loc != null) {
                         lastLocation = freshest(lastLocation, loc)
-                        Log.i(TAG, "locate[$reason]: fix ${loc.latitude},${loc.longitude} " +
-                              "±${if (loc.hasAccuracy()) loc.accuracy else -1f}m — reporting now")
+                        Log.i(TAG, "locate[$reason]: fix ${loc.latitude},${loc.longitude} — reporting now")
                     } else {
                         Log.w(TAG, "locate[$reason]: no fix within timeout — reporting last-known")
                     }
@@ -283,6 +320,45 @@ class MonitorService : Service() {
             lastLocation = freshest(lastLocation, lastKnownFree())
             reportAfter()
         }
+    }
+
+    /** Kick a fused getCurrentLocation at [priority], timeboxed by
+     *  LOCATION_FIX_TIMEOUT_MS. Returns true if the request was dispatched (a fused
+     *  client exists), false when there is none so the caller can fall back to the
+     *  legacy LocationManager. The callback always fires exactly once (success or
+     *  failure), so single-flight state is cleared reliably. */
+    private fun fusedCurrent(priority: Int, onResult: (Location?) -> Unit): Boolean {
+        val f = fused ?: return false
+        val cts = CancellationTokenSource()
+        scope.launch { delay(MonitorConfig.LOCATION_FIX_TIMEOUT_MS); runCatching { cts.cancel() } }
+        return runCatching {
+            f.getCurrentLocation(priority, cts.token)
+                .addOnSuccessListener { onResult(it) }
+                .addOnFailureListener { onResult(null) }
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Non-blocking pull of the fused provider's last fix into the cache. Cheap —
+     *  reads a cache, powers no radio. Safe from the main thread. */
+    private fun primeFusedLastLocation() {
+        if (!hasLocationPerm()) return
+        val f = fused ?: return
+        runCatching {
+            f.lastLocation.addOnSuccessListener { loc ->
+                if (loc != null) { lastLocation = freshest(lastLocation, loc); Log.i(TAG, "fused last-location primed t=${loc.time}") }
+            }
+        }
+    }
+
+    /** The fused provider's last fix, read synchronously (bounded). MUST be called
+     *  off the main thread (the SoH loop is on Dispatchers.IO). Returns null if Play
+     *  Services is absent, the app lacks background-location entitlement, or nothing
+     *  is cached yet — callers already fold in the LocationManager last-known. */
+    private fun lastKnownFused(): Location? {
+        if (!hasLocationPerm()) return null
+        val f = fused ?: return null
+        return runCatching { Tasks.await(f.lastLocation, 3, TimeUnit.SECONDS) }.getOrNull()
     }
 
     /** One-shot early locate. Fixed monitors that just rebooted (post-OTA) start
@@ -334,7 +410,11 @@ class MonitorService : Service() {
         val dpm = getSystemService(DEVICE_POLICY_SERVICE) as? android.app.admin.DevicePolicyManager ?: return@runCatching
         if (!dpm.isDeviceOwnerApp(packageName)) return@runCatching
         val admin = DeviceOwnerReceiver.componentName(this)
-        for (perm in arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        // Include BACKGROUND_LOCATION — the monitor runs headless, so the fused
+        // provider needs it to return a fix off the foreground. (Knox units aren't
+        // device-owner; their profile must grant it — see the manifest note.)
+        for (perm in arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+                             Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
             runCatching {
                 dpm.setPermissionGrantState(admin, packageName, perm,
                     android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)

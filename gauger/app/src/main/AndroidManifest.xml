@@ -16,6 +16,12 @@
          never crash-loop when the permission is withheld. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- GG 1.19: the monitor runs headless behind a kiosk (rarely foreground), so
+         it needs background-location entitlement for the fused provider to return a
+         fix off the main thread. Declared here so Knox can grant it (add to the
+         profile's runtime-permission exception list); device-owner USB units
+         self-grant it in MonitorService.grantSelfPolicies. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />

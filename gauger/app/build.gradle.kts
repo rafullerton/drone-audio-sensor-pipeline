@@ -16,8 +16,8 @@ android {
         applicationId = "com.connectivity.monitor"
         minSdk = 28
         targetSdk = 34
-        versionCode = 18
-        versionName = "GG 1.18"
+        versionCode = 19
+        versionName = "GG 1.19"
 
         // Provisioning baked at build time (gradle -P), same enrollment contract
         // as Bonded/Stillhouse: only the ingest URL is needed; site + device id
@@ -104,6 +104,14 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // Signed management-plane uplink + OTA download (same as the other apps).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // GG 1.19: the FUSED location provider. On a GMS device (Play Services present,
+    // Location Accuracy on — e.g. the Knox XCover7 fleet) the current fix lives in
+    // the fused cache, NOT the legacy LocationManager GPS/NETWORK caches this app
+    // used to read (which are empty for an app that never drives the raw providers).
+    // Degrades gracefully: on a non-GMS unit the fused Tasks fail and MonitorService
+    // falls back to LocationManager.
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
