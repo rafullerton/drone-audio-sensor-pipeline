@@ -20,8 +20,10 @@ android {
         // 4.0 -> 40000, 4.1 -> 40100, 5.0 -> 50000. Must exceed the old flat line
         // (Gen 3.52 = 52) so in-place OTA still sees this as newer.
         // 4.2: opt-in USB-audio external mic (TYPE_USB_DEVICE via prefer_usb_mic).
-        versionCode = 40200
-        versionName = "Bonded 4.2"
+        // 4.3: enrollment now self-reports model + app_version (+ MDM label) so a
+        //      phone is identifiable in the admin Pending queue before approval.
+        versionCode = 40300
+        versionName = "Bonded 4.3"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
