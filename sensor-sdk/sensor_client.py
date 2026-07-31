@@ -285,19 +285,36 @@ class SensorClient:
         return json.loads(bp.b64url_decode(jws.split(".")[1]))
 
     def _post(self, path: str, data: bytes, *, ctype: str,
-              accept: tuple[int, ...] = (200, 202), headers: dict | None = None) -> tuple[int, bytes]:
-        req = urllib.request.Request(self.base_url + path, data=data, method="POST")
-        req.add_header("Content-Type", ctype)
-        for k, v in (headers or {}).items():
-            req.add_header(k, v)
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                return resp.status, resp.read()
-        except urllib.error.HTTPError as exc:
-            body = exc.read()
-            if exc.code in accept:  # e.g. 202 pending / 403 rejected carry a body
-                return exc.code, body
-            raise PipelineError(f"{path} -> HTTP {exc.code}: {body.decode('utf-8', 'replace')}") from exc
+              accept: tuple[int, ...] = (200, 202), headers: dict | None = None,
+              retries: int = 3) -> tuple[int, bytes]:
+        # Retry transient failures (TLS/DNS/timeout, connection reset, 5xx) with
+        # exponential backoff — a single network blip must not kill enrollment
+        # polling or a streaming loop. A 4xx (other than the accepted codes) is
+        # fatal and raises immediately.
+        last: Exception | None = None
+        for attempt in range(retries + 1):
+            req = urllib.request.Request(self.base_url + path, data=data, method="POST")
+            req.add_header("Content-Type", ctype)
+            for k, v in (headers or {}).items():
+                req.add_header(k, v)
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return resp.status, resp.read()
+            except urllib.error.HTTPError as exc:
+                body = exc.read()
+                if exc.code in accept:  # e.g. 202 pending / 403 rejected carry a body
+                    return exc.code, body
+                if not (500 <= exc.code < 600 and attempt < retries):
+                    raise PipelineError(
+                        f"{path} -> HTTP {exc.code}: {body.decode('utf-8', 'replace')}") from exc
+                last = exc  # transient 5xx — retry
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                if attempt >= retries:
+                    raise PipelineError(
+                        f"{path} -> network error after {attempt + 1} tries: {exc}") from exc
+                last = exc  # transient network error (DNS/TLS/timeout) — retry
+            time.sleep(min(8.0, 0.5 * 2 ** attempt))  # 0.5, 1, 2, 4 …
+        raise PipelineError(f"{path} -> failed after {retries + 1} tries: {last}")
 
 
 def _nonce() -> str:
