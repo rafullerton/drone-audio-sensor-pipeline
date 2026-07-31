@@ -709,6 +709,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         filter — the base cap would starve them. None => the repo's base limit."""
         return None if _full_scope(p) else cfg.scoped_recent_limit
 
+    async def _visible_sites(p) -> list[str]:
+        """Every site the caller can see — from the sensor list (org+site filtered),
+        NOT from whatever has data in the current window. Site dropdowns list
+        AVAILABLE SITES so a scoped/sparse org still sees all of its sites."""
+        return sorted({s["site"] for s in filter_by_site(await sensors.list_sensors(), p)
+                       if s.get("site")})
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         nonlocal devices
@@ -941,8 +948,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         for v in voice:  # recent_voice doesn't normalize; do it so RBAC + UI match
             v["site"] = normalize_site(v.get("site"), v.get("device_id"), v.get("origin"))
         voice = filter_by_site(voice, p)
-        # Site dropdown = sites present in the window; then narrow both tables.
-        sites = sorted({d["site"] for d in dets if d.get("site")})
+        # Site dropdown = every site the caller can see (not only sites with data
+        # in the window); then narrow both tables to the picked one.
+        sites = await _visible_sites(p)
         if site:
             dets = [d for d in dets if d.get("site") == site]
             voice = [v for v in voice if v.get("site") == site]
@@ -969,8 +977,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             window = "hour"
         secs = WINDOWS[window]
         dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p)), p)
-        # Site dropdown = sites present in the window; then narrow the rows.
-        sites = sorted({d["site"] for d in dets if d.get("site")})
+        # Site dropdown = every site the caller can see (not only sites with data
+        # in the window); then narrow the rows to the picked one.
+        sites = await _visible_sites(p)
         if site:
             dets = [d for d in dets if d.get("site") == site]
         total = (await detections.count_recent(secs)) if (_full_scope(p) and not site) else len(dets)
