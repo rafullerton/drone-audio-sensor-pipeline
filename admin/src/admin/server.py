@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .auth import Authenticator
-from .auth.models import ALL_SITES, ROLE_ADMIN, ROLE_VIEWER, Principal, User
+from .auth.models import ALL_ORGS, ALL_SITES, ROLE_ADMIN, ROLE_VIEWER, Principal, User
 from .auth.passwords import policy_error
 from .auth.principal import client_ip
 from .auth.sessions import COOKIE_NAME
@@ -62,6 +62,32 @@ def _can_pipeline(p) -> bool:
     """Pipeline Status is the Azure cloud view — admins carrying the Azure org
     (or all-orgs) only."""
     return p.is_admin and (p.sees_all_orgs or AZURE_ORG in p.allowed_orgs)
+
+
+# ── User-administration authorization (the /user-admin page) ──────────────────
+# A super-admin (all orgs) administers every account. An org-scoped admin may only
+# see/modify users whose ENTIRE org scope sits within their own orgs — never a
+# super/all-orgs user, never a cross-org one — and may only GRANT orgs they hold
+# (never ALL_ORGS or the Azure infra org). This keeps an org admin from escalating
+# anyone (incl. themselves) beyond their tenancy.
+def _manageable_orgs(p) -> set[str] | None:
+    """Orgs whose users `p` may administer, or None for a super-admin (all).
+    Excludes the ALL_ORGS wildcard and the non-grantable Azure infra org."""
+    if p.sees_all_orgs:
+        return None
+    return {o for o in p.allowed_orgs if o and o not in (ALL_ORGS, AZURE_ORG)}
+
+
+def _can_manage_user(p, target) -> bool:
+    """Whether admin `p` may view/modify user `target`. Super-admins: everyone.
+    Org-scoped admins: only users fully inside their orgs (a super/all-orgs or
+    cross-org target is off-limits — super-admins only)."""
+    if p.sees_all_orgs:
+        return True
+    torgs = list(getattr(target, "allowed_orgs", None) or [])
+    if not torgs or ALL_ORGS in torgs:
+        return False   # unscoped / super user — only a super-admin may touch them
+    return set(torgs) <= (_manageable_orgs(p) or set())
 
 
 # Liveness window for slow-cadence health monitors (Gauger reports every ~5 min
@@ -2418,5 +2444,134 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return RedirectResponse("/users?error=cannot+delete+yourself", status_code=303)
         await auth.delete_user(email, actor=p.email, ip=client_ip(request))
         return RedirectResponse("/users?notice=deleted+" + email, status_code=303)
+
+    # ---- /user-admin — ORG-SCOPED user administration (any admin) -------------
+    # A second, org-aware user page (the legacy /users stays Entra-only + org-blind).
+    # Every admin — incl. org-scoped LOCAL admins — may manage users WITHIN their
+    # orgs here; a super-admin manages all. All writes re-check _can_manage_user, so
+    # the org boundary can't be bypassed by posting a hand-crafted form.
+    def _ua_redirect(msg: str, *, err: bool = False):
+        return RedirectResponse(f"/user-admin?{'error' if err else 'notice'}={quote_plus(msg)}",
+                                status_code=303)
+
+    def _ua_grant_orgs(p) -> list[str]:
+        """Concrete orgs the caller may grant a user (the org checkboxes)."""
+        if p.sees_all_orgs:
+            return sorted(set(known_orgs()) | {AZURE_ORG})
+        return sorted(_manageable_orgs(p) or set())
+
+    def _ua_resolve_orgs(p, requested: list[str]) -> list[str] | None:
+        """The final allowed_orgs for an upsert, capped to the caller's ceiling.
+        None => the caller tried to grant beyond their scope (reject)."""
+        req = [o.strip() for o in (requested or []) if o and o.strip()]
+        if p.sees_all_orgs:
+            if "*" in req:
+                return [ALL_ORGS]                      # super may mint a super-admin
+            allowed = set(known_orgs()) | {AZURE_ORG}
+            return [o for o in req if o in allowed] or [ALL_ORGS]
+        mine = _manageable_orgs(p) or set()
+        scoped = [o for o in req if o in mine]
+        return scoped or None                          # org admin must grant ≥1 own org
+
+    @app.get("/user-admin", response_class=HTMLResponse)
+    async def user_admin_page(request: Request, error: str = "", notice: str = ""):
+        p = await require(request, admin=True)
+        users = [u for u in await auth.store.list() if _can_manage_user(p, u)]
+        return templates.TemplateResponse(
+            request, "user_admin.html",
+            {"cfg": cfg, "principal": p, "users": users,
+             "roles": [ROLE_ADMIN, ROLE_VIEWER], "grant_orgs": _ua_grant_orgs(p),
+             "is_super": p.sees_all_orgs, "scope_sites": _scope_sites(p),
+             "error": error, "notice": notice,
+             "detections_source": detections.source, "devices_source": devices.source},
+        )
+
+    @app.post("/user-admin/upsert")
+    async def user_admin_upsert(request: Request, email: str = Form(...),
+                                role: str = Form(ROLE_VIEWER), orgs: list[str] = Form([]),
+                                sites: str = Form(""), password: str = Form(""),
+                                entra_only: str = Form(""), disabled: str = Form("")):
+        p = await require(request, admin=True)
+        email = email.lower().strip()
+        if not email:
+            return _ua_redirect("email required", err=True)
+        if role not in (ROLE_ADMIN, ROLE_VIEWER):
+            return _ua_redirect("invalid role", err=True)
+        final_orgs = _ua_resolve_orgs(p, orgs)
+        if final_orgs is None:
+            return _ua_redirect("select at least one of your orgs", err=True)
+        # Editing an existing account: it must already be within the caller's scope
+        # (an org admin can't hijack a super/cross-org user by re-using their email).
+        existing = await auth.store.get(email)
+        if existing is not None and not _can_manage_user(p, existing):
+            return _ua_redirect(f"{email} is outside your orgs", err=True)
+        is_entra = bool(entra_only)
+        is_disabled = bool(disabled)
+        # Self-protection: can't demote/disable/scope-out your own admin session.
+        if email == p.email and (is_disabled or role != ROLE_ADMIN):
+            return _ua_redirect("cannot demote or disable yourself", err=True)
+        pw_hash, must_change = None, False
+        if not is_entra and password:
+            err = policy_error(password)
+            if err:
+                return _ua_redirect("password rejected: " + err, err=True)
+            from .auth.passwords import hash_password
+            pw_hash = hash_password(password)
+            must_change = True   # admin-set password is temporary
+        user = User(email=email, role=role,
+                    allowed_sites=_sites_from_form(sites) or [ALL_SITES],
+                    allowed_orgs=final_orgs, password_hash=pw_hash,
+                    disabled=is_disabled, must_change_pw=must_change)
+        await auth.upsert_user(user, actor=p.email, ip=client_ip(request))
+        return _ua_redirect(f"saved {email} ({', '.join(final_orgs)})")
+
+    @app.post("/user-admin/{email}/password")
+    async def user_admin_password(request: Request, email: str, password: str = Form(...)):
+        p = await require(request, admin=True)
+        target = await auth.store.get(email)
+        if target is None:
+            return _ua_redirect("no such user", err=True)
+        if not _can_manage_user(p, target):
+            return _ua_redirect(f"{email} is outside your orgs", err=True)
+        err = policy_error(password)
+        if err:
+            return _ua_redirect("password rejected: " + err, err=True)
+        from .auth.passwords import hash_password
+        target.password_hash = hash_password(password)
+        target.must_change_pw = (email.lower() != p.email)   # force change unless own
+        await auth.upsert_user(target, actor=p.email, ip=client_ip(request))
+        await auth.audit.record(actor=p.email, action="password_reset", target=email,
+                                ip=client_ip(request))
+        return _ua_redirect("password reset " + email)
+
+    @app.post("/user-admin/{email}/lock")
+    async def user_admin_lock(request: Request, email: str):
+        p = await require(request, admin=True)
+        if email.lower() == p.email:
+            return _ua_redirect("cannot lock yourself", err=True)
+        target = await auth.store.get(email)
+        if target is None:
+            return _ua_redirect("no such user", err=True)
+        if not _can_manage_user(p, target):
+            return _ua_redirect(f"{email} is outside your orgs", err=True)
+        target.disabled = not target.disabled
+        await auth.upsert_user(target, actor=p.email, ip=client_ip(request))
+        await auth.audit.record(actor=p.email,
+                                action="user_lock" if target.disabled else "user_unlock",
+                                target=email, ip=client_ip(request))
+        return _ua_redirect(("locked " if target.disabled else "unlocked ") + email)
+
+    @app.post("/user-admin/{email}/delete")
+    async def user_admin_delete(request: Request, email: str):
+        p = await require(request, admin=True)
+        if email.lower() == p.email:
+            return _ua_redirect("cannot delete yourself", err=True)
+        target = await auth.store.get(email)
+        if target is None:
+            return _ua_redirect("no such user", err=True)
+        if not _can_manage_user(p, target):
+            return _ua_redirect(f"{email} is outside your orgs", err=True)
+        await auth.delete_user(email, actor=p.email, ip=client_ip(request))
+        return _ua_redirect("deleted " + email)
 
     return app
