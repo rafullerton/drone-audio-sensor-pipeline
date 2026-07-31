@@ -550,3 +550,28 @@ org model provides:
 **Bottom line: org + pipeline tenancy can ship now without Keycloak; Keycloak enters
 when you want self-service email reset + MFA + hardened audit for operators** — the
 human-identity layer, decoupled from the tenancy.
+
+### 14.8 MFA readiness (build-ready, enable later)
+
+MFA is **not** being enabled now, but the design keeps it **one config flip away** —
+readiness costs almost nothing and enabling it is a toggle, not a rebuild:
+
+1. **Step-up seam present from day one.** The PEP's field-impacting-action rule
+   (§6.3) already references an **auth-strength / `acr`** attribute on the subject.
+   Today it is **permissive** (satisfied at password strength) — nothing is enforced,
+   but the check exists, so enabling MFA later is a **policy tightening, not a new code
+   path**. Even on the pre-Keycloak local-password stack, keep the `authorize()` input
+   carrying an `acr` / auth-strength field (always `"pw"` today).
+2. **Deploy Keycloak MFA-capable, MFA-off.** When the IdP lands (driven by the first
+   real trigger — self-service email reset, §14.7), stand it up with **TOTP +
+   WebAuthn/FIDO2 authenticators configured but the conditional/required-MFA flow
+   disabled**. Tokens carry `acr`/`amr` from the start; enrollment can be opt-in before
+   it is mandatory.
+3. **Enabling later = configuration, not code.** Turn on Keycloak's conditional-MFA
+   authentication flow (optionally scoped to privileged groups / field-command roles)
+   and tighten the PEP policy to require `acr=mfa` for field-impacting actions (§6.3).
+   No app rework, no schema change, no fleet re-enrollment.
+
+Net: MFA is a **latent capability** — the enforcement point and the IdP support are
+provisioned now; the switch is a Keycloak flow toggle + a one-line policy change when
+you are ready.
