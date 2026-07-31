@@ -30,6 +30,11 @@ class Config:
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
     recent_window_seconds: int = field(default_factory=lambda: _env_int("RECENT_WINDOW_SECONDS", 86400))
     recent_limit: int = field(default_factory=lambda: _env_int("RECENT_LIMIT", 200))
+    # Org/site-scoped viewers get a much larger recent() cap. The base limit is
+    # applied fleet-wide BEFORE the visibility filter, so a small cap starves a
+    # scoped user (their org's detections are a needle in the fleet's recent set).
+    # Bounded by the time window — only wide windows actually fetch this many.
+    scoped_recent_limit: int = field(default_factory=lambda: _env_int("SCOPED_RECENT_LIMIT", 20000))
 
     cosmos_endpoint: str = field(default_factory=lambda: _env("COSMOS_ENDPOINT", ""))
     cosmos_database: str = field(default_factory=lambda: _env("COSMOS_DATABASE", "drone"))

@@ -703,6 +703,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def _is_api(request: Request) -> bool:
         return request.url.path.startswith("/api/")
 
+    def _rlimit(p) -> int | None:
+        """detections.recent() cap for principal p. Scoped viewers need a much
+        larger set because the cap is applied fleet-wide BEFORE the visibility
+        filter — the base cap would starve them. None => the repo's base limit."""
+        return None if _full_scope(p) else cfg.scoped_recent_limit
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         nonlocal devices
@@ -930,7 +936,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if window not in WINDOWS:
             window = "day"
         secs = WINDOWS[window]
-        dets = filter_by_site(await detections.recent(secs), p)
+        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p)), p)
         voice = await detections.recent_voice(secs)
         for v in voice:  # recent_voice doesn't normalize; do it so RBAC + UI match
             v["site"] = normalize_site(v.get("site"), v.get("device_id"), v.get("origin"))
@@ -962,7 +968,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if window not in WINDOWS:
             window = "hour"
         secs = WINDOWS[window]
-        dets = filter_by_site(await detections.recent(secs), p)
+        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p)), p)
         # Site dropdown = sites present in the window; then narrow the rows.
         sites = sorted({d["site"] for d in dets if d.get("site")})
         if site:
@@ -990,7 +996,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if window not in WINDOWS:
             window = "hour"
         secs = WINDOWS[window]
-        dets = filter_by_site(await detections.recent(secs), p)
+        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p)), p)
         if site:
             dets = [d for d in dets if d.get("site") == site]
         total = (await detections.count_recent(secs)) if (_full_scope(p) and not site) else len(dets)
@@ -1551,7 +1557,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         floor = since if since > 0 else (now_ms - 60_000)
         lookback_s = 60 if since <= 0 else int(max(5, min(300, (now_ms - since) / 1000 + 5)))
         try:
-            dets_all = filter_by_site(await detections.recent(lookback_s), p)
+            dets_all = filter_by_site(await detections.recent(lookback_s, limit=_rlimit(p)), p)
         except Exception as e:  # pragma: no cover
             log.warning("map detections read failed: %s", e)
             dets_all = []
@@ -2167,7 +2173,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/api/detections")
     async def api_detections(request: Request):
         p = await require(request)
-        return JSONResponse(filter_by_site(await detections.recent(), p))
+        return JSONResponse(filter_by_site(await detections.recent(limit=_rlimit(p)), p))
 
     @app.get("/api/devices")
     async def api_devices(request: Request):
