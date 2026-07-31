@@ -1,0 +1,2 @@
+# The only third-party dependency: ES256 (P-256) signing/verification.
+cryptography>=41.0

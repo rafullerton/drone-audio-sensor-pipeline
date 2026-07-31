@@ -1,0 +1,7 @@
+# device private keys — NEVER commit
+*.pem
+device.pem
+# build/render intermediates
+__pycache__/
+*.pyc
+README.html
