@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 ROLE_ADMIN = "admin"
 ROLE_VIEWER = "viewer"
 ALL_SITES = "*"
+ALL_ORGS = "*"
 
 
 @dataclass
@@ -20,6 +21,10 @@ class User:
     email: str
     role: str = ROLE_VIEWER
     allowed_sites: list[str] = field(default_factory=list)  # ["*"] = all sites
+    # Org / branch tenancy (Phase-1). ["*"] = all orgs = no org restriction (the
+    # default, so existing users are unaffected until an org is assigned). Scopes
+    # what the operator sees once filter_by_org is wired into the views.
+    allowed_orgs: list[str] = field(default_factory=lambda: [ALL_ORGS])
     password_hash: str | None = None
     disabled: bool = False
     must_change_pw: bool = False
@@ -39,6 +44,7 @@ class User:
             "email": self.email.lower(),
             "role": self.role,
             "allowed_sites": self.allowed_sites,
+            "allowed_orgs": self.allowed_orgs,
             "password_hash": self.password_hash,
             "disabled": self.disabled,
             "must_change_pw": self.must_change_pw,
@@ -56,6 +62,7 @@ class User:
             email=(d.get("email") or d.get("id") or "").lower(),
             role=d.get("role", ROLE_VIEWER),
             allowed_sites=list(d.get("allowed_sites") or []),
+            allowed_orgs=list(d.get("allowed_orgs") or [ALL_ORGS]),
             password_hash=d.get("password_hash"),
             disabled=bool(d.get("disabled", False)),
             must_change_pw=bool(d.get("must_change_pw", False)),
@@ -76,6 +83,7 @@ class Principal:
     allowed_sites: list[str]
     source: str  # "entra" | "local" | "anonymous"
     must_change_pw: bool = False
+    allowed_orgs: list[str] = field(default_factory=lambda: [ALL_ORGS])  # ["*"] = all orgs
 
     @property
     def is_admin(self) -> bool:
@@ -91,3 +99,14 @@ class Principal:
     @property
     def sites_label(self) -> str:
         return "all sites" if self.sees_all else (", ".join(self.allowed_sites) or "none")
+
+    @property
+    def sees_all_orgs(self) -> bool:
+        return ALL_ORGS in self.allowed_orgs
+
+    def can_see_org(self, org: str | None) -> bool:
+        return self.sees_all_orgs or (org in self.allowed_orgs)
+
+    @property
+    def orgs_label(self) -> str:
+        return "all orgs" if self.sees_all_orgs else (", ".join(self.allowed_orgs) or "none")

@@ -21,7 +21,7 @@ from fastapi import Request
 
 from .audit import AuditLog
 from .lockout import Lockout
-from .models import ALL_SITES, ROLE_ADMIN, Principal, User
+from .models import ALL_ORGS, ALL_SITES, ROLE_ADMIN, Principal, User
 from .passwords import needs_rehash, verify_password
 from .sessions import COOKIE_NAME, SessionCodec
 from .store import build_users_store
@@ -91,6 +91,7 @@ class Authenticator:
             allowed_sites=user.allowed_sites or [],
             source=source,
             must_change_pw=user.must_change_pw,
+            allowed_orgs=user.allowed_orgs or [ALL_ORGS],
         )
 
     def _identify(self, request: Request) -> tuple[str | None, str]:
@@ -131,7 +132,7 @@ class Authenticator:
         await self._store.upsert(user)
         await self._audit.record(actor=email, action="login", ok=True, ip=ip, detail="local")
         return Principal(user.email, user.role, user.allowed_sites or [], "local",
-                         user.must_change_pw), ""
+                         user.must_change_pw, user.allowed_orgs or [ALL_ORGS]), ""
 
     def issue_cookie(self, email: str) -> str:
         return self._sessions.issue(email, "local")
