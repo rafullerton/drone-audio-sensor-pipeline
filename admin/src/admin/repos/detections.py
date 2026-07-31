@@ -40,7 +40,8 @@ class RedisStreamDetectionRepo:
         await self._client.ping()
         log.info("detections from redis stream %s", self._cfg.detections_stream)
 
-    async def recent(self, window_seconds: int | None = None, limit: int | None = None) -> list[dict]:
+    async def recent(self, window_seconds: int | None = None, limit: int | None = None,
+                     orgs: list[str] | None = None) -> list[dict]:
         assert self._client is not None
         w = self._cfg.recent_window_seconds if window_seconds is None else window_seconds
         cutoff = int((time.time() - w) * 1000) if w and w > 0 else 0  # 0 = all time
@@ -48,10 +49,13 @@ class RedisStreamDetectionRepo:
         entries = await self._client.xrevrange(
             self._cfg.detections_stream, count=int(limit or self._cfg.recent_limit)
         )
+        orgset = set(orgs) if orgs else None
         out: list[dict] = []
         for _id, f in entries:
             ts = int(f.get("confirmed_ms") or f.get("captured_ms") or 0)
             if cutoff and ts and ts < cutoff:
+                continue
+            if orgset is not None and (f.get("org") or "") not in orgset:
                 continue
             d = dict(f)
             d["captured_ms"] = int(f.get("captured_ms") or 0)
@@ -106,7 +110,8 @@ class CosmosDetectionRepo:
         self._container = db.get_container_client(self._cfg.cosmos_container)
         log.info("detections from cosmos %s/%s", self._cfg.cosmos_database, self._cfg.cosmos_container)
 
-    async def recent(self, window_seconds: int | None = None, limit: int | None = None) -> list[dict]:
+    async def recent(self, window_seconds: int | None = None, limit: int | None = None,
+                     orgs: list[str] | None = None) -> list[dict]:
         # Window by Cosmos write time (_ts, epoch SECONDS) — when the detection was
         # confirmed — NOT captured_ms (replayed Shaw/QST audio carries historical
         # capture timestamps that hide it) and NOT confirmed_ms (only ~60% of docs
@@ -123,6 +128,10 @@ class CosmosDetectionRepo:
         if w and w > 0:
             clauses.insert(0, "c._ts >= @cutoff")
             params.append({"name": "@cutoff", "value": int(time.time() - w)})
+        if orgs:  # server-side org scope (§14): the LIMIT then applies to the
+            names = [f"@org{i}" for i in range(len(orgs))]  # caller's org, not the
+            clauses.append(f"c.org IN ({', '.join(names)})")  # whole fleet — org is
+            params.extend({"name": n, "value": o} for n, o in zip(names, orgs))  # stamped at write
         query = (
             f"SELECT * FROM c WHERE {' AND '.join(clauses)} "
             "ORDER BY c._ts DESC OFFSET 0 LIMIT @limit"

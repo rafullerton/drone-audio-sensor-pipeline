@@ -716,6 +716,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return sorted({s["site"] for s in filter_by_site(await sensors.list_sensors(), p)
                        if s.get("site")})
 
+    def _query_orgs(p) -> list[str] | None:
+        """Orgs to push into a detections query. None for a super-user (all orgs);
+        else the caller's allowed_orgs, so the DB scopes to their org and the LIMIT
+        applies there (detections carry a server-stamped `org`). This is the exact,
+        efficient successor to the interim fleet-wide over-fetch — filter_by_site
+        still runs after for the site dimension + defense in depth."""
+        return None if p.sees_all_orgs else list(p.allowed_orgs)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         nonlocal devices
@@ -943,7 +951,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if window not in WINDOWS:
             window = "day"
         secs = WINDOWS[window]
-        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p)), p)
+        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p), orgs=_query_orgs(p)), p)
         voice = await detections.recent_voice(secs)
         for v in voice:  # recent_voice doesn't normalize; do it so RBAC + UI match
             v["site"] = normalize_site(v.get("site"), v.get("device_id"), v.get("origin"))
@@ -976,7 +984,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if window not in WINDOWS:
             window = "hour"
         secs = WINDOWS[window]
-        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p)), p)
+        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p), orgs=_query_orgs(p)), p)
         # Site dropdown = every site the caller can see (not only sites with data
         # in the window); then narrow the rows to the picked one.
         sites = await _visible_sites(p)
@@ -1005,7 +1013,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if window not in WINDOWS:
             window = "hour"
         secs = WINDOWS[window]
-        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p)), p)
+        dets = filter_by_site(await detections.recent(secs, limit=_rlimit(p), orgs=_query_orgs(p)), p)
         if site:
             dets = [d for d in dets if d.get("site") == site]
         total = (await detections.count_recent(secs)) if (_full_scope(p) and not site) else len(dets)
@@ -1566,7 +1574,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         floor = since if since > 0 else (now_ms - 60_000)
         lookback_s = 60 if since <= 0 else int(max(5, min(300, (now_ms - since) / 1000 + 5)))
         try:
-            dets_all = filter_by_site(await detections.recent(lookback_s, limit=_rlimit(p)), p)
+            dets_all = filter_by_site(await detections.recent(lookback_s, limit=_rlimit(p), orgs=_query_orgs(p)), p)
         except Exception as e:  # pragma: no cover
             log.warning("map detections read failed: %s", e)
             dets_all = []
@@ -2182,7 +2190,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/api/detections")
     async def api_detections(request: Request):
         p = await require(request)
-        return JSONResponse(filter_by_site(await detections.recent(limit=_rlimit(p)), p))
+        return JSONResponse(filter_by_site(await detections.recent(limit=_rlimit(p), orgs=_query_orgs(p)), p))
 
     @app.get("/api/devices")
     async def api_devices(request: Request):
