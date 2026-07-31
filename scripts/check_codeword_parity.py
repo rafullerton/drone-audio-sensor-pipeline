@@ -1,52 +1,126 @@
 #!/usr/bin/env python3
-"""Drift guard: the site->codeword map is duplicated in two separate services
-(ingest and admin have no shared import — different Docker build contexts), so
-this asserts the two ``SITE_CODEWORDS`` dicts are identical. Run in CI
-(python-check.yml) and locally. Exits non-zero on any mismatch.
+"""Drift guard for the site-normalization + org mapping, duplicated across three
+services with no shared import (different Docker build contexts):
 
-This is the interim guard; the real fix (a single shared module both services
-COPY at build) is deferred to the repo reorg that touches build contexts. Until
-then: to add/rename a site, edit BOTH files and this guard keeps them honest.
+  * admin     — admin/src/admin/site.py            (reads/filters detections by org)
+  * ingest    — ingest/src/ingest/codewords.py     (stamps the edge "Cask" path)
+  * validator — validator/src/validator/site_norm.py (stamps the Phantom/GANON path)
+
+The confirm/upsert paths stamp each detection with a normalized site + owning org
+so the admin can filter by org SERVER-SIDE. RBAC is the ONLY isolation on the
+shared Cosmos `detections` container (docs/RBAC_ABAC_KEYCLOAK_DESIGN.md §14.3), so
+a drift between how a detection is STAMPED and how the admin READS org is a
+cross-org leak. This guard asserts all three copies agree — not just on the data
+(SITE_CODEWORDS / SITE_ORG / DEFAULT_ORG) but BEHAVIORALLY: a golden vector of
+(site, device_id, origin) inputs must produce identical normalize_site + org_for
+on every copy. Run in CI (python-check.yml) and locally; exits non-zero on drift.
+
+Each source file is dependency-free (only ``from __future__``), so it's loaded in
+isolation via importlib (executes just that file — no package __init__, no service
+dependency graph). To add/rename a site or org: edit all three files together and
+this guard keeps them honest.
 """
 from __future__ import annotations
 
-import ast
+import importlib.util
 import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = {
-    "ingest": ROOT / "ingest" / "src" / "ingest" / "codewords.py",
     "admin": ROOT / "admin" / "src" / "admin" / "site.py",
+    "ingest": ROOT / "ingest" / "src" / "ingest" / "codewords.py",
+    "validator": ROOT / "validator" / "src" / "validator" / "site_norm.py",
 }
 
+# Golden vector: representative real inputs (incl. the messy raw sites detection
+# docs actually carry) + edge cases. Doubles as documentation of the mapping.
+# (site, device_id, origin) -> exercised through normalize_site on every copy.
+VECTOR = [
+    ("ARGOS - Shaw AFB / Sumter SC cluster, sensor SH009", "ARGOS-SH009", "argos"),
+    ("Shaw", "SH012", "gov"),
+    ("Patrick (phone 3)", "PATRICK-003", "device"),
+    ("", "PATRICK-009", "device"),
+    ("Camp Lejeune", "LEJEUNE-001", "device"),
+    ("", "MESO-005", "device"),           # legacy Camp Lejeune codeword
+    ("Kuwait", "MV1234", "gov"),
+    ("Jordan", "MV2001", "gov"),
+    ("Israel", "MV3002", "gov"),
+    ("Germany", "MV4003", "gov"),
+    ("Saudi Arabia", "MV5004", "gov"),
+    ("Palestinian Territories", "MV6005", "gov"),
+    ("Iraq", "MV7006", "gov"),            # unmapped OCONUS -> DEFAULT_ORG (both agree)
+    ("Honolulu", "HNL01", "gov"),
+    ("", "HNL42", "gov"),
+    ("Null Island", "MV9007", "gov"),
+    ("", "WEBCAM-1", "webcam"),
+    ("", "SIM-7", "sim"),
+    ("", "BENCH-2", "device"),
+    ("", "BLANTONS-002", "sim"),
+    (None, None, None),
+    ("", "", ""),
+]
+# Extra bare-site inputs for org_for (as the admin derives org from a normalized
+# site string alone, e.g. filter_by_org).
+ORG_SITES = ["Shaw", "Camp Lejeune", "Patrick", "Kuwait", "Jordan", "Honolulu",
+             "Null Island", "R&D", "—", "Iraq", "", None]
 
-def extract_map(path: pathlib.Path) -> dict[str, str]:
-    """Pull the SITE_CODEWORDS dict literal out of a source file via AST, without
-    importing the module (avoids executing each service's dependency graph)."""
-    tree = ast.parse(path.read_text())
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "SITE_CODEWORDS" for t in node.targets
-        ):
-            return ast.literal_eval(node.value)
-    raise SystemExit(f"SITE_CODEWORDS not found in {path}")
+
+def load(name: str, path: pathlib.Path):
+    if not path.exists():
+        raise SystemExit(f"missing normalization source: {path}")
+    spec = importlib.util.spec_from_file_location(f"_parity_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def main() -> int:
-    maps = {name: extract_map(p) for name, p in SOURCES.items()}
-    a, b = maps["ingest"], maps["admin"]
-    if a == b:
-        print(f"OK: SITE_CODEWORDS in sync across {len(SOURCES)} services ({len(a)} sites)")
-        return 0
-    only_ingest = {k: v for k, v in a.items() if a.get(k) != b.get(k)}
-    only_admin = {k: v for k, v in b.items() if b.get(k) != a.get(k)}
-    print("DRIFT: ingest/codewords.py and admin/site.py SITE_CODEWORDS disagree", file=sys.stderr)
-    if only_ingest:
-        print(f"  ingest has (differs/extra): {only_ingest}", file=sys.stderr)
-    if only_admin:
-        print(f"  admin has (differs/extra):  {only_admin}", file=sys.stderr)
-    return 1
+    mods = {name: load(name, p) for name, p in SOURCES.items()}
+    names = list(mods)
+    ref = names[0]
+    errors: list[str] = []
+
+    # 1. Data maps identical across all copies.
+    for attr in ("SITE_CODEWORDS", "SITE_ORG", "DEFAULT_ORG"):
+        base = getattr(mods[ref], attr)
+        for other in names[1:]:
+            val = getattr(mods[other], attr, "<missing>")
+            if val != base:
+                errors.append(f"{attr}: {ref}={base!r} != {other}={val!r}")
+
+    # 2. normalize_site agrees on every vector input.
+    for site, dev, origin in VECTOR:
+        base = mods[ref].normalize_site(site, dev, origin)
+        for other in names[1:]:
+            val = mods[other].normalize_site(site, dev, origin)
+            if val != base:
+                errors.append(
+                    f"normalize_site({site!r},{dev!r},{origin!r}): "
+                    f"{ref}={base!r} != {other}={val!r}")
+
+    # 3. org_for agrees — both on normalize_site outputs AND bare site strings.
+    org_inputs = [mods[ref].normalize_site(s, d, o) for s, d, o in VECTOR] + ORG_SITES
+    for site in org_inputs:
+        base = mods[ref].org_for(site)
+        for other in names[1:]:
+            val = mods[other].org_for(site)
+            if val != base:
+                errors.append(f"org_for({site!r}): {ref}={base!r} != {other}={val!r}")
+
+    if errors:
+        print("DRIFT: site normalization / org mapping disagrees across services",
+              file=sys.stderr)
+        for e in errors[:40]:
+            print(f"  {e}", file=sys.stderr)
+        if len(errors) > 40:
+            print(f"  … and {len(errors) - 40} more", file=sys.stderr)
+        return 1
+
+    print(f"OK: site_norm + org in sync across {len(SOURCES)} services "
+          f"({len(getattr(mods[ref], 'SITE_CODEWORDS'))} sites, "
+          f"{len(VECTOR)} vectors, {len(set(org_inputs))} org inputs)")
+    return 0
 
 
 if __name__ == "__main__":

@@ -27,6 +27,8 @@ from __future__ import annotations
 import logging
 import time
 
+from .codewords import normalize_site, org_for
+
 log = logging.getLogger("ingest.detections")
 
 # Kinds that produce a `detections`-stream entry (i.e. reach TAK). `cleared` is
@@ -115,6 +117,14 @@ class DetectionWriter:
                 "signature_verified": verified,
                 "ttl": self._cfg.edge_detection_ttl_s,
             }
+            # Server-authoritative site + org (§14.7), same fields the validator
+            # (Phantom) path stamps so the admin can query WHERE c.org = @org
+            # server-side. site_label is already codeword-derived; normalize it the
+            # SAME way the admin does (idempotent for clean phone sites) and derive
+            # the owning org. normalize_site/org_for are parity-guarded vs admin.
+            site_norm = normalize_site(site_label, device_id, origin)
+            doc["site_norm"] = site_norm
+            doc["org"] = org_for(site_norm)
             import asyncio
             await asyncio.to_thread(self._upsert, doc)
 
