@@ -15,11 +15,12 @@ from __future__ import annotations
 
 SITE_CODEWORDS = {
     "Patrick": "PATRICK",
-    "Shaw": "IRONWOOD",
-    "Buffalo Trace": "COOPER",
-    "Camp Lejeune": "MESO",
+    "Camp Lejeune": "LEJEUNE",   # codeword renamed from MESO (dropped "Camp"); site name unchanged
     "R&D": "BENCH",
 }
+# Retired 2026-07-31: Shaw's IRONWOOD codeword (Shaw is now the SH### gov feed) and
+# Buffalo Trace's COOPER (dead R&D). Existing MESO-### Camp Lejeune phones keep
+# working via the enrollment registry + the admin normalize_site legacy alias.
 
 
 def codeword_for(site: str) -> str:
