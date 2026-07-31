@@ -165,6 +165,9 @@ class Config:
     live_scan: int = field(default_factory=lambda: _env_int("LIVE_SCAN", 500))
     # TAK tab: the Redis stream the tak_receiver XADDs parsed CoT events to.
     cot_stream: str = field(default_factory=lambda: _env("COT_STREAM", "cot_received"))
+    # TAK tab kill-switch — set ADMIN_TAK_ENABLED=0 to take the (currently broken)
+    # TAK page + its poll API down and hide the nav link. Flip to 1 when fixed.
+    tak_enabled: bool = field(default_factory=lambda: _env_bool("TAK_ENABLED", True))
     # Detections map: raster tile URL (Leaflet is vendored locally; markers plot
     # even if tiles are egress-blocked). Point at a Gov/internal tile server in a
     # SCIF. Center/zoom seed the view before fitting to markers.
