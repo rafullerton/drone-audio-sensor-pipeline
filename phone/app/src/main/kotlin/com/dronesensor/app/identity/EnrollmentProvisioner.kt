@@ -2,7 +2,9 @@ package com.dronesensor.app.identity
 
 import android.content.Context
 import android.content.RestrictionsManager
+import android.os.Build
 import android.util.Log
+import com.dronesensor.app.BuildConfig
 import com.dronesensor.app.config.AppConfig
 import com.dronesensor.app.net.TlsClients
 import kotlinx.coroutines.CoroutineScope
@@ -153,6 +155,16 @@ class EnrollmentProvisioner(private val context: Context) {
         return rm.applicationRestrictions?.getString("enrollment_otp")?.takeIf { it.isNotBlank() }
     }
 
+    /** Optional operator-facing device label injected by the MDM via managed config
+     *  (RestrictionsManager key "device_label") — e.g. the Knox nickname/serial. Rides
+     *  the enrollment request so the admin Pending queue can identify the exact handset
+     *  BEFORE approval. Null when unmanaged / not set. */
+    private fun readLabel(): String? {
+        val rm = context.getSystemService(Context.RESTRICTIONS_SERVICE) as? RestrictionsManager
+            ?: return null
+        return rm.applicationRestrictions?.getString("device_label")?.takeIf { it.isNotBlank() }
+    }
+
     private fun enroll(otp: String) {
         val base = enrollmentBase() ?: return
         // 1. fresh challenge (plain JSON {challenge, expires_in})
@@ -168,6 +180,16 @@ class EnrollmentProvisioner(private val context: Context) {
                 .put("challenge", challenge)
                 .put("kid", newKid)
                 .put("public_key_jwk", DeviceJws.publicKeyJwk(identity.publicKeyOf(newAlias)))
+                // Self-reported identity so the admin Pending queue shows WHAT this is
+                // ("samsung SM-G766U1 · Bonded 4.3") instead of an anonymous key. Ingest
+                // already persists model/app_version and the admin renders them; the SITE
+                // is still assigned by the admin on approval (never sent by the device).
+                .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
+                .put("app_version", BuildConfig.VERSION_NAME)
+            // Optional MDM-injected label (e.g. the Knox nickname/serial) via managed
+            // config — lets an operator identify the exact handset in Pending before
+            // approving. Empty/omitted when unmanaged or unset.
+            readLabel()?.let { payload.put("label", it) }
             val header = JSONObject().put("alg", "ES256").put("typ", "enroll").put("kid", newKid)
             // 3. sign the register request WITH THE NEW KEY (proof of possession)
             val jws = Es256Jws.signCompact(header.toString(), payload.toString().toByteArray()) { d ->
