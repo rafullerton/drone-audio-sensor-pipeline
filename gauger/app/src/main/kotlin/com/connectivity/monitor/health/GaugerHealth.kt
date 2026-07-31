@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
@@ -36,6 +37,10 @@ import androidx.core.content.ContextCompat
  * report — the monitor must stay light and must never crash.
  */
 object GaugerHealth {
+
+    // A fix older than this (seconds) is reported as locationStatus="stale" — still
+    // usable for a fixed sensor, but flags that fresh acquisition has stalled.
+    private const val STALE_FIX_S = 3600L
 
     fun rich(
         context: Context,
@@ -67,20 +72,62 @@ object GaugerHealth {
             }
         }
         putIdentity(context, out)
-        putLocation(out, location)
+        putLocation(context, out, location)
         return out
     }
 
     /** Top-level latitude/longitude/altitude (what the admin's read_soh consumes),
      *  plus accuracy and — crucially — how STALE the fix is. Kept in the SoH map so
-     *  a spooled (offline) report retains its position too. */
-    private fun putLocation(out: MutableMap<String, Any?>, l: android.location.Location?) = runCatching {
-        if (l == null) return@runCatching
-        out["latitude"] = l.latitude
-        out["longitude"] = l.longitude
-        if (l.hasAltitude()) out["altitude"] = l.altitude
-        if (l.hasAccuracy()) out["locationAccuracyM"] = l.accuracy
-        out["locationFixAgeS"] = ((System.currentTimeMillis() - l.time) / 1000L).coerceAtLeast(0)
+     *  a spooled (offline) report retains its position too.
+     *
+     *  GG 1.18: ALWAYS emit `locationStatus` (and, on failure, a `locationError`
+     *  string) even when there is no fix — previously a null fix silently omitted
+     *  every location field, so a phone that "never sends location" gave zero clue
+     *  why. The status distinguishes the actionable causes: permission not granted,
+     *  the OS Location master toggle off, no position provider enabled, or providers
+     *  up but no fix yet (indoors / no last-known). Also reports the raw inputs
+     *  (permission / servicesOn / providers) so the cause is visible at a glance. */
+    private fun putLocation(context: Context, out: MutableMap<String, Any?>, l: android.location.Location?) = runCatching {
+        val lm = ContextCompat.getSystemService(context, LocationManager::class.java)
+        val hasPerm =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        val servicesOn = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) lm?.isLocationEnabled == true else true
+        }.getOrDefault(true)
+        val gpsOn = runCatching { lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true }.getOrDefault(false)
+        val netOn = runCatching { lm?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true }.getOrDefault(false)
+        out["locationPermission"] = hasPerm
+        out["locationServicesOn"] = servicesOn
+        out["locationProvidersOn"] =
+            listOfNotNull(if (gpsOn) "gps" else null, if (netOn) "network" else null).joinToString(",").ifEmpty { "none" }
+
+        if (l != null) {
+            out["latitude"] = l.latitude
+            out["longitude"] = l.longitude
+            if (l.hasAltitude()) out["altitude"] = l.altitude
+            if (l.hasAccuracy()) out["locationAccuracyM"] = l.accuracy
+            val ageS = ((System.currentTimeMillis() - l.time) / 1000L).coerceAtLeast(0)
+            out["locationFixAgeS"] = ageS
+            out["locationFixProvider"] = l.provider ?: "unknown"
+            out["locationStatus"] = if (ageS > STALE_FIX_S) "stale" else "ok"
+        } else {
+            val code = when {
+                !hasPerm -> "err-no-permission"
+                !servicesOn -> "err-location-off"
+                !gpsOn && !netOn -> "err-no-provider"
+                else -> "err-no-fix"
+            }
+            out["locationStatus"] = code
+            out["locationError"] = when (code) {
+                "err-no-permission" -> "ACCESS_FINE/COARSE_LOCATION not granted"
+                "err-location-off" -> "device Location master toggle is OFF"
+                "err-no-provider" -> "no GPS or network location provider enabled"
+                else -> "providers enabled but no fix yet (no sky view / no last-known)"
+            }
+        }
     }
 
     // ---- battery (fuel gauge) ----
