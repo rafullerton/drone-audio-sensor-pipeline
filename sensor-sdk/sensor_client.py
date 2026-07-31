@@ -33,6 +33,11 @@ from typing import Any
 import barrel_proof as bp
 from cryptography.hazmat.primitives.asymmetric import ec
 
+# The program's Azure US-Gov ingest host. Override with SensorClient(base_url=...)
+# for a different environment. Endpoints (/v1/enrollment/*, /v1/bursts, /v1/soh)
+# hang off this base.
+DEFAULT_INGEST_URL = "https://drone-audio-ingest.redground-5214f47f.usgovtexas.azurecontainerapps.us"
+
 
 class PipelineError(RuntimeError):
     """A non-2xx response (or a response that failed Azure-signature verification)."""

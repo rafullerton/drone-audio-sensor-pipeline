@@ -18,12 +18,13 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from sensor_client import SensorClient  # noqa: E402
+from sensor_client import SensorClient, DEFAULT_INGEST_URL  # noqa: E402
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--url", required=True, help="ingest base URL (no trailing /v1/...)")
+    ap.add_argument("--url", default=DEFAULT_INGEST_URL,
+                    help="ingest base URL (default: program Azure US-Gov ingest)")
     ap.add_argument("--key", default="device.pem", help="device private-key PEM (created if absent)")
     ap.add_argument("--otp", default=os.environ.get("SENSOR_OTP", ""), help="device-bound OTP (auto-accept)")
     ap.add_argument("--audio", default="", help="path to a FLAC burst to upload (optional)")
