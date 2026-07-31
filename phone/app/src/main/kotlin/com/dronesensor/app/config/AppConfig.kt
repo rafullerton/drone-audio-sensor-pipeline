@@ -100,6 +100,16 @@ class AppConfig private constructor(context: Context) {
         get() = prefs.getString(KEY_CAPTURE_MODE, "raw")!!
         set(value) = prefs.edit { putString(KEY_CAPTURE_MODE, value) }
 
+    // Prefer a class-compliant USB-audio input device (TYPE_USB_DEVICE — a
+    // standalone USB-C mic) as the capture source when one is attached. Cloud-set
+    // via the signed config ("prefer_usb_mic"). Default FALSE: without it only a
+    // 3.5mm/USB HEADSET mic is auto-selected, so an arbitrary USB peripheral that
+    // happens to expose an audio input is never picked. Persisted so the preference
+    // survives a reboot before the first config poll.
+    var preferUsbMic: Boolean
+        get() = prefs.getBoolean(KEY_PREFER_USB_MIC, false)
+        set(value) = prefs.edit { putBoolean(KEY_PREFER_USB_MIC, value) }
+
     // Last OTA attempt outcome, surfaced in SoH so a stuck update is diagnosable
     // remotely (the old IoT twin sink is decommissioned). phase/error/targetVc.
     var lastOtaPhase: String
@@ -217,6 +227,7 @@ class AppConfig private constructor(context: Context) {
         private const val KEY_IOT_ENABLED = "iot_enabled"
         private const val KEY_KIOSK_ENABLED = "kiosk_enabled"
         private const val KEY_CAPTURE_MODE = "capture_mode"
+        private const val KEY_PREFER_USB_MIC = "prefer_usb_mic"
         private const val KEY_OTA_PHASE = "last_ota_phase"
         private const val KEY_OTA_ERROR = "last_ota_error"
         private const val KEY_OTA_TARGET_VC = "last_ota_target_vc"

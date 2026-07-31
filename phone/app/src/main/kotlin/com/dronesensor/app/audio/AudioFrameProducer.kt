@@ -45,6 +45,13 @@ class AudioFrameProducer(
     // ring can consume off the single AudioRecord. Null in raw-only mode. The
     // callback MUST copy synchronously (decBuf is reused each iteration) — RingBuffer.append does.
     private val onDecimated: ((samples: ShortArray, count: Int) -> Unit)? = null,
+    // Bonded 4.2: when this returns true, a class-compliant USB-audio input
+    // (TYPE_USB_DEVICE — a standalone USB-C mic, not just a USB headset) is also
+    // treated as a preferred external mic. Default false so a random USB peripheral
+    // that happens to expose an audio input is never silently selected. Read at each
+    // capture (re)start (openAudioRecord), so the service can flip it live and
+    // recycle capture. Backed by AppConfig.preferUsbMic (signed config prefer_usb_mic).
+    private val preferUsbMic: () -> Boolean = { false },
 ) {
 
     private val frameSamples: Int = sampleRateHz * frameDurationMs / 1000
@@ -227,7 +234,7 @@ class AudioFrameProducer(
                 if (r.state == AudioRecord.STATE_INITIALIZED) {
                     if (wired != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         val ok = runCatching { r.setPreferredDevice(wired) }.getOrDefault(false)
-                        Log.i(TAG, "wired 3.5mm mic present (type=${wired.type}); setPreferredDevice=$ok")
+                        Log.i(TAG, "external mic present (type=${wired.type}); setPreferredDevice=$ok")
                     }
                     val name = when (src) {
                         MediaRecorder.AudioSource.UNPROCESSED -> "UNPROCESSED"
@@ -245,14 +252,21 @@ class AudioFrameProducer(
         return null
     }
 
-    /** A connected WIRED external mic (3.5mm headset or USB-audio headset), or null
-     *  when only the built-in mic is available. */
+    /** A connected external mic to prefer over the built-in array, or null when only
+     *  the built-in mic is available. Always: a 3.5mm wired headset or a USB-audio
+     *  headset (TYPE_USB_HEADSET). Additionally, when prefer_usb_mic is enabled: a
+     *  class-compliant USB-audio device (TYPE_USB_DEVICE) — a standalone USB-C mic.
+     *  GET_DEVICES_INPUTS already excludes non-input peripherals (chargers, output
+     *  DACs, storage), so the opt-in only ever picks a device that exposes a mic. */
     private fun wiredInputDevice(): AudioDeviceInfo? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        val allowUsbDevice = preferUsbMic()
         return runCatching {
             am.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    (allowUsbDevice && it.type == AudioDeviceInfo.TYPE_USB_DEVICE)
             }
         }.getOrNull()
     }
