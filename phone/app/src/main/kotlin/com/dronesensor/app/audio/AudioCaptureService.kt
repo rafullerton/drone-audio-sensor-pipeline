@@ -73,6 +73,12 @@ class AudioCaptureService : Service() {
     @Volatile private var captureEnabled = true
     @Volatile private var captureMode = "raw"
 
+    // Bonded 4.2: opt-in preference for a USB-audio input device (TYPE_USB_DEVICE, a
+    // standalone USB-C mic) as the capture source. Read live by the producer at each
+    // capture (re)start via the supplier below; toggled by the signed config
+    // (prefer_usb_mic) and persisted in AppConfig. Default false.
+    @Volatile private var preferUsbMic = false
+
     // Bonded 4.0 edge chain — built LAZILY on first edge/both (GANON via Chaquopy is
     // heavy, so raw-only phones never pay for it) and kept warm across mode toggles;
     // closed only in onDestroy. The ring is fed off the producer's onDecimated tee,
@@ -135,6 +141,9 @@ class AudioCaptureService : Service() {
             // cascade. Only appended while detectorActive so raw mode pays nothing.
             val edgeRing = RingBuffer(config.sampleRateHz, EdgeConfig.RING_SECONDS) { ts.nowMs() }
             ring = edgeRing
+            // Seed the USB-mic preference from persisted config before capture starts
+            // so a reboot honours the last cloud value on the first AudioRecord open.
+            preferUsbMic = config.preferUsbMic
             val p = AudioFrameProducer(
                 context = this,
                 sampleRateHz = config.sampleRateHz,
@@ -142,6 +151,7 @@ class AudioCaptureService : Service() {
                 queueCapacity = config.maxLocalQueueBursts,
                 clock = ts::nowMs,
                 onDecimated = { buf, n -> if (detectorActive) edgeRing.append(buf, n) },
+                preferUsbMic = { preferUsbMic },
             )
             val up = AudioUploader(this, p, loc)
 
@@ -196,6 +206,17 @@ class AudioCaptureService : Service() {
                     val k = cfg.optBoolean("kiosk_enabled", true)
                     if (k != config.kioskEnabled) config.kioskEnabled = k
                     ServiceStatus.setKioskEnabled(k)
+                    // USB-audio external mic preference (default off, persisted). The
+                    // producer reads it at capture (re)start, so a live change is
+                    // applied by recycling the recorder — same stop()/start() the
+                    // watchdog uses; the burst sequence + edge ring survive it.
+                    val u = cfg.optBoolean("prefer_usb_mic", config.preferUsbMic)
+                    if (u != preferUsbMic) {
+                        preferUsbMic = u
+                        config.preferUsbMic = u
+                        Log.i(TAG, "prefer_usb_mic -> $u; recycling capture to re-select input")
+                        producer?.runCatching { stop(); start() }
+                    }
                 },
             )
             // Reflect the persisted kiosk setting immediately at start (before the

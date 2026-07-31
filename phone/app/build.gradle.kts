@@ -19,8 +19,9 @@ android {
         // monotonic integer encoding it as major*10000 + minor*100 + patch. So
         // 4.0 -> 40000, 4.1 -> 40100, 5.0 -> 50000. Must exceed the old flat line
         // (Gen 3.52 = 52) so in-place OTA still sees this as newer.
-        versionCode = 40100
-        versionName = "Bonded 4.1"
+        // 4.2: opt-in USB-audio external mic (TYPE_USB_DEVICE via prefer_usb_mic).
+        versionCode = 40200
+        versionName = "Bonded 4.2"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
@@ -86,7 +87,11 @@ android {
         // Build: ./gradlew :app:assembleKnoxRelease -PingestUrl=...
         create("knox") {
             dimension = "distribution"
-            applicationId = "com.dronesensor.agent"
+            // Default id is com.dronesensor.agent. Override with -PknoxAppId= to
+            // build for a legacy-package Knox unit (the one XCover7 enrolled on
+            // com.connectivity.agent) so an in-place update isn't blocked by a
+            // package-name change ("Package to be updated is different").
+            applicationId = (project.findProperty("knoxAppId") as String?) ?: "com.dronesensor.agent"
             // Version inherits defaultConfig (single source of truth) so the Knox
             // lane never drifts from the standard/OTA track again. (Previously
             // pinned to a stale 48 while the default advanced 44→45→46.)
