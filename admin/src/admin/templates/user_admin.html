@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}User Admin · Drone Sensor Admin{% endblock %}
+{% block content %}
+<section class="panel">
+    <h2>User administration</h2>
+    <p class="hint">
+        {% if is_super %}You manage <strong>all</strong> users.{% else %}You manage users within your orgs:
+        <strong>{{ grant_orgs|join(', ') or '—' }}</strong>. Users outside your orgs are hidden.{% endif %}
+        Create / edit accounts, reset passwords, lock (disable sign-in) or delete.
+    </p>
+    {% if error %}<p class="err">{{ error }}</p>{% endif %}
+    {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+    <table class="grid">
+        <thead><tr>
+            <th>Email</th><th>Role</th><th>Orgs</th><th>Sites</th><th>Auth</th>
+            <th>Status</th><th>Last login</th><th>Actions</th>
+        </tr></thead>
+        <tbody>
+        {% for u in users %}
+            <tr data-email="{{ u.email }}" data-role="{{ u.role }}"
+                data-orgs="{{ '*' if '*' in u.allowed_orgs else u.allowed_orgs|join(',') }}"
+                data-sites="{{ '*' if '*' in u.allowed_sites else u.allowed_sites|join(', ') }}"
+                data-entra="{{ 0 if u.is_local else 1 }}">
+                <td>{{ u.email }}</td>
+                <td>{{ u.role }}</td>
+                <td>{{ 'all' if '*' in u.allowed_orgs else (u.allowed_orgs|join(', ') or '—') }}</td>
+                <td>{{ 'all' if '*' in u.allowed_sites else (u.allowed_sites|join(', ') or '—') }}</td>
+                <td>{{ 'local' if u.is_local else 'entra' }}</td>
+                <td>
+                    {% if u.disabled %}<span class="bad">locked</span>
+                    {% elif u.must_change_pw %}<span class="warn">must change pw</span>
+                    {% else %}<span class="good">active</span>{% endif %}
+                </td>
+                <td>{{ u.last_login_ms|ms }}</td>
+                <td class="actions">
+                    <button type="button" onclick="editUser(this)">Edit</button>
+                    {% if u.is_local %}
+                    <form method="post" action="/user-admin/{{ u.email }}/password" class="inline"
+                          onsubmit="return confirm('Reset password for {{ u.email }}? They must change it at next login.');">
+                        <input type="password" name="password" placeholder="new temp pw" required>
+                        <button type="submit">Reset pw</button>
+                    </form>
+                    {% endif %}
+                    {% if u.email != principal.email %}
+                    <form method="post" action="/user-admin/{{ u.email }}/lock" class="inline"
+                          onsubmit="return confirm('{{ 'Unlock' if u.disabled else 'Lock' }} {{ u.email }}?');">
+                        <button type="submit">{{ 'Unlock' if u.disabled else 'Lock' }}</button>
+                    </form>
+                    <form method="post" action="/user-admin/{{ u.email }}/delete" class="inline"
+                          onsubmit="return confirm('Delete {{ u.email }}? This cannot be undone.');">
+                        <button type="submit" class="danger">Delete</button>
+                    </form>
+                    {% endif %}
+                </td>
+            </tr>
+        {% else %}
+            <tr><td colspan="8">No users in your scope yet — create one below.</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</section>
+
+<section class="panel narrow">
+    <h2 id="edithdr">Add / update user</h2>
+    <p class="hint">Submitting an <strong>existing email updates</strong> that account (role, orgs, sites).
+    Leave password blank to keep the current one. Use <em>Edit</em> above to load a user's current values first
+    so you don't accidentally reset their orgs.</p>
+    <form method="post" action="/user-admin/upsert" id="uaform">
+        <label>Email
+            <input type="email" name="email" id="ua_email" required autocomplete="off">
+        </label>
+        <label>Role
+            <select name="role" id="ua_role">
+                {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+            </select>
+        </label>
+        <fieldset class="orgs">
+            <legend>Orgs <span class="hint">the tenancy this account can see</span></legend>
+            {% if is_super %}
+            <label class="check"><input type="checkbox" name="orgs" value="*" class="ua_org" data-org="*"> <strong>All orgs</strong> (super-admin)</label>
+            {% endif %}
+            {% for o in grant_orgs %}
+            <label class="check"><input type="checkbox" name="orgs" value="{{ o }}" class="ua_org" data-org="{{ o }}"> {{ o }}</label>
+            {% endfor %}
+            {% if not is_super %}<p class="hint">You can only grant your own orgs; accounts you create stay org-scoped.</p>{% endif %}
+        </fieldset>
+        <label>Sites <span class="hint">comma list (e.g. {{ scope_sites|join(', ') }}) or <code>*</code> for all (within the granted orgs)</span>
+            <input type="text" name="sites" id="ua_sites" placeholder="* (all sites in the orgs)">
+        </label>
+        <label>Password <span class="hint">local users only; ≥14 chars, temporary (user resets at first login)</span>
+            <input type="password" name="password" id="ua_password" autocomplete="new-password">
+        </label>
+        <label class="check"><input type="checkbox" name="entra_only" id="ua_entra" value="1"> Entra user (SSO, no local password)</label>
+        <label class="check"><input type="checkbox" name="disabled" id="ua_disabled" value="1"> Locked (sign-in disabled)</label>
+        <button type="submit">Save user</button>
+        <button type="button" class="secondary" onclick="resetForm()">Clear</button>
+    </form>
+</section>
+
+<script>
+  function _setOrgs(spec) {
+    var want = (spec === '*') ? ['*'] : (spec ? spec.split(',') : []);
+    document.querySelectorAll('.ua_org').forEach(function (cb) {
+      cb.checked = want.indexOf(cb.getAttribute('data-org')) !== -1;
+    });
+  }
+  function editUser(btn) {
+    var tr = btn.closest('tr');
+    document.getElementById('ua_email').value = tr.getAttribute('data-email');
+    document.getElementById('ua_role').value = tr.getAttribute('data-role');
+    document.getElementById('ua_sites').value = tr.getAttribute('data-sites');
+    document.getElementById('ua_password').value = '';
+    document.getElementById('ua_entra').checked = tr.getAttribute('data-entra') === '1';
+    _setOrgs(tr.getAttribute('data-orgs'));
+    document.getElementById('edithdr').textContent = 'Update ' + tr.getAttribute('data-email');
+    document.getElementById('uaform').scrollIntoView({behavior: 'smooth', block: 'center'});
+  }
+  function resetForm() {
+    document.getElementById('uaform').reset();
+    _setOrgs('');
+    document.getElementById('edithdr').textContent = 'Add / update user';
+  }
+</script>
+{% endblock %}
