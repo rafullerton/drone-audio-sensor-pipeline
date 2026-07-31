@@ -505,3 +505,48 @@ the "own detectors eventually" plan and the "we'll outgrow one stream" plan are 
   USMC sites to `audio_bursts_usmc`; eventually `detector-usmc`/`validator-usmc` confirm into
   the **shared** Cosmos tagged `org=USMC`; and USMC reporting goes to its **own TAK feed**.
   The pipeline **honors the org end-to-end** — routing, detection, and reporting.
+
+### 14.7 Org construct — options, decisions, and when Keycloak is needed
+
+The org construct must serve **two consumers**: the admin/RBAC side (per-request:
+"who is this human, what may they see") and the **pipeline** (per-burst,
+**server-authoritative from `device_id`**: "what org does this device/site belong to
+→ which ring / reporting"). Five ways to model it:
+
+| Option | Representation | RBAC use | Pipeline use | Trade |
+|---|---|---|---|---|
+| **A. Flat tag** | `org` string on the codeword row + user + bursts/detections | `allowed_orgs` + `resource.org` | derive org from device→site→org | simplest, no new store; org duplicated across admin+ingest codeword tables; flat |
+| **B. Org registry** | dedicated `orgs` entity `{id,name,parent,sites[],ring,tak_endpoint}` | resolve `user.org` → registry | ingest reads (cached) org→ring; reporting reads org→TAK | centralized/extensible; a new store both services must read |
+| **C. Hierarchy** | org tree (DoD→Navy→USMC→base) | scope at a node → see subtree | ring/reporting per node | matches DoD, roll-up; most complex |
+| **D. Keycloak groups** | group path `/USMC/Camp-Lejeune` → `org` claim | token carries org (self-service/MFA/audit come with it) | **not in per-burst path** — needs a mirrored org→site/ring map | best human side + hierarchy; can't serve the hot path alone |
+| **E. Codeword-derived** | org baked into the device codeword; derived server-side like site | `allowed_orgs`; detections carry derived org | **zero new per-burst lookup** — same codeword resolution ingest already does | perfect trust-model fit; ties org to provisioning |
+
+**Layered recommendation (adopted).** Single source of truth in a **registry (B)**,
+org **derived server-side from the codeword (E)** for the hot path, surfaced to humans
+via **Keycloak groups (D)** when the IdP lands; **start flat (A)** in Phase 1.
+
+**Decisions (2026-07-31):**
+- **Cardinality 1:N** — joint bases get **distinct site names/codewords per org** (no M:N).
+- **Hot-path rule confirmed** — org is derived **server-side from `device_id`**, never
+  device-sent, never a per-burst IdP call (same trust model as site).
+- **Authoritative source today = the codeword table** (`SITE_CODEWORDS → {site, org}` +
+  the parity-guarded `ingest/codewords.py` copy) — populatable now; promote to the
+  registry (B) at >1 org.
+- **Super-user views** — a role/attribute that sees **all** orgs (`allowed_orgs=["*"]`,
+  mirroring today's `sees_all` site bypass).
+
+**When is Keycloak needed?** **Not for the org construct or pipeline tenancy** — the
+whole org side runs on today's stack (org tag on codewords + the `users` store,
+`filter_by_org`, super-user bypass, codeword-derived pipeline routing, per-org reporting
+streams — all on the existing local-password session auth + the [`authz.py`](../admin/src/admin/authz.py)
+seam). Keycloak is triggered only by **operator-credential** features, none of which the
+org model provides:
+1. **Self-service password reset via email** — the **first real trigger** (today's store
+   does admin-set + force-change, not self-service email reset).
+2. **MFA / step-up** (TOTP/WebAuthn) for field-impacting actions.
+3. **Hardened audit / session control** (login events, non-fail-open brute-force, revocation).
+4. Later: group-hierarchy management at scale, SSO, service-to-service `client_credentials`.
+
+**Bottom line: org + pipeline tenancy can ship now without Keycloak; Keycloak enters
+when you want self-service email reset + MFA + hardened audit for operators** — the
+human-identity layer, decoupled from the tenancy.
