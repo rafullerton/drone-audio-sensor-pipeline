@@ -70,7 +70,13 @@ def codeword_for(site: str) -> str:
 def filter_by_site(rows: list[dict], principal, *, key: str = "site") -> list[dict]:
     """Drop rows whose (already-normalized) site the principal can't see. An
     admin / ``["*"]`` principal sees everything. Rows are expected to have run
-    through normalize_site already (the repos do this at read time)."""
+    through normalize_site already (the repos do this at read time).
+
+    This is the single visibility gate: it ALSO applies org scope (filter_by_org),
+    so a row is visible only if the caller can see BOTH its site and its owning
+    org. Org filtering is a no-op for ``allowed_orgs == ["*"]`` (super-users), so
+    existing all-orgs users are unaffected."""
+    rows = filter_by_org(rows, principal, site_key=key)   # org scope first
     if principal is None or principal.sees_all:
         return rows
     allowed = set(principal.allowed_sites)
@@ -83,7 +89,10 @@ def filter_by_site(rows: list[dict], principal, *, key: str = "site") -> list[di
 # belongs to exactly one org. See docs/RBAC_ABAC_KEYCLOAK_DESIGN.md §14. This is
 # the org MAP + read-time helpers only; NOT yet wired into detection routing.
 ALL_ORGS = "*"
-KNOWN_ORGS = ["Patrick", "Shaw", "Marine", "Jackalope"]
+# "Azure" is an INFRA/access org, not a site owner (no SITE_ORG entry, org_for never
+# returns it) — it gates the Pipeline Status (Azure cloud) view for admins who carry it.
+AZURE_ORG = "Azure"
+KNOWN_ORGS = ["Patrick", "Shaw", "Marine", "Jackalope", AZURE_ORG]
 DEFAULT_ORG = "Patrick"   # sites not explicitly mapped (US quad + unmapped) -> Patrick
 SITE_ORG = {
     "Shaw": "Shaw",

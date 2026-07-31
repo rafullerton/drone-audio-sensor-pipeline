@@ -30,10 +30,38 @@ from .repos.cot import CotReceivedRepo
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
 from .repos.sensors import SensorsRepo
-from .site import KNOWN_SITES, SITE_CODEWORDS, filter_by_site, normalize_site
+from .site import (AZURE_ORG, KNOWN_SITES, SITE_CODEWORDS, filter_by_site,
+                   normalize_site, org_for)
 from . import authz
 
 log = logging.getLogger("admin")
+
+
+# ── Org-scope helpers (Phase-1 enforcement) ──────────────────────────────────
+# filter_by_site now also applies org scope (see site.py), so list endpoints +
+# derived site dropdowns + individual-fetch visible-sets are org-aware for free.
+# These cover the manual sees_all/count checks that bypass filter_by_site.
+def _org_ok(p, site) -> bool:
+    """Whether principal p may see a single row's owning org (super-users see all)."""
+    return p.sees_all_orgs or org_for(site) in p.allowed_orgs
+
+
+def _can_view_site(p, site) -> bool:
+    """Combined site + org visibility for one row's (normalized) site."""
+    return (p.sees_all or p.can_see(site)) and _org_ok(p, site)
+
+
+def _full_scope(p) -> bool:
+    """Unrestricted on BOTH sites and orgs — the only case where a fleet-wide
+    aggregate (global count) may be shown without leaking cross-org scale."""
+    return p.sees_all and p.sees_all_orgs
+
+
+def _can_pipeline(p) -> bool:
+    """Pipeline Status is the Azure cloud view — admins carrying the Azure org
+    (or all-orgs) only."""
+    return p.is_admin and (p.sees_all_orgs or AZURE_ORG in p.allowed_orgs)
+
 
 # Liveness window for slow-cadence health monitors (Gauger reports every ~5 min
 # idle). ~2 idle beats before stale, ~4 before offline — so a healthy idle monitor
@@ -912,8 +940,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if site:
             dets = [d for d in dets if d.get("site") == site]
             voice = [v for v in voice if v.get("site") == site]
-        det_total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
-        det_last_hour = (await detections.count_recent()) if (p.sees_all and not site) else _nav_last_hour(dets, p)
+        det_total = (await detections.count_recent(secs)) if (_full_scope(p) and not site) else len(dets)
+        det_last_hour = (await detections.count_recent()) if (_full_scope(p) and not site) else _nav_last_hour(dets, p)
         return templates.TemplateResponse(
             request,
             "status.html",
@@ -939,7 +967,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         sites = sorted({d["site"] for d in dets if d.get("site")})
         if site:
             dets = [d for d in dets if d.get("site") == site]
-        total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
+        total = (await detections.count_recent(secs)) if (_full_scope(p) and not site) else len(dets)
         # Map points: detections with valid coordinates, for the right-hand map.
         pts = _det_map_points(dets)
         map_cfg = {"tile_url": cfg.map_tile_url, "attribution": cfg.map_tile_attribution,
@@ -965,7 +993,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         dets = filter_by_site(await detections.recent(secs), p)
         if site:
             dets = [d for d in dets if d.get("site") == site]
-        total = (await detections.count_recent(secs)) if (p.sees_all and not site) else len(dets)
+        total = (await detections.count_recent(secs)) if (_full_scope(p) and not site) else len(dets)
         return JSONResponse({
             "det_total": total, "det_shown": len(dets),
             "window_label": WINDOW_LABELS[window],
@@ -1033,7 +1061,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             kept = {}
             for dev, d in devs.items():
                 ns = normalize_site(d.get("site"), dev, None)
-                if p.sees_all or p.can_see(ns):
+                if _can_view_site(p, ns):
                     kept[dev] = {**d, "norm_site": ns}
             rows.append({"tier": tier, "unit": unit, "src": src,
                          "ndevices": len(kept),
@@ -1171,7 +1199,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "sensors": sensor_list, "counts": counts, "total": len(sensor_list),
                 "sites": sites,
                 "cfg": cfg, "principal": p, "no_auto_refresh": True,
-                "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
+                "det_last_hour": (await detections.count_recent()) if _full_scope(p) else None,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
@@ -1542,7 +1570,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # same site-RBAC as everything else on the map.
         tracks = [
             f for f in await sensors.read_tracks()
-            if p.sees_all or p.can_see(normalize_site(
+            if _can_view_site(p, normalize_site(
                 (f.get("properties") or {}).get("site"), None, None))
         ]
         return JSONResponse({"now": now_ms, "sensors": smap, "detections": dets,
@@ -1571,7 +1599,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         hours = max(0.5, min(hours, 96.0))
         feats = [
             f for f in await sensors.read_track_history(hours)
-            if p.sees_all or p.can_see(normalize_site(
+            if _can_view_site(p, normalize_site(
                 (f.get("properties") or {}).get("site"), None, None))
         ]
         return JSONResponse({"tracks": feats})
@@ -1954,6 +1982,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/pipeline", response_class=HTMLResponse)
     async def pipeline_page(request: Request):
         p = await require(request)
+        if not _can_pipeline(p):
+            raise HTTPException(status_code=403,
+                                detail="Pipeline Status requires an admin with the Azure org")
         backlogs = await pipeline.backlogs()
         servers = await pipeline.servers()
         reports = await pipeline.reports(3)
@@ -1990,7 +2021,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "devices": device_list, "states": STATES,
                 "needs_confirm": NEEDS_CONFIRM, "can_command": devices.can_command,
                 "cfg": cfg, "principal": p,
-                "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
+                "det_last_hour": (await detections.count_recent()) if _full_scope(p) else None,
                 "detections_source": detections.source, "devices_source": devices.source,
             },
         )
@@ -2001,10 +2032,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if state not in STATES:
             raise HTTPException(status_code=400, detail=f"invalid state {state}")
         # Site-scope the command: caller must be able to see the device's site.
-        if not p.sees_all:
+        if not _full_scope(p):
             dev = next((d for d in await devices.list_devices() if d["device_id"] == device_id), None)
-            if dev is None or not p.can_see(dev.get("site")):
-                raise HTTPException(status_code=403, detail="device not in your sites")
+            if dev is None or not _can_view_site(p, dev.get("site")):
+                raise HTTPException(status_code=403, detail="device not in your sites/org")
         log.info("user=%s set_state device=%s state=%s", p.email, device_id, state)
         await auth.audit.record(actor=p.email, action="device_state", target=device_id,
                                 detail=state, ip=client_ip(request))
@@ -2166,7 +2197,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
              "prod_thr": {"stage1": 0.0, "stage2": 0.0, "corr": 0.2},
              "backends": [{"key": k, "label": v["label"]} for k, v in BACKENDS.items()],
              "replay_enabled": replay.enabled, "max_hours": cfg.replay_max_hours,
-             "det_last_hour": (await detections.count_recent()) if p.sees_all else None,
+             "det_last_hour": (await detections.count_recent()) if _full_scope(p) else None,
              "detections_source": detections.source, "devices_source": devices.source},
         )
 
@@ -2201,7 +2232,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         job = replay.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="no such job")
-        if not p.sees_all:
+        if not _full_scope(p):
             allowed = {d["device_id"] for d in await _allowed_replay_devices(p)}
             if job.device not in allowed:
                 raise HTTPException(status_code=403, detail="not your job")
