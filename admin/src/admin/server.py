@@ -439,10 +439,12 @@ _MODEL_NAMES = {
 _MODEL_RE = re.compile(r"SM-[A-Z]\d{3,4}")
 
 
-def _friendly_model(device_type):
+def _friendly_model(device_type, with_model=True):
     """Map a phone's raw deviceType ('<maker> <model>', e.g. 'samsung SM-G766U1')
-    to a common name ('Samsung Galaxy XCover7 Pro (SM-G766U1)'). Non-phone or
-    unknown values (e.g. 'ENSCO station') pass through unchanged."""
+    to a common name. with_model=True keeps the SKU in parens ('Samsung Galaxy
+    XCover7 Pro (SM-G766U1)') — for the SOH tooltip; with_model=False gives the
+    clean recognizable name ('Samsung Galaxy XCover7 Pro') — for the Sensors table.
+    Non-phone or unknown values (e.g. 'ENSCO station') pass through unchanged."""
     s = str(device_type or "").strip()
     if not s:
         return None
@@ -454,7 +456,7 @@ def _friendly_model(device_type):
         return s                                  # unknown model -> raw string
     maker = (s[:m.start()].strip().title() or "Samsung")
     raw = s[m.start():].split()[0]                # full model token, e.g. SM-G766U1
-    return f"{maker} {name} ({raw})"
+    return f"{maker} {name} ({raw})" if with_model else f"{maker} {name}"
 
 
 # GANON edge-config keys the phone reports in SoH (present only when the detector
@@ -1035,6 +1037,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             s["network_type"] = d.get("network_type")
             s["app_version"] = d.get("app_version")
             s["device_type"] = d.get("device_type")
+            # Recognizable model name for the Sensors table (raw SKU kept on hover):
+            # "samsung SM-G950U1" -> "Samsung Galaxy S8"; unknown/gov pass through.
+            s["device_model"] = _friendly_model(d.get("device_type"), with_model=False)
             s["lat"] = d.get("lat") if d.get("lat") is not None else s.get("lat")
             s["lon"] = d.get("lon") if d.get("lon") is not None else s.get("lon")
             s["altitude"] = d.get("altitude") if d.get("altitude") is not None else s.get("altitude")
