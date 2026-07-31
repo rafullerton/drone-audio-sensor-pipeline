@@ -77,6 +77,46 @@ def filter_by_site(rows: list[dict], principal, *, key: str = "site") -> list[di
     return [r for r in rows if r.get(key) in allowed]
 
 
+# ── Orgs — a site's owning organization (branch / tenant) ─────────────────────
+# Phase-1 identity layer: a user's ``allowed_orgs`` scopes what they can see, and
+# (later) per-org pipeline routing/reporting keys off the same map. 1:N — a site
+# belongs to exactly one org. See docs/RBAC_ABAC_KEYCLOAK_DESIGN.md §14. This is
+# the org MAP + read-time helpers only; NOT yet wired into detection routing.
+ALL_ORGS = "*"
+KNOWN_ORGS = ["Patrick", "Shaw", "Marine", "Jackalope"]
+DEFAULT_ORG = "Patrick"   # sites not explicitly mapped (US quad + unmapped) -> Patrick
+SITE_ORG = {
+    "Shaw": "Shaw",
+    "Camp Lejeune": "Marine",
+    # Jackalope = the OWA-ring / OCONUS gov feed. These are the CURRENT sites; a new
+    # OCONUS site is caught by the ring=="owa" rule in org_for (or add it here).
+    "Jordan": "Jackalope", "Israel": "Jackalope", "Kuwait": "Jackalope",
+    "Germany": "Jackalope", "Saudi Arabia": "Jackalope",
+    "Palestinian Territories": "Jackalope",
+}
+
+
+def org_for(site: str | None = None, ring: str | None = None) -> str:
+    """The org that owns a (normalized) site. Explicit map first; any OWA-ring site
+    -> Jackalope; everything else -> DEFAULT_ORG (Patrick, the catch-all)."""
+    if site and site in SITE_ORG:
+        return SITE_ORG[site]
+    if (ring or "").lower() == "owa":
+        return "Jackalope"
+    return DEFAULT_ORG
+
+
+def filter_by_org(rows: list[dict], principal, *, site_key: str = "site") -> list[dict]:
+    """Drop rows whose owning org the principal can't see. A principal with
+    ``allowed_orgs == ["*"]`` (the default — no org restriction) sees everything.
+    Org is derived from each row's (already-normalized) site via ``org_for`` — no
+    stored org field required. Mirrors ``filter_by_site``; NOT yet wired into views."""
+    if principal is None or getattr(principal, "sees_all_orgs", True):
+        return rows
+    allowed = set(principal.allowed_orgs)
+    return [r for r in rows if org_for(r.get(site_key)) in allowed]
+
+
 def normalize_site(site: str | None = None, device_id: str | None = None,
                    origin: str | None = None) -> str:
     d = (device_id or "").upper()

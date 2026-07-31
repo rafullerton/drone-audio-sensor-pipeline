@@ -40,6 +40,11 @@ ROLE_PERMS: dict[str, set[str]] = {
 SITE_SCOPED: set[str] = {            # subject to allowed_sites (Principal.can_see)
     "view", "export", "command", "locate", "set_capture_mode", "ota", "edit_config",
 }
+# ORG_SCOPED: subject to allowed_orgs (Principal.can_see_org). A site belongs to one
+# org, so anything site-scoped is also org-scoped. Phase-1 seam — authorize() checks
+# it only when an ``org`` is passed; no call site passes one yet, so behavior is
+# unchanged until org enforcement is wired in. See docs/RBAC_ABAC_KEYCLOAK_DESIGN.md §14.
+ORG_SCOPED: set[str] = set(SITE_SCOPED)
 ENTRA_ONLY: set[str] = {"manage_users"}   # requires an Entra (SSO) sign-in, not a local pw
 
 
@@ -57,13 +62,18 @@ def effective_permissions(p: Principal) -> list[str]:
     return [a for a in ACTIONS if a in ROLE_PERMS.get(p.role, set())]
 
 
-def authorize(p: Principal, action: str, *, site: str | None = None) -> Decision:
-    """Single decision point: may ``p`` perform ``action`` (on a resource at ``site``)?
+def authorize(p: Principal, action: str, *, site: str | None = None,
+              org: str | None = None) -> Decision:
+    """Single decision point: may ``p`` perform ``action`` (on a resource at
+    ``site`` / owned by ``org``)?
 
     Mirrors today's enforcement exactly, made explicit and testable:
       1. RBAC — the role must grant the action.
       2. ABAC (source) — ``manage_users`` requires an Entra sign-in.
       3. ABAC (site)  — a site-scoped resource must be in ``allowed_sites``.
+      4. ABAC (org)   — an org-scoped resource must be in ``allowed_orgs`` (Phase-1
+                        seam; only checked when an ``org`` is passed — no call site
+                        passes one yet, so behavior is unchanged).
     """
     if action not in ACTIONS:
         return Decision(False, f"unknown action '{action}'")
@@ -73,5 +83,7 @@ def authorize(p: Principal, action: str, *, site: str | None = None) -> Decision
         return Decision(False, f"'{action}' requires an Entra (SSO) sign-in; source is '{p.source}'")
     if action in SITE_SCOPED and site is not None and not p.can_see(site):
         return Decision(False, f"site '{site}' not in allowed_sites ({p.sites_label})")
-    scope = f" @ site '{site}'" if site else ""
+    if action in ORG_SCOPED and org is not None and not p.can_see_org(org):
+        return Decision(False, f"org '{org}' not in allowed_orgs ({p.orgs_label})")
+    scope = (f" @ site '{site}'" if site else "") + (f" [org '{org}']" if org else "")
     return Decision(True, f"role '{p.role}' grants '{action}'{scope}")
