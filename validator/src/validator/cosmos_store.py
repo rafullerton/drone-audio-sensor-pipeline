@@ -14,6 +14,8 @@ from __future__ import annotations
 import logging
 import time
 
+from .site_norm import normalize_site, org_for
+
 log = logging.getLogger("validator.cosmos")
 
 
@@ -94,6 +96,14 @@ class CosmosDetectionStore:
             # days. Overrides the container default explicitly.
             "ttl": self._cfg.ttl_for(origin),
         }
+        # Server-authoritative site + org (§14.7): the raw `site` is per-device and
+        # inconsistent ("ARGOS - Shaw AFB / …", "Patrick (phone 3)"), so normalize it
+        # the SAME way the admin does and derive the owning org, letting the admin
+        # query WHERE c.org = @org server-side. Derived from device_id/site, never
+        # device-sent. normalize_site/org_for are parity-guarded vs admin.
+        site_norm = normalize_site(doc["site"], doc["device_id"], origin)
+        doc["site_norm"] = site_norm
+        doc["org"] = org_for(site_norm)
         # Structured GANON payload (prob/stage numbers, band/platform, Features
         # blob) beyond the legacy correlation + detail string. Nested under
         # `ganon`, with a few scalars promoted top-level for cheap querying.
