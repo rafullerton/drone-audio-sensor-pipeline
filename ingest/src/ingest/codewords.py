@@ -56,6 +56,34 @@ SITE_ORG = {
     "Palestinian Territories": "Jackalope",
 }
 
+# ── Runtime site/org registry — MIRROR of admin/src/admin/site.py. Admin-created
+# sites arrive via the Redis hash `sites:registry` (all three copies read the SAME
+# hash so a new site routes end-to-end); the service app reads Redis and calls
+# load_site_registry() with plain dicts (this file stays import-free for the parity
+# guard). Hardcoded entries ALWAYS win. KEEP load_site_registry IDENTICAL across all
+# three copies — a drift is a cross-org leak (§14.3).
+_HARDCODED_CODEWORDS = dict(SITE_CODEWORDS)
+_HARDCODED_SITE_ORG = dict(SITE_ORG)
+_REGISTRY_ORGS: list = []
+
+
+def load_site_registry(sites: dict | None = None, orgs=None) -> None:
+    """Merge admin-created sites into SITE_CODEWORDS + SITE_ORG (hardcoded wins).
+    ``sites`` = {name: {"codeword":.., "org":..}}. Idempotent full refresh: resets
+    to the hardcoded baseline first, so a removed entry disappears on reload."""
+    global _REGISTRY_ORGS
+    SITE_CODEWORDS.clear(); SITE_CODEWORDS.update(_HARDCODED_CODEWORDS)
+    SITE_ORG.clear(); SITE_ORG.update(_HARDCODED_SITE_ORG)
+    _REGISTRY_ORGS = sorted({o for o in (orgs or []) if o})
+    for name, info in (sites or {}).items():
+        if not name or name in _HARDCODED_CODEWORDS or name in _HARDCODED_SITE_ORG:
+            continue  # never override a hardcoded site
+        info = info or {}
+        if info.get("codeword"):
+            SITE_CODEWORDS[name] = info["codeword"]
+        if info.get("org"):
+            SITE_ORG[name] = info["org"]
+
 
 def org_for(site: str | None = None, ring: str | None = None) -> str:
     """The org that owns a (normalized) site. Explicit map first; any OWA-ring site

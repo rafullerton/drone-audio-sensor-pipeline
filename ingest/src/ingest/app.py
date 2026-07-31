@@ -21,6 +21,7 @@ import time
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
+from . import codewords
 from .config import Config
 from .detections import DetectionWriter
 from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
@@ -73,6 +74,14 @@ def create_app(
             format="%(asctime)s %(levelname)s %(name)s %(message)s",
         )
         await sink.connect()
+        # Admin-created sites (Redis `sites:registry`) must route through the edge
+        # stamping path exactly like a hardcoded site — else a new site's bursts get
+        # the wrong site/org. Block the first request on an initial load, then watch.
+        import redis.asyncio as aioredis
+        app.state.site_registry_redis = aioredis.from_url(cfg.redis_url, decode_responses=True)
+        await _load_site_registry(app.state.site_registry_redis)
+        app.state.site_registry_task = asyncio.create_task(
+            _site_registry_sweep(app.state.site_registry_redis))
         # Gov stations get their SoH into sensors:soh from the blob receiver (they
         # have no signed /v1/soh), so nothing wrote their HISTORY docs and the
         # admin's history panels were empty for the whole OCONUS fleet. Sweep the
@@ -80,6 +89,34 @@ def create_app(
         # history lives beside the phone docs with the same schema/idempotent ids.
         if soh_history is not None:
             app.state.gov_soh_task = asyncio.create_task(_gov_soh_sweep())
+
+    async def _load_site_registry(client) -> None:
+        """Merge the admin-created `sites:registry` into the in-process site maps so
+        an admin-added site routes here like a hardcoded one. Best-effort: on any
+        failure the hardcoded baseline stays in force (never blocks ingest)."""
+        try:
+            raw = await client.hgetall("sites:registry")
+            sites: dict = {}
+            for name, blob in (raw or {}).items():
+                try:
+                    sites[name] = json.loads(blob)
+                except (TypeError, ValueError):
+                    continue  # skip a corrupt row, keep the rest
+            orgs = sorted(await client.smembers("sites:registry:orgs") or [])
+            codewords.load_site_registry(sites, orgs)
+        except Exception as exc:  # noqa: BLE001 — registry is additive; degrade safe
+            logging.getLogger("ingest.site_registry").warning(
+                "site registry load failed: %s", exc)
+
+    async def _site_registry_sweep(client) -> None:
+        """Re-read the registry every 120s so an admin-created site propagates to a
+        long-running ingest replica without a redeploy. Each replica keeps its own
+        in-process copy from the shared hash — read-only, idempotent, no lock."""
+        log = logging.getLogger("ingest.site_registry")
+        log.info("site registry watcher up (120s cadence)")
+        while True:
+            await asyncio.sleep(120)
+            await _load_site_registry(client)
 
     async def _gov_soh_sweep() -> None:
         import redis.asyncio as aioredis
@@ -120,6 +157,15 @@ def create_app(
         task = getattr(app.state, "gov_soh_task", None)
         if task is not None:
             task.cancel()
+        reg_task = getattr(app.state, "site_registry_task", None)
+        if reg_task is not None:
+            reg_task.cancel()
+        reg_redis = getattr(app.state, "site_registry_redis", None)
+        if reg_redis is not None:
+            try:
+                await reg_redis.aclose()
+            except Exception:  # noqa: BLE001
+                pass
         await sink.close()
 
     @app.get("/healthz")

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from . import site_norm
 from .config import Config
 from .consumer import Candidate, CandidateConsumer
 from .cosmos_store import CosmosDetectionStore
@@ -36,6 +37,8 @@ class Validator:
         # a contiguous previous burst is prepended so GANON scores ~window_bursts
         # x 5 s instead of one 5 s candidate. Small (one 5 s int16 array/device).
         self._prev_burst: dict[str, tuple[int, "object"]] = {}
+        self._reg_redis = None
+        self._reg_task: asyncio.Task | None = None
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -46,6 +49,39 @@ class Validator:
             self._validator.name, self._cfg.max_concurrency, self._cfg.cosmos.enabled,
         )
         await self._publish_config()
+        # Admin-created sites (Redis `sites:registry`) must stamp with the same
+        # site_norm/org here as ingest + admin. Load once before consuming, then
+        # refresh so a new site propagates to this long-running worker sans redeploy.
+        import redis.asyncio as aioredis
+        self._reg_redis = aioredis.from_url(self._cfg.redis.url, decode_responses=True)
+        await self._load_site_registry(self._reg_redis)
+        self._reg_task = asyncio.create_task(self._site_registry_sweep())
+
+    async def _load_site_registry(self, client) -> None:
+        """Merge admin-created `sites:registry` into the in-process site maps so a
+        new site stamps with the right site_norm/org — parity with ingest + admin.
+        Best-effort: on any failure the hardcoded baseline stays in force."""
+        import json
+        try:
+            raw = await client.hgetall("sites:registry")
+            sites: dict = {}
+            for name, blob in (raw or {}).items():
+                try:
+                    sites[name] = json.loads(blob)
+                except (TypeError, ValueError):
+                    continue  # skip a corrupt row, keep the rest
+            orgs = sorted(await client.smembers("sites:registry:orgs") or [])
+            site_norm.load_site_registry(sites, orgs)
+        except Exception as e:  # noqa: BLE001 — registry is additive; degrade safe
+            log.warning("site registry load failed: %s", e)
+
+    async def _site_registry_sweep(self) -> None:
+        """Re-read the registry every 120s (read-only, idempotent, no lock — each
+        replica keeps its own in-process copy of the shared hash)."""
+        log.info("site registry watcher up (120s cadence)")
+        while True:
+            await asyncio.sleep(120)
+            await self._load_site_registry(self._reg_redis)
 
     async def _publish_config(self) -> None:
         """Publish the live GANON config to Redis so the admin pipeline page can
@@ -157,6 +193,13 @@ class Validator:
             await asyncio.gather(*(self._validate(c) for c in cands), return_exceptions=True)
 
     async def close(self) -> None:
+        if self._reg_task is not None:
+            self._reg_task.cancel()
+        if self._reg_redis is not None:
+            try:
+                await self._reg_redis.aclose()
+            except Exception:  # noqa: BLE001
+                pass
         await self._consumer.close()
         await self._publisher.close()
         await self._cosmos.close()
