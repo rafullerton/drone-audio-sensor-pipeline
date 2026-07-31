@@ -422,3 +422,86 @@ The lightweight [`admin/src/admin/authz.py`](../admin/src/admin/authz.py) + Auth
 simple version answers *"does role R with sites S do action A?"* today; this design keeps that
 call signature and swaps the body for **Keycloak identity + a real PDP + audit obligations**.
 The simple solution can ship first (immediate consolidation); this is its hardened successor.
+
+---
+
+## 14. Org / multi-site tenancy (e.g., Marine / USMC)
+
+A recurring need beyond per-site scoping: group **many sites under one org / service
+branch** ("Marine" → USMC) and give that org its **own detection flow and its own
+reporting**, while keeping authorization coherent. This section records the target
+shape and the decisions behind it. **Design only — nothing here is built.**
+
+### 14.1 Today
+There is **no org / tenant / branch concept** in the codebase. The user record
+([`auth/models.py`](../admin/src/admin/auth/models.py)) carries only `role`
+(`admin`/`viewer`) + `allowed_sites`. The data plane already partitions by
+**site → ring** — `stream_for_site()` ([`ingest/config.py`](../ingest/src/ingest/config.py))
+routes a burst to the OWA ring vs the quad ring by site membership. That seam is
+where an **org → ring** dimension hooks in.
+
+### 14.2 Target shape (decisions)
+
+| Layer | Decision | Mechanism |
+|---|---|---|
+| **Identity** | `org` attribute on the user (Marine → `org=USMC`), expands to that org's sites | new `org` field + an `org→sites` map; `filter_by_org` mirrors `filter_by_site`; in Keycloak a **"USMC" group → `org` claim** |
+| **Ingest routing** | Org sites route to their own ring | extend `stream_for_site` → e.g. `audio_bursts_usmc` (same pattern as today's quad/OWA split) |
+| **Detectors** (eventual) | **Own detectors per org** | dedicated `detector-usmc` + `validator-usmc` on the org ring → `detections_usmc` |
+| **Cosmos** | **Shared** `detections` container, `org`-tagged; isolation is **RBAC-only** | per-org validators upsert to the same container with `org=USMC` |
+| **Reporting** | **Different output per org** | `detections_usmc` → org-scoped `tak_publisher` → the org's own TAK/CoT feed + org-scoped admin views |
+
+### 14.3 Key implication — shared Cosmos makes RBAC the sole isolation control
+Because the detections store is shared, **RBAC is the only thing preventing
+cross-org detection leakage** (separate containers would fail *closed*; a shared
+container fails *open* if a filter regresses). Accepted trade for one store / one
+schema / one backup / lower cost — but it means:
+- `org` must be a **first-class ABAC attribute at the single PEP** (§6.1), **default-deny**,
+  and **tested** — the same rigor as the field-impact rules (§6.3).
+- `org` is both a **subject** attribute (who) and a **resource** attribute (which flow):
+  the policy reads *"a USMC operator sees/acts only on `org=USMC` streams & detections."*
+- Every detection doc carries `org`; every org-scoped query is org-filtered at the PEP,
+  not by container boundary.
+
+### 14.4 Scaling rationale — org is also the shard key
+Splitting flows by org is not only isolation; it is the **horizontal-scale path**, so
+the "own detectors eventually" plan and the "we'll outgrow one stream" plan are the
+**same move**:
+
+- A single `audio_bursts` stream is **validated to ~1,000 sensors** (~200 bursts/s on
+  Redis P1 6 GB, zero evictions, ~1.2 s p50 at saturation — see
+  [STRESS_TEST_1K.md](STRESS_TEST_1K.md)). It **breaks down around ~2,000** — the
+  stress-test doc's own *"clustering path for 2k+."*
+- The wall is **Redis bandwidth × consumer fan-out**, not CPU: `audio_bursts` has
+  **5–6 consumer groups** (voice-filter, detector, detector-16k, resampler, archiver,
+  +Specter) that each re-read every entry, so effective egress ≈
+  `(sensors/5) × ~60 KB × ~6` → ~72 MB/s at 1k, ~144 MB/s at 2k (over a single node).
+  A secondary wall is **retention** (`MAXLEN / bursts-per-s` shrinks as the fleet grows;
+  when the window drops below a consumer's worst-case lag, unread bursts trim = silent loss).
+- **The multiplier is the fan-out, not the sensor count.** Sharding `audio_bursts` into
+  `audio_bursts_usmc` + `audio_bursts_<other>` puts a fraction of the sensors **and** a
+  fraction of the fan-out on each stream — so **per-org rings roughly double headroom per
+  split** while delivering the tenancy separation. Org is a natural shard key.
+
+### 14.5 Two-phase path (non-breaking)
+1. **Logical first** — add `org` to the user model + `org→sites` map; tag bursts &
+   detections with `org` through the **shared** detectors; stand up org-scoped
+   `detections_<org>` reporting streams + org-scoped RBAC/TAK. Delivers **distinct
+   reporting immediately**, cheaply; Cosmos stays shared + `org`-tagged.
+2. **Physical detectors later** — route the org onto its own ring + dedicated
+   `detector-<org>` / `validator-<org>` when compute isolation or scale past ~1–2k
+   demands it. The Cosmos + RBAC model is **unchanged** across both phases.
+
+### 14.6 Worked example — "Camp Lejeune as a Marine site"
+- **Today.** Camp Lejeune is identifiable as a **site** the standard way — add a row to
+  `SITE_CODEWORDS` ([`admin/site.py`](../admin/src/admin/site.py)) + the parity-guarded
+  [`ingest/codewords.py`](../ingest/src/ingest/codewords.py), with its own device-id
+  codeword prefix. What the pipeline **honors today is per-*site* RBAC**: a user with
+  `allowed_sites=["Camp Lejeune"]` sees only its sensors/detections. There is **no "Marine"
+  grouping** and **no separate Marine flow** — as a US site it rides the shared quad ring
+  like everyone else (`validator="Phantom"`, one `detections` store, one TAK feed). If
+  "Marine" spans several bases, today you must **list every base** in `allowed_sites`.
+- **Under §14.** Camp Lejeune becomes one member of `org=USMC` (`org→sites: USMC → [Camp
+  Lejeune, …]`). A Marine user gets `org=USMC` (not a hand-listed site set); ingest routes
+  USMC sites to `audio_bursts_usmc`; eventually `detector-usmc`/`validator-usmc` confirm into
+  the **shared** Cosmos tagged `org=USMC`; and USMC reporting goes to its **own TAK feed**.
+  The pipeline **honors the org end-to-end** — routing, detection, and reporting.
