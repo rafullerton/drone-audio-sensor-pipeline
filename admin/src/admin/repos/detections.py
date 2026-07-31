@@ -40,13 +40,13 @@ class RedisStreamDetectionRepo:
         await self._client.ping()
         log.info("detections from redis stream %s", self._cfg.detections_stream)
 
-    async def recent(self, window_seconds: int | None = None) -> list[dict]:
+    async def recent(self, window_seconds: int | None = None, limit: int | None = None) -> list[dict]:
         assert self._client is not None
         w = self._cfg.recent_window_seconds if window_seconds is None else window_seconds
         cutoff = int((time.time() - w) * 1000) if w and w > 0 else 0  # 0 = all time
         # newest-first, bounded
         entries = await self._client.xrevrange(
-            self._cfg.detections_stream, count=self._cfg.recent_limit
+            self._cfg.detections_stream, count=int(limit or self._cfg.recent_limit)
         )
         out: list[dict] = []
         for _id, f in entries:
@@ -106,7 +106,7 @@ class CosmosDetectionRepo:
         self._container = db.get_container_client(self._cfg.cosmos_container)
         log.info("detections from cosmos %s/%s", self._cfg.cosmos_database, self._cfg.cosmos_container)
 
-    async def recent(self, window_seconds: int | None = None) -> list[dict]:
+    async def recent(self, window_seconds: int | None = None, limit: int | None = None) -> list[dict]:
         # Window by Cosmos write time (_ts, epoch SECONDS) — when the detection was
         # confirmed — NOT captured_ms (replayed Shaw/QST audio carries historical
         # capture timestamps that hide it) and NOT confirmed_ms (only ~60% of docs
@@ -119,7 +119,7 @@ class CosmosDetectionRepo:
             "(NOT IS_DEFINED(c.kind) OR c.kind != 'voice')",
             "(NOT IS_DEFINED(c.model_name) OR c.model_name != 'ast')",
         ]
-        params = [{"name": "@limit", "value": self._cfg.recent_limit}]
+        params = [{"name": "@limit", "value": int(limit or self._cfg.recent_limit)}]
         if w and w > 0:
             clauses.insert(0, "c._ts >= @cutoff")
             params.append({"name": "@cutoff", "value": int(time.time() - w)})
