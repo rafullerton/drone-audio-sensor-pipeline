@@ -2264,7 +2264,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                 ip=client_ip(request))
         log.info("user=%s created site %s (%s / %s)", p.email, name, rec["codeword"], rec["org"])
         return RedirectResponse(
-            f"/pending?msg={quote_plus(name + ' → ' + rec['codeword'] + ' (' + rec['org'] + ')')}",
+            f"/pending?msg={quote_plus('site created: ' + name + ' → ' + rec['codeword'] + ' (' + rec['org'] + ')')}",
             status_code=303)
 
     @app.post("/pending/{kid}/approve")
@@ -2287,6 +2287,48 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 detail="otp_incident is a clone/replay flag — reject only, not approvable") from exc
         log.info("user=%s approved kid=%s -> %s", p.email, kid[:12], device_id)
         return RedirectResponse("/pending", status_code=303)
+
+    @app.post("/pending/approve-bulk")
+    async def pending_approve_bulk(request: Request, site: str = Form(...),
+                                   kids: list[str] = Form([])):
+        """Accept many pending phones to ONE site in a single action (fleet onboarding
+        — dozens can arrive at once). Each gets an auto-assigned <CODEWORD>-N id (no
+        per-phone name); otp_incident rows can't be selected and are skipped if posted.
+        One bad kid never aborts the batch. Site is re-checked against the caller's org
+        scope server-side (the dropdown is already scoped, this is defense in depth)."""
+        p = await require(request)
+        if not p.is_admin:
+            raise HTTPException(status_code=403, detail="admin only")
+        site = site.strip()
+        if not site:
+            return RedirectResponse("/pending?err=" + quote_plus("site required"), status_code=303)
+        if site not in _scope_sites(p):
+            return RedirectResponse("/pending?err=" + quote_plus(f"site outside your scope: {site}"),
+                                    status_code=303)
+        kids = [k for k in (kids or []) if k]
+        if not kids:
+            return RedirectResponse("/pending?err=" + quote_plus("no phones selected"), status_code=303)
+        ok: list[str] = []
+        failed = 0
+        for kid in kids:
+            try:
+                dev = await pending_repo.approve(kid, site, device_name="", by=p.email)
+                ok.append(dev)
+            except pending_repo.IncidentNotApprovable:
+                failed += 1   # clone/replay flag — never bulk-approvable
+            except Exception as e:  # noqa: BLE001 — one bad kid must not abort the batch
+                log.warning("bulk approve kid=%s failed: %s", kid[:12], e)
+                failed += 1
+        await auth.audit.record(actor=p.email, action="enroll_approve_bulk", target=site,
+                                detail=f"ok={len(ok)} failed={failed} of {len(kids)}",
+                                ip=client_ip(request))
+        log.info("user=%s bulk-approved %d/%d phones to %s (%d failed)",
+                 p.email, len(ok), len(kids), site, failed)
+        msg = f"accepted {len(ok)} phone(s) to {site}"
+        if failed:
+            msg += f"; {failed} skipped (incident/error)"
+        key = "err" if (failed and not ok) else "msg"
+        return RedirectResponse(f"/pending?{key}={quote_plus(msg)}", status_code=303)
 
     @app.post("/pending/{kid}/reject")
     async def pending_reject(request: Request, kid: str):
@@ -2379,74 +2421,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return [ALL_SITES]
         return [s.strip() for s in raw.split(",") if s.strip()]
 
-    @app.get("/users", response_class=HTMLResponse)
-    async def users_page(request: Request, error: str = "", notice: str = ""):
-        p = await require(request, admin=True)
-        users = await auth.store.list()
-        return templates.TemplateResponse(
-            request, "users.html",
-            {"cfg": cfg, "principal": p, "users": users, "known_sites": KNOWN_SITES,
-             "roles": [ROLE_ADMIN, ROLE_VIEWER], "error": error, "notice": notice,
-             "can_manage_users": (p.source == "entra"),
-             "detections_source": detections.source, "devices_source": devices.source},
-        )
-
-    @app.post("/users/upsert")
-    async def users_upsert(request: Request, email: str = Form(...), role: str = Form(ROLE_VIEWER),
-                           sites: str = Form(""), password: str = Form(""),
-                           entra_only: str = Form(""), disabled: str = Form("")):
-        p = await require(request, admin=True, entra=True)
-        email = email.lower().strip()
-        if role not in (ROLE_ADMIN, ROLE_VIEWER):
-            return RedirectResponse("/users?error=invalid+role", status_code=303)
-        is_entra = bool(entra_only)
-        is_disabled = bool(disabled)
-        # Self-protection: an admin can't lock themselves out.
-        if email == p.email and (is_disabled or role != ROLE_ADMIN):
-            return RedirectResponse("/users?error=cannot+demote+or+disable+yourself", status_code=303)
-        pw_hash = None
-        must_change = False
-        if not is_entra and password:
-            err = policy_error(password)
-            if err:
-                return RedirectResponse(f"/users?error=password+rejected:+{err.replace(' ', '+')}",
-                                        status_code=303)
-            from .auth.passwords import hash_password
-            pw_hash = hash_password(password)
-            must_change = True  # admin-set password is temporary; user resets it
-        user = User(email=email, role=role, allowed_sites=_sites_from_form(sites),
-                    password_hash=pw_hash, disabled=is_disabled, must_change_pw=must_change)
-        await auth.upsert_user(user, actor=p.email, ip=client_ip(request))
-        return RedirectResponse("/users?notice=saved+" + email, status_code=303)
-
-    @app.post("/users/{email}/password")
-    async def users_reset_password(request: Request, email: str, password: str = Form(...)):
-        p = await require(request, admin=True, entra=True)
-        err = policy_error(password)
-        if err:
-            return RedirectResponse(f"/users?error=password+rejected:+{err.replace(' ', '+')}",
-                                    status_code=303)
-        target = await auth.store.get(email)
-        if target is None:
-            return RedirectResponse("/users?error=no+such+user", status_code=303)
-        from .auth.passwords import hash_password
-        target.password_hash = hash_password(password)
-        target.must_change_pw = (email.lower() != p.email)  # force change unless resetting own
-        await auth.upsert_user(target, actor=p.email, ip=client_ip(request))
-        await auth.audit.record(actor=p.email, action="password_reset", target=email,
-                                ip=client_ip(request))
-        return RedirectResponse("/users?notice=password+reset+" + email, status_code=303)
-
-    @app.post("/users/{email}/delete")
-    async def users_delete(request: Request, email: str):
-        p = await require(request, admin=True, entra=True)
-        if email.lower() == p.email:
-            return RedirectResponse("/users?error=cannot+delete+yourself", status_code=303)
-        await auth.delete_user(email, actor=p.email, ip=client_ip(request))
-        return RedirectResponse("/users?notice=deleted+" + email, status_code=303)
+    @app.get("/users")
+    async def users_page_retired(request: Request):
+        """RETIRED. The old Users page was Entra-only, org-blind, and its edit form
+        silently reset a user's allowed_orgs to all-orgs. Its write routes are gone;
+        /user-admin (org-scoped) replaces it. Redirect stale bookmarks there."""
+        return RedirectResponse("/user-admin", status_code=308)
 
     # ---- /user-admin — ORG-SCOPED user administration (any admin) -------------
-    # A second, org-aware user page (the legacy /users stays Entra-only + org-blind).
+    # Replaces the retired /users (which was Entra-only + org-blind + org-stripping).
     # Every admin — incl. org-scoped LOCAL admins — may manage users WITHIN their
     # orgs here; a super-admin manages all. All writes re-check _can_manage_user, so
     # the org boundary can't be bypassed by posting a hand-crafted form.
@@ -2490,7 +2473,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def user_admin_upsert(request: Request, email: str = Form(...),
                                 role: str = Form(ROLE_VIEWER), orgs: list[str] = Form([]),
                                 sites: str = Form(""), password: str = Form(""),
-                                entra_only: str = Form(""), disabled: str = Form("")):
+                                disabled: str = Form("")):
         p = await require(request, admin=True)
         email = email.lower().strip()
         if not email:
@@ -2505,19 +2488,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         existing = await auth.store.get(email)
         if existing is not None and not _can_manage_user(p, existing):
             return _ua_redirect(f"{email} is outside your orgs", err=True)
-        is_entra = bool(entra_only)
         is_disabled = bool(disabled)
         # Self-protection: can't demote/disable/scope-out your own admin session.
         if email == p.email and (is_disabled or role != ROLE_ADMIN):
             return _ua_redirect("cannot demote or disable yourself", err=True)
+        # All accounts are LOCAL (no Entra here): a new user needs a password; an
+        # edit may leave it blank to keep the current one (upsert_user preserves it).
         pw_hash, must_change = None, False
-        if not is_entra and password:
+        if password:
             err = policy_error(password)
             if err:
                 return _ua_redirect("password rejected: " + err, err=True)
             from .auth.passwords import hash_password
             pw_hash = hash_password(password)
             must_change = True   # admin-set password is temporary
+        elif existing is None:
+            return _ua_redirect("password required for a new user", err=True)
         user = User(email=email, role=role,
                     allowed_sites=_sites_from_form(sites) or [ALL_SITES],
                     allowed_orgs=final_orgs, password_hash=pw_hash,
