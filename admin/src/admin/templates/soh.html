@@ -136,6 +136,12 @@
   const cardEls={}, buf={}, prevState={}, prevHealth={}, prevScr={}, prevAud={}, prevNet={};
   let airBuf=[], order=[], events=[], site="__pick__", sensor="", WIN=1*3600, lastAir=null, hoverT=null, sohtip=null;
   let staleDays=7, staleHidden=new Set();   // hide sensors whose last SoH is older than this (default 7d)
+  // Selection generation: bumped on every site/sensor/scope change. A slow SITE
+  // poll/backfill (e.g. 21-sensor OCONUS site) can still be in flight when the user
+  // picks a single sensor; without this guard the stale site response resolves last
+  // and re-widens `order` back to the whole site. poll()/backfill() capture selGen
+  // at request start and DISCARD their response if the selection has moved on.
+  let selGen=0;
   const VIEWS = {
     bt:  {label:'Battery temp',    get:p=>p.bt,  min:15,   max:60,  step:10,   amb:true, fmt:v=>v.toFixed(1)+'°'},
     dt:  {label:'Δ above ambient', get:p=>(p.bt!=null&&p.amb!=null)?+(p.bt-p.amb).toFixed(1):null, min:-6, max:16, step:5, zero:true, fmt:v=>(v>=0?'+':'')+v.toFixed(1)+'°'},
@@ -303,23 +309,27 @@
     for(const k in buf)delete buf[k]; airBuf=[]; order=[]; events=[]; lastN=-1;
     cardsRoot.innerHTML=(site==='__pick__')?'<div class="empty">Pick a site (or All sites), then optionally a sensor.</div>':''; relegend(); draw(); }
   // Fill the sensor dropdown from the site's full sensor list, preserving the
-  // selection. If the chosen sensor left the set (site change), reset to "all".
+  // Reflect the current selection (source of truth = the `sensor` global, set only
+  // by the dropdown handlers). NEVER mutate `sensor` here — a transient poll whose
+  // list momentarily omits the chosen sensor must not silently widen the graph back
+  // to the whole site. If the sensor is absent from this list, keep it selectable.
   function fillSensors(list){
     const sel=document.getElementById('sohsensor'); if(!sel) return;
-    const cur=list||[], sig=cur.join(','), keep=sel.value;
+    const cur=list||[], sig=cur.join(',');
     if(sel._sig!==sig){ sel._sig=sig;
       sel.innerHTML='<option value="">All sensors</option>'+cur.map(id=>`<option value="${id}">${id}</option>`).join('');
     }
-    sel.value = cur.includes(keep) ? keep : '';
-    if(sel.value!==sensor){ sensor=sel.value; }
+    if(sensor && !cur.includes(sensor)) sel.innerHTML += `<option value="${sensor}">${sensor}</option>`;
+    sel.value = sensor;
   }
   async function poll(){
     if(site==='__pick__') return;   // nothing selected yet — show the prompt
+    const gen=selGen;               // scope this request; ignore it if the selection moves on
     try{
       const url='/api/soh/status?site='+encodeURIComponent(site)+'&sensor='+encodeURIComponent(sensor);
       const res=await fetch(url,{credentials:'same-origin',cache:'no-store'});
-      if(res.redirected){location.reload();return;} if(!res.ok)return;
-      const j=await res.json(); const now=j.now;
+      if(res.redirected){location.reload();return;} if(!res.ok||gen!==selGen)return;
+      const j=await res.json(); if(gen!==selGen)return; const now=j.now;
       document.getElementById('clock').textContent=fmt(now);
       setAir('air-site', j.air);
       const wx=document.getElementById('wxsrc');
@@ -348,10 +358,11 @@
   }
   async function backfill(hours){   // pull decimated historic SOH for the current scope
     if(!site && !sensor) return;
+    const gen=selGen;               // discard a stale (slower, wider) response if the selection changed
     try{
       const res=await fetch('/api/soh/history?site='+encodeURIComponent(site)+'&sensor='+encodeURIComponent(sensor)+'&hours='+hours,{credentials:'same-origin',cache:'no-store'});
-      if(res.redirected){location.reload();return;} if(!res.ok)return;
-      const j=await res.json();
+      if(res.redirected){location.reload();return;} if(!res.ok||gen!==selGen)return;
+      const j=await res.json(); if(gen!==selGen)return;
       // Seed the site-air line from stored hourly ambient so it spans the window
       // (not just the live session); keep any live points newer than the history.
       if(j.air && j.air.length){
@@ -367,10 +378,10 @@
     }catch(e){ /* transient */ }
   }
   document.getElementById('sohview').addEventListener('change', e=>{ VIEW=VIEWS[e.target.value]||VIEWS.bt; lastN=-1; draw(); });
-  document.getElementById('sohsite').addEventListener('change', async e=>{ site=e.target.value; sensor=''; document.getElementById('sohsensor').value=''; resetView(); await poll(); await backfill(WIN/3600); });
-  document.getElementById('sohsensor').addEventListener('change', async e=>{ sensor=e.target.value; resetView(); await poll(); await backfill(WIN/3600); });
-  document.getElementById('sohwin').addEventListener('change', async e=>{ WIN=(+e.target.value)*3600; await backfill(WIN/3600); draw(); });
-  document.getElementById('sohstale').addEventListener('change', async e=>{ staleDays=+e.target.value||0; resetView(); await poll(); await backfill(WIN/3600); });
+  document.getElementById('sohsite').addEventListener('change', async e=>{ selGen++; site=e.target.value; sensor=''; document.getElementById('sohsensor').value=''; resetView(); await poll(); await backfill(WIN/3600); });
+  document.getElementById('sohsensor').addEventListener('change', async e=>{ selGen++; sensor=e.target.value; resetView(); await poll(); await backfill(WIN/3600); });
+  document.getElementById('sohwin').addEventListener('change', async e=>{ selGen++; WIN=(+e.target.value)*3600; await backfill(WIN/3600); draw(); });
+  document.getElementById('sohstale').addEventListener('change', async e=>{ selGen++; staleDays=+e.target.value||0; resetView(); await poll(); await backfill(WIN/3600); });
   // Admin-only: force a fresh high-accuracy GPS fix on one device (locate command).
   if(IS_ADMIN) cardsRoot.addEventListener('click', async ev=>{
     const b=ev.target.closest('.gpsbtn'); if(!b) return;
