@@ -5,8 +5,8 @@
     <div class="pill det">{{ count }} awaiting approval</div>
 </section>
 
-{% if flash %}<p class="empty" style="margin:0 0 1rem;border-left:3px solid #22c55e;padding-left:.6rem;color:#22c55e">Site created: <strong>{{ flash }}</strong></p>{% endif %}
-{% if flash_err %}<p class="empty" style="margin:0 0 1rem;border-left:3px solid #ef4444;padding-left:.6rem;color:#ef4444">Could not create site: {{ flash_err }}</p>{% endif %}
+{% if flash %}<p class="empty" style="margin:0 0 1rem;border-left:3px solid #22c55e;padding-left:.6rem;color:#22c55e">✓ {{ flash }}</p>{% endif %}
+{% if flash_err %}<p class="empty" style="margin:0 0 1rem;border-left:3px solid #ef4444;padding-left:.6rem;color:#ef4444">⚠ {{ flash_err }}</p>{% endif %}
 
 <section style="margin:0 0 1.5rem">
     <h2>Add a new site</h2>
@@ -65,14 +65,27 @@
     (Knox) phones auto-accept and never appear. <strong>Compare the readback code</strong>
     shown on the phone's kiosk screen before approving, then select its site.
     Select site and optionally type a device name suffix — blank = auto-assigned <code>&lt;CODEWORD&gt;-&lt;N&gt;</code> (the site's codeword, e.g. GRANITE = Patrick).
+    <strong>Onboarding a batch?</strong> Tick the checkboxes and use <em>Bulk accept</em> to send many phones to one site at once (each gets an auto id).
     All self-reported fields are <em>untrusted</em>.
 </p>
 
 <section>
     <h2>Pending ({{ pending|length }})</h2>
     {% if pending %}
+    <form id="bulkform" method="post" action="/pending/approve-bulk" onsubmit="return bulkConfirm()"
+          style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.2rem 0 .8rem;padding:.5rem .7rem;border:1px solid #334155;border-radius:6px">
+        <strong>Bulk accept</strong>
+        <span id="bulkcount" class="hint">0 selected</span> →
+        <select name="site" id="bulksite" required style="min-width:9rem">
+            <option value="" disabled selected>— site —</option>
+            {% for s in known_sites %}<option value="{{ s }}">{{ s }} ({{ site_codewords[s] }})</option>{% endfor %}
+        </select>
+        <button type="submit" id="bulkbtn" disabled>Accept selected → site</button>
+        <span class="hint">ids auto-assign &lt;CODEWORD&gt;-N (no per-phone name)</span>
+    </form>
     <table>
         <thead><tr>
+            <th><input type="checkbox" id="selall" onclick="toggleAll(this)" title="select all approvable"></th>
             <th>First seen</th>
             <th title="compare this against the code on the phone's screen">Readback</th>
             <th title="self-reported — untrusted">Device</th>
@@ -86,6 +99,7 @@
         <tbody>
         {% for r in pending %}
         <tr>
+            <td>{% if r.reason != 'otp_incident' %}<input type="checkbox" class="pk" name="kids" value="{{ r.kid }}" form="bulkform" onclick="updateCount()">{% endif %}</td>
             <td>{% if r.first_seen %}{{ (r.first_seen * 1000) | ms }}{% else %}—{% endif %}</td>
             <td><code>{{ r.readback or '—' }}</code></td>
             <td>{{ r.model or r.device_id or '—' }}</td>
@@ -127,4 +141,25 @@
     <p class="empty">No phones awaiting approval.</p>
     {% endif %}
 </section>
+
+<script>
+  function _pk() { return Array.prototype.slice.call(document.querySelectorAll('.pk')); }
+  function updateCount() {
+    var n = _pk().filter(function (c) { return c.checked; }).length;
+    var lbl = document.getElementById('bulkcount'); if (lbl) lbl.textContent = n + ' selected';
+    var btn = document.getElementById('bulkbtn'); if (btn) btn.disabled = (n === 0);
+    var all = document.getElementById('selall');
+    if (all) { var tot = _pk().length; all.checked = (tot > 0 && n === tot); all.indeterminate = (n > 0 && n < tot); }
+  }
+  function toggleAll(cb) { _pk().forEach(function (c) { c.checked = cb.checked; }); updateCount(); }
+  function bulkConfirm() {
+    var n = _pk().filter(function (c) { return c.checked; }).length;
+    if (n === 0) { alert('Select at least one phone to accept.'); return false; }
+    var sel = document.getElementById('bulksite'), site = sel ? sel.value : '';
+    if (!site) { alert('Pick a site for the selected phones.'); return false; }
+    return confirm('Accept ' + n + ' phone(s) to ' + site + '?\n'
+      + 'Each gets an auto-assigned <CODEWORD>-N id. Confirm the readbacks match the phone screens.');
+  }
+  document.addEventListener('DOMContentLoaded', updateCount);
+</script>
 {% endblock %}

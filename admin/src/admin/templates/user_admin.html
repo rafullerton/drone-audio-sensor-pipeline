@@ -19,8 +19,7 @@
         {% for u in users %}
             <tr data-email="{{ u.email }}" data-role="{{ u.role }}"
                 data-orgs="{{ '*' if '*' in u.allowed_orgs else u.allowed_orgs|join(',') }}"
-                data-sites="{{ '*' if '*' in u.allowed_sites else u.allowed_sites|join(', ') }}"
-                data-entra="{{ 0 if u.is_local else 1 }}">
+                data-sites="{{ '*' if '*' in u.allowed_sites else u.allowed_sites|join(', ') }}">
                 <td>{{ u.email }}</td>
                 <td>{{ u.role }}</td>
                 <td>{{ 'all' if '*' in u.allowed_orgs else (u.allowed_orgs|join(', ') or '—') }}</td>
@@ -87,10 +86,9 @@
         <label>Sites <span class="hint">comma list (e.g. {{ scope_sites|join(', ') }}) or <code>*</code> for all (within the granted orgs)</span>
             <input type="text" name="sites" id="ua_sites" placeholder="* (all sites in the orgs)">
         </label>
-        <label>Password <span class="hint">local users only; ≥14 chars, temporary (user resets at first login)</span>
+        <label>Password <span class="hint">≥14 chars, temporary (user resets at first login). Required for a new user; leave blank when editing to keep the current one.</span>
             <input type="password" name="password" id="ua_password" autocomplete="new-password">
         </label>
-        <label class="check"><input type="checkbox" name="entra_only" id="ua_entra" value="1"> Entra user (SSO, no local password)</label>
         <label class="check"><input type="checkbox" name="disabled" id="ua_disabled" value="1"> Locked (sign-in disabled)</label>
         <button type="submit">Save user</button>
         <button type="button" class="secondary" onclick="resetForm()">Clear</button>
@@ -110,7 +108,6 @@
     document.getElementById('ua_role').value = tr.getAttribute('data-role');
     document.getElementById('ua_sites').value = tr.getAttribute('data-sites');
     document.getElementById('ua_password').value = '';
-    document.getElementById('ua_entra').checked = tr.getAttribute('data-entra') === '1';
     _setOrgs(tr.getAttribute('data-orgs'));
     document.getElementById('edithdr').textContent = 'Update ' + tr.getAttribute('data-email');
     document.getElementById('uaform').scrollIntoView({behavior: 'smooth', block: 'center'});
