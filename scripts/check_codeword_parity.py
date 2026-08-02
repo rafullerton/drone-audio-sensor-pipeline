@@ -22,6 +22,7 @@ this guard keeps them honest.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import pathlib
 import sys
@@ -73,6 +74,16 @@ def load(name: str, path: pathlib.Path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def ast_dict(path: pathlib.Path, name: str) -> dict:
+    """Extract a top-level dict literal ``name`` from a file via AST — without
+    importing it (admin/server.py pulls the whole admin dependency graph)."""
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise SystemExit(f"{name} not found in {path}")
 
 
 def main() -> int:
@@ -171,8 +182,20 @@ def main() -> int:
             if getattr(mods[n], "SITE_ORG") != baseline_org[n]:
                 errors.append(f"[registry] {n}: SITE_ORG not restored after empty reload")
 
+    # 5. Known-kit monitor->station map: ingest.soh_history.KNOWN_KIT must mirror the
+    #    gov_id column of admin.server._RD_MATCH (bench -> (gov_id, region)). A drift
+    #    attributes a Bench/Gauger monitor's SoH to the wrong sensor (or misses it).
+    try:
+        rd = ast_dict(ROOT / "admin" / "src" / "admin" / "server.py", "_RD_MATCH")
+        kit = ast_dict(ROOT / "ingest" / "src" / "ingest" / "soh_history.py", "KNOWN_KIT")
+        expect = {bench: gm[0] for bench, gm in rd.items()}
+        if kit != expect:
+            errors.append(f"KNOWN_KIT != admin _RD_MATCH gov map: ingest={kit} admin={expect}")
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"known-kit parity check failed: {e}")
+
     if errors:
-        print("DRIFT: site normalization / org mapping disagrees across services",
+        print("DRIFT: site normalization / org / known-kit mapping disagrees across services",
               file=sys.stderr)
         for e in errors[:40]:
             print(f"  {e}", file=sys.stderr)
@@ -180,8 +203,8 @@ def main() -> int:
             print(f"  … and {len(errors) - 40} more", file=sys.stderr)
         return 1
 
-    print(f"OK: site_norm + org + registry in sync across {len(SOURCES)} services "
-          f"({len(getattr(mods[ref], 'SITE_CODEWORDS'))} sites, "
+    print(f"OK: site_norm + org + registry + known-kit in sync across {len(SOURCES)} "
+          f"services ({len(getattr(mods[ref], 'SITE_CODEWORDS'))} sites, "
           f"{len(VECTOR)} vectors, {len(set(org_inputs))} org inputs)")
     return 0
 

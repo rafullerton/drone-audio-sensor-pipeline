@@ -27,6 +27,7 @@ from .detections import DetectionWriter
 from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
 from .redis_sink import RedisSink, ReplayRejected
 from .registry import CachedKeyResolver
+from .soh_history import KNOWN_KIT, monitor_soh_docs
 from .verify import BurstVerifier, VerificationError
 
 log = logging.getLogger("ingest.app")
@@ -146,8 +147,23 @@ def create_app(
                         await asyncio.to_thread(soh_history.write, dev, d)
                         last[dev] = int(ts)
                         wrote += 1
+                    # Monitor-attributed SoH: a sensor that reports no self-SoH (an MV
+                    # station) gets its health from a co-located Gauger — admin pairs
+                    # them in `sensors:pairing`. Write the Gauger's SoH to the STATION's
+                    # history so every sensor (not just self-reporters) has SoH, and its
+                    # archive manifest embeds it. Keyed sensor<-monitor so a station that
+                    # ALSO self-reports keeps both sources.
+                    pairs = await client.hgetall("sensors:pairing")
+                    for sensor_id, doc in monitor_soh_docs(raw, pairs, KNOWN_KIT):
+                        ts = int(doc["captured_ms"])
+                        key = f"{sensor_id}<-{doc['monitor_id']}"
+                        if last.get(key) == ts:
+                            continue
+                        await asyncio.to_thread(soh_history.write, sensor_id, doc)
+                        last[key] = ts
+                        wrote += 1
                     if wrote:
-                        log.info("gov SoH history: %d station heartbeats", wrote)
+                        log.info("gov SoH history: %d station+monitor heartbeats", wrote)
             except Exception as exc:  # noqa: BLE001 — sweeper must never die
                 log.warning("gov SoH sweep failed: %s", exc)
             await asyncio.sleep(60)
