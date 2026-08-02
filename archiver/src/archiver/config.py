@@ -93,6 +93,17 @@ class CatalogConfig:
     # Sim catalog docs self-expire (their blobs delete at ~48h); prod docs
     # persist as long as the audio (no TTL). 0 => no per-doc TTL.
     sim_ttl_seconds: int = field(default_factory=lambda: _env_int("CATALOG_SIM_TTL_SECONDS", 172800))
+    # SoH embed: at flush, read the sensor's SoH heartbeats for the hour from the
+    # `soh_history` container (same DB) and embed EVERY record into the manifest, so
+    # an archived hour is self-describing — a cross-cloud blob copy carries the SoH
+    # to refill a pipeline, and the audio's retention (not soh_history's Cosmos TTL)
+    # governs how long the SoH survives. Single-partition range query on device_id.
+    soh_history_container: str = field(default_factory=lambda: _env("COSMOS_SOH_HISTORY_CONTAINER", "soh_history"))
+    soh_embed_enabled: bool = field(
+        default_factory=lambda: _env("SOH_EMBED_ENABLED", "true").lower() in {"1", "true", "yes"})
+    # Safety cap on embedded heartbeats per hour (a misconfigured sub-second SoH
+    # interval could otherwise bloat a manifest). A hit is LOGGED, never silent.
+    soh_max_records: int = field(default_factory=lambda: _env_int("SOH_MAX_RECORDS", 10000))
 
 
 @dataclass
