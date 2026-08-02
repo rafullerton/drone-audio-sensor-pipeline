@@ -2574,9 +2574,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/flyby-review", response_class=HTMLResponse)
     async def flyby_review_page(request: Request):
         p = await require(request, admin=True)
-        # Embed a light summary (no track/segments — fetched per-flyby on select).
-        summ = [{k: v for k, v in fb.items() if k not in ("track", "segments")}
-                for fb in _flyby.load_flybys()]
+        # Only show flybys that have sensors here — a flyby with no recorded audio at
+        # its site (e.g. the April flights, which predate this pipeline) has nothing to
+        # compare against, so it's not useful on this page. Embed a light summary
+        # (no track/segments — fetched per-flyby on select).
+        summ = []
+        for fb in _flyby.load_flybys():
+            try:
+                keep = bool(await flyby_audio.sensors_for(fb))
+            except Exception as e:  # noqa: BLE001 — fail open, don't hide on a query error
+                log.warning("flyby sensor-availability check failed for %s: %s", fb.get("id"), e)
+                keep = True
+            if keep:
+                summ.append({k: v for k, v in fb.items() if k not in ("track", "segments")})
         return templates.TemplateResponse(request, "flyby_review.html", {
             "cfg": cfg, "principal": p, "no_auto_refresh": True,
             "map_cfg": _map_cfg(), "flybys": summ,
