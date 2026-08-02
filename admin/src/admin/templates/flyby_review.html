@@ -1,0 +1,230 @@
+{% extends "base.html" %}
+{% block title %}Flyby Review · Drone Sensor Admin{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<style>
+  .fr-wrap { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
+  .fr-side { width:320px; flex:0 0 320px; display:flex; flex-direction:column; gap:10px; }
+  .fr-mapwrap { flex:1 1 520px; min-width:420px; }
+  #frmap { height:600px; border:1px solid var(--line); border-radius:12px; }
+  .fr-card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .fr-card h3 { margin:0 0 6px; font-size:13px; color:var(--text); }
+  .fr-row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:5px 0; }
+  .fr-row label.lbl { color:var(--dim); font-size:12px; min-width:52px; }
+  .fr-btn { background:#1e2a44; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 10px; cursor:pointer; font-size:12.5px; }
+  .fr-btn:hover { background:#26365a; }
+  .fr-btn:disabled { opacity:.45; cursor:default; }
+  .fr-sel, .fr-file { background:#0f1626; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font-size:12.5px; max-width:100%; }
+  #frscrub { width:100%; }
+  .fr-time { font-variant-numeric:tabular-nums; font-size:15px; color:var(--text); }
+  .fr-legend span { display:inline-flex; align-items:center; gap:5px; margin-right:12px; font-size:12px; color:var(--dim); }
+  .fr-dot { width:11px; height:11px; border-radius:50%; display:inline-block; }
+  .fr-note { font-size:11.5px; color:var(--dim); }
+  .fr-warn { color:#fbbf24; font-size:12px; }
+  .fr-err  { color:#ef4444; font-size:12px; }
+  .fr-ok   { color:#22c55e; font-size:12px; }
+  .fr-active { color:#38bdf8; font-weight:600; }
+</style>{% endblock %}
+{% block content %}
+<h2 style="margin:.2rem 0 .6rem">Flyby Review <span class="fr-note">— known flybys (ground truth) vs. your detections</span></h2>
+
+{% if not flybys %}
+<p class="empty">No flybys loaded. Add a ground-truth CSV to <code>admin/src/admin/data/flybys/</code> (columns: <code>Sensor, StartTime(Z), EndTime(Z), Detection</code>; the date comes from the filename <code>MMDDYYYY</code>).</p>
+{% else %}
+<div class="fr-wrap">
+  <div class="fr-side">
+    <div class="fr-card">
+      <h3>Flyby</h3>
+      <select id="frpick" class="fr-sel" style="width:100%"></select>
+      <div class="fr-row" style="margin-top:8px">
+        <a id="frdl" class="fr-btn" href="#">⬇ CSV (this flyby)</a>
+        <a class="fr-btn" href="/api/flyby/all/csv">⬇ CSV (all)</a>
+      </div>
+      <div id="frinfo" class="fr-note" style="margin-top:6px"></div>
+    </div>
+
+    <div class="fr-card">
+      <h3>Playback</h3>
+      <div class="fr-row">
+        <button id="frplay" class="fr-btn" style="min-width:74px">▶ Play</button>
+        <button id="frreset" class="fr-btn">⏮ Reset</button>
+      </div>
+      <div class="fr-row">
+        <label class="lbl">Speed</label>
+        <select id="frspeed" class="fr-sel">
+          <option value="1">1×</option><option value="5">5×</option>
+          <option value="10">10×</option><option value="30" selected>30×</option>
+          <option value="60">60×</option><option value="120">120×</option>
+        </select>
+        <span class="fr-time" id="frclock">–</span>
+      </div>
+      <div class="fr-row"><input type="range" id="frscrub" min="0" max="1000" value="0"></div>
+      <div class="fr-row">
+        <label><input type="checkbox" id="frtrack" checked> show track</label>
+        <label><input type="checkbox" id="frlabels" checked> labels</label>
+      </div>
+      <div class="fr-legend" style="margin-top:6px">
+        <span><i class="fr-dot" style="background:#38bdf8"></i>ground truth</span>
+        <span><i class="fr-dot" style="background:#f59e0b"></i>your detections</span>
+        <span><i class="fr-dot" style="background:#5b6688"></i>sensor</span>
+      </div>
+    </div>
+
+    <div class="fr-card">
+      <h3>Compare your detections</h3>
+      <p class="fr-note">Upload a CSV or JSON with a <strong>station</strong> and a <strong>detection time</strong> (epoch ms/s or ISO‑8601). Extra fields are ignored; both layers play together.</p>
+      <div class="fr-row">
+        <input type="file" id="frfile" class="fr-file" accept=".csv,.json">
+        <button id="frupload" class="fr-btn">Upload</button>
+      </div>
+      <div id="frupmsg"></div>
+      <div class="fr-row"><button id="frclear" class="fr-btn" disabled>Clear overlay</button></div>
+    </div>
+  </div>
+
+  <div class="fr-mapwrap">
+    <div id="frmap"></div>
+  </div>
+</div>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script>
+(function () {
+  "use strict";
+  var MC = {{ map_cfg | tojson }};
+  var FLYBYS = {{ flybys | tojson }};
+  var SAT_URL="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  var GT="#38bdf8", UP="#f59e0b", SENS="#5b6688";
+  var FIRE_MS=2500;   // how long an uploaded point "pulses" around its timestamp
+
+  var map=L.map("frmap",{preferCanvas:true}).setView([MC.lat,MC.lon],MC.zoom);
+  var base=L.tileLayer(MC.tile_url,{attribution:MC.attribution,maxZoom:19}).addTo(map);
+  var sat=L.tileLayer(SAT_URL,{attribution:"Tiles © Esri",maxZoom:19});
+  L.control.layers({"Map":base,"Satellite":sat},{},{collapsed:true,position:"topright"}).addTo(map);
+  var sensorLayer=L.layerGroup().addTo(map), fireLayer=L.layerGroup().addTo(map),
+      upLayer=L.layerGroup().addTo(map), trackLayer=L.layerGroup().addTo(map), labelLayer=L.layerGroup().addTo(map);
+
+  var cur=null, uploaded=null, t0=0, t1=0, tcur=0, playing=false, raf=null, lastFrame=0;
+  var markers={};   // key -> circleMarker
+
+  function fmt(ms){ var d=new Date(ms); return d.toISOString().substr(11,8)+"Z"; }
+  function speed(){ return +document.getElementById("frspeed").value||30; }
+
+  // ---- select + load a flyby ------------------------------------------------
+  var pick=document.getElementById("frpick");
+  FLYBYS.forEach(function(f,i){ var o=document.createElement("option"); o.value=f.id; o.textContent=f.label; pick.appendChild(o); });
+
+  function loadFlyby(id){
+    cur=FLYBYS.filter(function(f){return f.id===id;})[0]||FLYBYS[0];
+    document.getElementById("frdl").href="/api/flyby/"+encodeURIComponent(cur.id)+"/csv";
+    drawSensors();
+    fitAndFrameTime();
+    render();
+    var un=cur.unlocated&&cur.unlocated.length?(" · "+cur.unlocated.length+" sensor(s) without a position omitted"):"";
+    document.getElementById("frinfo").innerHTML=cur.sensors.length+" sensor(s) · "
+      +fmt(cur.start_ms)+"–"+fmt(cur.end_ms)+(cur.detections.length?(" · "+cur.detections.join(", ")):"")+un;
+  }
+
+  function drawSensors(){
+    sensorLayer.clearLayers(); labelLayer.clearLayers(); markers={};
+    cur.sensors.forEach(function(s){
+      markers[s.sensor]=L.circleMarker([s.lat,s.lon],{radius:6,color:SENS,weight:1.5,fillColor:SENS,fillOpacity:.85}).addTo(sensorLayer);
+      L.marker([s.lat,s.lon],{icon:L.divIcon({className:"",html:'<div style="font:600 10px sans-serif;color:#c7d2e5;text-shadow:0 0 3px #000;transform:translate(9px,-8px);white-space:nowrap">'+s.sensor+'</div>',iconSize:[0,0]})}).addTo(labelLayer);
+    });
+    labelLayer.eachLayer(function(l){}); toggleLabels();
+  }
+  function toggleLabels(){ var on=document.getElementById("frlabels").checked; map[on?"addLayer":"removeLayer"](labelLayer); }
+
+  function fitAndFrameTime(){
+    var pts=cur.sensors.map(function(s){return [s.lat,s.lon];});
+    if(uploaded) uploaded.detections.forEach(function(d){ if(d.located) pts.push([d.lat,d.lon]); });
+    if(pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.35), {maxZoom:16});
+    t0=cur.start_ms; t1=cur.end_ms;
+    if(uploaded){ t0=Math.min(t0,uploaded.span.start_ms); t1=Math.max(t1,uploaded.span.end_ms); }
+    if(t1<=t0) t1=t0+1000;
+    tcur=t0;
+  }
+
+  // ---- render current time --------------------------------------------------
+  function render(){
+    fireLayer.clearLayers(); upLayer.clearLayers();
+    document.getElementById("frclock").textContent=fmt(tcur);
+    document.getElementById("frscrub").value=Math.round((tcur-t0)/(t1-t0)*1000);
+    // ground-truth fires: any sensor whose detection window contains tcur
+    var order=[];
+    cur.sensors.forEach(function(s){
+      var active=false, firstStart=Infinity;
+      s.windows.forEach(function(w){ if(w.start_ms<=tcur&&tcur<=w.end_ms) active=true; if(w.start_ms<firstStart) firstStart=w.start_ms; });
+      if(firstStart<=tcur) order.push({s:s,t:firstStart});
+      var m=markers[s.sensor]; if(m) m.setStyle({color:active?GT:SENS,fillColor:active?GT:SENS,radius:active?7:6});
+      if(active) pulse(fireLayer,[s.lat,s.lon],GT);
+    });
+    // inferred track: connect ground-truth sensors in first-fire order, up to tcur
+    trackLayer.clearLayers();
+    if(document.getElementById("frtrack").checked && order.length>1){
+      order.sort(function(a,b){return a.t-b.t;});
+      L.polyline(order.map(function(o){return [o.s.lat,o.s.lon];}),{color:GT,weight:2,opacity:.55,dashArray:"4 5"}).addTo(trackLayer);
+    }
+    // uploaded detections firing near tcur
+    if(uploaded){
+      uploaded.detections.forEach(function(d){
+        if(!d.located) return;
+        if(Math.abs(d.time_ms-tcur)<=FIRE_MS){ pulse(upLayer,[d.lat,d.lon],UP); }
+      });
+    }
+  }
+  function pulse(layer,ll,color){
+    var age=1; // static ring; animation handled by frame cadence
+    L.circleMarker(ll,{radius:15,color:color,weight:2,opacity:.9,fill:false}).addTo(layer);
+    L.circleMarker(ll,{radius:7,color:color,weight:1,fillColor:color,fillOpacity:.6}).addTo(layer);
+  }
+
+  // ---- playback loop --------------------------------------------------------
+  function frame(ts){
+    if(!playing) return;
+    if(!lastFrame) lastFrame=ts;
+    var dt=ts-lastFrame; lastFrame=ts;
+    tcur+=dt*speed();
+    if(tcur>=t1){ tcur=t1; render(); stop(); return; }
+    render();
+    raf=requestAnimationFrame(frame);
+  }
+  function play(){ if(playing) return; if(tcur>=t1) tcur=t0; playing=true; lastFrame=0; document.getElementById("frplay").textContent="⏸ Pause"; raf=requestAnimationFrame(frame); }
+  function stop(){ playing=false; if(raf) cancelAnimationFrame(raf); document.getElementById("frplay").textContent="▶ Play"; }
+
+  // ---- controls -------------------------------------------------------------
+  pick.addEventListener("change",function(e){ stop(); loadFlyby(e.target.value); });
+  document.getElementById("frplay").addEventListener("click",function(){ playing?stop():play(); });
+  document.getElementById("frreset").addEventListener("click",function(){ stop(); tcur=t0; render(); });
+  document.getElementById("frscrub").addEventListener("input",function(e){ stop(); tcur=t0+(t1-t0)*(+e.target.value/1000); render(); });
+  document.getElementById("frtrack").addEventListener("change",render);
+  document.getElementById("frlabels").addEventListener("change",toggleLabels);
+  document.getElementById("frspeed").addEventListener("change",function(){ lastFrame=0; });
+
+  // ---- upload detections ----------------------------------------------------
+  document.getElementById("frupload").addEventListener("click",async function(){
+    var f=document.getElementById("frfile").files[0], msg=document.getElementById("frupmsg");
+    if(!f){ msg.innerHTML='<span class="fr-warn">choose a .csv or .json file first</span>'; return; }
+    msg.innerHTML='<span class="fr-note">uploading…</span>';
+    var fd=new FormData(); fd.append("file",f);
+    try{
+      var res=await fetch("/api/flyby/upload",{method:"POST",body:fd,credentials:"same-origin"});
+      var j=await res.json();
+      if(!j.ok){ msg.innerHTML='<span class="fr-err">⚠ '+(j.error||"upload failed")+'</span>'; return; }
+      uploaded=j;
+      var w=(j.warnings||[]).map(function(x){return '<div class="fr-warn">• '+x+'</div>';}).join("");
+      msg.innerHTML='<span class="fr-ok">✓ '+j.count+' detection(s) loaded</span>'+w;
+      document.getElementById("frclear").disabled=false;
+      stop(); fitAndFrameTime(); render();
+    }catch(e){ msg.innerHTML='<span class="fr-err">upload error: '+e+'</span>'; }
+  });
+  document.getElementById("frclear").addEventListener("click",function(){
+    uploaded=null; document.getElementById("frclear").disabled=true;
+    document.getElementById("frupmsg").innerHTML=""; document.getElementById("frfile").value="";
+    stop(); fitAndFrameTime(); render();
+  });
+
+  loadFlyby(FLYBYS[0].id);
+})();
+</script>
+{% endif %}
+{% endblock %}

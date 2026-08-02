@@ -12,8 +12,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -2559,5 +2559,49 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return _ua_redirect(f"{email} is outside your orgs", err=True)
         await auth.delete_user(email, actor=p.email, ip=client_ip(request))
         return _ua_redirect("deleted " + email)
+
+    # ---- Flyby Review — known drone flybys (ground truth) vs uploaded detections
+    from . import flyby as _flyby
+
+    @app.get("/flyby-review", response_class=HTMLResponse)
+    async def flyby_review_page(request: Request):
+        p = await require(request, admin=True)
+        return templates.TemplateResponse(request, "flyby_review.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "map_cfg": _map_cfg(),
+            "flybys": _flyby.load_flybys(),   # full events (small) — embedded for playback
+            "detections_source": detections.source, "devices_source": devices.source,
+        })
+
+    @app.get("/api/flyby/{fid}", response_class=JSONResponse)
+    async def flyby_detail(request: Request, fid: str):
+        await require(request, admin=True)
+        e = _flyby.flyby_by_id(fid)
+        if e is None:
+            raise HTTPException(status_code=404, detail="no such flyby")
+        return JSONResponse(e)
+
+    @app.get("/api/flyby/{fid}/csv")
+    async def flyby_download(request: Request, fid: str):
+        await require(request, admin=True)
+        one = None if fid in ("all", "_all") else fid
+        if one and _flyby.flyby_by_id(one) is None:
+            raise HTTPException(status_code=404, detail="no such flyby")
+        return Response(
+            content=_flyby.flyby_csv(one), media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="flyby_{one or "all"}.csv"'})
+
+    @app.post("/api/flyby/upload", response_class=JSONResponse)
+    async def flyby_upload(request: Request, file: UploadFile = File(...)):
+        p = await require(request, admin=True)
+        raw = await file.read()
+        if len(raw) > 5_000_000:
+            return JSONResponse({"ok": False, "error": "file too large (> 5 MB)"}, status_code=413)
+        result = _flyby.parse_detection_upload(raw, file.filename or "")
+        await auth.audit.record(actor=p.email, action="flyby_upload",
+                                target=(file.filename or "?")[:48],
+                                detail=f"ok={result['ok']} count={result.get('count', 0)}",
+                                ip=client_ip(request))
+        return JSONResponse(result)
 
     return app
