@@ -182,12 +182,13 @@ class Archiver:
             )
             await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
             log.info(
-                "flushed %s %s: %d bursts (%d voice stripped) -> %d B (acked %d)",
+                "flushed %s %s: %d bursts (%d voice stripped) -> %d B, %d SoH (acked %d)",
                 bucket.origin,
                 f"{bucket.device_id}/{bucket.hour_key}",
                 len(bucket.bursts),
                 stripped,
                 len(flac),
+                (manifest.get("sensor_info") or {}).get("soh_record_count", 0),
                 len(bucket.msg_ids),
             )
 
