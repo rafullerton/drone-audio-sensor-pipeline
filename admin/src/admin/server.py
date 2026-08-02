@@ -2671,10 +2671,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         pos: dict[str, list] = {}
         cont = getattr(detections, "_container", None)
         if cont is not None:
+            # Bound to the flyby's map area too — else sensors that merely detected
+            # in the same time window elsewhere (e.g. OCONUS stations) leak in.
+            b, pad = fb["bbox"], 0.05
             q = ("SELECT c.device_id, c.lat, c.lon FROM c WHERE c.captured_ms>=@s AND c.captured_ms<=@e "
-                 "AND IS_DEFINED(c.lat) AND (NOT IS_DEFINED(c.kind) OR c.kind!='voice')")
+                 "AND c.lat>=@minlat AND c.lat<=@maxlat AND c.lon>=@minlon AND c.lon<=@maxlon "
+                 "AND (NOT IS_DEFINED(c.kind) OR c.kind!='voice')")
             params = [{"name": "@s", "value": int(fb["start_ms"]) - 2000},
-                      {"name": "@e", "value": int(fb["end_ms"]) + 2000}]
+                      {"name": "@e", "value": int(fb["end_ms"]) + 2000},
+                      {"name": "@minlat", "value": b["minlat"] - pad}, {"name": "@maxlat", "value": b["maxlat"] + pad},
+                      {"name": "@minlon", "value": b["minlon"] - pad}, {"name": "@maxlon", "value": b["maxlon"] + pad}]
             try:
                 async for d in cont.query_items(query=q, parameters=params):
                     dd, la, lo = d.get("device_id"), d.get("lat"), d.get("lon")
