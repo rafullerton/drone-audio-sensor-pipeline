@@ -102,7 +102,15 @@ def main() -> int:
     from azure.storage.blob import BlobServiceClient, ContentSettings, StandardBlobTier
 
     cred = DefaultAzureCredential()
-    blob = BlobServiceClient(BLOB_URL, credential=cred).get_container_client(CONTAINER)
+    # Blob: this account is accessed by account KEY, not AAD (the MI/user hold no
+    # Storage Blob Data role). Prefer a connection string in ARCHIVE_BLOB_CONN when
+    # set (the caller supplies their own key — nothing is stored here); else AAD.
+    conn = os.environ.get("ARCHIVE_BLOB_CONN")
+    if conn:
+        blob = BlobServiceClient.from_connection_string(conn).get_container_client(CONTAINER)
+    else:
+        blob = BlobServiceClient(BLOB_URL, credential=cred).get_container_client(CONTAINER)
+    # Cosmos: AAD (the caller's identity / MI holds Cosmos data access).
     soh = (CosmosClient(COSMOS_EP, credential=cred)
            .get_database_client(COSMOS_DB).get_container_client(SOH_CONTAINER))
 
