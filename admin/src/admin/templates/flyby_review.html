@@ -81,7 +81,7 @@
 
 
     <div class="fr-card">
-      <h3>Known sensors <span id="frscount" class="fr-note"></span></h3>
+      <h3>Known sensors <span id="frscount" class="fr-note"></span> <span class="fr-note" style="font-weight:400">· live dist to drone · N det</span></h3>
       <div class="fr-slist" id="frsensors"><span class="fr-note">…</span></div>
     </div>
 
@@ -117,7 +117,7 @@
   "use strict";
   var MC = {{ map_cfg | tojson }}, SUMM = {{ flybys | tojson }};
   var SAT="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-  var DRONE="#38bdf8", COS="#f59e0b", UP="#22c55e", SENS="#8b98a5", FIRE_MS=2500;
+  var DRONE="#38bdf8", COS="#f59e0b", UP="#22c55e", SENS="#8b98a5", FIRE_MS=4000, detCounts={};
 
   var map=L.map("frmap",{preferCanvas:true}).setView([MC.lat,MC.lon],MC.zoom);
   var base=L.tileLayer(MC.tile_url,{attribution:MC.attribution,maxZoom:19}).addTo(map);
@@ -176,7 +176,7 @@
       var box=document.getElementById("frsensors");
       box.innerHTML=SENSORS.length? SENSORS.map(function(s){
         return '<div class="fr-srow" id="sr_'+nkey(s.device_id)+'"><span class="sid">'+s.device_id+'</span>'
-          +'<span class="smeta">'+(s._dist!=null? distfmt(s._dist)+" from start" : "no pos")+'</span></div>';
+          +'<span class="smeta">…</span></div>';
       }).join(""): '<span class="fr-note">no known sensors for this flyby</span>';
       render();   // sensor markers are drawn/animated in render()
     }catch(e){ document.getElementById("frsensors").innerHTML='<span class="fr-note">sensors unavailable</span>'; }
@@ -202,10 +202,12 @@
     });
   }
 
-  function hotKeys(){
-    var set={};
-    if(cosmosOn&&cosmos) cosmos.forEach(function(x){ if(Math.abs(x.time_ms-tcur)<=FIRE_MS) set[nkey(x.device_id)]=1; });
-    if(uploaded) uploaded.detections.forEach(function(x){ if(Math.abs(x.time_ms-tcur)<=FIRE_MS) set[nkey(x.station)]=1; });
+  function hotKeys(){   // sensors firing near tcur (transient) + total det count per sensor (persistent)
+    var set={}; detCounts={};
+    if(cosmosOn&&cosmos) cosmos.forEach(function(x){ var k=nkey(x.device_id);
+      detCounts[k]=(detCounts[k]||0)+1; if(Math.abs(x.time_ms-tcur)<=FIRE_MS) set[k]=1; });
+    if(uploaded) uploaded.detections.forEach(function(x){ var k=nkey(x.station);
+      detCounts[k]=(detCounts[k]||0)+1; if(Math.abs(x.time_ms-tcur)<=FIRE_MS) set[k]=1; });
     return set;
   }
 
@@ -235,14 +237,20 @@
     sensLayer.clearLayers();
     var groups={};
     SENSORS.forEach(function(s){ var k=nkey(s.device_id), lit=!!hot[k];
-      var row=document.getElementById("sr_"+k); if(row) row.className="fr-srow"+(lit?" lit":"");
-      var p=sensPosAt(s,tcur); if(!p) return;
+      var p=sensPosAt(s,tcur);
+      var ld=(d&&p)?hav(d.lat,d.lon,p[0],p[1]):null;       // LIVE distance to the drone
+      var cnt=detCounts[k]||0;
+      var row=document.getElementById("sr_"+k);
+      if(row){ row.className="fr-srow"+(lit?" lit":"");
+        var meta=row.querySelector(".smeta");
+        if(meta) meta.innerHTML=(ld!=null?distfmt(ld):(p?"—":"no pos"))+(cnt?' · <b>'+cnt+' det</b>':''); }
+      if(!p) return;
       var gk=p[0].toFixed(4)+","+p[1].toFixed(4);
-      var g=groups[gk]||(groups[gk]={lat:p[0],lon:p[1],names:[],lit:false});
+      var g=groups[gk]||(groups[gk]={lat:p[0],lon:p[1],names:[],lit:false,ld:ld});
       g.names.push(s.device_id); if(lit) g.lit=true; });
     Object.keys(groups).forEach(function(gk){ var g=groups[gk];
       L.circleMarker([g.lat,g.lon],{radius:g.lit?9:5,color:g.lit?COS:SENS,weight:1,fillColor:g.lit?COS:SENS,fillOpacity:g.lit?.9:.7})
-        .bindTooltip(g.names.join(", ")+" · "+g.lat.toFixed(5)+", "+g.lon.toFixed(5),{direction:"top",offset:[0,-4]})
+        .bindTooltip(g.names.join(", ")+" · "+g.lat.toFixed(5)+", "+g.lon.toFixed(5)+(g.ld!=null?" · "+distfmt(g.ld)+" from drone":""),{direction:"top",offset:[0,-4]})
         .addTo(sensLayer); });
   }
   function pulse(layer,ll,color){ L.circleMarker(ll,{radius:14,color:color,weight:2,opacity:.9,fill:false}).addTo(layer);
