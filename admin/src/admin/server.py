@@ -2560,16 +2560,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         await auth.delete_user(email, actor=p.email, ip=client_ip(request))
         return _ua_redirect("deleted " + email)
 
-    # ---- Flyby Review — known drone flybys (ground truth) vs uploaded detections
+    # ---- Flyby Review — known drone flybys (DJI flight tracks); detections come
+    #      only from an upload or from Cosmos within the flyby's time+area window.
     from . import flyby as _flyby
 
     @app.get("/flyby-review", response_class=HTMLResponse)
     async def flyby_review_page(request: Request):
         p = await require(request, admin=True)
+        # Embed a light summary (no track/segments — fetched per-flyby on select).
+        summ = [{k: v for k, v in fb.items() if k not in ("track", "segments")}
+                for fb in _flyby.load_flybys()]
         return templates.TemplateResponse(request, "flyby_review.html", {
             "cfg": cfg, "principal": p, "no_auto_refresh": True,
-            "map_cfg": _map_cfg(),
-            "flybys": _flyby.load_flybys(),   # full events (small) — embedded for playback
+            "map_cfg": _map_cfg(), "flybys": summ,
             "detections_source": detections.source, "devices_source": devices.source,
         })
 
@@ -2603,5 +2606,49 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                 detail=f"ok={result['ok']} count={result.get('count', 0)}",
                                 ip=client_ip(request))
         return JSONResponse(result)
+
+    @app.get("/api/flyby/{fid}/cosmos-detections", response_class=JSONResponse)
+    async def flyby_cosmos_dets(request: Request, fid: str):
+        """Detections in Cosmos within this flyby's time window AND map area — the
+        selectable/disable-able overlay. Empty (available:false) when the detections
+        store doesn't reach that window (e.g. the Apr flybys predate the June floor)."""
+        await require(request, admin=True)
+        fb = _flyby.flyby_by_id(fid)
+        if fb is None:
+            raise HTTPException(status_code=404, detail="no such flyby")
+        cont = getattr(detections, "_container", None)
+        if cont is None:
+            return JSONResponse({"available": False, "detections": [], "count": 0,
+                                 "note": "Cosmos detections not configured"})
+        b, pad = fb["bbox"], 0.03   # ~3 km around the flight box
+        q = ("SELECT c.device_id, c.site_norm, c.lat, c.lon, c.captured_ms, "
+             "c.audio_label, c.ae_drone_score, c.validator_correlation FROM c "
+             "WHERE c.captured_ms >= @s AND c.captured_ms <= @e "
+             "AND c.lat >= @minlat AND c.lat <= @maxlat AND c.lon >= @minlon AND c.lon <= @maxlon "
+             "AND (NOT IS_DEFINED(c.kind) OR c.kind != 'voice') "
+             "AND (NOT IS_DEFINED(c.model_name) OR c.model_name != 'ast')")
+        params = [
+            {"name": "@s", "value": int(fb["start_ms"]) - 2000},
+            {"name": "@e", "value": int(fb["end_ms"]) + 2000},
+            {"name": "@minlat", "value": b["minlat"] - pad}, {"name": "@maxlat", "value": b["maxlat"] + pad},
+            {"name": "@minlon", "value": b["minlon"] - pad}, {"name": "@maxlon", "value": b["maxlon"] + pad},
+        ]
+        out = []
+        try:
+            async for d in cont.query_items(query=q, parameters=params):
+                lat, lon = d.get("lat"), d.get("lon")
+                if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+                    continue
+                out.append({"device_id": d.get("device_id"), "site": d.get("site_norm"),
+                            "lat": lat, "lon": lon, "time_ms": d.get("captured_ms"),
+                            "label": d.get("audio_label"),
+                            "score": d.get("ae_drone_score") or d.get("validator_correlation")})
+        except Exception as e:  # noqa: BLE001 — overlay is best-effort, never 500 the page
+            log.warning("flyby cosmos-detections query failed: %s", e)
+            return JSONResponse({"available": False, "detections": [], "count": 0,
+                                 "note": f"query failed: {e}"})
+        out.sort(key=lambda x: x.get("time_ms") or 0)
+        return JSONResponse({"available": True, "detections": out, "count": len(out),
+                             "window": [fb["start_ms"], fb["end_ms"]]})
 
     return app
