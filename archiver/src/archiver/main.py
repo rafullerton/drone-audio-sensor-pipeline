@@ -25,6 +25,7 @@ from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
 from .packager import HourBucket, merge_hourly, package
+from .soh import attach_soh
 
 log = logging.getLogger("archiver")
 
@@ -47,6 +48,20 @@ class Archiver:
             self._cfg.batch.window_seconds,
             self._cfg.blob.container,
         )
+
+    def _enrich_soh(self, manifest: dict) -> dict:
+        """Best-effort: embed the hour's SoH (a ``sensor_info`` header + every
+        heartbeat under ``soh_records``) into the manifest so an archived hour is
+        self-describing. Disabled (or catalog off) => manifest unchanged. Runs the
+        Cosmos range read inline (sync SDK); the caller drives it via to_thread."""
+        if not self._cfg.catalog.soh_embed_enabled:
+            return manifest
+        records = self._catalog.read_soh_window(
+            manifest.get("device_id"),
+            manifest.get("first_captured_ms"),
+            manifest.get("last_captured_ms"),
+        )
+        return attach_soh(manifest, records)
 
     def _strip_voice(self, bucket: HourBucket) -> int:
         """Drop voice-tagged bursts that have NO confirmed detection within the
@@ -135,6 +150,11 @@ class Archiver:
                 log.info("merged re-flush %s %s -> flush #%s, %s bursts total",
                          bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
                          manifest.get("flush_count"), manifest.get("burst_count"))
+            # Embed the sensor's SoH for this hour so the archived manifest is
+            # self-describing (portable cross-cloud; survives the soh_history Cosmos
+            # TTL independent of the audio). Re-queries the [first,last] window on a
+            # re-flush, so a reopened hour gets the complete set. Best-effort.
+            manifest = await asyncio.to_thread(self._enrich_soh, manifest)
             manifest_bytes = json.dumps(manifest, indent=2).encode()
             blob_path = await asyncio.to_thread(
                 self._blob.write_hour,

@@ -34,6 +34,7 @@ class AudioCatalog:
         self._container = None
         self._detections = None
         self._slots = None
+        self._soh_history = None
         self._enrolled: set[str] = set()  # device_ids auto-enrolled this process
         self._credential = None
         self._active = False
@@ -51,6 +52,7 @@ class AudioCatalog:
         self._container = db.get_container_client(self._cfg.container)
         self._detections = db.get_container_client(self._cfg.detections_container)
         self._slots = db.get_container_client(self._cfg.slots_container)
+        self._soh_history = db.get_container_client(self._cfg.soh_history_container)
         self._active = True
         log.info(
             "audio catalog connected: %s/%s/%s (detections=%s, slots=%s, enroll=%s)",
@@ -58,6 +60,38 @@ class AudioCatalog:
             self._cfg.detections_container, self._cfg.slots_container,
             ",".join(sorted(self._cfg.enroll_origins)) or "off",
         )
+
+    def read_soh_window(self, device_id: str, first_ms, last_ms) -> list[dict]:
+        """Every SoH heartbeat for ``device_id`` in ``[first_ms, last_ms]`` (inclusive),
+        for embedding into the hour's manifest. Single-partition range query
+        (partition key = device_id), chronological, with Cosmos system fields
+        (``_rid``/``_ts``/…) stripped. Best-effort: any failure returns ``[]`` — the
+        SoH embed must never block the archive write."""
+        if (not self._active or self._soh_history is None or not device_id
+                or first_ms is None or last_ms is None):
+            return []
+        try:
+            items = self._soh_history.query_items(
+                query=("SELECT * FROM c WHERE c.device_id=@d "
+                       "AND c.captured_ms>=@a AND c.captured_ms<=@b "
+                       "ORDER BY c.captured_ms ASC"),
+                parameters=[{"name": "@d", "value": device_id},
+                            {"name": "@a", "value": first_ms},
+                            {"name": "@b", "value": last_ms}],
+                partition_key=device_id,
+            )
+            cap = self._cfg.soh_max_records
+            out: list[dict] = []
+            for it in items:
+                out.append({k: v for k, v in it.items() if not k.startswith("_")})
+                if len(out) >= cap:
+                    log.warning("soh embed hit cap %d for %s [%s,%s] — truncated",
+                                cap, device_id, first_ms, last_ms)
+                    break
+            return out
+        except Exception as exc:  # noqa: BLE001 — best-effort enrichment
+            log.warning("soh window read failed for %s: %s", device_id, exc)
+            return []
 
     def enroll_token_device(self, device_id: str, origin: str, site: str = "") -> None:
         """Auto-register a token-auth feeder (gov blob) as a keyless known device
