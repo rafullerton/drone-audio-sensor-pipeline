@@ -48,8 +48,22 @@ resource "azurerm_storage_management_policy" "audio" {
   }
 
   # ---- PRODUCTION audio: the optimized model ----
-  # Hot (on write) -> Cool at 1 day -> Archive at >=30 days (respecting Cool's
-  # 30-day floor so no early-deletion penalty), optional delete at retention.
+  # Hot (on write) -> Cool at 1 day -> Archive at >=60 days SINCE LAST READ.
+  #
+  # Archive is keyed on last-ACCESS, not last-write (requires
+  # blob_properties.last_access_time_enabled in storage.tf): audio that's analyzed
+  # over and over for months keeps resetting its last-access clock on each read, so
+  # it stays online (Cool) and never falls to Archive while in active use. Data
+  # genuinely cold for 60 days archives. Cool is the online floor — lifecycle only
+  # tiers DOWN, so a job that needs Hot must set that tier explicitly.
+  #
+  # CAVEAT: rehydration (Set Blob Tier Archive->Cool) is NOT an access and does NOT
+  # reset the clock — only reading the blob's DATA (Get Blob) does. The replay path
+  # downloads each blob to process it, so that read is what holds a rehydrated blob
+  # online; rehydrating without reading will re-archive on the next daily pass.
+  #
+  # Applied out-of-band via `az` on 2026-07-31 (was: archive at 30 days since
+  # modification). tier_to_cool stays modification-based (settle to Cool at 1 day).
   rule {
     name    = "prod-hot-cool-archive"
     enabled = true
@@ -59,8 +73,8 @@ resource "azurerm_storage_management_policy" "audio" {
     }
     actions {
       base_blob {
-        tier_to_cool_after_days_since_modification_greater_than    = var.prod_cool_after_days
-        tier_to_archive_after_days_since_modification_greater_than = var.prod_archive_after_days
+        tier_to_cool_after_days_since_modification_greater_than        = var.prod_cool_after_days
+        tier_to_archive_after_days_since_last_access_time_greater_than = var.prod_archive_after_days
         # 0 disables deletion (keep indefinitely); null omits the action.
         delete_after_days_since_modification_greater_than = var.prod_delete_after_days > 0 ? var.prod_delete_after_days : null
       }

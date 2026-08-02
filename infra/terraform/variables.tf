@@ -80,9 +80,9 @@ variable "prod_cool_after_days" {
 }
 
 variable "prod_archive_after_days" {
-  description = "Days before real-device audio tiers to Archive. >=30 respects Cool's minimum-retention floor (avoids early-deletion charges)."
+  description = "Days since LAST READ (last-access, not last-write) before real-device audio tiers to Archive. Data re-analyzed within this window stays online (Cool); requires last_access_time_enabled. >=30 respects Cool's minimum-retention floor (avoids early-deletion charges)."
   type        = number
-  default     = 30
+  default     = 60
 }
 
 variable "prod_delete_after_days" {
