@@ -18,6 +18,9 @@
   .fr-tel .k { color:var(--dim); } .fr-tel .v { color:var(--text); text-align:right; font-weight:600; }
   .fr-clock { font-size:16px; font-variant-numeric:tabular-nums; color:var(--text); }
   .fr-status { font-size:12px; font-weight:600; } .fr-air { color:#38bdf8; } .fr-down { color:#8b6d3b; }
+  .fr-colors { display:flex; gap:10px; flex-wrap:wrap; }
+  .fr-colors label { display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--dim); }
+  .fr-colors input[type=color] { width:20px; height:18px; padding:0; border:1px solid var(--line); border-radius:3px; background:none; cursor:pointer; }
   .fr-legend span { display:inline-flex; align-items:center; gap:5px; margin-right:12px; font-size:12px; color:var(--dim); }
   .fr-dot { width:11px; height:11px; border-radius:50%; display:inline-block; }
   .fr-note { font-size:11.5px; color:var(--dim); } .fr-warn { color:#fbbf24; font-size:12px; }
@@ -69,11 +72,11 @@
       </div>
       <div class="fr-row"><input type="range" id="frscrub" min="0" max="1000" value="0"></div>
       <div class="fr-row"><label><input type="checkbox" id="frtrack" checked> show path</label></div>
-      <div class="fr-legend" style="margin-top:4px">
-        <span><i class="fr-dot" style="background:#38bdf8"></i>drone</span>
-        <span><i class="fr-dot" style="background:#f59e0b"></i>Cosmos</span>
-        <span><i class="fr-dot" style="background:#22c55e"></i>upload</span>
-        <span><i class="fr-dot" style="background:#8b98a5"></i>sensor</span>
+      <div class="fr-colors" style="margin-top:4px">
+        <label><input type="color" id="cDRONE" value="#38bdf8"> drone</label>
+        <label><input type="color" id="cCOS" value="#f59e0b"> Cosmos</label>
+        <label><input type="color" id="cUP" value="#22c55e"> upload</label>
+        <label><input type="color" id="cSENS" value="#8b98a5"> sensor</label>
       </div>
     </div>
 
@@ -99,8 +102,7 @@
       <p class="fr-note" style="margin:2px 0 6px">The sensor recordings for this flyby. Archived files rehydrate on request (High priority) — keep this page open and they download the moment they're online.</p>
       <div class="fr-row"><button id="fraudio" class="fr-btn">Prepare audio</button>
         <label class="lbl" style="min-width:0">Format</label>
-        <select id="fraudiofmt" class="fr-sel"><option value="wav" selected>WAV</option><option value="flac">FLAC</option></select>
-        <a id="frcsv" class="fr-btn" href="#" title="drone flight track">track CSV</a></div>
+        <select id="fraudiofmt" class="fr-sel"><option value="wav" selected>WAV</option><option value="flac">FLAC</option></select></div>
       <div id="fraudiomsg"></div>
       <div class="fr-files" id="frfiles"></div>
     </div>
@@ -138,7 +140,6 @@
     cur=await (await fetch("/api/flyby/"+encodeURIComponent(id),{credentials:"same-origin"})).json();
     T=cur.track||[]; SEG=cur.segments||[[cur.start_ms,cur.end_ms]];
     t0=cur.start_ms; t1=cur.end_ms; tcur=t0; idx=0;
-    document.getElementById("frcsv").href="/api/flyby/"+encodeURIComponent(id)+"/csv";
     document.getElementById("frinfo").textContent=cur.site+" · "+cur.flights+" flight(s) · "+Math.round(cur.airborne_s/60)
       +" min airborne · max "+Math.round(cur.max_height_ft)+" ft / "+Math.round(cur.max_speed_mph)+" mph · "+fmt(t0)+"–"+fmt(t1);
     var pts=T.map(function(p){return [p[1],p[2]];});
@@ -167,7 +168,9 @@
       }).join(""): '<span class="fr-note">no known sensors for this flyby</span>';
       sensLayer.clearLayers();
       SENSORS.forEach(function(s){ if(s.lat!=null){ sensMarks[nkey(s.device_id)]=
-        L.circleMarker([s.lat,s.lon],{radius:5,color:SENS,weight:1,fillColor:SENS,fillOpacity:.7}).addTo(sensLayer); } });
+        L.circleMarker([s.lat,s.lon],{radius:5,color:SENS,weight:1,fillColor:SENS,fillOpacity:.7})
+          .bindTooltip(s.device_id+" · "+s.lat.toFixed(5)+", "+s.lon.toFixed(5),{direction:"top",offset:[0,-4]})
+          .addTo(sensLayer); } });
     }catch(e){ document.getElementById("frsensors").innerHTML='<span class="fr-note">sensors unavailable</span>'; }
   }
 
@@ -301,6 +304,10 @@
   document.getElementById("frreset").addEventListener("click",function(){ stop(); tcur=t0; idx=0; render(); });
   document.getElementById("frscrub").addEventListener("input",function(e){ stop(); tcur=t0+(t1-t0)*(+e.target.value/1000); render(); });
   document.getElementById("frtrack").addEventListener("change",render);
+  // per-item colour pickers -> reassign the colour vars + redraw
+  [["cDRONE",function(v){DRONE=v;}],["cCOS",function(v){COS=v;}],["cUP",function(v){UP=v;}],["cSENS",function(v){SENS=v;}]].forEach(function(p){
+    var el=document.getElementById(p[0]); if(el) el.addEventListener("input",function(e){ p[1](e.target.value); render(); });
+  });
   loadFlyby(SUMM[0].id);
 })();
 </script>
