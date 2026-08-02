@@ -678,6 +678,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     pending_repo = PendingRepo(cfg)
     from .repos.site_registry import SiteRegistryRepo
     site_registry = SiteRegistryRepo(cfg)
+    from .repos.flyby_audio import FlybyAudioRepo
+    flyby_audio = FlybyAudioRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
     soh_history = SohHistoryRepo(cfg)
     from .repos.ambient_history import AmbientHistoryRepo
@@ -838,6 +840,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:
             log.warning("site registry unavailable (%s); using hardcoded sites only", e)
         try:
+            await flyby_audio.connect()
+        except Exception as e:
+            log.warning("flyby audio unavailable (%s); Flyby Review audio download degraded", e)
+        try:
             await soh_history.connect()
         except Exception as e:
             log.warning("soh history unavailable (%s); Sensors charts degraded", e)
@@ -851,6 +857,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             log.warning("sensor_meta unavailable (%s); site dropdown degraded", e)
         yield
         await site_registry.close()
+        await flyby_audio.close()
         await sensor_meta.close()
         await ambient_history.close()
         await soh_history.close()
@@ -2650,5 +2657,71 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         out.sort(key=lambda x: x.get("time_ms") or 0)
         return JSONResponse({"available": True, "detections": out, "count": len(out),
                              "window": [fb["start_ms"], fb["end_ms"]]})
+
+    @app.get("/api/flyby/{fid}/sensors", response_class=JSONResponse)
+    async def flyby_sensors(request: Request, fid: str):
+        """Known sensors for the flyby — those that recorded audio during it
+        (audio_catalog, site match), positioned from Cosmos detections where they
+        fired. Drives the side list + map markers that light up on a detection."""
+        await require(request, admin=True)
+        fb = _flyby.flyby_by_id(fid)
+        if fb is None:
+            raise HTTPException(status_code=404, detail="no such flyby")
+        recorded = {s["device_id"]: s for s in await flyby_audio.sensors_for(fb)}
+        pos: dict[str, list] = {}
+        cont = getattr(detections, "_container", None)
+        if cont is not None:
+            q = ("SELECT c.device_id, c.lat, c.lon FROM c WHERE c.captured_ms>=@s AND c.captured_ms<=@e "
+                 "AND IS_DEFINED(c.lat) AND (NOT IS_DEFINED(c.kind) OR c.kind!='voice')")
+            params = [{"name": "@s", "value": int(fb["start_ms"]) - 2000},
+                      {"name": "@e", "value": int(fb["end_ms"]) + 2000}]
+            try:
+                async for d in cont.query_items(query=q, parameters=params):
+                    dd, la, lo = d.get("device_id"), d.get("lat"), d.get("lon")
+                    if dd and isinstance(la, (int, float)) and isinstance(lo, (int, float)):
+                        p = pos.setdefault(dd, [0.0, 0.0, 0]); p[0] += la; p[1] += lo; p[2] += 1
+            except Exception as e:  # noqa: BLE001
+                log.warning("flyby sensors position query failed: %s", e)
+        out = []
+        for dd in sorted(set(recorded) | set(pos)):
+            p = pos.get(dd)
+            out.append({"device_id": dd,
+                        "lat": (p[0] / p[2]) if p else None, "lon": (p[1] / p[2]) if p else None,
+                        "recorded": dd in recorded, "detected": p is not None,
+                        "hours": recorded.get(dd, {}).get("hours", 0)})
+        return JSONResponse({"sensors": out, "count": len(out)})
+
+    @app.get("/api/flyby/{fid}/audio", response_class=JSONResponse)
+    async def flyby_audio_prepare(request: Request, fid: str):
+        """The flyby's audio blobs + LIVE tier; kicks a High-priority rehydrate on
+        any Archived ones. Called on demand and polled — the re-kick is guarded so
+        polling doesn't re-issue it."""
+        await require(request, admin=True)
+        fb = _flyby.flyby_by_id(fid)
+        if fb is None:
+            raise HTTPException(status_code=404, detail="no such flyby")
+        if not flyby_audio.configured:
+            return JSONResponse({"available": False, "files": [], "count": 0,
+                                 "note": "audio store not configured"})
+        return JSONResponse(await flyby_audio.prepare(fb))
+
+    @app.get("/api/flyby/audio/download")
+    async def flyby_audio_download(request: Request, path: str, fmt: str = "wav"):
+        """Stream one hourly recording as WAV (default) or FLAC. The read IS a Get
+        Blob, which resets the blob's last-access clock so the audio-archive
+        lifecycle won't immediately re-tier it — the caller polls /audio then hits
+        this the instant a blob is online."""
+        p = await require(request, admin=True)
+        if not (path.startswith("prod/") and path.endswith(".flac")):
+            raise HTTPException(status_code=400, detail="invalid audio path")
+        res = await flyby_audio.read_audio(path, fmt)
+        if res is None:
+            raise HTTPException(status_code=409, detail="not online yet (rehydrating) — retry shortly")
+        data, ctype, ext = res
+        await auth.audit.record(actor=p.email, action="flyby_audio_download",
+                                target=path[-48:], detail=f"{ext} {len(data)} bytes", ip=client_ip(request))
+        fname = path[len("prod/"):].replace("/", "_").rsplit(".", 1)[0] + "." + ext
+        return Response(content=data, media_type=ctype,
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
     return app
