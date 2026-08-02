@@ -2573,7 +2573,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/flyby-review", response_class=HTMLResponse)
     async def flyby_review_page(request: Request):
-        p = await require(request, admin=True)
+        p = await require(request)
         # Only show flybys that have sensors here — a flyby with no recorded audio at
         # its site (e.g. the April flights, which predate this pipeline) has nothing to
         # compare against, so it's not useful on this page. Embed a light summary
@@ -2595,7 +2595,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/api/flyby/{fid}", response_class=JSONResponse)
     async def flyby_detail(request: Request, fid: str):
-        await require(request, admin=True)
+        await require(request)
         e = _flyby.flyby_by_id(fid)
         if e is None:
             raise HTTPException(status_code=404, detail="no such flyby")
@@ -2603,7 +2603,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/api/flyby/{fid}/csv")
     async def flyby_download(request: Request, fid: str):
-        await require(request, admin=True)
+        await require(request)
         one = None if fid in ("all", "_all") else fid
         if one and _flyby.flyby_by_id(one) is None:
             raise HTTPException(status_code=404, detail="no such flyby")
@@ -2613,7 +2613,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/api/flyby/upload", response_class=JSONResponse)
     async def flyby_upload(request: Request, file: UploadFile = File(...)):
-        p = await require(request, admin=True)
+        p = await require(request)
         raw = await file.read()
         if len(raw) > 5_000_000:
             return JSONResponse({"ok": False, "error": "file too large (> 5 MB)"}, status_code=413)
@@ -2629,7 +2629,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """Detections in Cosmos within this flyby's time window AND map area — the
         selectable/disable-able overlay. Empty (available:false) when the detections
         store doesn't reach that window (e.g. the Apr flybys predate the June floor)."""
-        await require(request, admin=True)
+        await require(request)
         fb = _flyby.flyby_by_id(fid)
         if fb is None:
             raise HTTPException(status_code=404, detail="no such flyby")
@@ -2674,7 +2674,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         (audio_catalog, site match) plus any that detected in-area. Each carries its
         SOH position TRACK over the window: these are mobile R&D sensors, so the map
         markers move with the replay and 'distance from start' is time-accurate."""
-        await require(request, admin=True)
+        await require(request)
         fb = _flyby.flyby_by_id(fid)
         if fb is None:
             raise HTTPException(status_code=404, detail="no such flyby")
@@ -2709,7 +2709,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """The flyby's audio blobs + LIVE tier; kicks a High-priority rehydrate on
         any Archived ones. Called on demand and polled — the re-kick is guarded so
         polling doesn't re-issue it."""
-        await require(request, admin=True)
+        await require(request)
         fb = _flyby.flyby_by_id(fid)
         if fb is None:
             raise HTTPException(status_code=404, detail="no such flyby")
@@ -2724,7 +2724,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         Blob, which resets the blob's last-access clock so the audio-archive
         lifecycle won't immediately re-tier it — the caller polls /audio then hits
         this the instant a blob is online."""
-        p = await require(request, admin=True)
+        p = await require(request)
         if not (path.startswith("prod/") and path.endswith(".flac")):
             raise HTTPException(status_code=400, detail="invalid audio path")
         res = await flyby_audio.read_audio(path, fmt)
