@@ -131,6 +131,17 @@
   function fmt(ms){ return new Date(ms).toISOString().substr(11,8)+"Z"; }
   function speed(){ return +document.getElementById("frspeed").value||30; }
   function nkey(s){ var m=String(s||"").toUpperCase().match(/SH0\d\d/); return m?m[0]:String(s||"").toUpperCase(); }
+  function hav(a,b,c,d){ var R=6371000,p1=a*Math.PI/180,p2=c*Math.PI/180,dp=(c-a)*Math.PI/180,dl=(d-b)*Math.PI/180;
+    var x=Math.sin(dp/2)*Math.sin(dp/2)+Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)*Math.sin(dl/2); return 2*R*Math.asin(Math.min(1,Math.sqrt(x))); }
+  function sensPosAt(s,t){ var tr=s&&s.track; if(!tr||!tr.length) return null;
+    if(t<=tr[0][0]) return [tr[0][1],tr[0][2]];
+    if(t>=tr[tr.length-1][0]) return [tr[tr.length-1][1],tr[tr.length-1][2]];
+    var i=0; while(i<tr.length-1 && tr[i+1][0]<=t) i++;
+    var a=tr[i],b=tr[i+1],f=(b[0]>a[0])?(t-a[0])/(b[0]-a[0]):0;
+    return [a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f]; }
+  function startPos(s){ return cur&&cur.track&&cur.track.length? sensPosAt(s,cur.track[0][0]) : null; }
+  function distm(s){ var p=startPos(s); if(!p||!cur||!cur.track||!cur.track.length) return null; return hav(cur.track[0][1],cur.track[0][2],p[0],p[1]); }
+  function distfmt(m){ return m==null?"":(m<1000?Math.round(m)+" m":(Math.round(m/100)/10)+" km"); }
 
   var pick=document.getElementById("frpick");
   SUMM.forEach(function(f){ var o=document.createElement("option"); o.value=f.id; o.textContent=f.label; pick.appendChild(o); });
@@ -159,18 +170,15 @@
     try{
       var j=await (await fetch("/api/flyby/"+encodeURIComponent(id)+"/sensors",{credentials:"same-origin"})).json();
       if(!cur||cur.id!==id) return;
-      SENSORS=j.sensors||[]; sensMarks={};
+      SENSORS=(j.sensors||[]).map(function(s){ s._dist=distm(s); return s; });
+      SENSORS.sort(function(a,b){ if(a._dist==null) return b._dist==null?0:1; if(b._dist==null) return -1; return a._dist-b._dist; });
       document.getElementById("frscount").textContent="("+SENSORS.length+")";
       var box=document.getElementById("frsensors");
       box.innerHTML=SENSORS.length? SENSORS.map(function(s){
         return '<div class="fr-srow" id="sr_'+nkey(s.device_id)+'"><span class="sid">'+s.device_id+'</span>'
-          +'<span class="smeta">'+(s.detected?'det':(s.recorded?'rec':''))+(s.lat==null?' · no pos':'')+'</span></div>';
+          +'<span class="smeta">'+(s._dist!=null? distfmt(s._dist)+" from start" : "no pos")+'</span></div>';
       }).join(""): '<span class="fr-note">no known sensors for this flyby</span>';
-      sensLayer.clearLayers();
-      SENSORS.forEach(function(s){ if(s.lat!=null){ sensMarks[nkey(s.device_id)]=
-        L.circleMarker([s.lat,s.lon],{radius:5,color:SENS,weight:1,fillColor:SENS,fillOpacity:.7})
-          .bindTooltip(s.device_id+" · "+s.lat.toFixed(5)+", "+s.lon.toFixed(5),{direction:"top",offset:[0,-4]})
-          .addTo(sensLayer); } });
+      render();   // sensor markers are drawn/animated in render()
     }catch(e){ document.getElementById("frsensors").innerHTML='<span class="fr-note">sensors unavailable</span>'; }
   }
 
@@ -222,9 +230,20 @@
     var hot=hotKeys();
     cosLayer.clearLayers(); if(cosmosOn&&cosmos) cosmos.forEach(function(x){ if(x.lat!=null&&Math.abs(x.time_ms-tcur)<=FIRE_MS) pulse(cosLayer,[x.lat,x.lon],COS); });
     upLayer.clearLayers(); if(uploaded) uploaded.detections.forEach(function(x){ if(x.located&&Math.abs(x.time_ms-tcur)<=FIRE_MS) pulse(upLayer,[x.lat,x.lon],UP); });
+    // sensors MOVE: position each at tcur from its SOH track; group co-located
+    // ones onto one marker whose tooltip lists all of them.
+    sensLayer.clearLayers();
+    var groups={};
     SENSORS.forEach(function(s){ var k=nkey(s.device_id), lit=!!hot[k];
       var row=document.getElementById("sr_"+k); if(row) row.className="fr-srow"+(lit?" lit":"");
-      var m=sensMarks[k]; if(m) m.setStyle({radius:lit?9:5, color:lit?COS:SENS, fillColor:lit?COS:SENS, fillOpacity:lit?.9:.7}); });
+      var p=sensPosAt(s,tcur); if(!p) return;
+      var gk=p[0].toFixed(4)+","+p[1].toFixed(4);
+      var g=groups[gk]||(groups[gk]={lat:p[0],lon:p[1],names:[],lit:false});
+      g.names.push(s.device_id); if(lit) g.lit=true; });
+    Object.keys(groups).forEach(function(gk){ var g=groups[gk];
+      L.circleMarker([g.lat,g.lon],{radius:g.lit?9:5,color:g.lit?COS:SENS,weight:1,fillColor:g.lit?COS:SENS,fillOpacity:g.lit?.9:.7})
+        .bindTooltip(g.names.join(", ")+" · "+g.lat.toFixed(5)+", "+g.lon.toFixed(5),{direction:"top",offset:[0,-4]})
+        .addTo(sensLayer); });
   }
   function pulse(layer,ll,color){ L.circleMarker(ll,{radius:14,color:color,weight:2,opacity:.9,fill:false}).addTo(layer);
     L.circleMarker(ll,{radius:6,color:color,weight:1,fillColor:color,fillOpacity:.6}).addTo(layer); }
