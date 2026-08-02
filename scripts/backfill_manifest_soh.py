@@ -34,6 +34,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import time
 from collections import defaultdict
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -85,9 +86,11 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="cap manifests processed (0=all)")
     ap.add_argument("--prefix", default=MANIFEST_PREFIX, help="manifest name prefix filter")
     ap.add_argument("--max-records", type=int, default=10000, help="cap embedded heartbeats/hour")
-    ap.add_argument("--now-ms", type=int, required=True,
-                    help="current epoch ms (for the --since-days cutoff; pass $(date +%s)000)")
+    ap.add_argument("--now-ms", type=int, default=0,
+                    help="current epoch ms for the --since-days cutoff (default: now)")
     args = ap.parse_args()
+    if not args.now_ms:
+        args.now_ms = int(time.time() * 1000)
 
     soh_mod = _load(ROOT / "archiver/src/archiver/soh.py", "_arch_soh")
     attach_soh = soh_mod.attach_soh
