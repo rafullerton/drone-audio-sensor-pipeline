@@ -32,6 +32,9 @@
   .fr-srow .smeta { color:var(--dim); }
   .fr-files { font-size:12px; max-height:170px; overflow:auto; }
   .fr-files div { display:flex; justify-content:space-between; gap:6px; padding:1px 0; }
+  .fr-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 10px;
+    background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 12px; }
+  .fr-bar #frscrub { flex:1 1 180px; min-width:140px; }
 </style>{% endblock %}
 {% block content %}
 <h2 style="margin:.2rem 0 .6rem">Flyby Review <span class="fr-note">— replay a drone's real flight; sensors + detections on top</span></h2>
@@ -39,6 +42,23 @@
 {% if not flybys %}
 <p class="empty">No flyby tracks loaded. Add a DJI flight-log bundle under <code>admin/src/admin/data/flyby_tracks/</code>.</p>
 {% else %}
+<div class="fr-bar">
+  <button id="frplay" class="fr-btn" style="min-width:74px">▶ Play</button>
+  <button id="frreset" class="fr-btn">⏮ Reset</button>
+  <label class="lbl" style="min-width:0">Speed</label>
+  <select id="frspeed" class="fr-sel">
+    <option value="1">1×</option><option value="5">5×</option><option value="15">15×</option>
+    <option value="30" selected>30×</option><option value="60">60×</option><option value="120">120×</option>
+  </select>
+  <label style="font-size:12px;color:var(--dim)"><input type="checkbox" id="frtrack" checked> show path</label>
+  <span class="fr-colors">
+    <label><input type="color" id="cDRONE" value="#38bdf8"> drone</label>
+    <label><input type="color" id="cCOS" value="#f59e0b"> Cosmos</label>
+    <label><input type="color" id="cUP" value="#22c55e"> upload</label>
+    <label><input type="color" id="cSENS" value="#8b98a5"> sensor</label>
+  </span>
+  <input type="range" id="frscrub" min="0" max="1000" value="0">
+</div>
 <div class="fr-wrap">
   <div class="fr-side">
     <div class="fr-card">
@@ -59,26 +79,6 @@
       </div>
     </div>
 
-    <div class="fr-card">
-      <h3>Playback</h3>
-      <div class="fr-row">
-        <button id="frplay" class="fr-btn" style="min-width:74px">▶ Play</button>
-        <button id="frreset" class="fr-btn">⏮ Reset</button>
-        <label class="lbl" style="min-width:0">Speed</label>
-        <select id="frspeed" class="fr-sel">
-          <option value="1">1×</option><option value="5">5×</option><option value="15">15×</option>
-          <option value="30" selected>30×</option><option value="60">60×</option><option value="120">120×</option>
-        </select>
-      </div>
-      <div class="fr-row"><input type="range" id="frscrub" min="0" max="1000" value="0"></div>
-      <div class="fr-row"><label><input type="checkbox" id="frtrack" checked> show path</label></div>
-      <div class="fr-colors" style="margin-top:4px">
-        <label><input type="color" id="cDRONE" value="#38bdf8"> drone</label>
-        <label><input type="color" id="cCOS" value="#f59e0b"> Cosmos</label>
-        <label><input type="color" id="cUP" value="#22c55e"> upload</label>
-        <label><input type="color" id="cSENS" value="#8b98a5"> sensor</label>
-      </div>
-    </div>
 
     <div class="fr-card">
       <h3>Known sensors <span id="frscount" class="fr-note"></span></h3>
