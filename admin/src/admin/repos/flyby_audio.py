@@ -38,6 +38,7 @@ class FlybyAudioRepo:
         self._cosmos = None
         self._credential = None
         self._catalog = None
+        self._soh = None
         self._blobsvc = None
         self._container = None
 
@@ -55,6 +56,7 @@ class FlybyAudioRepo:
                 self._cosmos = CosmosClient(self._cfg.cosmos_endpoint, credential=self._credential)
                 db = self._cosmos.get_database_client(self._cfg.cosmos_database)
                 self._catalog = db.get_container_client("audio_catalog")
+                self._soh = db.get_container_client("soh_history")
         except Exception as e:  # noqa: BLE001 — feature degrades to "no audio"
             log.warning("flyby_audio catalog unavailable: %s", e)
         # blob (reuse the Replay tab's connection string / account).
@@ -109,6 +111,34 @@ class FlybyAudioRepo:
             s["hours"] += 1
             s["bytes"] += int(r.get("size_bytes") or 0)
         return sorted(by.values(), key=lambda x: x["device_id"])
+
+    async def sensor_tracks(self, devices: list[str], start_ms: int, end_ms: int) -> dict[str, list]:
+        """Per-device SOH position track over the flyby window (sensors MOVE — R&D
+        phones). soh_history carries lat/lon per heartbeat (~1/min). Returns
+        {device: [[t_ms, lat, lon], …]} sorted by time; a ±2 min pad ensures a point
+        at each edge for interpolation. Empty for a device with no positioned SOH."""
+        out: dict[str, list] = {}
+        if self._soh is None:
+            return out
+        pad = 120000
+        q = ("SELECT c.latitude, c.longitude, c.captured_ms FROM c WHERE c.device_id=@d "
+             "AND IS_DEFINED(c.latitude) AND c.captured_ms>=@s AND c.captured_ms<=@e "
+             "ORDER BY c.captured_ms")
+        for dev in devices:
+            params = [{"name": "@d", "value": dev},
+                      {"name": "@s", "value": int(start_ms) - pad},
+                      {"name": "@e", "value": int(end_ms) + pad}]
+            pts = []
+            try:
+                async for r in self._soh.query_items(query=q, parameters=params):
+                    la, lo = r.get("latitude"), r.get("longitude")
+                    if isinstance(la, (int, float)) and isinstance(lo, (int, float)) and (la or lo):
+                        pts.append([r.get("captured_ms"), round(la, 6), round(lo, 6)])
+            except Exception as e:  # noqa: BLE001
+                log.warning("flyby_audio soh track %s failed: %s", dev, e)
+            if pts:
+                out[dev] = pts
+        return out
 
     async def _live_tier(self, name: str) -> tuple[str | None, str | None, bool]:
         """(blob_tier, archive_status, exists) read live — archive_status is set

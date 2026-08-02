@@ -2661,20 +2661,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/api/flyby/{fid}/sensors", response_class=JSONResponse)
     async def flyby_sensors(request: Request, fid: str):
         """Known sensors for the flyby — those that recorded audio during it
-        (audio_catalog, site match), positioned from Cosmos detections where they
-        fired. Drives the side list + map markers that light up on a detection."""
+        (audio_catalog, site match) plus any that detected in-area. Each carries its
+        SOH position TRACK over the window: these are mobile R&D sensors, so the map
+        markers move with the replay and 'distance from start' is time-accurate."""
         await require(request, admin=True)
         fb = _flyby.flyby_by_id(fid)
         if fb is None:
             raise HTTPException(status_code=404, detail="no such flyby")
-        recorded = {s["device_id"]: s for s in await flyby_audio.sensors_for(fb)}
-        pos: dict[str, list] = {}
+        recorded = {s["device_id"] for s in await flyby_audio.sensors_for(fb)}
+        # Which sensors DETECTED (bbox+window) — for the flag and to catch any not in
+        # the audio catalog. Bbox keeps stray same-time OCONUS detectors out.
+        detected: set[str] = set()
         cont = getattr(detections, "_container", None)
         if cont is not None:
-            # Bound to the flyby's map area too — else sensors that merely detected
-            # in the same time window elsewhere (e.g. OCONUS stations) leak in.
             b, pad = fb["bbox"], 0.05
-            q = ("SELECT c.device_id, c.lat, c.lon FROM c WHERE c.captured_ms>=@s AND c.captured_ms<=@e "
+            q = ("SELECT DISTINCT c.device_id FROM c WHERE c.captured_ms>=@s AND c.captured_ms<=@e "
                  "AND c.lat>=@minlat AND c.lat<=@maxlat AND c.lon>=@minlon AND c.lon<=@maxlon "
                  "AND (NOT IS_DEFINED(c.kind) OR c.kind!='voice')")
             params = [{"name": "@s", "value": int(fb["start_ms"]) - 2000},
@@ -2683,19 +2684,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                       {"name": "@minlon", "value": b["minlon"] - pad}, {"name": "@maxlon", "value": b["maxlon"] + pad}]
             try:
                 async for d in cont.query_items(query=q, parameters=params):
-                    dd, la, lo = d.get("device_id"), d.get("lat"), d.get("lon")
-                    if dd and isinstance(la, (int, float)) and isinstance(lo, (int, float)):
-                        p = pos.setdefault(dd, [0.0, 0.0, 0]); p[0] += la; p[1] += lo; p[2] += 1
+                    if d.get("device_id"):
+                        detected.add(d["device_id"])
             except Exception as e:  # noqa: BLE001
-                log.warning("flyby sensors position query failed: %s", e)
-        out = []
-        for dd in sorted(set(recorded) | set(pos)):
-            p = pos.get(dd)
-            out.append({"device_id": dd,
-                        "lat": (p[0] / p[2]) if p else None, "lon": (p[1] / p[2]) if p else None,
-                        "recorded": dd in recorded, "detected": p is not None,
-                        "hours": recorded.get(dd, {}).get("hours", 0)})
-        return JSONResponse({"sensors": out, "count": len(out)})
+                log.warning("flyby sensors detected query failed: %s", e)
+        devices = sorted(recorded | detected)
+        tracks = await flyby_audio.sensor_tracks(devices, int(fb["start_ms"]), int(fb["end_ms"]))
+        out = [{"device_id": dd, "recorded": dd in recorded, "detected": dd in detected,
+                "track": tracks.get(dd, [])} for dd in devices]
+        return JSONResponse({"sensors": out, "count": len(out), "start": [fb["track"][0][1], fb["track"][0][2]]})
 
     @app.get("/api/flyby/{fid}/audio", response_class=JSONResponse)
     async def flyby_audio_prepare(request: Request, fid: str):
