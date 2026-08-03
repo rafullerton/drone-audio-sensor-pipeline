@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import logging
 
-from ..site import classify_routing, normalize_site
+from ..site import canonical_sensor_id, classify_routing, normalize_site
 import time
 
 log = logging.getLogger("admin.sensors")
@@ -152,6 +152,7 @@ class SensorsRepo:
                 kf["key_state"] = "blob"
             out.append({
                 "device_id": dev,
+                "canonical_id": canonical_sensor_id(dev),
                 "site": normalize_site(m.get("site", ""), dev, origin),
                 "origin": origin,
                 "routing": classify_routing(origin, dev),
@@ -196,6 +197,7 @@ class SensorsRepo:
             kf = _key_fields(keystates.get(dev, ""))
             out.append({
                 "device_id": dev,
+                "canonical_id": canonical_sensor_id(dev),
                 "site": normalize_site("", dev, origin),
                 "origin": origin,
                 "routing": classify_routing(origin, dev),
@@ -225,6 +227,7 @@ class SensorsRepo:
             origin = "device"
             out.append({
                 "device_id": dev,
+                "canonical_id": canonical_sensor_id(dev),
                 "site": normalize_site(pd.get("site", ""), dev, origin),
                 "origin": origin,
                 "routing": classify_routing(origin, dev),
