@@ -20,6 +20,8 @@ Extend the rules here as real sites are added.
 
 from __future__ import annotations
 
+import re
+
 # ── Sites & their phone codewords ─────────────────────────────────────────────
 # A phone's device id is <CODEWORD>-<NNN> — the SITE NAME IS NEVER EMBEDDED in the
 # id; each site has one opaque codeword instead (GRANITE = Patrick, etc.).
@@ -196,6 +198,24 @@ def normalize_site(site: str | None = None, device_id: str | None = None,
     if o == "webcam" or d.startswith(("WEBCAM", "SIM")):
         return "R&D"
     return site or "—"
+
+
+_SHAW_ALIAS = re.compile(r"^(?:ARGOS-)?(?:SHAW-)?SH(\d+)$")
+
+
+def canonical_sensor_id(device_id: str | None) -> str:
+    """Collapse the Shaw/ARGOS sensor id-aliases to a canonical ``SH###``.
+
+    One physical Shaw sensor appears under three device_id formats over time —
+    ``ARGOS-SHAW-SH006`` (early bridge), ``ARGOS-SH006``, and ``SH006`` (QST-direct)
+    — which splits its audio / manifests / metadata across three identities. Map all
+    three to ``SH006`` so they resolve to ONE sensor. Non-Shaw ids pass through
+    unchanged (returned verbatim, original casing preserved)."""
+    d = (device_id or "").strip().upper()
+    m = _SHAW_ALIAS.match(d)
+    if m:
+        return f"SH{int(m.group(1)):03d}"
+    return device_id or ""
 
 
 def classify_routing(origin: str | None = None, device_id: str | None = None) -> str:
