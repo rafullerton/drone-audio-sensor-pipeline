@@ -69,18 +69,23 @@ resource "azurerm_cosmosdb_sql_container" "signatures" {
 # Audio catalog — the "what audio exists" index (one doc per hourly FLAC blob).
 # The archiver upserts here so availability lookups ("what do we have for device
 # X / is hour H online or in Archive") never walk the blob store or rehydrate.
-# Partitioned by /device_id (a device's timeline is one partition). NO
-# default_ttl — prod catalog docs persist as long as the audio (kept
-# indefinitely); the archiver sets a per-doc TTL only on sim docs so they expire
-# with their ~48h blobs.
+# Partitioned by /device_id (a device's timeline is one partition). TTL enabled
+# with NO default expiry (-1) — prod catalog docs persist as long as the audio
+# (kept indefinitely); the archiver sets a per-doc TTL only on sim docs so they
+# expire with their ~48h blobs.
 resource "azurerm_cosmosdb_sql_container" "audio_catalog" {
   name                = "audio_catalog"
   resource_group_name = data.azurerm_resource_group.rg.name
   account_name        = azurerm_cosmosdb_account.detections.name
   database_name       = azurerm_cosmosdb_sql_database.main.name
   partition_key_paths = ["/device_id"]
-  # No default_ttl — catalog entries live as long as their FLAC. sim docs carry
-  # an explicit per-doc ttl from the archiver.
+  # -1 = TTL on, no default expiry: only docs carrying a per-doc ttl (sim docs,
+  # archiver CATALOG_SIM_TTL_SECONDS) ever expire. This was unset until 2026-08,
+  # and Cosmos IGNORES item-level ttl while the container doesn't enable TTL —
+  # so expired sim docs never left (verified live 2026-08-05: 671 zombie docs
+  # pointing at blobs the sim lifecycle rule deleted back in June). Applying
+  # this purges those within seconds.
+  default_ttl = -1
 }
 
 # Admin auth — the users store (credential vault + email->sites authorization

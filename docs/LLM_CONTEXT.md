@@ -231,7 +231,7 @@ attestation verification, and the Easy-Auth-gated admin OTP-issuance API remain.
 | `ingest/` | HTTPS burst receiver + **the management plane** (signed `/v1/enrollment/*`, `/v1/soh`, `/v1/device-config`); **per-device bearer auth** for token feeders + **per-origin signature enforce** for phones; writes one Cosmos `soh_history` doc per verified SoH | HTTPS → `audio_bursts` (+ `sensors:soh`, Cosmos registry, `soh_history`) | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof ENFORCE (per-origin)** — `INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-,IRONWOOD-,COOPER-,MESO-,BENCH-` (phones MUST sign or 401; signed devices skip the token gate; `ARGOS-SH*`/webcam/`GOV-*` feeders stay token-auth). Verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`; hosts the enroll/rotate/SoH/config endpoints. `INGEST_REDIS_MAXLEN=10000`. `INGEST_AUTH_TOKENS` + signing env are secrets/out-of-band; prefix + TTL defaults are in TF (`dataplane_variables.tf`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **at flush joins the voice gate's `voice:<msg_id>` verdict by stream id, then strips a voice burst unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container; missing verdict ⇒ fail-closed) | `audio_bursts` (+ `voice:<msg_id>`) → Blob | Python | ✅ **deployed** (`archiver:skipsim-v1`, writing to Blob). **2026-06-20: `SKIP_ORIGINS` defaults to `sim`** — simulated audio is NEVER archived (acked + dropped, no blob/catalog; detection still runs). **Verdict-join LIVE 2026-06-18** with the voice sidecar (`ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED=true`): at flush MGETs `voice:<msg_id>` per burst; a present verdict sets is_voice, a missing one is fail-closed (treated as voice). Also carries the hourly-blob **dedup fix** (`HourBucket.add` dedups by stream id; reclaim idle-threshold raised above the bucket window) — stopped the ~2.5× duplication. **Auto-enroll (2026-07-03, `archiver:autoenroll-v1`):** at flush, token feeders in `AUTO_ENROLL_ORIGINS` (default `gov`) are registered into `device_slots` as **keyless "slot" docs** (`auth=token`, `active_kid=null`, `auto_enrolled`) — create-if-absent, cached per process — so a gov station (e.g. `HNL01`) shows in admin **Registered**. The admin renders keyless token slots as `key_state=token` (not a green "active"). The internet-facing gov_receiver stays unprivileged (no Cosmos) |
-| `tools/tier_sync/` | reconcile `audio_catalog.tier` against real blob tiers (hourly poll; no rehydration) | Blob props → Cosmos | Python | 🟡 **built, NOT deployed** — evaluate (Event Grid blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
+| `tools/tier_sync/` | reconcile the `audio_catalog` against real blob state — `tier` + `archive_status` + `last_accessed_ms` from ONE flat listing per pass (v2 2026-08-05; catches rehydration Archive→online, which QST's archive-rehydration feature requires) | Blob listing → Cosmos | Python | 🟡 **built (v2), NOT deployed** — deploying it is a QST-rehydration prerequisite (Event Grid alt still blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:sidecar-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). ✅ **Triple Oak (−50 dBFS RMS floor) LIVE** since 2026-06-13 (shipped at code defaults `rms_floor=-50`/`model_version=triple-oak`; verified killing quiet-room FPs) — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS`; see Status |
 | `detector/` as **Thrifty** (OWA) | 🆕 **separate OWA pipeline (NOT deployed) 2026-07-03**: same detector image run with `PRIMARY_MODEL=thrifty` + `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Site routing is at INGEST (Quad vs OWA ring), not in the detector. `yamnet_1.4.3.40` ONNX (256-mel, out `[UAS, OWA]`) | `audio_bursts_owa` → `detections` | Python | ⏸ **not deployed — no OWA site.** Preprocessing reverse-engineered (no vendor spec) / threshold untuned — review before enrolling an OWA site (`models/thrifty.py`) |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label **`Phantom`** (site codeword; `VALIDATOR_GANON_V4_NAME=Phantom` set 2026-07-02, was `ganon-v6p`/`ganon-v6p-cascade`); `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
@@ -532,31 +532,44 @@ own prefix keeps per-hour metadata permanently online (they're ~1 KB each).
    samples), online via the `manifests/` prefix.
 
 **Availability (online vs needs-rehydration), fastest first:**
-- **Derive from age — zero I/O.** Tier is a pure function of `written_at_ms` +
-  the fixed policy (`<1d` Hot, `1–30d` Cool, `>30d` Archive). The catalog carries
-  `written_at_ms`, so consumers compute current tier with no blob call.
 - **Catalog `tier` field**, kept exact by the **`tier_sync`** reconciler (see
-  below). The stored field drifts on its own — it's set at write time, so live
-  segments written Hot still read `Hot` after the lifecycle ages them; backfill
-  segments written straight to Archive stay correct.
+  below) — the intended source of truth. The stored field drifts on its own —
+  it's set at write time, so live segments written Hot still read `Hot` after
+  the lifecycle ages them (live probe 2026-08-05: ~34k of ~39k docs carried a
+  wrong tier, ~21k of them claiming Cool/Hot for blobs actually in Archive).
+- **Derive from age — zero I/O — BROKEN since Aug 2026.** Tier WAS a pure
+  function of `written_at_ms` + the old fixed policy; the Cool→Archive leg is
+  now **60 days after last ACCESS** (last-access tracking enabled Aug 2026),
+  which `written_at_ms` cannot see. Historical fallback only.
 - **Native** `Find Blobs by Tags` / `List Blobs` — no rehydration, but O(n);
-  the rebuild/audit path, not the hot path.
+  the rebuild/audit path, not the hot path. (One flat listing per pass is
+  exactly how tier_sync v2 reconciles — cheap at ~56k blobs.)
 
-**`tier_sync` (catalog tier accuracy) — BUILT, NOT YET DEPLOYED (evaluate next).**
-Keeps the catalog `tier` matching the real blob tier after lifecycle moves
-(Hot→Cool→Archive) or manual re-tiers. `tools/tier_sync/` reads each segment's actual
-tier (a metadata read — no rehydration) and patches drifted docs; deployed as a
-small always-on Container App reconciling hourly (`tier_sync.tf`, 0.25 vCPU,
-`TIERSYNC_RECONCILE_INTERVAL`). **Why polling, not events:** the cleaner design
-is Event Grid `Microsoft.Storage.BlobTierChanged` → queue → patch, but
-**`Microsoft.EventGrid` is NotRegistered on the MCHMR subscription and the
-RG-scoped account (`joe@mchmr.us`) can't register a provider** (`register/action`
-denied at subscription scope). Decision for tomorrow: (a) ship the hourly
-reconciler as-is (works under RG-scope, accurate within the day; needs the image
-built + `terraform apply` + roll), or (b) have a subscription admin register
-`Microsoft.EventGrid` and switch to the real-time event path. Until either ships,
-**age-derivation is the source of truth** for tier; the stored `tier` field is
-write-time-only and can read stale for live (non-backfill) segments.
+**`tier_sync` (catalog accuracy) — BUILT (v2 2026-08-05), NOT YET DEPLOYED.**
+Keeps the catalog in step with real blob state after lifecycle moves
+(Hot→Cool→Archive) AND rehydration (Archive→online — QST's archive-rehydration
+feature re-tiers blobs in place and needs this sync deployed to flip docs back
+to playable). v2 reconciles the whole catalog every pass from one flat blob
+listing (v1 read per-doc blob properties and skipped Archive-stored docs, so it
+could never observe a rehydration) and, besides `tier` (+`tier_synced_at_ms`),
+mirrors `archive_status` (rehydrate-pending-to-*, removed on completion) and
+`last_accessed_ms` (feeds "re-archives in ~N days" countdowns) into each doc.
+First pass heals the accumulated ~34k-doc backlog (rate-capped,
+`TIERSYNC_PATCH_RATE`); the companion one-time migration
+`scripts/migrate_catalog_blob_paths.py` re-keys the ~21k legacy shaw_backfill
+docs whose `blob_path` lacks the `audio/` prefix (tier_sync resolves them
+meanwhile). Deployed as a small always-on Container App reconciling hourly
+(`tier_sync.tf`, 0.25 vCPU, `TIERSYNC_RECONCILE_INTERVAL`). **Why polling, not
+events:** the cleaner design is Event Grid `Microsoft.Storage.BlobTierChanged`
+→ queue → patch, but **`Microsoft.EventGrid` is NotRegistered on the MCHMR
+subscription and the RG-scoped account (`joe@mchmr.us`) can't register a
+provider** (`register/action` denied at subscription scope). Ship decision
+still open: (a) the hourly reconciler as-is (works under RG-scope; needs the
+image built + `terraform apply` + roll), or (b) a subscription admin registers
+`Microsoft.EventGrid` for the real-time path. Until one ships, **no cheap
+source of tier truth exists** — the stored `tier` is write-time-only and
+age-derivation broke with the access-based policy — so downstream consumers
+(QST inventory tiers, QST rehydration) stay degraded/dark.
 
 **Key fact:** in Azure, blob **metadata/properties/tags are readable on
 Archive-tier blobs with no rehydration** — only downloading the FLAC *content*
