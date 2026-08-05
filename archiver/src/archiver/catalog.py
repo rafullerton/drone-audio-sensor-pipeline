@@ -5,9 +5,10 @@ the blob path / size / tier / write time). This is the lookup mechanism so
 availability checks never walk the blob store or rehydrate Archive:
 
   - "what do we have for device X in window Y?"  -> range query on this catalog
-  - "is hour H online or in Archive?"            -> derive from `written_at_ms`
-    + the fixed lifecycle policy (Hot <1d, Cool 1-30d, Archive >30d), or read
-    the `tier_at_write` / an Event-Grid-synced field — no blob call at all.
+  - "is hour H online or in Archive?"            -> read `tier` (kept current by
+    tools/tier_sync; `tier_at_write` preserves the at-flush value) — no blob
+    call at all. Age derivation from `written_at_ms` broke in Aug 2026: the
+    lifecycle's Cool->Archive leg is now 60d after last ACCESS, not blob age.
 
 The blob store stays the source of truth for the AUDIO; this is the index for
 metadata. Best-effort: a Cosmos hiccup must never drop the archive write, so
