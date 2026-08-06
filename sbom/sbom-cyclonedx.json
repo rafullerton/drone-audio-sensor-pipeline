@@ -1,0 +1,1466 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:54bdd187-ee8a-464c-81c1-8b70da770251",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-08-01T17:00:40+00:00",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "manufacturer": {
+            "name": "Aqua Security Software Ltd."
+          },
+          "group": "aquasecurity",
+          "name": "trivy",
+          "version": "0.71.1"
+        }
+      ]
+    },
+    "component": {
+      "bom-ref": "14201346-8098-4a2d-9ccc-7d443e80a80c",
+      "type": "application",
+      "name": ".",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:SchemaVersion",
+          "value": "2"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "0a76c2e0-9b2b-4ef4-980d-7c6c58a5fcbc",
+      "type": "library",
+      "name": "cycler",
+      "version": "0.12.1",
+      "purl": "pkg:pypi/cycler@0.12.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "0c6070e5-3483-44df-80d5-2b05a7bae9fa",
+      "type": "library",
+      "name": "charset-normalizer",
+      "version": "3.4.6",
+      "purl": "pkg:pypi/charset-normalizer@3.4.6",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "0e61c366-4c64-4b18-b31e-9e6d6597892e",
+      "type": "library",
+      "name": "python-dateutil",
+      "version": "2.9.0.post0",
+      "purl": "pkg:pypi/python-dateutil@2.9.0.post0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "0ff6e09c-3890-4b91-b7f2-cd6db7d8ff83",
+      "type": "library",
+      "name": "certifi",
+      "version": "2026.2.25",
+      "purl": "pkg:pypi/certifi@2026.2.25",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "111289df-a0f7-43ac-a15d-ee4c287939c1",
+      "type": "library",
+      "name": "requests",
+      "version": "2.32.5",
+      "purl": "pkg:pypi/requests@2.32.5",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "272acda7-32e8-4e8c-8e1b-9bf5516af114",
+      "type": "library",
+      "name": "pyqtdarktheme",
+      "version": "2.1.0",
+      "purl": "pkg:pypi/pyqtdarktheme@2.1.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "2ee26dc5-a25c-4ee0-9213-2ec27b15f5b2",
+      "type": "library",
+      "name": "sounddevice",
+      "version": "0.5.5",
+      "purl": "pkg:pypi/sounddevice@0.5.5",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "315111c5-afd7-4ed8-93bd-c64a4f17d536",
+      "type": "library",
+      "name": "requests",
+      "version": "2.32.5",
+      "purl": "pkg:pypi/requests@2.32.5",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "38094c20-d8c3-45e9-a438-f3e4571acb34",
+      "type": "library",
+      "name": "scikit-learn",
+      "version": "1.8.0",
+      "purl": "pkg:pypi/scikit-learn@1.8.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "399183b6-38f3-4810-9dc4-d943d526c4cb",
+      "type": "library",
+      "name": "darkdetect",
+      "version": "0.7.1",
+      "purl": "pkg:pypi/darkdetect@0.7.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "3a075804-72eb-4625-a5cf-4b836b98b457",
+      "type": "library",
+      "name": "numpy",
+      "version": "2.4.3",
+      "purl": "pkg:pypi/numpy@2.4.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "3dfc4ab4-4ac4-4567-aef2-beb38e85fb0c",
+      "type": "library",
+      "name": "joblib",
+      "version": "1.5.3",
+      "purl": "pkg:pypi/joblib@1.5.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "3e8a4e70-972b-4ef3-8eae-1f99b1ea4a08",
+      "type": "library",
+      "name": "scipy",
+      "version": "1.17.1",
+      "purl": "pkg:pypi/scipy@1.17.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "4b6a712c-2bea-4ba4-a738-96b5f834783d",
+      "type": "library",
+      "name": "six",
+      "version": "1.17.0",
+      "purl": "pkg:pypi/six@1.17.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "4b742eee-f65c-4c0a-a760-f3ff1e6486f7",
+      "type": "application",
+      "name": "validator/requirements.txt",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "51ad387b-c855-4ed5-9af5-ef6df9c7936b",
+      "type": "library",
+      "name": "PyQt5_sip",
+      "version": "12.17.0",
+      "purl": "pkg:pypi/pyqt5-sip@12.17.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "52cd4158-21b4-477c-aed5-d2085f05405f",
+      "type": "library",
+      "name": "mutagen",
+      "version": "1.47.0",
+      "purl": "pkg:pypi/mutagen@1.47.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "54815576-52c0-4b2a-bfff-cb411e73df7c",
+      "type": "library",
+      "name": "scikit-learn",
+      "version": "1.8.0",
+      "purl": "pkg:pypi/scikit-learn@1.8.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "5959145e-ca2a-4ac5-bf19-3b268db2619c",
+      "type": "library",
+      "name": "kiwisolver",
+      "version": "1.5.0",
+      "purl": "pkg:pypi/kiwisolver@1.5.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "5f71d039-521d-46df-8bb8-d548f0a7171d",
+      "type": "library",
+      "name": "certifi",
+      "version": "2026.2.25",
+      "purl": "pkg:pypi/certifi@2026.2.25",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "5ff7ff2d-4c7e-421d-ab4d-58218bc6eaa8",
+      "type": "library",
+      "name": "joblib",
+      "version": "1.5.3",
+      "purl": "pkg:pypi/joblib@1.5.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "64990a86-f1fe-4c0e-8973-670763036a6b",
+      "type": "library",
+      "name": "PyQt5",
+      "version": "5.15.11",
+      "purl": "pkg:pypi/pyqt5@5.15.11",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "67553589-61f3-4e03-8623-5a76951b2ffa",
+      "type": "library",
+      "name": "matplotlib",
+      "version": "3.10.8",
+      "purl": "pkg:pypi/matplotlib@3.10.8",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "67b68fea-847e-4ed1-9e6c-b0dd5621570c",
+      "type": "library",
+      "name": "charset-normalizer",
+      "version": "3.4.6",
+      "purl": "pkg:pypi/charset-normalizer@3.4.6",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "685cb250-4e0c-477e-aa7c-2bc609a40205",
+      "type": "library",
+      "name": "brotli",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/brotli@1.2.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "68dbff6c-047c-4b69-99a9-cedde47b33de",
+      "type": "library",
+      "name": "cycler",
+      "version": "0.12.1",
+      "purl": "pkg:pypi/cycler@0.12.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "69b105f1-b58a-4577-80de-348eb1f1faa5",
+      "type": "library",
+      "name": "sounddevice",
+      "version": "0.5.5",
+      "purl": "pkg:pypi/sounddevice@0.5.5",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "6ab6033b-ae04-419a-98d5-fd6c2ec58e50",
+      "type": "library",
+      "name": "tensorflow-cpu",
+      "version": "2.21.0",
+      "purl": "pkg:pypi/tensorflow-cpu@2.21.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "6aff8c27-2c26-4e0a-a22b-174220082244",
+      "type": "library",
+      "name": "pyparsing",
+      "version": "3.3.2",
+      "purl": "pkg:pypi/pyparsing@3.3.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "70ee927a-870a-49ff-97d7-23ef8cfe3898",
+      "type": "library",
+      "name": "python-dateutil",
+      "version": "2.9.0.post0",
+      "purl": "pkg:pypi/python-dateutil@2.9.0.post0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "71da29e9-4239-40dc-af0f-2734a3f6c252",
+      "type": "library",
+      "name": "contourpy",
+      "version": "1.3.3",
+      "purl": "pkg:pypi/contourpy@1.3.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "74804c85-326e-4b82-862b-921fd79d99b6",
+      "type": "library",
+      "name": "mutagen",
+      "version": "1.47.0",
+      "purl": "pkg:pypi/mutagen@1.47.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "7539df4e-2e22-4676-a580-b82319530520",
+      "type": "library",
+      "name": "urllib3",
+      "version": "2.6.3",
+      "purl": "pkg:pypi/urllib3@2.6.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "76bc7ceb-1cb5-4c0e-8135-d74683cbbcea",
+      "type": "application",
+      "name": "gov_receiver/requirements.txt",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "79b55126-1a13-4c34-8ed6-e985f024ba18",
+      "type": "library",
+      "name": "scikit-image",
+      "version": "0.26.0",
+      "purl": "pkg:pypi/scikit-image@0.26.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "7a9fbd9e-39a9-43b8-8e16-e092c81b5909",
+      "type": "library",
+      "name": "yt-dlp",
+      "version": "2026.3.17",
+      "purl": "pkg:pypi/yt-dlp@2026.3.17",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "84244ef3-6a1e-46d9-acab-a3db153b57ff",
+      "type": "library",
+      "name": "scikit-image",
+      "version": "0.26.0",
+      "purl": "pkg:pypi/scikit-image@0.26.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "84fd5b71-d09c-4e50-b94a-98ac846b1640",
+      "type": "library",
+      "name": "websockets",
+      "version": "16.0",
+      "purl": "pkg:pypi/websockets@16.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "859aaa4b-465c-4f4e-8f0a-9de8ff7097a2",
+      "type": "application",
+      "name": "validator/ganon_v4_pkg/requirements.txt",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "87e90dc6-b3d8-462c-9087-5ff94147393f",
+      "type": "library",
+      "name": "pyparsing",
+      "version": "3.3.2",
+      "purl": "pkg:pypi/pyparsing@3.3.2",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "896ab5e7-ff1e-44f1-9d9d-fb7520ed99a1",
+      "type": "library",
+      "name": "contourpy",
+      "version": "1.3.3",
+      "purl": "pkg:pypi/contourpy@1.3.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "8cc75b88-3a69-42b3-8a0a-3b1cab71756c",
+      "type": "library",
+      "name": "urllib3",
+      "version": "2.6.3",
+      "purl": "pkg:pypi/urllib3@2.6.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "8cf1831c-85a1-4199-8115-75ea2bed1f24",
+      "type": "library",
+      "name": "pycparser",
+      "version": "3.0",
+      "purl": "pkg:pypi/pycparser@3.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "8f093bba-e331-445e-8f11-157edcc7296e",
+      "type": "library",
+      "name": "scipy",
+      "version": "1.17.1",
+      "purl": "pkg:pypi/scipy@1.17.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "90940cea-ee28-4917-9540-fb37dd644bb5",
+      "type": "library",
+      "name": "idna",
+      "version": "3.11",
+      "purl": "pkg:pypi/idna@3.11",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "96319136-44a3-4ee5-96f6-274fb76b0b7e",
+      "type": "library",
+      "name": "six",
+      "version": "1.17.0",
+      "purl": "pkg:pypi/six@1.17.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "96762661-844d-4e37-8f91-a97aa91e61e0",
+      "type": "library",
+      "name": "websockets",
+      "version": "16.0",
+      "purl": "pkg:pypi/websockets@16.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "9b013f58-47d3-45f5-9632-01d3f4d57465",
+      "type": "library",
+      "name": "idna",
+      "version": "3.11",
+      "purl": "pkg:pypi/idna@3.11",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "9d9f3728-8180-4178-892a-5576593c44d1",
+      "type": "library",
+      "name": "cffi",
+      "version": "2.0.0",
+      "purl": "pkg:pypi/cffi@2.0.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "a2080014-d4d7-4698-b035-7c2b32fc94d0",
+      "type": "library",
+      "name": "pyqtdarktheme",
+      "version": "2.1.0",
+      "purl": "pkg:pypi/pyqtdarktheme@2.1.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "a63feed2-d687-406b-9ffd-19f4fdced68c",
+      "type": "library",
+      "name": "PyQt5",
+      "version": "5.15.11",
+      "purl": "pkg:pypi/pyqt5@5.15.11",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "ade6730b-ea58-45c2-9bd4-288a945e72e2",
+      "type": "library",
+      "name": "brotli",
+      "version": "1.2.0",
+      "purl": "pkg:pypi/brotli@1.2.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "af322ece-7565-4142-b58c-ceac901d00da",
+      "type": "library",
+      "name": "yt-dlp",
+      "version": "2026.3.17",
+      "purl": "pkg:pypi/yt-dlp@2026.3.17",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "ba9c7e04-c7e2-491c-938c-2f53f6278cdc",
+      "type": "library",
+      "name": "darkdetect",
+      "version": "0.7.1",
+      "purl": "pkg:pypi/darkdetect@0.7.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "bbb3d346-ee5c-4385-9edb-ae89de8e561b",
+      "type": "library",
+      "name": "scikit-learn",
+      "version": "1.8.0",
+      "purl": "pkg:pypi/scikit-learn@1.8.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "c5c5e36d-e3e0-4595-a72d-48062d3de5ce",
+      "type": "library",
+      "name": "fonttools",
+      "version": "4.62.1",
+      "purl": "pkg:pypi/fonttools@4.62.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "cbc0a6ef-9e93-42a8-b2bc-4546d59c87af",
+      "type": "library",
+      "name": "cffi",
+      "version": "2.0.0",
+      "purl": "pkg:pypi/cffi@2.0.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "cde026dd-d821-4d07-8004-90b813234f90",
+      "type": "application",
+      "name": "detector/requirements.txt",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "cee47372-c3f9-4175-acc0-5db93907e324",
+      "type": "library",
+      "name": "numpy",
+      "version": "2.4.3",
+      "purl": "pkg:pypi/numpy@2.4.3",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "cfdc6bc4-348e-4011-a51d-618fa266ee14",
+      "type": "library",
+      "name": "matplotlib",
+      "version": "3.10.8",
+      "purl": "pkg:pypi/matplotlib@3.10.8",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "d31916a5-052e-48fa-89bb-2b99f54dc276",
+      "type": "library",
+      "name": "pycryptodomex",
+      "version": "3.23.0",
+      "purl": "pkg:pypi/pycryptodomex@3.23.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "d65ce7d5-d2e2-4cc3-b0b7-ae43d96c3e63",
+      "type": "library",
+      "name": "pycryptodomex",
+      "version": "3.23.0",
+      "purl": "pkg:pypi/pycryptodomex@3.23.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "da3ff1aa-5410-408b-8ce9-3a37446bc63f",
+      "type": "library",
+      "name": "kiwisolver",
+      "version": "1.5.0",
+      "purl": "pkg:pypi/kiwisolver@1.5.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "dc280405-a006-414a-b338-6dc8940d5935",
+      "type": "library",
+      "name": "fonttools",
+      "version": "4.62.1",
+      "purl": "pkg:pypi/fonttools@4.62.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "dfc59b18-9cdd-4e94-a3e9-4ea374720975",
+      "type": "library",
+      "name": "tensorflow-cpu",
+      "version": "2.21.0",
+      "purl": "pkg:pypi/tensorflow-cpu@2.21.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "e0668b30-e7cb-48e8-a720-3da55d4f6273",
+      "type": "application",
+      "name": "admin/requirements.txt",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "edf455da-6d79-4586-bf96-674111a8f445",
+      "type": "library",
+      "name": "yt-dlp-ejs",
+      "version": "0.8.0",
+      "purl": "pkg:pypi/yt-dlp-ejs@0.8.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "ee5c3620-511b-4ebc-b6ba-fb04084a6441",
+      "type": "library",
+      "name": "yt-dlp-ejs",
+      "version": "0.8.0",
+      "purl": "pkg:pypi/yt-dlp-ejs@0.8.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "f4aa83ce-137d-4bf8-896f-b4737dc340cf",
+      "type": "application",
+      "name": "admin/ganon_v4_pkg/requirements.txt",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:Class",
+          "value": "lang-pkgs"
+        },
+        {
+          "name": "aquasecurity:trivy:Type",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "f6b34374-b4e5-4e2e-ad9a-be81cf8246de",
+      "type": "library",
+      "name": "pycparser",
+      "version": "3.0",
+      "purl": "pkg:pypi/pycparser@3.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "fad7cc25-3dfc-4e99-ae2e-2e2e424a9018",
+      "type": "library",
+      "name": "scikit-learn",
+      "version": "1.8.0",
+      "purl": "pkg:pypi/scikit-learn@1.8.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "ff61eab4-8773-4950-bb1b-5eb631e33208",
+      "type": "library",
+      "name": "PyQt5_sip",
+      "version": "12.17.0",
+      "purl": "pkg:pypi/pyqt5-sip@12.17.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/azure-storage-blob@12.24.0",
+      "type": "library",
+      "name": "azure-storage-blob",
+      "version": "12.24.0",
+      "purl": "pkg:pypi/azure-storage-blob@12.24.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/azure-storage-queue@12.12.0",
+      "type": "library",
+      "name": "azure-storage-queue",
+      "version": "12.12.0",
+      "purl": "pkg:pypi/azure-storage-queue@12.12.0",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/numpy@2.2.1",
+      "type": "library",
+      "name": "numpy",
+      "version": "2.2.1",
+      "purl": "pkg:pypi/numpy@2.2.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/redis@5.2.1",
+      "type": "library",
+      "name": "redis",
+      "version": "5.2.1",
+      "purl": "pkg:pypi/redis@5.2.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/reverse-geocoder@1.5.1",
+      "type": "library",
+      "name": "reverse_geocoder",
+      "version": "1.5.1",
+      "purl": "pkg:pypi/reverse-geocoder@1.5.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:pypi/soundfile@0.13.1",
+      "type": "library",
+      "name": "soundfile",
+      "version": "0.13.1",
+      "purl": "pkg:pypi/soundfile@0.13.1",
+      "properties": [
+        {
+          "name": "aquasecurity:trivy:PkgType",
+          "value": "pip"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "0a76c2e0-9b2b-4ef4-980d-7c6c58a5fcbc",
+      "dependsOn": []
+    },
+    {
+      "ref": "0c6070e5-3483-44df-80d5-2b05a7bae9fa",
+      "dependsOn": []
+    },
+    {
+      "ref": "0e61c366-4c64-4b18-b31e-9e6d6597892e",
+      "dependsOn": []
+    },
+    {
+      "ref": "0ff6e09c-3890-4b91-b7f2-cd6db7d8ff83",
+      "dependsOn": []
+    },
+    {
+      "ref": "111289df-a0f7-43ac-a15d-ee4c287939c1",
+      "dependsOn": []
+    },
+    {
+      "ref": "14201346-8098-4a2d-9ccc-7d443e80a80c",
+      "dependsOn": [
+        "4b742eee-f65c-4c0a-a760-f3ff1e6486f7",
+        "76bc7ceb-1cb5-4c0e-8135-d74683cbbcea",
+        "859aaa4b-465c-4f4e-8f0a-9de8ff7097a2",
+        "cde026dd-d821-4d07-8004-90b813234f90",
+        "e0668b30-e7cb-48e8-a720-3da55d4f6273",
+        "f4aa83ce-137d-4bf8-896f-b4737dc340cf"
+      ]
+    },
+    {
+      "ref": "272acda7-32e8-4e8c-8e1b-9bf5516af114",
+      "dependsOn": []
+    },
+    {
+      "ref": "2ee26dc5-a25c-4ee0-9213-2ec27b15f5b2",
+      "dependsOn": []
+    },
+    {
+      "ref": "315111c5-afd7-4ed8-93bd-c64a4f17d536",
+      "dependsOn": []
+    },
+    {
+      "ref": "38094c20-d8c3-45e9-a438-f3e4571acb34",
+      "dependsOn": []
+    },
+    {
+      "ref": "399183b6-38f3-4810-9dc4-d943d526c4cb",
+      "dependsOn": []
+    },
+    {
+      "ref": "3a075804-72eb-4625-a5cf-4b836b98b457",
+      "dependsOn": []
+    },
+    {
+      "ref": "3dfc4ab4-4ac4-4567-aef2-beb38e85fb0c",
+      "dependsOn": []
+    },
+    {
+      "ref": "3e8a4e70-972b-4ef3-8eae-1f99b1ea4a08",
+      "dependsOn": []
+    },
+    {
+      "ref": "4b6a712c-2bea-4ba4-a738-96b5f834783d",
+      "dependsOn": []
+    },
+    {
+      "ref": "4b742eee-f65c-4c0a-a760-f3ff1e6486f7",
+      "dependsOn": [
+        "dfc59b18-9cdd-4e94-a3e9-4ea374720975",
+        "fad7cc25-3dfc-4e99-ae2e-2e2e424a9018"
+      ]
+    },
+    {
+      "ref": "51ad387b-c855-4ed5-9af5-ef6df9c7936b",
+      "dependsOn": []
+    },
+    {
+      "ref": "52cd4158-21b4-477c-aed5-d2085f05405f",
+      "dependsOn": []
+    },
+    {
+      "ref": "54815576-52c0-4b2a-bfff-cb411e73df7c",
+      "dependsOn": []
+    },
+    {
+      "ref": "5959145e-ca2a-4ac5-bf19-3b268db2619c",
+      "dependsOn": []
+    },
+    {
+      "ref": "5f71d039-521d-46df-8bb8-d548f0a7171d",
+      "dependsOn": []
+    },
+    {
+      "ref": "5ff7ff2d-4c7e-421d-ab4d-58218bc6eaa8",
+      "dependsOn": []
+    },
+    {
+      "ref": "64990a86-f1fe-4c0e-8973-670763036a6b",
+      "dependsOn": []
+    },
+    {
+      "ref": "67553589-61f3-4e03-8623-5a76951b2ffa",
+      "dependsOn": []
+    },
+    {
+      "ref": "67b68fea-847e-4ed1-9e6c-b0dd5621570c",
+      "dependsOn": []
+    },
+    {
+      "ref": "685cb250-4e0c-477e-aa7c-2bc609a40205",
+      "dependsOn": []
+    },
+    {
+      "ref": "68dbff6c-047c-4b69-99a9-cedde47b33de",
+      "dependsOn": []
+    },
+    {
+      "ref": "69b105f1-b58a-4577-80de-348eb1f1faa5",
+      "dependsOn": []
+    },
+    {
+      "ref": "6ab6033b-ae04-419a-98d5-fd6c2ec58e50",
+      "dependsOn": []
+    },
+    {
+      "ref": "6aff8c27-2c26-4e0a-a22b-174220082244",
+      "dependsOn": []
+    },
+    {
+      "ref": "70ee927a-870a-49ff-97d7-23ef8cfe3898",
+      "dependsOn": []
+    },
+    {
+      "ref": "71da29e9-4239-40dc-af0f-2734a3f6c252",
+      "dependsOn": []
+    },
+    {
+      "ref": "74804c85-326e-4b82-862b-921fd79d99b6",
+      "dependsOn": []
+    },
+    {
+      "ref": "7539df4e-2e22-4676-a580-b82319530520",
+      "dependsOn": []
+    },
+    {
+      "ref": "76bc7ceb-1cb5-4c0e-8135-d74683cbbcea",
+      "dependsOn": [
+        "pkg:pypi/azure-storage-blob@12.24.0",
+        "pkg:pypi/azure-storage-queue@12.12.0",
+        "pkg:pypi/numpy@2.2.1",
+        "pkg:pypi/redis@5.2.1",
+        "pkg:pypi/reverse-geocoder@1.5.1",
+        "pkg:pypi/soundfile@0.13.1"
+      ]
+    },
+    {
+      "ref": "79b55126-1a13-4c34-8ed6-e985f024ba18",
+      "dependsOn": []
+    },
+    {
+      "ref": "7a9fbd9e-39a9-43b8-8e16-e092c81b5909",
+      "dependsOn": []
+    },
+    {
+      "ref": "84244ef3-6a1e-46d9-acab-a3db153b57ff",
+      "dependsOn": []
+    },
+    {
+      "ref": "84fd5b71-d09c-4e50-b94a-98ac846b1640",
+      "dependsOn": []
+    },
+    {
+      "ref": "859aaa4b-465c-4f4e-8f0a-9de8ff7097a2",
+      "dependsOn": [
+        "0a76c2e0-9b2b-4ef4-980d-7c6c58a5fcbc",
+        "0c6070e5-3483-44df-80d5-2b05a7bae9fa",
+        "0e61c366-4c64-4b18-b31e-9e6d6597892e",
+        "0ff6e09c-3890-4b91-b7f2-cd6db7d8ff83",
+        "2ee26dc5-a25c-4ee0-9213-2ec27b15f5b2",
+        "315111c5-afd7-4ed8-93bd-c64a4f17d536",
+        "399183b6-38f3-4810-9dc4-d943d526c4cb",
+        "3a075804-72eb-4625-a5cf-4b836b98b457",
+        "3e8a4e70-972b-4ef3-8eae-1f99b1ea4a08",
+        "4b6a712c-2bea-4ba4-a738-96b5f834783d",
+        "5ff7ff2d-4c7e-421d-ab4d-58218bc6eaa8",
+        "685cb250-4e0c-477e-aa7c-2bc609a40205",
+        "71da29e9-4239-40dc-af0f-2734a3f6c252",
+        "74804c85-326e-4b82-862b-921fd79d99b6",
+        "7539df4e-2e22-4676-a580-b82319530520",
+        "79b55126-1a13-4c34-8ed6-e985f024ba18",
+        "87e90dc6-b3d8-462c-9087-5ff94147393f",
+        "8cf1831c-85a1-4199-8115-75ea2bed1f24",
+        "96762661-844d-4e37-8f91-a97aa91e61e0",
+        "9b013f58-47d3-45f5-9632-01d3f4d57465",
+        "9d9f3728-8180-4178-892a-5576593c44d1",
+        "a2080014-d4d7-4698-b035-7c2b32fc94d0",
+        "a63feed2-d687-406b-9ffd-19f4fdced68c",
+        "af322ece-7565-4142-b58c-ceac901d00da",
+        "bbb3d346-ee5c-4385-9edb-ae89de8e561b",
+        "cfdc6bc4-348e-4011-a51d-618fa266ee14",
+        "d31916a5-052e-48fa-89bb-2b99f54dc276",
+        "da3ff1aa-5410-408b-8ce9-3a37446bc63f",
+        "dc280405-a006-414a-b338-6dc8940d5935",
+        "edf455da-6d79-4586-bf96-674111a8f445",
+        "ff61eab4-8773-4950-bb1b-5eb631e33208"
+      ]
+    },
+    {
+      "ref": "87e90dc6-b3d8-462c-9087-5ff94147393f",
+      "dependsOn": []
+    },
+    {
+      "ref": "896ab5e7-ff1e-44f1-9d9d-fb7520ed99a1",
+      "dependsOn": []
+    },
+    {
+      "ref": "8cc75b88-3a69-42b3-8a0a-3b1cab71756c",
+      "dependsOn": []
+    },
+    {
+      "ref": "8cf1831c-85a1-4199-8115-75ea2bed1f24",
+      "dependsOn": []
+    },
+    {
+      "ref": "8f093bba-e331-445e-8f11-157edcc7296e",
+      "dependsOn": []
+    },
+    {
+      "ref": "90940cea-ee28-4917-9540-fb37dd644bb5",
+      "dependsOn": []
+    },
+    {
+      "ref": "96319136-44a3-4ee5-96f6-274fb76b0b7e",
+      "dependsOn": []
+    },
+    {
+      "ref": "96762661-844d-4e37-8f91-a97aa91e61e0",
+      "dependsOn": []
+    },
+    {
+      "ref": "9b013f58-47d3-45f5-9632-01d3f4d57465",
+      "dependsOn": []
+    },
+    {
+      "ref": "9d9f3728-8180-4178-892a-5576593c44d1",
+      "dependsOn": []
+    },
+    {
+      "ref": "a2080014-d4d7-4698-b035-7c2b32fc94d0",
+      "dependsOn": []
+    },
+    {
+      "ref": "a63feed2-d687-406b-9ffd-19f4fdced68c",
+      "dependsOn": []
+    },
+    {
+      "ref": "ade6730b-ea58-45c2-9bd4-288a945e72e2",
+      "dependsOn": []
+    },
+    {
+      "ref": "af322ece-7565-4142-b58c-ceac901d00da",
+      "dependsOn": []
+    },
+    {
+      "ref": "ba9c7e04-c7e2-491c-938c-2f53f6278cdc",
+      "dependsOn": []
+    },
+    {
+      "ref": "bbb3d346-ee5c-4385-9edb-ae89de8e561b",
+      "dependsOn": []
+    },
+    {
+      "ref": "c5c5e36d-e3e0-4595-a72d-48062d3de5ce",
+      "dependsOn": []
+    },
+    {
+      "ref": "cbc0a6ef-9e93-42a8-b2bc-4546d59c87af",
+      "dependsOn": []
+    },
+    {
+      "ref": "cde026dd-d821-4d07-8004-90b813234f90",
+      "dependsOn": [
+        "6ab6033b-ae04-419a-98d5-fd6c2ec58e50"
+      ]
+    },
+    {
+      "ref": "cee47372-c3f9-4175-acc0-5db93907e324",
+      "dependsOn": []
+    },
+    {
+      "ref": "cfdc6bc4-348e-4011-a51d-618fa266ee14",
+      "dependsOn": []
+    },
+    {
+      "ref": "d31916a5-052e-48fa-89bb-2b99f54dc276",
+      "dependsOn": []
+    },
+    {
+      "ref": "d65ce7d5-d2e2-4cc3-b0b7-ae43d96c3e63",
+      "dependsOn": []
+    },
+    {
+      "ref": "da3ff1aa-5410-408b-8ce9-3a37446bc63f",
+      "dependsOn": []
+    },
+    {
+      "ref": "dc280405-a006-414a-b338-6dc8940d5935",
+      "dependsOn": []
+    },
+    {
+      "ref": "dfc59b18-9cdd-4e94-a3e9-4ea374720975",
+      "dependsOn": []
+    },
+    {
+      "ref": "e0668b30-e7cb-48e8-a720-3da55d4f6273",
+      "dependsOn": [
+        "54815576-52c0-4b2a-bfff-cb411e73df7c"
+      ]
+    },
+    {
+      "ref": "edf455da-6d79-4586-bf96-674111a8f445",
+      "dependsOn": []
+    },
+    {
+      "ref": "ee5c3620-511b-4ebc-b6ba-fb04084a6441",
+      "dependsOn": []
+    },
+    {
+      "ref": "f4aa83ce-137d-4bf8-896f-b4737dc340cf",
+      "dependsOn": [
+        "111289df-a0f7-43ac-a15d-ee4c287939c1",
+        "272acda7-32e8-4e8c-8e1b-9bf5516af114",
+        "38094c20-d8c3-45e9-a438-f3e4571acb34",
+        "3dfc4ab4-4ac4-4567-aef2-beb38e85fb0c",
+        "51ad387b-c855-4ed5-9af5-ef6df9c7936b",
+        "52cd4158-21b4-477c-aed5-d2085f05405f",
+        "5959145e-ca2a-4ac5-bf19-3b268db2619c",
+        "5f71d039-521d-46df-8bb8-d548f0a7171d",
+        "64990a86-f1fe-4c0e-8973-670763036a6b",
+        "67553589-61f3-4e03-8623-5a76951b2ffa",
+        "67b68fea-847e-4ed1-9e6c-b0dd5621570c",
+        "68dbff6c-047c-4b69-99a9-cedde47b33de",
+        "69b105f1-b58a-4577-80de-348eb1f1faa5",
+        "6aff8c27-2c26-4e0a-a22b-174220082244",
+        "70ee927a-870a-49ff-97d7-23ef8cfe3898",
+        "7a9fbd9e-39a9-43b8-8e16-e092c81b5909",
+        "84244ef3-6a1e-46d9-acab-a3db153b57ff",
+        "84fd5b71-d09c-4e50-b94a-98ac846b1640",
+        "896ab5e7-ff1e-44f1-9d9d-fb7520ed99a1",
+        "8cc75b88-3a69-42b3-8a0a-3b1cab71756c",
+        "8f093bba-e331-445e-8f11-157edcc7296e",
+        "90940cea-ee28-4917-9540-fb37dd644bb5",
+        "96319136-44a3-4ee5-96f6-274fb76b0b7e",
+        "ade6730b-ea58-45c2-9bd4-288a945e72e2",
+        "ba9c7e04-c7e2-491c-938c-2f53f6278cdc",
+        "c5c5e36d-e3e0-4595-a72d-48062d3de5ce",
+        "cbc0a6ef-9e93-42a8-b2bc-4546d59c87af",
+        "cee47372-c3f9-4175-acc0-5db93907e324",
+        "d65ce7d5-d2e2-4cc3-b0b7-ae43d96c3e63",
+        "ee5c3620-511b-4ebc-b6ba-fb04084a6441",
+        "f6b34374-b4e5-4e2e-ad9a-be81cf8246de"
+      ]
+    },
+    {
+      "ref": "f6b34374-b4e5-4e2e-ad9a-be81cf8246de",
+      "dependsOn": []
+    },
+    {
+      "ref": "fad7cc25-3dfc-4e99-ae2e-2e2e424a9018",
+      "dependsOn": []
+    },
+    {
+      "ref": "ff61eab4-8773-4950-bb1b-5eb631e33208",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/azure-storage-blob@12.24.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/azure-storage-queue@12.12.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/numpy@2.2.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/redis@5.2.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/reverse-geocoder@1.5.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:pypi/soundfile@0.13.1",
+      "dependsOn": []
+    }
+  ],
+  "vulnerabilities": []
+}

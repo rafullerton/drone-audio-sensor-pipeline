@@ -1,0 +1,16 @@
+loaded 70 pos + 70 neg bursts
+
+config                              recall (drone-classified)          false-positive
+baseline dur.45 hreq10 thr.3 tp.6   recall(drone)  0/70 (   0%)  pos-fired  0 (car  0)   FP  0/70 (   0%, car 0)
+hreq4                               recall(drone)  0/70 (   0%)  pos-fired  0 (car  0)   FP  0/70 (   0%, car 0)
+hreq2                               recall(drone)  0/70 (   0%)  pos-fired  0 (car  0)   FP  0/70 (   0%, car 0)
+dur.2                               recall(drone)  0/70 (   0%)  pos-fired  1 (car  1)   FP  3/70 (   4%, car 1)
+dur.1                               recall(drone) 19/70 (  27%)  pos-fired 33 (car 14)   FP 56/70 (  80%, car 35)
+thr.25                              recall(drone)  0/70 (   0%)  pos-fired  0 (car  0)   FP  0/70 (   0%, car 0)
+thr.2                               recall(drone) 11/70 (  16%)  pos-fired 21 (car 10)   FP 37/70 (  53%, car 25)
+tp.3                                recall(drone)  0/70 (   0%)  pos-fired  0 (car  0)   FP  0/70 (   0%, car 0)
+-- combos --
+dur.2+hreq4                         recall(drone) 18/70 (  26%)  pos-fired 22 (car  4)   FP 37/70 (  53%, car 15)
+dur.2+hreq4+tp.3                    recall(drone) 24/70 (  34%)  pos-fired 31 (car  7)   FP 39/70 (  56%, car 16)
+dur.2+hreq6+thr.25                  recall(drone)  9/70 (  13%)  pos-fired 42 (car 33)   FP 64/70 (  91%, car 55)
+dur.15+hreq4+thr.25+tp.4            recall(drone)  9/70 (  13%)  pos-fired 52 (car 43)   FP 69/70 (  99%, car 63)

@@ -7,7 +7,7 @@
 # template.json, and the local_white configs.
 #
 # Build (small context — this dir only):
-#   az acr build -r droneaudioacrmchmr --image drone-audio-detector-owaganon:<tag> owa_ganon
+#   az acr build -r droneaudioacrmchmr --image drone-audio-detector-poe:<tag> poe
 #
 # Entrypoint today is the batch CLI (builds + deployable as a Container Apps Job).
 # The live streaming service (consume audio_bursts_owa -> GANON -> direct-publish
