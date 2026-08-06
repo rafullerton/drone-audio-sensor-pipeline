@@ -29,5 +29,6 @@ RUN cd /app/ganon_pkg && python json_to_npz.py template.json template.npz
 RUN cd /app/ganon_pkg \
     && python -c "import ganon_cli_local_white, ganon_cli_pipeline, ganon_cli_runtime, ganon_cli_detection_modes, ganon_cli_spectrogram; print('local_white engine imports OK')" \
     && python -c "from template_bank_io import load_template_bank; b=load_template_bank('template.npz'); print('template.npz OK:', len(b), 'templates')" \
-    && python -c "import poe.service; print('poe.service import OK')"
+    && python -c "import poe.service; print('poe.service import OK')" \
+    && python -c "from poe.service import PoeDetector; PoeDetector(config='GE_init_local_white_config.json', detection_config='SINGLE_STAT_local_white.json', template_bank='template.npz', module_root='.', output_dir='/tmp/poe_out'); print('PoeDetector init OK (args parse + configs + template bank load)')"
 CMD ["python", "-m", "poe.service"]

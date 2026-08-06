@@ -77,9 +77,11 @@ class PoeDetector:
         from template_bank_io import load_template_bank
 
         # Reuse the CLI's OWN parser to get a fully-defaulted, valid args Namespace.
-        # Its source group is optional, so no --wav is needed — the signal comes in
-        # via `preloaded`. Far safer than hand-rolling a Namespace field-by-field.
-        argv = ["poe", "--template-bank", template_bank, "--config", config,
+        # parse_args() enforces "exactly one source", so pass a PLACEHOLDER --wav —
+        # it's never read: load_runtime_context's _resolve_runtime_source
+        # short-circuits on `preloaded` before it looks at args.wav.
+        argv = ["poe", "--wav", "/tmp/_poe_placeholder.wav",
+                "--template-bank", template_bank, "--config", config,
                 "--detection-config", detection_config, "--module-root", module_root,
                 "--output-dir", output_dir]
         saved = sys.argv
