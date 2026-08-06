@@ -107,6 +107,17 @@ class PoeDetector:
             load_ndc_signal=glw.load_ndc_signal,
             parse_standard_wav_filename=glw.parse_standard_wav_filename,
         )
+        # Self-report exactly WHAT loaded, so the running detector proves it's on the
+        # optimized local_white engine + the new template bank (not the old
+        # ganon_cli_v4 / old .npz that also ship in the package).
+        import ganon_cli_detection_modes as _dm
+        main_cfg, det_cfg, tbank = self._cache
+        log.info("engine: run_detection_pipeline <- %s", _dm.__file__)
+        log.info("template bank (%s): %s", template_bank,
+                 {k: list(getattr(v, "shape", ())) for k, v in tbank.items()})
+        log.info("config=%s detection_config=%s source=%s threshold_mode=%s",
+                 os.path.basename(config), os.path.basename(detection_config),
+                 det_cfg.get("detection_source"), det_cfg.get("threshold_mode"))
 
     def detect(self, preloaded):
         ctx, _timings = self._load_runtime_context(
