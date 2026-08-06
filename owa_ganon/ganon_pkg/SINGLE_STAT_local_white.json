@@ -1,0 +1,137 @@
+{
+  "detection_source": "Stacked Correlation",
+  "threshold_mode": "absolute",
+  "high_threshold": 0.5,
+  "low_threshold": 0.15,
+  "min_duration": 20.0,
+  "max_duration": 600.0,
+  "min_bandwidth": 1.0,
+  "max_bandwidth": 500.0,
+  "summary_low_freq_max_hz": 300,
+  "individual_box_min_hz": 0,
+  "individual_box_max_hz": 975,
+  "summary_box_min_hz": 50.0,
+  "summary_box_max_hz": 3700.0,
+  "summary_min_bandwidth_hz": 350.0,
+  "summary_max_bandwidth_hz": 3900.0,
+  "max_summary_threshold": 0.5,
+  "smooth_stitched_spectrogram": false,
+  "show_smoothed_stitched_spectrogram": false,
+  "stitched_spec_smooth_sigma_freq": 0.5,
+  "stitched_spec_smooth_sigma_time": 1.0,
+  "smooth_spectrogram": true,
+  "spectrogram_smooth_sigma_freq": 0.0,
+  "spectrogram_smooth_sigma_time": 2.0,
+  "spectrogram_gap_fill_enabled": true,
+  "spectrogram_gap_fill_percentile": 99.5,
+  "spectrogram_gap_fill_max_gap_seconds": 3.0,
+  "spectrogram_binary_threshold_enabled": false,
+  "spectrogram_contour_filter_enabled": false,
+  "spectrogram_contour_min_duration_seconds": 10.0,
+  "spectrogram_contour_min_bandwidth_hz": 5.0,
+  "chunk_duration": 300.0,
+  "car_filter_freq_min_hz": 0.0,
+  "car_filter_freq_max_hz": 0.0,
+  "harmonics_allowed": "[[\"test\", \"cyan\", [30, 3500]]]",
+  "count_multiple_detections_same_band": true,
+  "allow_multiple_detections_per_chunk": true,
+  "harmonic_requirement": 3,
+  "reject_gaps": true,
+  "gap_threshold": 0.001,
+  "min_consecutive_chunks": 1,
+  "enable_peak_detection": false,
+  "peak_threshold": 0.5,
+  "peak_consecutive_slices": 5,
+  "tp_model_bundle_path": "",
+  "tp_model_threshold": 0.0,
+  "tp_model_stage1_bundle_path": "",
+  "tp_model_stage1_threshold": 0.0,
+  "tp_model_stage2_bundle_path": "",
+  "tp_model_stage2_threshold": 0.0,
+  "emit_summary_json_despite_tp_threshold": false,
+  "show_outside_summary_detections": false,
+  "summary_raw_detection_largest_hz_gap": [
+    0.0,
+    250.0
+  ],
+  "harmonic_family_naming_rules": [
+    {
+      "name": "thing1",
+      "f1_min_hz": 0,
+      "f1_max_hz": 30,
+      "min_harmonics": 0,
+      "max_harmonics": 999
+    },
+    {
+      "name": "thing2",
+      "f1_min_hz": 115.0,
+      "f1_max_hz": 135.0,
+      "min_harmonics": 2,
+      "max_harmonics": 999
+    },
+    {
+      "name": "thing3",
+      "min_harmonics": 2,
+      "max_harmonics": 999,
+      "f1_ranges_hz": [
+        [
+          88.0,
+          114.0
+        ],
+        [
+          170.0,
+          190.0
+        ]
+      ]
+    }
+  ],
+  "analyst_review_filters": {
+    "enabled": true,
+    "mode": "any_rule",
+    "rules": [
+      {
+        "stations_include": [],
+        "stations_exclude": [],
+        "signal_names_exclude": [
+          "thing1"
+        ],
+        "signal_names_include": [],
+        "summary_fields": {
+          "Correlation": [
+            0.6,
+            null
+          ]
+        },
+        "feature_fields": {}
+      },
+      {
+        "stations_include": [],
+        "stations_exclude": [],
+        "signal_names_exclude": [
+          "thing1"
+        ],
+        "signal_names_include": [],
+        "summary_fields": {
+          "Correlation": [
+            0.6,
+            null
+          ]
+        },
+        "feature_fields": {
+          "PrimaryHarmonicFamily.harmonic_spacing_hz": [
+            190,
+            220
+          ],
+          "PrimaryHarmonicFamily.harmonic_count": [
+            3,
+            null
+          ]
+        }
+      }
+    ]
+  },
+  "merge_overlapping_filtered_detections": true,
+  "merge_filtered_detections_center_freq_hz": 20.0,
+  "require_time_overlap_for_summary_detection": true,
+  "require_sequential_frequency_time_overlap": true 
+}

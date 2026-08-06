@@ -1,0 +1,51 @@
+{
+  "database": {
+    "connection_string": "xxxxx@xxxxxx.xxxxx",
+    "css_table": "wfdisc",
+    "user": "xxxx",
+    "password": "xxxx",
+    "host": "xxxxx",
+    "port": 9999,
+    "service": "xxxxxx"
+  },
+  "ndc_defaults": {
+    "station": "xxxx",
+    "channel": "xxxx",
+    "start_time": "2026-05-09 23:05:00",
+    "duration_seconds": 1200
+  },
+  "spectrogram": {
+    "default_decimation": 1,
+    "default_window_seconds": 0.25,
+    "default_overlap_percent": 90,
+    "vertical_whiten": true,
+    "horizontal_whiten": true,
+    "default_colormap": "viridis",
+    "vertical_whiten_mode": "Local",
+    "vertical_whiten_band_hz": 50.0,
+    "spectrogram_smooth_sigma_freq": 0.0,
+    "spectrogram_smooth_sigma_time": 2.0,
+    "spectrogram_gap_fill_percentile": 97.5,
+    "spectrogram_gap_fill_max_gap_seconds": 3.0
+  },
+  "template_chunking": {
+    "enabled": true,
+    "chunk_duration_seconds": 300,
+    "pad_wav_with_zeros": true,
+    "pad_seconds_each_side": 27.5,
+    "chunk_source": "Split loaded WAV",
+    "chunk_wav_directory": ""
+  },
+  "iei_defaults": {
+    "api": "",
+    "station": "xxxx",
+    "channel": "x",
+    "mission": "xx",
+    "start_time": "2026-03-18 23:35:00",
+    "end_time": "2026-03-18 23:59:00",
+    "username": "xxxx",
+    "password": "xxxxxx",
+    "base_url_test": "https://xxxxxx",
+    "base_url_gal": "https://xxxxxx"
+  }
+}

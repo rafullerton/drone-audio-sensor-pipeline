@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv*/
+venv/
+.DS_Store
+*:Zone.Identifier
+
+# Local env / secrets (QST etc. are read from here)
+.env
+
+# Generated run output (default --output-dir; example _test88/_test99 dirs stay tracked)
+summary_detections/
+*.png
+
+# Local-only experiment / ablation configs (not referenced by code)
+abl_*.json
+*.local.json
+
+# ganon_replay.py output (8 kHz WAVs + decisions + trace); any --out dir
+decisions.jsonl
+ganon_trace.log
+*.8000.wav
+ppk003_today/
+sh003_0409/

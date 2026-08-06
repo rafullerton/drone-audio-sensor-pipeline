@@ -1,0 +1,11 @@
+# GANON OWA detector (local_white) — trimmed from ganon_v4_pkg/requirements.txt.
+# Only the numerical/plotting core the CLI + its support modules actually import;
+# the PyQt5 / obspy / yt-dlp "extras" from the source conda env are dropped.
+numpy==2.4.3
+scipy==1.17.1
+scikit-image==0.26.0
+scikit-learn==1.8.0
+joblib==1.5.3
+matplotlib==3.10.8
+requests==2.32.5
+python-dateutil==2.9.0.post0
