@@ -11,3 +11,5 @@ requests==2.32.5
 python-dateutil==2.9.0.post0
 # streaming service (Redis consumer/publisher)
 redis==5.2.1
+# FLAC decode of Redis audio bursts (flac_source uses libsndfile via soundfile)
+soundfile==0.13.1

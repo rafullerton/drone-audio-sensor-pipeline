@@ -10,7 +10,7 @@
 FROM python:3.11-slim
 # OS CVE patches + libgomp for scipy/scikit numerical kernels.
 RUN apt-get update && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends libgomp1 \
+    && apt-get install -y --no-install-recommends libgomp1 libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir --upgrade pip wheel
 WORKDIR /app
@@ -30,5 +30,6 @@ RUN cd /app/ganon_pkg \
     && python -c "import ganon_cli_local_white, ganon_cli_pipeline, ganon_cli_runtime, ganon_cli_detection_modes, ganon_cli_spectrogram; print('local_white engine imports OK')" \
     && python -c "from template_bank_io import load_template_bank; b=load_template_bank('template.npz'); print('template.npz OK:', len(b), 'templates')" \
     && python -c "import poe.service; print('poe.service import OK')" \
-    && python -c "from poe.service import PoeDetector; PoeDetector(config='GE_init_local_white_config.json', detection_config='SINGLE_STAT_local_white.json', template_bank='template.npz', module_root='.', output_dir='/tmp/poe_out'); print('PoeDetector init OK (args parse + configs + template bank load)')"
+    && python -c "from poe.service import PoeDetector; PoeDetector(config='GE_init_local_white_config.json', detection_config='SINGLE_STAT_local_white.json', template_bank='template.npz', module_root='.', output_dir='/tmp/poe_out'); print('PoeDetector init OK (args parse + configs + template bank load)')" \
+    && python -c "import io, numpy as np, soundfile as sf; b=io.BytesIO(); sf.write(b, np.zeros(8000, dtype='float32'), 8000, format='FLAC'); b.seek(0); d, fs = sf.read(b); print('soundfile FLAC decode OK', d.shape, fs)"
 CMD ["python", "-m", "poe.service"]
