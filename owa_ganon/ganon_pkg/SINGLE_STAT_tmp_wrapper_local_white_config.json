@@ -1,0 +1,47 @@
+{
+  "paths": {
+    "staging_dir": "xxxxx",
+    "log_dir": "./logs",
+    "output_dir_local": "xxxx",
+    "output_dir_iei": "xxxx"
+  },
+  "stations": [
+  "xxxx"
+  ],
+
+  "ganon": {
+    "channel": "FDF",
+    "duration": 300,
+    "config": "xxxx",
+    "template_bank": "xxxx",
+    "detection_config": "xxxxxx",
+    "module_root": "."
+  },
+  "run": {
+    "max_parallel": 10,
+    "run_duplicate_check": false,
+    "drop_duplicate_overlaps": true,
+    "sleep_seconds": 5,
+    "analysis_lookback_seconds": 300
+  },
+  "duplicate_check": {
+    "overlap_tolerance": 30,
+    "preserve_originals": true
+  },
+  "historical": {
+    "step_seconds": 300 
+  },
+  "logging": {
+    "enabled": false
+  },
+  "source": {
+    "mode": "xxx",
+    "iei_mission":"xx"
+  },
+  "output": {
+    "modes": [
+      "local"
+    ],
+    "iei_env": "xxxx"
+  }
+}
