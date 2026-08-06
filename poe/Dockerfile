@@ -1,17 +1,12 @@
-# New GANON-based OWA detector (the "local_white" template drop, targeted to
-# replace the YAMNet-based Thrifty on the OWA ring).
+# Poe — warm STREAMING GANON detector for the OWA ring (replaces Thrifty).
 #
-# Layers: the numerical core + the ganon_v4_pkg support modules (data_loader,
-# template_bank(_io), template_matcher, detection_utils, flac_source) + the NEW
-# CLI (ganon_cli_local_white + pipeline/detection_modes/runtime/spectrogram),
-# template.json, and the local_white configs.
+# Layers: numerical core + the ganon_v4_pkg support modules + the new
+# 'local_white' CLI (used as an in-process detection engine, not batch) +
+# template.json/configs, plus the Poe streaming service (poe.service): consume
+# audio_bursts_owa -> warm GANON per burst -> direct-publish detections.
 #
 # Build (small context — this dir only):
 #   az acr build -r droneaudioacrmchmr --image drone-audio-detector-poe:<tag> poe
-#
-# Entrypoint today is the batch CLI (builds + deployable as a Container Apps Job).
-# The live streaming service (consume audio_bursts_owa -> GANON -> direct-publish
-# detections, like Thrifty's detection_publisher) is the follow-on wiring step.
 FROM python:3.11-slim
 # OS CVE patches + libgomp for scipy/scikit numerical kernels.
 RUN apt-get update && apt-get upgrade -y \
@@ -22,14 +17,17 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY ganon_pkg/ ./ganon_pkg/
-# The CLI uses bare module imports (from ganon_cli_pipeline import ...), so the
-# package dir must be importable.
-ENV PYTHONPATH=/app/ganon_pkg
+COPY src/ ./src/
+# The engine uses bare imports (from ganon_cli_pipeline import ...); the service
+# lives under src as the `poe` package.
+ENV PYTHONPATH=/app/src:/app/ganon_pkg
 ENV MPLBACKEND=Agg
-# Build-time smoke: the new CLI + all its support-module imports must resolve, and
-# the JSON template bundle must load. Fails the build early if the drop is broken.
+# Convert the portable JSON template bundle -> the .npz the loader expects.
+RUN cd /app/ganon_pkg && python json_to_npz.py template.json template.npz
+# Build-time smoke: the engine imports resolve, the service imports, and the
+# converted template bank loads. Fails the build early if anything is broken.
 RUN cd /app/ganon_pkg \
-    && python -c "import ganon_cli_local_white, ganon_cli_pipeline, ganon_cli_runtime, ganon_cli_detection_modes, ganon_cli_spectrogram; print('local_white CLI imports OK')" \
-    && python -c "import json; d=json.load(open('template.json')); print('template.json OK:', d['format'], 'keys=%d' % len(d['keys']))"
-ENTRYPOINT ["python", "/app/ganon_pkg/ganon_cli_local_white.py"]
-CMD ["--help"]
+    && python -c "import ganon_cli_local_white, ganon_cli_pipeline, ganon_cli_runtime, ganon_cli_detection_modes, ganon_cli_spectrogram; print('local_white engine imports OK')" \
+    && python -c "from template_bank_io import load_template_bank; b=load_template_bank('template.npz'); print('template.npz OK:', len(b), 'templates')" \
+    && python -c "import poe.service; print('poe.service import OK')"
+CMD ["python", "-m", "poe.service"]
