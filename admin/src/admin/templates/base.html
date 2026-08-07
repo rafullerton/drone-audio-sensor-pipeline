@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     {% if cfg.refresh_seconds and not no_auto_refresh %}<meta http-equiv="refresh" content="{{ cfg.refresh_seconds }}">{% endif %}
     <title>{% block title %}Drone Sensor Admin{% endblock %}</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/static/img/favicon-16.png">
+    <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
     <link rel="stylesheet" href="/static/styles.css">
     <script>
       // Apply saved top-bar state before paint so there is no flash.
@@ -26,7 +29,10 @@
     <header id="topbar">
         <button type="button" id="navtoggle" class="navtoggle" onclick="toggleTopbar()"
                 title="Hide / show the menu bar" aria-label="Toggle menu bar" aria-expanded="true">☰</button>
-        <h1>Drone Sensor Admin</h1>
+        <a class="brand" href="/" aria-label="Home">
+            <img class="brand-logo" src="/static/img/phantom-emblem.png" alt="" width="36" height="36">
+            <h1>Drone Sensor Admin</h1>
+        </a>
         <nav>
             <a href="/">Status</a>
             <a href="/detections">Detections</a>
