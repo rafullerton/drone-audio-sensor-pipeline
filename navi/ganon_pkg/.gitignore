@@ -23,3 +23,6 @@ ganon_trace.log
 *.8000.wav
 ppk003_today/
 sh003_0409/
+
+# build artifact: generated from template.json at image build
+template.npz

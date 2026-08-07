@@ -1,6 +1,6 @@
-"""Per-station rolling-window buffering for Poe.
+"""Per-station rolling-window buffering for Navi.
 
-Poe's GANON detection needs a long window (~2.5 min): a single ~5 s OWA burst can
+Navi's GANON detection needs a long window (~2.5 min): a single ~5 s OWA burst can
 never satisfy the detection config's ``min_duration`` (20 s), so per-burst detection
 always returns clear. This buffers bursts PER STATION and, every ``hop`` seconds of
 new audio, emits an overlapping ``window``-second window (silence-padded across gaps
