@@ -2,12 +2,9 @@
 {% block title %}Detections · Drone Sensor Admin{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endblock %}
 {% block content %}
-{%- macro detector_badge(model) -%}
-  {%- set m = (model or '') | lower -%}
-  {%- if 'navi' in m %}<img class="det-emblem" src="/static/img/navi-emblem.png" alt="" title="Navi">
-  {%- elif 'phantom' in m %}<img class="det-emblem" src="/static/img/phantom-emblem-badge.png" alt="" title="Phantom">
-  {%- elif 'ganon' in m or 'cask' in m %}<img class="det-emblem" src="/static/img/ganon-emblem.png" alt="" title="GANON">
-  {%- endif -%}
+{%- macro detector_badge(validator, model) -%}
+  {%- set e = detector_emblem(validator, model) -%}
+  {%- if e %}<img class="det-emblem" src="/static/img/{{ e.src }}" alt="" title="{{ e.title }}">{% endif -%}
 {%- endmacro -%}
 <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap">
   <section class="panel" style="flex:3 1 520px; min-width:0; overflow:hidden">
@@ -45,7 +42,7 @@
                 <td>{{ x.site or '—' }}</td>
                 <td>{{ '%.5f'|format(x.lat) if x.lat is defined and x.lat is not none else '—' }}</td>
                 <td>{{ '%.5f'|format(x.lon) if x.lon is defined and x.lon is not none else '—' }}</td>
-                <td>{{ detector_badge(x.model_name) }}{{ x.model_name }}/{{ x.model_version }}</td>
+                <td>{{ detector_badge(x.validator, x.model_name) }}{{ x.model_name }}/{{ x.model_version }}</td>
                 <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is defined and x.ae_peak is not none else '—' }}</td>
                 <td>{{ x.validator | validator_label }}</td>
                 <td>{{ '%.2f'|format(corr) if corr is defined and corr is not none else '—' }}</td>
@@ -69,24 +66,31 @@
     var MC = {{ map_cfg | tojson }};
     var POLL_MS = {{ poll_ms }};
     var VIEW_KEY = 'detmap:view';
+    // The saved pan/zoom is scoped to the current filter (site + window). Restoring
+    // is only right when you come BACK to the same selection — switching site/window
+    // must zoom to the NEW selection, not strand you on the old view (or all-of-USA).
+    var VIEW_CTX = location.search;
     var LAST_PTS = {{ map_points | tojson }};
     function esc(t) { return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-    function savedView() { try { return JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); } catch (e) { return null; } }
-
-    var v = savedView();
-    var map = L.map('detmap');
-    // Restore the operator's last pan/zoom (sessionStorage) so live polling never
-    // snaps the map back — they can stay zoomed on e.g. Patrick and watch new
-    // detections appear in place.
-    if (v && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.zoom === 'number') {
-      map.setView([v.lat, v.lng], v.zoom);
-    } else {
-      map.setView([MC.lat, MC.lon], MC.zoom);
+    function savedView() {
+      try {
+        var v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null');
+        if (v && v.ctx === VIEW_CTX && typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.zoom === 'number') return v;
+      } catch (e) {}
+      return null;
     }
+
+    var map = L.map('detmap');
     L.tileLayer(MC.tile_url, { attribution: MC.attribution, maxZoom: 19 }).addTo(map);
     var layer = L.featureGroup().addTo(map);
 
-    function renderPoints(pts, fitIfNoView) {
+    // Zoom to the current detections; cap so a lone point doesn't slam to street level.
+    function fitPoints() {
+      if (!LAST_PTS.length) return false;
+      try { map.invalidateSize(); map.fitBounds(layer.getBounds().pad(0.25), { maxZoom: 14 }); return true; } catch (e) { return false; }
+    }
+
+    function renderPoints(pts, doFit) {
       layer.clearLayers();
       pts.forEach(function (p) {
         var m = L.circleMarker([p.lat, p.lon],
@@ -95,40 +99,41 @@
         m.bindPopup('<strong>' + esc(p.dev || '?') + '</strong><br>' + esc(p.site || '—') + '<br>' + t);
         layer.addLayer(m);
       });
-      // Auto-fit only on first load with no stored view; live updates keep the view.
-      if (fitIfNoView && !savedView() && pts.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
+      if (doFit) fitPoints();
     }
+
+    // Initial view: restore a saved view for THIS filter, else zoom to the points,
+    // else fall back to the default (whole-area) view. Wire persistence AFTER, so
+    // these programmatic moves don't overwrite / pre-empt the fit.
+    var v = savedView();
+    if (v) { map.setView([v.lat, v.lng], v.zoom); renderPoints(LAST_PTS, false); }
+    else { map.setView([MC.lat, MC.lon], MC.zoom); renderPoints(LAST_PTS, true); }
+
     map.on('moveend', function () {
       var c = map.getCenter();
-      try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() })); } catch (e) {}
+      try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom(), ctx: VIEW_CTX })); } catch (e) {}
     });
     var fit = document.getElementById('detmap-fit');
     if (fit) fit.addEventListener('click', function (ev) {
       ev.preventDefault();
       try { sessionStorage.removeItem(VIEW_KEY); } catch (e) {}
-      if (LAST_PTS.length) { try { map.fitBounds(layer.getBounds().pad(0.25)); } catch (e) {} }
-      else { map.setView([MC.lat, MC.lon], MC.zoom); }
+      if (!fitPoints()) { map.setView([MC.lat, MC.lon], MC.zoom); }
     });
 
-    function detEmblem(model) {
-      var m = (model || '').toLowerCase();
-      var f = m.indexOf('navi') >= 0 ? 'navi-emblem.png'
-            : m.indexOf('phantom') >= 0 ? 'phantom-emblem-badge.png'
-            : (m.indexOf('ganon') >= 0 || m.indexOf('cask') >= 0) ? 'ganon-emblem.png' : '';
-      return f ? '<img class="det-emblem" src="/static/img/' + f + '" alt="">' : '';
+    // Emblem is computed server-side (validator-first) and shipped as r.emblem
+    // {src,title} so the live-polled rows match the SSR badges exactly.
+    function embImg(e) {
+      return e ? '<img class="det-emblem" src="/static/img/' + esc(e.src) + '" alt="" title="' + esc(e.title) + '">' : '';
     }
     function renderRows(rows) {
       document.getElementById('det-tbody').innerHTML = rows.map(function (r) {
         return '<tr><td>' + esc(r.time) + '</td><td>' + esc(r.device_id) + '</td><td>' + esc(r.site) +
-          '</td><td>' + esc(r.lat) + '</td><td>' + esc(r.lon) + '</td><td>' + detEmblem(r.model) + esc(r.model) +
+          '</td><td>' + esc(r.lat) + '</td><td>' + esc(r.lon) + '</td><td>' + embImg(r.emblem) + esc(r.model) +
           '</td><td>' + esc(r.peak) + '</td><td>' + esc(r.validator) + '</td><td>' + esc(r.corr) + '</td></tr>';
       }).join('');
       document.getElementById('det-tablewrap').style.display = rows.length ? '' : 'none';
       document.getElementById('det-empty').style.display = rows.length ? 'none' : '';
     }
-
-    // First map paint from the server-rendered points (rows are already SSR'd).
-    renderPoints(LAST_PTS, true);
 
     function applyState(s) {
       document.getElementById('det-count').textContent = s.det_total;

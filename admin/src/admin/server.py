@@ -167,6 +167,26 @@ def _validator_label(v) -> str:
     return s
 
 
+def _detector_emblem(validator, model_name):
+    """Emblem badge for the Detections 'Model' column. Show the **validator** that
+    confirmed the detection, falling back to the detector model only when there is
+    no validator. Emblems exist only for **Phantom** (the quad GANON validator,
+    stored `Phantom` / `ganon-*`) and **Navi** (the OWA GANON detector). Other
+    detectors — Angels Envy, Thrifty (≠ Navi), Specter — have no emblem, so those
+    rows show the model text alone. Returns {"src","title"} or None; assets under
+    static/img/."""
+    s = str(validator or "").strip().lower()
+    if not s:
+        s = str(model_name or "").strip().lower()
+    if not s:
+        return None
+    if "phantom" in s or s.startswith("ganon"):
+        return {"src": "phantom-emblem-badge.png", "title": "Phantom"}
+    if "navi" in s:
+        return {"src": "navi-emblem.png", "title": "Navi"}
+    return None
+
+
 # ── Detections / TAK view helpers ────────────────────────────────────────────
 # Shared by the server-rendered page routes and their JSON poll endpoints so the
 # table rows and map points are byte-for-byte identical whether painted by Jinja
@@ -196,6 +216,7 @@ def _det_row(x):
         "peak": (f'{float(x["ae_peak"]):.2f}' if isinstance(x.get("ae_peak"), (int, float)) else "—"),
         "validator": _validator_label(x.get("validator")),
         "corr": (f"{float(corr):.2f}" if isinstance(corr, (int, float)) else "—"),
+        "emblem": _detector_emblem(x.get("validator"), x.get("model_name")),
     }
 
 
@@ -698,6 +719,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     templates.env.filters["dur"] = _fmt_dur
     templates.env.filters["hsize"] = _fmt_bytes
     templates.env.filters["validator_label"] = _validator_label
+    templates.env.globals["detector_emblem"] = _detector_emblem
     # Expose the dev/prod gate flags to every template (nav-link gating in base.html).
     templates.env.globals["dev_tools"] = cfg.dev_tools
     templates.env.globals["replay_enabled"] = cfg.replay_enabled
