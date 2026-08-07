@@ -12,6 +12,7 @@ header h1 { font-size: 18px; margin: 0; }
 .brand-logo { width: 36px; height: 36px; border-radius: 7px; border: 1px solid var(--line);
     box-shadow: 0 1px 4px rgba(0,0,0,.5); flex: 0 0 auto; display: block; }
 html.nav-collapsed .brand-logo { width: 26px; height: 26px; }
+.det-emblem { width: 16px; height: 16px; border-radius: 3px; vertical-align: -3px; margin-right: 5px; }
 nav a { color: var(--text); margin-right: 16px; text-decoration: none; }
 nav a:hover { color: var(--yellow); }
 nav .src { color: var(--muted); font-size: 12px; }
