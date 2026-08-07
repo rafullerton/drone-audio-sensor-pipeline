@@ -28,6 +28,16 @@ Environment
   POE_MODULE_ROOT       ganon pkg dir (default /app/ganon_pkg)
   POE_MODEL_NAME        stamped on detections (default poe)
   POE_BLOCK_MS          XREAD block ms (default 5000)
+  POE_WINDOW_MODE       window | burst  (default window)
+  POE_WINDOW_SECONDS    rolling window length (default 150 = 2.5 min)
+  POE_HOP_SECONDS       detect every N new audio-seconds (default 30)
+  POE_MIN_WINDOW_SECONDS  don't detect until buffer spans this (default = window)
+  POE_SUPPRESS_SECONDS  don't re-publish same station within N s (default 0 = every hop)
+
+A ~5 s OWA burst can never satisfy the detection config's min_duration (20 s), so
+per-burst ("burst" mode) always returns clear. Default "window" mode buffers bursts
+per station (see poe.windower) and detects on an overlapping window once enough audio
+has accrued. "burst" mode is kept for a clean, reversible fallback.
 
 Requires redis-py. The audio field is binary FLAC, so decode_responses=False.
 """
@@ -164,6 +174,7 @@ def main() -> int:
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
     import redis  # runtime dep for the service only
     from flac_source import burst_fields_to_signal
+    from poe.windower import Windower
 
     pkg = _env("POE_MODULE_ROOT", "/app/ganon_pkg")
     det = PoeDetector(
@@ -182,6 +193,20 @@ def main() -> int:
     maxlen = int(_env("DETECTIONS_MAXLEN", "10000"))
     block_ms = int(_env("POE_BLOCK_MS", "5000"))
 
+    window_mode = _env("POE_WINDOW_MODE", "window").strip().lower() != "burst"
+    if window_mode:
+        window_s = float(_env("POE_WINDOW_SECONDS", "150"))
+        hop_s = float(_env("POE_HOP_SECONDS", "30"))
+        min_window_s = float(_env("POE_MIN_WINDOW_SECONDS", str(window_s)))
+        suppress_s = float(_env("POE_SUPPRESS_SECONDS", "0"))
+        w = Windower(window_s=window_s, hop_s=hop_s, min_window_s=min_window_s,
+                     suppress_s=suppress_s)
+        log.info("poe WINDOW mode: window=%.0fs hop=%.0fs min=%.0fs suppress=%.0fs",
+                 window_s, hop_s, min_window_s, suppress_s)
+    else:
+        w = None
+        log.info("poe BURST mode (per-burst; detection min_duration will reject <20s)")
+
     r = redis.from_url(url)  # binary-safe for FLAC
     try:
         r.xgroup_create(stream, group, id="$", mkstream=True)
@@ -194,23 +219,51 @@ def main() -> int:
     while True:
         resp = r.xreadgroup(group, consumer, {stream: ">"}, count=8, block=block_ms)
         if not resp:
+            if window_mode:
+                w.evict_idle(time.time())
             continue
         _key, entries = resp[0]
         for entry_id, fields in entries:
             eid = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
+            dev = _s(fields, b"device_id")
             try:
                 sig = burst_fields_to_signal(fields)  # (signal,fs,start,dur,sta,net,chan)
-                t0 = time.perf_counter()
-                cands = det.detect(sig)
-                dt_ms = (time.perf_counter() - t0) * 1000.0
-                if cands:
-                    best = max(cands, key=lambda c: getattr(c, "correlation", 0.0) or 0.0)
-                    _publish(r, det_stream, maxlen, eid, fields, best, model_name)
-                    log.info("%s dev=%s DETECT corr=%.3f prob_tp=%s (%.0fms, %d cand)",
-                             eid, _s(fields, b"device_id"), float(best.correlation),
-                             best.prob_tp, dt_ms, len(cands))
+                if window_mode:
+                    window = w.add(dev, sig)
+                    if window is None:
+                        continue  # buffered; hop not due yet (ack in finally)
+                    span = float(window[3])
+                    win_end = window[2].timestamp() + span
+                    t0 = time.perf_counter()
+                    cands = det.detect(window)
+                    dt_ms = (time.perf_counter() - t0) * 1000.0
+                    if cands:
+                        best = max(cands, key=lambda c: getattr(c, "correlation", 0.0) or 0.0)
+                        if w.should_publish(dev, win_end):
+                            _publish(r, det_stream, maxlen, eid, fields, best, model_name)
+                            log.info("%s dev=%s DETECT corr=%.3f prob_tp=%s "
+                                     "(%.0fms, window=%.0fs, %d cand)", eid, dev,
+                                     float(best.correlation), best.prob_tp, dt_ms,
+                                     span, len(cands))
+                        else:
+                            log.info("%s dev=%s detect-suppressed corr=%.3f "
+                                     "(%.0fms, window=%.0fs)", eid, dev,
+                                     float(best.correlation), dt_ms, span)
+                    else:
+                        log.info("%s dev=%s clear (%.0fms, window=%.0fs)",
+                                 eid, dev, dt_ms, span)
                 else:
-                    log.info("%s dev=%s clear (%.0fms)", eid, _s(fields, b"device_id"), dt_ms)
+                    t0 = time.perf_counter()
+                    cands = det.detect(sig)
+                    dt_ms = (time.perf_counter() - t0) * 1000.0
+                    if cands:
+                        best = max(cands, key=lambda c: getattr(c, "correlation", 0.0) or 0.0)
+                        _publish(r, det_stream, maxlen, eid, fields, best, model_name)
+                        log.info("%s dev=%s DETECT corr=%.3f prob_tp=%s (%.0fms, %d cand)",
+                                 eid, dev, float(best.correlation), best.prob_tp, dt_ms,
+                                 len(cands))
+                    else:
+                        log.info("%s dev=%s clear (%.0fms)", eid, dev, dt_ms)
             except Exception as e:  # never let one bad burst kill the loop
                 log.warning("%s ERROR: %s", eid, e)
             finally:
