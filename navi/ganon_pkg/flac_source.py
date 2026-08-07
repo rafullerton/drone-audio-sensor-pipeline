@@ -19,12 +19,17 @@ Contract the pipeline relies on (see ganon_cli_v4.RuntimeContext):
 from __future__ import annotations
 
 import io
+import os
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+# Per-burst decode logging floods stdout when many consumers each read the whole
+# stream (Navi shards). Off by default; set FLAC_SOURCE_VERBOSE=1 to re-enable.
+_VERBOSE = os.environ.get("FLAC_SOURCE_VERBOSE", "") not in ("", "0", "false", "False")
 
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -178,16 +183,17 @@ def burst_fields_to_signal(
         try:
             import soundfile as sf
             hdr_fs = sf.info(io.BytesIO(bytes(raw))).samplerate
-            if int(declared) != int(hdr_fs):
+            if int(declared) != int(hdr_fs) and _VERBOSE:
                 print(f"[REDIS] WARN sample_rate field {declared} != FLAC header {hdr_fs}")
         except Exception:
             pass
 
     duration = float(len(signal) / fs)
-    print(
-        f"[REDIS] device={station!r} seq={_f(fields, 'seq')} "
-        f"samples={len(signal)} {declared}Hz->{fs:.0f}Hz duration={duration:.3f}s"
-    )
+    if _VERBOSE:
+        print(
+            f"[REDIS] device={station!r} seq={_f(fields, 'seq')} "
+            f"samples={len(signal)} {declared}Hz->{fs:.0f}Hz duration={duration:.3f}s"
+        )
     return signal, fs, start_time, duration, station, network, channel
 
 
