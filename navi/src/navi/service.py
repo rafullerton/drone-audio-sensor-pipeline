@@ -90,9 +90,51 @@ def _b(fields: dict, key: bytes, default: bytes) -> bytes:
 
 
 def shard_of(device: str, k: int) -> int:
-    """Stable station->shard: crc32 mod K. Same device always lands in one shard,
-    so all its bursts (across the whole stream) are windowed by exactly one replica."""
+    """Stable station->shard: crc32 mod K. Fallback only — crc32 clumps a small,
+    fixed station set unevenly (32 OWA stations -> one shard got 8, another 0), so
+    the loop uses ShardAssigner instead. Same device always lands in one shard."""
     return zlib.crc32(device.encode()) % k if k > 1 else 0
+
+
+# Atomic balanced assign: first replica to see a station round-robins it to the next
+# shard (INCR counter % K) and records it; everyone else reads that record. HSETNX +
+# give-back keeps it race-free, so K shards each get 32/K +-1 stations (not crc32's clump).
+_ASSIGN_LUA = """
+local cur = redis.call('hget', KEYS[1], ARGV[1])
+if cur then return cur end
+local n = redis.call('incr', KEYS[2])
+local shard = tostring((n - 1) % tonumber(ARGV[2]))
+if redis.call('hsetnx', KEYS[1], ARGV[1], shard) == 1 then
+  return shard
+end
+redis.call('decr', KEYS[2])
+return redis.call('hget', KEYS[1], ARGV[1])
+"""
+
+
+class ShardAssigner:
+    """Balanced, stable station->shard assignment shared across replicas via Redis.
+    Keyed by K so changing the shard count starts a fresh, balanced map."""
+
+    def __init__(self, r, k: int) -> None:
+        self.r = r
+        self.k = k
+        self.assign_key = f"navi:assign:k{k}"
+        self.seq_key = f"navi:assign:seq:k{k}"
+        self._script = r.register_script(_ASSIGN_LUA)
+        self._cache: dict[str, int] = {}
+
+    def shard(self, device: str) -> int:
+        s = self._cache.get(device)
+        if s is not None:
+            return s
+        try:
+            v = self._script(keys=[self.assign_key, self.seq_key], args=[device, self.k])
+            s = int(v)
+        except Exception:  # redis blip: deterministic fallback, cache-free so it retries
+            return shard_of(device, self.k)
+        self._cache[device] = s
+        return s
 
 
 _LEASE_KEY = "navi:shard:lease:{}"
@@ -331,6 +373,8 @@ def main() -> int:
     # station's bursts away from it.
     group = base_group if k == 1 else f"{base_group}-s{idx}"
 
+    assigner = ShardAssigner(r, k) if k > 1 else None
+
     try:
         r.xgroup_create(stream, group, id="$", mkstream=True)
     except redis.ResponseError as e:
@@ -390,7 +434,7 @@ def main() -> int:
             eid = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
             dev = _s(fields, b"device_id")
             try:
-                if k > 1 and shard_of(dev, k) != idx:
+                if assigner is not None and assigner.shard(dev) != idx:
                     continue  # not our shard — ack & skip (finally)
                 stats.saw(dev)
                 sig = burst_fields_to_signal(fields)  # (signal,fs,start,dur,sta,net,chan)
