@@ -37,7 +37,12 @@ STREAM = os.environ.get("MIRROR_DETECTIONS_STREAM", "detections")
 GROUP = os.environ.get("MIRROR_GROUP", "cosmos-mirror")
 # Validators whose records exist ONLY on the stream. The validator service
 # mirrors its own (ganon/specter/kilo...); the track sim mirrors test_sim.
-MIRROR_VALIDATORS = {"thrifty-direct"}
+# The OWA direct-publish detector is transitioning from **Thrifty**
+# (validator=thrifty-direct) to **Navi** (validator=navi-direct, superseded it
+# 2026-08-07). We mirror BOTH during the changeover so neither OWA detector goes
+# dark on the Detections page; drop "thrifty-direct" once Thrifty is fully
+# decommissioned.
+MIRROR_VALIDATORS = {"thrifty-direct", "navi-direct"}
 TTL_S = int(os.environ.get("MIRROR_TTL_S", str(30 * 24 * 3600)))   # 30 d, like validator
 
 
