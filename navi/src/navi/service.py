@@ -308,9 +308,128 @@ class _Stats:
             self.detect_ms_sum += dt_ms
 
 
+def _build_detector():
+    pkg = _env("NAVI_MODULE_ROOT", "/app/ganon_pkg")
+    return NaviDetector(
+        config=_env("NAVI_CONFIG", f"{pkg}/GE_init_local_white_config.json"),
+        detection_config=_env("NAVI_DETECTION_CONFIG", f"{pkg}/SINGLE_STAT_local_white.json"),
+        template_bank=_env("NAVI_TEMPLATE_BANK", f"{pkg}/template.npz"),
+        module_root=pkg,
+        output_dir=_env("NAVI_OUTPUT_DIR", "/tmp/navi_out"),
+    ), _env("NAVI_MODEL_NAME", "navi")
+
+
+def _run_windows_mode() -> int:
+    """Stateless detector: consume pre-assembled 150s windows (from navi.assembler)
+    off `navi_windows` via a PLAIN consumer group — Redis round-robins whole windows
+    across replicas, so load is inherently balanced and scaling = adding replicas.
+    No windower/shard/lease/assigner: each message already IS a complete window."""
+    import redis
+    from concurrent.futures import ThreadPoolExecutor
+    from flac_source import burst_fields_to_signal
+
+    det, model_name = _build_detector()
+    url = _env("REDIS_URL", "redis://localhost:6379/0")
+    stream = _env("NAVI_WINDOWS_STREAM", "navi_windows")
+    group = _env("NAVI_GROUP", "navi")
+    consumer = _env("NAVI_CONSUMER", socket.gethostname())
+    det_stream = _env("DETECTIONS_STREAM", "detections")
+    maxlen = int(_env("DETECTIONS_MAXLEN", "10000"))
+    block_ms = int(_env("NAVI_BLOCK_MS", "5000"))
+    concurrency = max(1, int(_env("NAVI_CONCURRENCY", "1")))
+    stats_s = float(_env("NAVI_STATS_SECONDS", "120"))
+    suppress_s = float(_env("NAVI_SUPPRESS_SECONDS", "0"))
+
+    r = redis.from_url(url)
+    pool = ThreadPoolExecutor(max_workers=concurrency) if concurrency > 1 else None
+    inflight = threading.Semaphore(concurrency)
+    stats = _Stats()
+
+    def should_publish(dev: str) -> bool:
+        # Overlapping windows re-see a persistent event; suppress_s>0 de-dups a
+        # station GLOBALLY across replicas via a short Redis NX key. Default 0 = every window.
+        if suppress_s <= 0:
+            return True
+        try:
+            return bool(r.set(f"navi:pub:{dev}", b"1", nx=True, ex=int(suppress_s)))
+        except Exception:
+            return True
+
+    def run_detect(sig, eid, fields, dev):
+        try:
+            span = float(sig[3])
+            t0 = time.perf_counter()
+            cands = det.detect(sig)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            stats.window(dt_ms)
+            if cands:
+                best = max(cands, key=lambda c: getattr(c, "correlation", 0.0) or 0.0)
+                if should_publish(dev):
+                    _publish(r, det_stream, maxlen, eid, fields, best, model_name)
+                    log.info("%s dev=%s DETECT corr=%.3f prob_tp=%s (%.0fms, window=%.0fs, %d cand)",
+                             eid, dev, float(best.correlation), best.prob_tp, dt_ms, span, len(cands))
+                else:
+                    log.info("%s dev=%s detect-suppressed corr=%.3f (%.0fms, window=%.0fs)",
+                             eid, dev, float(best.correlation), dt_ms, span)
+            else:
+                log.info("%s dev=%s clear (%.0fms, window=%.0fs)", eid, dev, dt_ms, span)
+        except Exception as e:
+            log.warning("%s dev=%s detect ERROR: %s", eid, dev, e)
+        finally:
+            if pool is not None:
+                inflight.release()
+
+    try:
+        r.xgroup_create(stream, group, id="$", mkstream=True)
+    except redis.ResponseError as e:
+        if "BUSYGROUP" not in str(e):
+            raise
+    log.info("navi WINDOWS source; %s (group=%s) consumer=%s concurrency=%d -> %s (model=%s)",
+             stream, group, consumer, concurrency, det_stream, model_name)
+
+    last_stats = time.time()
+    while True:
+        resp = r.xreadgroup(group, consumer, {stream: ">"}, count=2, block=block_ms)
+        now = time.time()
+        if now - last_stats >= stats_s:
+            with stats.lock:
+                avg = (stats.detect_ms_sum / stats.windows) if stats.windows else 0.0
+                nwin = stats.windows
+            log.info("navi windows_done=%d avg_detect=%.0fms stations=%d :: %s",
+                     nwin, avg, len(stats.stations), " ".join(sorted(stats.stations)))
+            last_stats = now
+        if not resp:
+            continue
+        _key, entries = resp[0]
+        for entry_id, fields in entries:
+            eid = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
+            dev = _s(fields, b"device_id")
+            try:
+                stats.saw(dev)
+                sig = burst_fields_to_signal(fields)  # each message already IS a window
+                if pool is not None:
+                    inflight.acquire()   # backpressure: stop reading when C detects in flight
+                    pool.submit(run_detect, sig, eid, fields, dev)
+                else:
+                    run_detect(sig, eid, fields, dev)
+            except Exception as e:
+                log.warning("%s ERROR: %s", eid, e)
+            finally:
+                r.xack(stream, group, entry_id)
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    source = _env("NAVI_SOURCE", "windows").strip().lower()
+    if source == "windows":
+        return _run_windows_mode()
+    return _run_bursts_mode()
+
+
+def _run_bursts_mode() -> int:
+    """Legacy self-sharding path: consume raw bursts, window + shard/lease/assign
+    in-detector. Superseded by NAVI_SOURCE=windows + navi.assembler; kept as fallback."""
     import redis  # runtime dep for the service only
     from flac_source import burst_fields_to_signal
     from navi.windower import Windower
