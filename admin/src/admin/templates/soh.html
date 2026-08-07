@@ -164,7 +164,7 @@
         <div><div class="btemp"><span class="bt">–</span><small> °C batt</small></div>
         <div class="delta">&Delta; air <b class="dt">–</b> · air <span class="amb">–</span>°</div>
         <div class="intern">CPU <b class="cpu">–</b>° · GPU <b class="gpu">–</b>°</div></div></div>
-      <div class="badges"><span class="badge st">–</span><span class="badge det">–</span><span class="badge net">NET –</span><span class="badge bh">–</span><span class="badge aud">AUDIO –</span><span class="badge scrb">SCREEN –</span></div>
+      <div class="badges"><span class="badge st">–</span><span class="badge det">–</span><span class="badge net">NET –</span><span class="badge bh">–</span><span class="badge aud">AUDIO –</span><span class="badge scrb">SCREEN –</span><span class="badge clk" style="display:none"></span></div>
       <div class="hrwrap"><div class="hrlabel"><span>thermal headroom</span><span class="hrv">–</span></div>
         <div class="hrbar"><div class="hfill"></div><div class="mark" style="left:83.3%"></div></div></div>
       <div class="gpsrow"><span class="gps">📍 –</span>${(IS_ADMIN && d.can_locate) ? `<button class="gpsbtn" data-id="${d.locate_target||d.id}">Force GPS</button>` : ''}</div>
@@ -204,6 +204,17 @@
     q('.amb').textContent=d.amb==null?'–':d.amb.toFixed(1);
     q('.cpu').textContent=d.cpu==null?'–':Math.round(d.cpu); q('.gpu').textContent=d.gpu==null?'–':Math.round(d.gpu);
     q('.glyph .scr').className='scr'+(d.scr===1?' on':'');
+    // Clock drift: station clock vs real time (ingest received - captured). Shown
+    // only when it exceeds ~5 min (below that is normal delivery latency). A live
+    // station with a skewed clock (e.g. MV12A ~17h) would otherwise just read "stale".
+    { const cb=q('.clk'), ms=d.drift_ms;
+      if(ms==null || Math.abs(ms)<300000){ cb.style.display='none'; }
+      else { const a=Math.abs(ms), sign=ms<0?'-':'+';
+        const t=a>=3600000?(sign+(a/3600000).toFixed(a>=36000000?0:1)+'h'):(sign+Math.round(a/60000)+'m');
+        cb.textContent='⏱ CLK '+t; cb.style.display='';
+        cb.style.background=a>=3600000?'#7f1d1d':'#78350f'; cb.style.color='#fde68a';
+        cb.title='Station clock '+(ms<0?'AHEAD of':'BEHIND')+' real time by '+t.slice(1)+
+                 ' — its audio & detections are misdated. Fix the station clock (NTP).'; } }
     const stb=q('.st');
     if(d.awaiting){ stb.textContent='◷ PROVISIONED · awaiting first SoH'; stb.style.background='#3b2f66'; stb.style.color='#c4b5fd'; }
     else { stb.textContent=STATES[d.state].toUpperCase(); stb.style.background=STATE_COLOR[d.state]; stb.style.color=STATE_TXT[d.state]; }
