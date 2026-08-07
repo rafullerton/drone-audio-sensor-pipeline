@@ -127,7 +127,20 @@ def _decode_with_ffmpeg(blob: bytes) -> np.ndarray:
 def package(bucket: HourBucket) -> tuple[bytes, dict]:
     """Return (hourly_flac_bytes, manifest_dict). The caller serializes the
     manifest for the sibling JSON blob and feeds the same dict to the catalog."""
+    # Dedup by (captured_ms, seq) — the burst's true identity. The msg_id guard in
+    # HourBucket.add only catches the SAME stream entry (reclaim re-delivery); this
+    # also drops the SAME burst re-ingested under a NEW msg_id (a backfill/re-drop of
+    # the same audio), so it is never counted or concatenated twice.
     ordered = sorted(bucket.bursts, key=lambda b: (b.captured_ms, b.seq))
+    seen: set[tuple[int, int]] = set()
+    unique = []
+    for b in ordered:
+        k = (b.captured_ms, b.seq)
+        if k in seen:
+            continue
+        seen.add(k)
+        unique.append(b)
+    ordered = unique
     pcm_parts: list[np.ndarray] = []
     entries = []
     for b in ordered:
@@ -168,37 +181,64 @@ def merge_hourly(
     existing_flac: bytes, existing_manifest: dict,
     new_flac: bytes, new_manifest: dict, sample_rate: int,
 ) -> tuple[bytes, dict]:
-    """MERGE a re-flush into an existing hour instead of overwriting it.
+    """MERGE-and-DEDUP a re-flush into an existing hour instead of overwriting it.
 
     The same (device, hour) is flushed more than once when late bursts arrive after
-    the bucket's window closed — stragglers, a device backfilling, or a restart
-    that reopens the hour. The old code wrote the new bursts with `overwrite=True`,
-    silently CLOBBERING everything already archived for that hour. Here we decode
-    both hourly FLACs, concatenate the PCM (existing first — the earlier flush; a
-    straggler that is out of order gives a harmless discontinuity, never loss),
-    re-encode, and union the manifests. Sequential per (device,hour), so no race."""
+    the bucket's window closed — stragglers, a device backfilling, a restart that
+    reopens the hour, or the same audio re-ingested. The old code wrote with
+    `overwrite=True`, CLOBBERING the hour (data-loss bug); the fix before this one
+    concatenated everything (dup bug). Now we APPEND only the bursts not already in
+    the existing hour, identified by (captured_ms, seq): slice the new FLAC's PCM by
+    its manifest's per-burst `samples`, keep the slices whose key is new, and append
+    those. Idempotent — re-flushing the identical hour changes nothing. Sequential
+    per (device,hour) in the flush loop, so no race."""
     sr = sample_rate or existing_manifest.get("sample_rate") or 16000
-    pcm_a = _decode(existing_flac, "flac", sr)
+    have = {(b.get("captured_ms"), b.get("seq")) for b in (existing_manifest.get("bursts") or [])}
+
+    new_meta = new_manifest.get("bursts") or []
     pcm_b = _decode(new_flac, "flac", sr)
-    merged = np.concatenate([pcm_a, pcm_b]) if len(pcm_a) or len(pcm_b) else np.zeros(0, dtype=np.int16)
+    kept_pcm: list[np.ndarray] = []
+    kept_meta: list[dict] = []
+    off = 0
+    for e in new_meta:
+        n = int(e.get("samples") or 0)
+        seg = pcm_b[off:off + n]
+        off += n
+        k = (e.get("captured_ms"), e.get("seq"))
+        if k in have:
+            continue  # already archived this burst — skip (no duplicate)
+        have.add(k)    # also guards dups WITHIN the new set
+        kept_pcm.append(seg)
+        kept_meta.append(e)
+
+    if not kept_meta:
+        # Nothing new — return the existing hour unchanged (idempotent), only
+        # bumping flush_count so the re-flush is auditable.
+        return existing_flac, {
+            **existing_manifest,
+            "merged": True,
+            "flush_count": int(existing_manifest.get("flush_count", 1)) + 1,
+        }
+
+    pcm_a = _decode(existing_flac, "flac", sr)
+    merged = np.concatenate([pcm_a, *kept_pcm]) if (len(pcm_a) or kept_pcm) else np.zeros(0, dtype=np.int16)
     buf = io.BytesIO()
     sf.write(buf, merged, sr, format="FLAC", subtype="PCM_16")
     flac_bytes = buf.getvalue()
 
-    def _cap(a, b, fn):
-        vals = [v for v in (a, b) if isinstance(v, (int, float))]
+    def _cap(vals, fn):
+        vals = [v for v in vals if isinstance(v, (int, float))]
         return fn(vals) if vals else None
 
-    bursts = (existing_manifest.get("bursts") or []) + (new_manifest.get("bursts") or [])
+    bursts = (existing_manifest.get("bursts") or []) + kept_meta
+    caps = [b.get("captured_ms") for b in bursts]
     manifest = {
         **existing_manifest,
         "burst_count": len(bursts),
         "total_samples": int(len(merged)),
         "duration_s": round(len(merged) / sr, 2),
-        "first_captured_ms": _cap(existing_manifest.get("first_captured_ms"),
-                                  new_manifest.get("first_captured_ms"), min),
-        "last_captured_ms": _cap(existing_manifest.get("last_captured_ms"),
-                                 new_manifest.get("last_captured_ms"), max),
+        "first_captured_ms": _cap(caps, min),
+        "last_captured_ms": _cap(caps, max),
         "hourly_flac_bytes": len(flac_bytes),
         "bursts": bursts,
         "merged": True,
