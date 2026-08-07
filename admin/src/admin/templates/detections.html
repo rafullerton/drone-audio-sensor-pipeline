@@ -42,9 +42,9 @@
                 <td>{{ x.site or '—' }}</td>
                 <td>{{ '%.5f'|format(x.lat) if x.lat is defined and x.lat is not none else '—' }}</td>
                 <td>{{ '%.5f'|format(x.lon) if x.lon is defined and x.lon is not none else '—' }}</td>
-                <td>{{ detector_badge(x.validator, x.model_name) }}{{ x.model_name }}/{{ x.model_version }}</td>
+                <td>{{ x.model_name }}/{{ x.model_version }}</td>
                 <td>{{ '%.2f'|format(x.ae_peak) if x.ae_peak is defined and x.ae_peak is not none else '—' }}</td>
-                <td>{{ x.validator | validator_label }}</td>
+                <td>{{ detector_badge(x.validator, x.model_name) }}{{ x.validator | validator_label }}</td>
                 <td>{{ '%.2f'|format(corr) if corr is defined and corr is not none else '—' }}</td>
             </tr>
         {% endfor %}
@@ -128,8 +128,8 @@
     function renderRows(rows) {
       document.getElementById('det-tbody').innerHTML = rows.map(function (r) {
         return '<tr><td>' + esc(r.time) + '</td><td>' + esc(r.device_id) + '</td><td>' + esc(r.site) +
-          '</td><td>' + esc(r.lat) + '</td><td>' + esc(r.lon) + '</td><td>' + embImg(r.emblem) + esc(r.model) +
-          '</td><td>' + esc(r.peak) + '</td><td>' + esc(r.validator) + '</td><td>' + esc(r.corr) + '</td></tr>';
+          '</td><td>' + esc(r.lat) + '</td><td>' + esc(r.lon) + '</td><td>' + esc(r.model) +
+          '</td><td>' + esc(r.peak) + '</td><td>' + embImg(r.emblem) + esc(r.validator) + '</td><td>' + esc(r.corr) + '</td></tr>';
       }).join('');
       document.getElementById('det-tablewrap').style.display = rows.length ? '' : 'none';
       document.getElementById('det-empty').style.display = rows.length ? 'none' : '';
