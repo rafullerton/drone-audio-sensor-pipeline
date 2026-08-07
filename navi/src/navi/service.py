@@ -421,6 +421,11 @@ def _run_windows_mode() -> int:
 def main() -> int:
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # Both roles ship in one image and run the default entrypoint (python -m
+    # navi.service); NAVI_ROLE selects which — avoids fragile --command overrides.
+    if _env("NAVI_ROLE", "detector").strip().lower() == "assembler":
+        from navi.assembler import main as assembler_main
+        return assembler_main()
     source = _env("NAVI_SOURCE", "windows").strip().lower()
     if source == "windows":
         return _run_windows_mode()
