@@ -22,9 +22,14 @@ Sharding
 A Redis consumer group round-robins entries across consumers, which would split
 one station's bursts across replicas and break its window. So each shard reads
 the WHOLE stream on its OWN consumer group and only windows the stations that
-hash into it: ``crc32(device) % NAVI_SHARD_COUNT == NAVI_SHARD_INDEX``. Deploy
-NAVI_SHARD_COUNT replicas/apps, one per index; out-of-shard bursts are acked and
-skipped. NAVI_SHARD_COUNT=1 (default) = one consumer handles every station.
+hash into it: ``crc32(device) % NAVI_SHARD_COUNT == idx``. Out-of-shard bursts are
+acked and skipped. NAVI_SHARD_COUNT=1 (default) = one consumer handles every station.
+
+Each replica needs a DISTINCT idx. A single Container App gives all replicas the
+same env, so idx is claimed from a Redis lease (SET NX on navi:shard:lease:<i>):
+run ONE app with NAVI_SHARD_COUNT replicas and they self-assign 0..K-1, renewing
+via a CAS heartbeat and exiting to re-claim if a lease is lost. Alternatively set
+NAVI_SHARD_INDEX explicitly for a fixed K-separate-apps layout.
 
 Environment
 -----------
@@ -34,8 +39,9 @@ Environment
   NAVI_CONSUMER         consumer name (default hostname)
   DETECTIONS_STREAM     output detections stream (default detections; point elsewhere to shadow)
   DETECTIONS_MAXLEN     stream trim (default 10000)
-  NAVI_SHARD_COUNT      number of shards K (default 1)
-  NAVI_SHARD_INDEX      this shard's index 0..K-1 (default 0)
+  NAVI_SHARD_COUNT      number of shards K = replica count (default 1)
+  NAVI_SHARD_INDEX      fixed shard index (unset = claim via Redis lease)
+  NAVI_LEASE_TTL_MS     shard-lease TTL, renewed every TTL/3 (default 30000)
   NAVI_CONCURRENCY      windows detected in parallel per replica (default 1 = inline)
   NAVI_CONFIG           GANON main config (default ganon_pkg/GE_init_local_white_config.json)
   NAVI_DETECTION_CONFIG detection config  (default ganon_pkg/SINGLE_STAT_local_white.json)
@@ -87,6 +93,55 @@ def shard_of(device: str, k: int) -> int:
     """Stable station->shard: crc32 mod K. Same device always lands in one shard,
     so all its bursts (across the whole stream) are windowed by exactly one replica."""
     return zlib.crc32(device.encode()) % k if k > 1 else 0
+
+
+_LEASE_KEY = "navi:shard:lease:{}"
+# Lua CAS: renew (PEXPIRE) only if the lease still holds OUR value; return 1 kept, 0 lost.
+_RENEW_LUA = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('pexpire', KEYS[1], ARGV[2])
+else
+  return 0
+end
+"""
+
+
+def claim_shard(r, k: int, consumer: str, ttl_ms: int) -> int:
+    """Claim the lowest free shard index [0,K) via SET NX. With exactly K replicas
+    each grabs a distinct index; a surplus replica blocks here until one frees.
+    Returns the claimed index (its bursts are the stations hashing to it)."""
+    import time as _t
+    attempt = 0
+    while True:
+        for i in range(k):
+            if r.set(_LEASE_KEY.format(i), consumer, nx=True, px=ttl_ms):
+                return i
+        attempt += 1
+        if attempt % 6 == 1:
+            log.info("navi waiting for a free shard lease (0..%d all held)...", k - 1)
+        _t.sleep(ttl_ms / 3000.0)
+
+
+def start_lease_heartbeat(r, idx: int, consumer: str, ttl_ms: int) -> None:
+    """Renew our shard lease in the background; if we ever LOSE it (missed renewals →
+    another replica took the shard), exit so Container Apps restarts us and we re-claim
+    cleanly — safer than switching shards (and thus consumer group + buffers) mid-life."""
+    key = _LEASE_KEY.format(idx)
+    interval = ttl_ms / 3000.0
+    renew = r.register_script(_RENEW_LUA)
+
+    def _beat():
+        import time as _t
+        while True:
+            _t.sleep(interval)
+            try:
+                if not renew(keys=[key], args=[consumer, ttl_ms]):
+                    log.error("navi LOST shard-%d lease — exiting to re-claim", idx)
+                    os._exit(1)
+            except Exception as e:  # transient redis blip: keep trying until TTL lapses
+                log.warning("navi lease renew error (shard %d): %s", idx, e)
+
+    threading.Thread(target=_beat, name="navi-lease", daemon=True).start()
 
 
 class NaviDetector:
@@ -235,12 +290,10 @@ def main() -> int:
     maxlen = int(_env("DETECTIONS_MAXLEN", "10000"))
     block_ms = int(_env("NAVI_BLOCK_MS", "5000"))
     k = max(1, int(_env("NAVI_SHARD_COUNT", "1")))
-    idx = min(max(0, int(_env("NAVI_SHARD_INDEX", "0"))), k - 1)
+    shard_index_env = _env("NAVI_SHARD_INDEX")  # set = fixed (K-app deploy); unset = lease
+    lease_ttl_ms = int(_env("NAVI_LEASE_TTL_MS", "30000"))
     concurrency = max(1, int(_env("NAVI_CONCURRENCY", "1")))
     stats_s = float(_env("NAVI_STATS_SECONDS", "120"))
-    # Each shard reads the whole stream on its own group so nothing round-robins
-    # a station's bursts away from it.
-    group = base_group if k == 1 else f"{base_group}-s{idx}"
 
     window_mode = _env("NAVI_WINDOW_MODE", "window").strip().lower() != "burst"
     if window_mode:
@@ -263,6 +316,21 @@ def main() -> int:
     stats = _Stats()
 
     r = redis.from_url(url)  # binary-safe for FLAC
+
+    # Resolve this replica's shard: K=1 -> everything; fixed index via env (K separate
+    # apps); else claim a lease so K replicas of ONE app each self-assign a shard.
+    if k == 1:
+        idx = 0
+    elif shard_index_env is not None:
+        idx = min(max(0, int(shard_index_env)), k - 1)
+    else:
+        idx = claim_shard(r, k, consumer, lease_ttl_ms)
+        start_lease_heartbeat(r, idx, consumer, lease_ttl_ms)
+        log.info("navi claimed shard %d/%d (lease)", idx, k)
+    # Each shard reads the whole stream on its own group so nothing round-robins a
+    # station's bursts away from it.
+    group = base_group if k == 1 else f"{base_group}-s{idx}"
+
     try:
         r.xgroup_create(stream, group, id="$", mkstream=True)
     except redis.ResponseError as e:
