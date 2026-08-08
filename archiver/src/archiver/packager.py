@@ -42,6 +42,9 @@ class Burst:
     # fills them; a burst with NO verdict at flush is treated as voice (fail-closed).
     is_voice: bool = False
     voice_score: float = 0.0
+    # Durable-outbox blob name (set when OUTBOX_ENABLED and the burst was persisted
+    # before ack). The flush deletes it once the hour is archived. "" = no outbox.
+    outbox_name: str = ""
     # Pre-vetted segment (edge-detection event audio from the audio_segments
     # ring). It is already-detected drone audio, NOT a candidate, so it skips the
     # whole voice-verdict join + strip and is archived verbatim. Bursts from this
@@ -66,6 +69,9 @@ class HourBucket:
     src_stream: str = ""
     bursts: list[Burst] = field(default_factory=list)
     msg_ids: list[bytes] = field(default_factory=list)  # stream ids to ack on flush
+    # Outbox blob names for EVERY burst added (kept or later voice-stripped), so the
+    # flush deletes them all once the hour is durably archived.
+    outbox_names: list[str] = field(default_factory=list)
     # Stream ids already in this bucket — the dedup guard. The reclaim can
     # re-deliver an entry that is still pending in a not-yet-flushed bucket;
     # without this it would be decoded and concatenated again, inflating the
@@ -79,6 +85,8 @@ class HourBucket:
             self.sample_rate = b.sample_rate
             self.site = b.site
         self.bursts.append(b)
+        if b.outbox_name:
+            self.outbox_names.append(b.outbox_name)
         if msg_id is not None:
             self.seen_ids.add(msg_id)
             self.msg_ids.append(msg_id)
