@@ -24,7 +24,7 @@ from .blobstore import BlobStore
 from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
-from .packager import HourBucket, merge_hourly, package
+from .packager import Burst, HourBucket, merge_hourly, package
 from .soh import attach_soh
 
 log = logging.getLogger("archiver")
@@ -37,6 +37,15 @@ class Archiver:
         self._batcher = Batcher(cfg)
         self._blob = BlobStore(cfg)
         self._catalog = AudioCatalog(cfg)
+        # Durable pre-ACK outbox: when on, each read burst is persisted to blob
+        # BEFORE it is acked, and a device-hour's outbox blobs are deleted once its
+        # hourly FLAC is archived — so a restart before flush recovers from blob, not
+        # the trimmed Redis stream. Off => legacy ack-after-flush.
+        self._outbox = cfg.outbox_enabled
+        # Bound the outbox persist fan-out so a batch (esp. a big startup reclaim)
+        # can't stampede the blob client's connection pool. Binds to the loop on
+        # first await inside run(). See _intake.
+        self._persist_sem = asyncio.Semaphore(cfg.outbox_write_concurrency)
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -126,9 +135,9 @@ class Archiver:
                 await self._apply_voice_verdicts(bucket)
                 stripped = await asyncio.to_thread(self._strip_voice, bucket)
             if not bucket.bursts:
-                # Whole bucket was voice with no detection — nothing to archive,
-                # but still ack so the (stripped) entries don't redeliver.
-                await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
+                # Whole bucket was voice with no detection — nothing to archive, but
+                # still finalize (ack / drop outbox) so the entries don't redeliver.
+                await self._finalize(bucket)
                 log.info("flushed %s %s: 0 kept, %d voice stripped (acked %d)",
                          bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
                          stripped, len(bucket.msg_ids))
@@ -180,7 +189,7 @@ class Archiver:
                 self._catalog.enroll_token_device,
                 bucket.device_id, bucket.origin, bucket.site,
             )
-            await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
+            await self._finalize(bucket)
             log.info(
                 "flushed %s %s: %d bursts (%d voice stripped) -> %d B, %d SoH (acked %d)",
                 bucket.origin,
@@ -192,16 +201,79 @@ class Archiver:
                 len(bucket.msg_ids),
             )
 
-    def _intake(self, pairs, skip) -> list:
-        """Route (msg_id, burst) pairs: skip-origins are acked+dropped, the rest
-        batched. Returns the msg_ids to ack now (the skipped ones)."""
-        skipped = []
+    async def _intake(self, pairs, skip) -> list:
+        """Route (msg_id, burst) pairs.
+
+        Legacy (outbox off): skip-origins are dropped, the rest batched (acked later at
+        FLUSH). Returns the skipped msg_ids for the caller to ack.
+
+        Outbox on: skip-origins and each kept burst — AFTER the burst is durably
+        persisted to the blob outbox — are acked HERE (grouped by source stream). A
+        failed outbox write leaves that burst PENDING (unacked) so it is retried, never
+        dropped. Returns [] (all acking done here)."""
+        if not self._outbox:
+            skipped = []
+            for msg_id, burst in pairs:
+                if burst.origin in skip:
+                    skipped.append(msg_id)  # ack + drop: never archived (e.g. sim load test)
+                else:
+                    self._batcher.add(burst, msg_id)
+            return skipped
+
+        ack_by_stream: dict[str, list] = {}
+        keep = []
         for msg_id, burst in pairs:
             if burst.origin in skip:
-                skipped.append(msg_id)  # ack + drop: never archived (e.g. sim load test)
+                ack_by_stream.setdefault(burst.src_stream, []).append(msg_id)
             else:
-                self._batcher.add(burst, msg_id)
-        return skipped
+                keep.append((msg_id, burst))
+
+        async def _persist(msg_id, burst):
+            mid = msg_id.decode() if isinstance(msg_id, bytes) else str(msg_id)
+            async with self._persist_sem:  # cap concurrent blob writes (pool-safe)
+                burst.outbox_name = await asyncio.to_thread(
+                    self._blob.write_outbox, origin=burst.origin, device_id=burst.device_id,
+                    seq=burst.seq, captured_ms=burst.captured_ms, msg_id=mid, flac=burst.flac,
+                    sample_rate=burst.sample_rate, site=burst.site, codec=burst.codec,
+                    bypass_voice=burst.bypass_voice, src_stream=burst.src_stream)
+            return msg_id, burst
+
+        for r in await asyncio.gather(*[_persist(m, b) for m, b in keep],
+                                      return_exceptions=True):
+            if isinstance(r, Exception):
+                log.warning("outbox write failed — burst left pending, will retry: %s", r)
+                continue  # NOT acked -> stays in PEL -> redelivered/retried
+            msg_id, burst = r
+            self._batcher.add(burst, msg_id)
+            ack_by_stream.setdefault(burst.src_stream, []).append(msg_id)
+
+        for stream_key, ids in ack_by_stream.items():
+            await self._consumer.ack(ids, stream_key=stream_key)
+        return []
+
+    async def _recover_outbox(self) -> None:
+        """Startup: re-bucket any outbox burst a crash left un-compacted (audio that
+        was acked but never archived). The normal flush then compacts + deletes them."""
+        recs = await asyncio.to_thread(lambda: list(self._blob.recover_outbox()))
+        for rec in recs:
+            self._batcher.add(Burst(
+                device_id=rec["device_id"], origin=rec["origin"], seq=rec["seq"],
+                captured_ms=rec["captured_ms"], sample_rate=rec["sample_rate"],
+                site=rec["site"], flac=rec["flac"], codec=rec["codec"],
+                bypass_voice=rec["bypass_voice"], src_stream=rec["src_stream"],
+                msg_id=(rec["msg_id"].encode() if rec["msg_id"] else None),
+                outbox_name=rec["name"],
+            ), (rec["msg_id"].encode() if rec["msg_id"] else None))
+        if recs:
+            log.info("outbox recovery: re-bucketed %d un-compacted bursts", len(recs))
+
+    async def _finalize(self, bucket: HourBucket) -> None:
+        """After a bucket's hour is durably archived: outbox on => delete its outbox
+        blobs (already acked at intake); off => ack its stream ids now."""
+        if self._outbox:
+            await asyncio.to_thread(self._blob.delete_outbox, bucket.outbox_names)
+        else:
+            await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
 
     async def _reclaim(self, skip, min_idle_ms: int) -> None:
         """Reclaim orphaned pending entries (the leak) and route them through the
@@ -223,7 +295,7 @@ class Archiver:
                 continue
             if not scanned:
                 continue
-            skipped = self._intake(pairs, skip)
+            skipped = await self._intake(pairs, skip)
             if skipped:
                 await self._consumer.ack(skipped, stream_key=stream_key)
             log.info("reclaimed orphaned pending (%s): scanned=%d archived=%d dropped=%d",
@@ -241,9 +313,11 @@ class Archiver:
         bc = self._cfg.batch
         periodic_idle_ms = (max(bc.window_seconds + bc.suppression_seconds,
                                 bc.max_open_seconds) + 600) * 1000
+        if self._outbox:
+            await self._recover_outbox()   # re-bucket audio a crash left un-compacted
         await self._reclaim(skip, 60_000)  # one-time drain of the prior-run PEL leak on startup
         while not stop.is_set():
-            skipped = self._intake(await self._consumer.read(), skip)
+            skipped = await self._intake(await self._consumer.read(), skip)
             if skipped:
                 await self._consumer.ack(skipped)
             now = loop.time()

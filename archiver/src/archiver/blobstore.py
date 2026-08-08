@@ -141,6 +141,64 @@ class BlobStore:
             log.warning("manifest unreadable for %s — merging audio without it", base)
         return flac, manifest
 
+    # --- durable pre-ACK outbox ----------------------------------------------
+    # Each read burst is persisted here BEFORE it is acked, so a crash before the
+    # hourly flush recovers the audio from blob (durable) instead of the trimmed
+    # Redis stream. The flush deletes a device-hour's outbox blobs once its hourly
+    # FLAC is durably written. Lives under a SEPARATE outbox_prefix (never matched
+    # by the prod/ + sim/ lifecycle rules) so it is not tiered; a belt-and-braces
+    # lifecycle delete-rule on the outbox prefix cleans any orphan a permanent crash
+    # would leave. `msg_id` is encoded into the name (unique) so re-writes are idempotent.
+    def write_outbox(self, *, origin: str, device_id: str, seq: int, captured_ms: int,
+                     msg_id: str | None, flac: bytes, sample_rate: int, site: str,
+                     codec: str, bypass_voice: bool, src_stream: str) -> str:
+        assert self._svc is not None, "connect() first"
+        safe = re.sub(r"[^A-Za-z0-9]", "-", msg_id or f"{captured_ms}-{seq}")
+        name = f"{self._cfg.outbox_prefix}/{self.prefix_for(origin)}/{device_id}/{int(captured_ms)}_{int(seq)}_{safe}.flac"
+        md = {"origin": origin, "device_id": device_id, "seq": str(int(seq)),
+              "captured_ms": str(int(captured_ms)), "sample_rate": str(int(sample_rate or 0)),
+              "site": site or "", "codec": codec or "flac",
+              "bypass_voice": "1" if bypass_voice else "0", "src_stream": src_stream or "",
+              "msg_id": msg_id or ""}
+        self._svc.get_container_client(self._cfg.container).upload_blob(
+            name=name, data=flac, overwrite=True, metadata=md)
+        return name
+
+    def delete_outbox(self, names) -> None:
+        """Delete outbox blobs after their hour is durably archived. Best-effort;
+        an already-gone blob is fine (idempotent cleanup)."""
+        if not names or self._svc is None:
+            return
+        container = self._svc.get_container_client(self._cfg.container)
+        for n in names:
+            try:
+                container.delete_blob(n)
+            except ResourceNotFoundError:
+                pass
+            except Exception as e:  # noqa: BLE001 — one bad delete must not wedge the flush
+                log.warning("outbox delete failed for %s: %s", n, e)
+
+    def recover_outbox(self):
+        """Yield every pending outbox burst (as a dict, incl. its blob name) for
+        re-bucketing on startup — the audio a crash left un-compacted. The caller
+        rebuilds Bursts and re-adds them; the normal flush then compacts + deletes."""
+        if self._svc is None:
+            return
+        container = self._svc.get_container_client(self._cfg.container)
+        for props in container.list_blobs(name_starts_with=f"{self._cfg.outbox_prefix}/",
+                                          include=["metadata"]):
+            md = props.metadata or {}
+            try:
+                flac = container.download_blob(props.name).readall()
+            except ResourceNotFoundError:
+                continue
+            yield {"name": props.name, "flac": flac,
+                   "device_id": md.get("device_id", ""), "origin": md.get("origin", "prod"),
+                   "seq": int(md.get("seq") or 0), "captured_ms": int(md.get("captured_ms") or 0),
+                   "sample_rate": int(md.get("sample_rate") or 0), "site": md.get("site", ""),
+                   "codec": md.get("codec", "flac"), "bypass_voice": md.get("bypass_voice") == "1",
+                   "src_stream": md.get("src_stream", ""), "msg_id": (md.get("msg_id") or None)}
+
     def close(self) -> None:
         if self._svc is not None:
             self._svc.close()

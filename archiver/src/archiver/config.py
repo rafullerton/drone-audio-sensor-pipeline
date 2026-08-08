@@ -66,6 +66,9 @@ class BlobConfig:
     # (Cool) so per-hour metadata is readable without rehydrating the audio.
     manifest_prefix: str = field(default_factory=lambda: _env("MANIFEST_PREFIX", "manifests"))
     manifest_tier: str = field(default_factory=lambda: _env("MANIFEST_TIER", "Cool"))
+    # Durable pre-ACK outbox prefix — separate from prod/ + sim/ so the audio
+    # lifecycle rules never tier these transient blobs (see BlobStore.write_outbox).
+    outbox_prefix: str = field(default_factory=lambda: _env("OUTBOX_PREFIX", "outbox"))
 
 
 @dataclass
@@ -136,6 +139,19 @@ class Config:
     batch: BatchConfig = field(default_factory=BatchConfig)
     catalog: CatalogConfig = field(default_factory=CatalogConfig)
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
+    # Durable pre-ACK blob outbox: persist each read burst to blob BEFORE acking it,
+    # so a crash before the hourly flush recovers audio from the outbox instead of the
+    # (short-retention, MAXLEN-trimmed) Redis stream. Default OFF — enabling changes
+    # ACK timing (ack-after-outbox, not ack-after-hourly-flush), so roll it on
+    # deliberately per app once the image is deployed. See main.Archiver.
+    outbox_enabled: bool = field(
+        default_factory=lambda: _env("OUTBOX_ENABLED", "false").lower() in {"1", "true", "yes"})
+    # Max concurrent outbox blob writes per intake batch. The persist fans out with
+    # asyncio.gather; unbounded it stampedes the blob client's connection pool
+    # (default 10 -> "connection pool is full" churn, worst on a big startup reclaim).
+    # Keep this <= the pool so we never create more connections than it holds.
+    outbox_write_concurrency: int = field(
+        default_factory=lambda: _env_int("OUTBOX_WRITE_CONCURRENCY", 8))
     # Origins whose audio is NEVER archived (acked + dropped, no blob/catalog).
     # Simulated data (origin=sim) is skipped by default — the "Sim" source is an
     # archive-prevention flag, not real audio to keep. Comma-separated; detection

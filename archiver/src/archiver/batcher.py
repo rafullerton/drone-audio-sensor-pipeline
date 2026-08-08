@@ -32,6 +32,12 @@ class Batcher:
         # so a drone detection arriving up to suppression_seconds after a late
         # voice burst has landed in Cosmos before we decide to keep or strip it.
         self._grace = cfg.batch.suppression_seconds
+        # Backstop: flush a bucket that has been OPEN (in RAM) this long regardless of
+        # its bucket_start, so a future-dated burst (station clock AHEAD) whose window
+        # never becomes wall-clock "due" can't pin audio in memory forever (and get
+        # lost on restart). Measured on the monotonic clock so it can't be skewed by
+        # the same bad device timestamps it guards against.
+        self._max_open = cfg.batch.max_open_seconds
         self._buckets: dict[tuple[str, int], HourBucket] = {}
 
     def add(self, b: Burst, msg_id: bytes | None = None) -> None:
@@ -57,9 +63,12 @@ class Batcher:
 
     def pop_due(self, now_s: float | None = None) -> list[HourBucket]:
         now_s = now_s if now_s is not None else time.time()
+        mono = time.monotonic()
         due = []
         for key, bucket in list(self._buckets.items()):
-            if now_s >= key[1] + self._window + self._grace:
+            window_due = now_s >= key[1] + self._window + self._grace
+            open_too_long = (mono - bucket.opened_monotonic) >= self._max_open
+            if window_due or open_too_long:
                 due.append(bucket)
                 del self._buckets[key]
         return due
