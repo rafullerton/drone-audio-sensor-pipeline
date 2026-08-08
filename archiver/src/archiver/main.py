@@ -46,6 +46,7 @@ class Archiver:
         # can't stampede the blob client's connection pool. Binds to the loop on
         # first await inside run(). See _intake.
         self._persist_sem = asyncio.Semaphore(cfg.outbox_write_concurrency)
+        self._reconcile_interval = cfg.outbox_reconcile_seconds
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -251,21 +252,49 @@ class Archiver:
             await self._consumer.ack(ids, stream_key=stream_key)
         return []
 
+    @staticmethod
+    def _burst_from_rec(rec) -> Burst:
+        return Burst(
+            device_id=rec["device_id"], origin=rec["origin"], seq=rec["seq"],
+            captured_ms=rec["captured_ms"], sample_rate=rec["sample_rate"],
+            site=rec["site"], flac=rec["flac"], codec=rec["codec"],
+            bypass_voice=rec["bypass_voice"], src_stream=rec["src_stream"],
+            msg_id=(rec["msg_id"].encode() if rec["msg_id"] else None),
+            outbox_name=rec["name"],
+        )
+
     async def _recover_outbox(self) -> None:
         """Startup: re-bucket any outbox burst a crash left un-compacted (audio that
         was acked but never archived). The normal flush then compacts + deletes them."""
         recs = await asyncio.to_thread(lambda: list(self._blob.recover_outbox()))
         for rec in recs:
-            self._batcher.add(Burst(
-                device_id=rec["device_id"], origin=rec["origin"], seq=rec["seq"],
-                captured_ms=rec["captured_ms"], sample_rate=rec["sample_rate"],
-                site=rec["site"], flac=rec["flac"], codec=rec["codec"],
-                bypass_voice=rec["bypass_voice"], src_stream=rec["src_stream"],
-                msg_id=(rec["msg_id"].encode() if rec["msg_id"] else None),
-                outbox_name=rec["name"],
-            ), (rec["msg_id"].encode() if rec["msg_id"] else None))
+            self._batcher.add(self._burst_from_rec(rec),
+                              (rec["msg_id"].encode() if rec["msg_id"] else None))
         if recs:
             log.info("outbox recovery: re-bucketed %d un-compacted bursts", len(recs))
+
+    async def _reconcile_outbox(self) -> None:
+        """Periodic: re-bucket outbox blobs older than a full flush horizon that are
+        still un-compacted. A one-shot startup recovery misses orphans written during
+        a revision handoff (the outgoing replica writes+acks a blob then dies before
+        flush; its bytes land after the incoming replica's one-time recovery snapshot,
+        and it's already acked so never re-read) — and, without a sweep, those pile up.
+        Re-bucketing an already-archived burst is a safe no-op (package/merge dedup by
+        (captured_ms, seq)) that still DELETES its outbox blob on flush; a genuinely
+        unflushed one gets archived. The age cutoff means only stale blobs are touched,
+        so in-flight ones are never disturbed or re-downloaded."""
+        import datetime as dt
+        bc = self._cfg.batch
+        horizon = max(bc.window_seconds + bc.suppression_seconds, bc.max_open_seconds) + 600
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=horizon)
+        recs = await asyncio.to_thread(
+            lambda: list(self._blob.recover_outbox(modified_before=cutoff)))
+        for rec in recs:
+            self._batcher.add(self._burst_from_rec(rec),
+                              (rec["msg_id"].encode() if rec["msg_id"] else None))
+        if recs:
+            log.info("outbox reconcile: re-bucketed %d stale un-compacted bursts "
+                     "(older than %ss)", len(recs), horizon)
 
     async def _finalize(self, bucket: HourBucket) -> None:
         """After a bucket's hour is durably archived: outbox on => delete its outbox
@@ -304,6 +333,7 @@ class Archiver:
     async def run(self, stop: asyncio.Event) -> None:
         last_flush_check = 0.0
         last_reclaim = 0.0
+        last_reconcile = 0.0
         loop = asyncio.get_running_loop()
         skip = self._cfg.skip_origins
         # A burst stays pending until its hour bucket flushes (window + grace, or
@@ -327,6 +357,10 @@ class Archiver:
             if now - last_reclaim >= 300.0:  # periodic: catch orphans from crashes/restarts
                 await self._reclaim(skip, periodic_idle_ms)
                 last_reclaim = now
+            if self._outbox and now - last_reconcile >= self._reconcile_interval:
+                # periodic: reap outbox blobs a handoff/hard-crash left un-compacted
+                await self._reconcile_outbox()
+                last_reconcile = now
 
     async def close(self) -> None:
         log.info("draining open buckets")

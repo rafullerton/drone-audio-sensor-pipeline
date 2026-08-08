@@ -178,15 +178,24 @@ class BlobStore:
             except Exception as e:  # noqa: BLE001 — one bad delete must not wedge the flush
                 log.warning("outbox delete failed for %s: %s", n, e)
 
-    def recover_outbox(self):
-        """Yield every pending outbox burst (as a dict, incl. its blob name) for
-        re-bucketing on startup — the audio a crash left un-compacted. The caller
-        rebuilds Bursts and re-adds them; the normal flush then compacts + deletes."""
+    def recover_outbox(self, modified_before=None):
+        """Yield pending outbox bursts (as dicts, incl. blob name) for re-bucketing —
+        the audio a crash left un-compacted. The caller rebuilds Bursts and re-adds
+        them; the normal flush then compacts + deletes.
+
+        modified_before (a UTC datetime): skip blobs newer than this WITHOUT
+        downloading them. Startup recovery passes None (recover everything); the
+        periodic reconcile passes a past-flush-horizon cutoff so it only re-scans
+        stale orphans and never disturbs (or re-downloads) in-flight blobs."""
         if self._svc is None:
             return
         container = self._svc.get_container_client(self._cfg.container)
         for props in container.list_blobs(name_starts_with=f"{self._cfg.outbox_prefix}/",
                                           include=["metadata"]):
+            if modified_before is not None:
+                lm = getattr(props, "last_modified", None)
+                if lm is not None and lm > modified_before:
+                    continue  # too new — likely in-flight; don't touch or download it
             md = props.metadata or {}
             try:
                 flac = container.download_blob(props.name).readall()
@@ -197,7 +206,8 @@ class BlobStore:
                    "seq": int(md.get("seq") or 0), "captured_ms": int(md.get("captured_ms") or 0),
                    "sample_rate": int(md.get("sample_rate") or 0), "site": md.get("site", ""),
                    "codec": md.get("codec", "flac"), "bypass_voice": md.get("bypass_voice") == "1",
-                   "src_stream": md.get("src_stream", ""), "msg_id": (md.get("msg_id") or None)}
+                   "src_stream": md.get("src_stream", ""), "msg_id": (md.get("msg_id") or None),
+                   "last_modified": getattr(props, "last_modified", None)}
 
     def close(self) -> None:
         if self._svc is not None:
