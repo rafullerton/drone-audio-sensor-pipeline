@@ -61,6 +61,18 @@ variable "manifest_prefix" {
   default     = "manifests"
 }
 
+variable "outbox_prefix" {
+  description = "Blob prefix for the archiver's durable pre-ACK outbox. A live outbox blob lives only minutes (deleted the moment its hour flushes); this prefix's lifecycle rule is the backstop that reaps orphans a handoff/hard-crash left behind."
+  type        = string
+  default     = "outbox"
+}
+
+variable "outbox_delete_after_days" {
+  description = "Delete outbox blobs this many days after last write. In-flight blobs are gone in minutes, so any blob older than this is an orphan (never compacted) — swept here. 1 = ~one daily pass past the flush horizon."
+  type        = number
+  default     = 1
+}
+
 variable "sim_cold_after_days" {
   description = "Days before simulator audio tiers to Cold. 0 = next lifecycle run."
   type        = number

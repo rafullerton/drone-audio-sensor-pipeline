@@ -152,6 +152,12 @@ class Config:
     # Keep this <= the pool so we never create more connections than it holds.
     outbox_write_concurrency: int = field(
         default_factory=lambda: _env_int("OUTBOX_WRITE_CONCURRENCY", 8))
+    # How often to re-scan the outbox for stale un-compacted blobs a startup-only
+    # recovery would miss (revision-handoff / hard-crash orphans). Only blobs past
+    # the flush horizon are touched (see main._reconcile_outbox); a blob-lifecycle
+    # delete-rule on the outbox prefix is the longer-horizon backstop.
+    outbox_reconcile_seconds: int = field(
+        default_factory=lambda: _env_int("OUTBOX_RECONCILE_SECONDS", 600))
     # Origins whose audio is NEVER archived (acked + dropped, no blob/catalog).
     # Simulated data (origin=sim) is skipped by default — the "Sim" source is an
     # archive-prevention flag, not real audio to keep. Comma-separated; detection

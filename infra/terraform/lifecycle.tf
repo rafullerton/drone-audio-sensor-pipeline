@@ -80,4 +80,26 @@ resource "azurerm_storage_management_policy" "audio" {
       }
     }
   }
+
+  # ---- OUTBOX: durable pre-ACK staging, swept clean ----
+  # The archiver writes each burst here BEFORE acking it, then DELETES it the moment
+  # its hour flushes (see archiver main._finalize) — so a healthy outbox blob lives
+  # only minutes. This rule is the BACKSTOP: a revision handoff or hard crash can
+  # leave an already-archived (duplicate) burst's blob un-deleted, and the periodic
+  # in-process reconcile (main._reconcile_outbox) reaps most, but this guarantees any
+  # survivor is gone within ~a day. Never tiers (short-lived) — delete only. Applied
+  # out-of-band via `az` (state is drifted; do not terraform apply).
+  rule {
+    name    = "outbox-sweep-orphans"
+    enabled = true
+    filters {
+      prefix_match = ["${var.container_name}/${var.outbox_prefix}"]
+      blob_types   = ["blockBlob"]
+    }
+    actions {
+      base_blob {
+        delete_after_days_since_modification_greater_than = var.outbox_delete_after_days
+      }
+    }
+  }
 }

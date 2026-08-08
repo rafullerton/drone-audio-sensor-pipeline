@@ -12,10 +12,13 @@ consumer (the two collaborators _intake/_recover_outbox/_finalize touch). No Azu
 or Redis. Sync tests drive the coroutines with asyncio.run so no pytest-asyncio.
 """
 import asyncio
+import datetime as dt
 
 from archiver.config import Config
 from archiver.main import Archiver
 from archiver.packager import Burst
+
+_EPOCH = dt.datetime(2026, 8, 8, 12, 0, 0, tzinfo=dt.timezone.utc)
 
 
 class FakeBlob:
@@ -24,6 +27,7 @@ class FakeBlob:
     def __init__(self, fail_seq=frozenset()):
         self.outbox = {}          # name -> metadata dict (carrying the flac)
         self.fail_seq = set(fail_seq)
+        self.now = _EPOCH         # write-time stamp; tests move it to age blobs
 
     def write_outbox(self, *, origin, device_id, seq, captured_ms, msg_id, flac,
                      sample_rate, site, codec, bypass_voice, src_stream):
@@ -35,22 +39,26 @@ class FakeBlob:
             origin=origin, device_id=device_id, seq=str(seq),
             captured_ms=str(captured_ms), sample_rate=str(sample_rate),
             site=site, codec=codec, bypass_voice="1" if bypass_voice else "0",
-            src_stream=src_stream, msg_id=msg_id or "", flac=flac)
+            src_stream=src_stream, msg_id=msg_id or "", flac=flac,
+            last_modified=self.now)          # stamp write time for the age filter
         return name
 
     def delete_outbox(self, names):
         for n in names or []:
             self.outbox.pop(n, None)
 
-    def recover_outbox(self):
+    def recover_outbox(self, modified_before=None):
         for name, md in list(self.outbox.items()):
+            lm = md.get("last_modified")
+            if modified_before is not None and lm is not None and lm > modified_before:
+                continue                     # too new — skip (mirrors the real age filter)
             yield dict(
                 name=name, flac=md["flac"], device_id=md["device_id"],
                 origin=md["origin"], seq=int(md["seq"]),
                 captured_ms=int(md["captured_ms"]), sample_rate=int(md["sample_rate"]),
                 site=md["site"], codec=md["codec"],
                 bypass_voice=md["bypass_voice"] == "1", src_stream=md["src_stream"],
-                msg_id=(md["msg_id"] or None))
+                msg_id=(md["msg_id"] or None), last_modified=lm)
 
 
 class FakeConsumer:
@@ -169,3 +177,25 @@ def test_finalize_deletes_outbox_blobs_on_archive():
     asyncio.run(a._finalize(bucket))                # hour archived -> drop its outbox
     assert blob.outbox == {}                         # transient blobs cleaned up
     assert con.acked == [b"0-0", b"1-0"]             # acked already at intake, not re-acked here
+
+
+def test_reconcile_rebuckets_only_stale_blobs():
+    """The periodic reconcile re-buckets outbox blobs PAST the flush horizon (the
+    handoff/hard-crash orphans a startup-only recovery misses) and leaves in-flight
+    blobs untouched — so it can run while the archiver is live without disturbing
+    freshly-written bursts. horizon = max(window+grace, max_open) + 600."""
+    cfg = _cfg()
+    cfg.batch.max_open_seconds = 900                 # horizon = max(900+0, 900)+600 = 1500s
+    blob = FakeBlob()
+    a = _archiver(blob, FakeConsumer(), cfg)
+    real_now = dt.datetime.now(dt.timezone.utc)
+    blob.now = real_now - dt.timedelta(seconds=3600) # STALE: well past the 1500s horizon
+    asyncio.run(a._intake([(b"old-0", _burst(1))], a._cfg.skip_origins))
+    blob.now = real_now - dt.timedelta(seconds=60)   # FRESH: within the horizon
+    asyncio.run(a._intake([(b"new-0", _burst(2))], a._cfg.skip_origins))
+    a._batcher.pop_all()                             # drop intake buckets (simulate fresh process)
+    assert len(blob.outbox) == 2
+
+    asyncio.run(a._reconcile_outbox())
+    caps = [b.captured_ms for bucket in a._batcher.pop_all() for b in bucket.bursts]
+    assert caps == [_burst(1).captured_ms]           # only the stale blob was re-bucketed
