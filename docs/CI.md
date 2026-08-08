@@ -61,3 +61,12 @@ images must be the real-model variants (TF + Angels Envy head; the staged GANON
 `VALIDATOR_BACKEND=ganon-v4`. The default images run in mock mode. Feeders,
 admin, and the other services are **not** in the CI matrix — build them manually
 with `az acr build`.
+
+## Android APK signing
+
+The Bonded and Gauger APKs are **not** container images and are not part of the
+`build-images` matrix. They are built and signed with
+`scripts/run_gradle_with_keyvault_signing.sh` (via `phone/tools/build_apks.sh` /
+`gauger/tools/build_apks.sh`), which pulls the signer from Azure Government Key
+Vault. This runs **locally or in CI** — Azure-hosted compilation is not required.
+Full procedure: **[ANDROID_APK_SIGNING.md](ANDROID_APK_SIGNING.md)**.

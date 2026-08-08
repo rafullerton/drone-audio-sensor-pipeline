@@ -23,21 +23,28 @@ the plain debug kit. The de-obfuscation map is emitted at
 field crash traces. Entry-point components (Activity/Service/Receiver) keep their
 names because the manifest references them; that's expected.
 
-## Signing — INTERIM (debug key)
-This APK is **debug-signed** (`-PdebugSign`), on purpose:
+## Signing — Azure Key Vault
 
-- Any developer can build and load it with **no release keystore and no HSM** —
-  obfuscation and signing are independent, so you get the hardened binary now
-  without the key-custody decision.
-- Because it's the shared debug key, it can update in place over the plain
-  `../kit` build **only if built from the same machine's `~/.android/debug.keystore`**.
+This APK is a **production release build signed with Bonded Standard's existing
+certificate**, retrieved from Azure Government Key Vault (`drone-audio-apk-kv`) at
+build time. Build it with the canonical flow, from the repository root:
 
-**Production signing is a later step:** a release key (held in Azure Key Vault,
-HSM-backed, signed via CI) replaces `-PdebugSign`. Note the cutover caveat —
-release key ≠ debug key, so moving the fleet to a release-signed build is a
-wipe/reinstall (best timed with the Knox rollout). Build the production variant
-with `./gradlew :app:assembleStandardRelease` (uses the real key when
-`keystore.properties` is present) instead of `-PdebugSign`.
+```bash
+GANON_EXPORT_PYTHON=/path/to/python-with-required-sklearn \
+  phone/tools/build_apks.sh 'https://<host>/v1/bursts'
+```
+
+- Bonded Standard's lineage is the Key Vault **debug** profile — that is the
+  **name of its historical signing certificate**
+  (`f2611c1e…54f0`), **not** a debug build. Obfuscation and signing are
+  independent; the result is the same non-debuggable, R8-minified release binary,
+  now signed from Key Vault rather than a local keystore.
+- Because it keeps that same certificate, it still updates in place over prior
+  installs signed by it — **no signer cutover, no wipe/reinstall**. There is no
+  `~/.android/debug.keystore`, `-PdebugSign`, `keystore.properties`, HSM, or CI
+  dependency in this path; the signing runner rejects `-PdebugSign`.
+- The full runbook (Azure prerequisites, key custody, lineages, outputs, recovery
+  copies) is **[`../../docs/ANDROID_APK_SIGNING.md`](../../docs/ANDROID_APK_SIGNING.md)**.
 
 ## ⚠️ Verify on a device before field use
 R8 renaming can break reflection/serialization paths despite the keep rules in
@@ -50,21 +57,24 @@ field. The plain `../kit` build is the fallback if something is over-stripped.
 pass `--yes` (or `ASSUME_YES=1`) to skip the prompt in scripted use.
 
 ## Rebuild
+Build Standard + Knox together via the Key Vault flow (from the repo root):
+
 ```bash
-cd phone
-./gradlew :app:assembleStandardRelease -PdebugSign \
-  -PingestUrl="https://…/v1/bursts"
-cp app/build/outputs/apk/standard/release/app-standard-release.apk \
-   kit_rel/dronesensor-gen3.<N>-obf-debug.apk
+GANON_EXPORT_PYTHON=/path/to/python-with-required-sklearn \
+  phone/tools/build_apks.sh 'https://<host>/v1/bursts'
 ```
 
+Outputs land in `phone/build/release-apks/`
+(`dronesensor-bonded<V>-standard.apk`, `dronesensor-bonded<V>-knox.apk`) with R8
+mapping files under `mapping/` — **keep them** to read field crash traces. These
+outputs are git-ignored and are **not** auto-copied into this kit; copying an APK
+into `kit_rel/` (and bumping `versionCode` for an OTA) is a separate, intentional
+step.
+
 ## Knox build (separate — "Connectivity Agent")
-Release-signed, `applicationId = com.connectivity.agent`, Knox MDM deployable.
-```bash
-cd phone
-./gradlew :app:assembleKnoxRelease \
-  -PingestUrl="https://…/v1/bursts"
-cp app/build/outputs/apk/knox/release/app-knox-release.apk \
-   kit_rel/connectivity-agent-gen3.<N>.apk
-```
-De-obfuscation map: `app/build/outputs/mapping/knoxRelease/mapping.txt`
+The same `build_apks.sh` run produces the Knox APK (`com.dronesensor.agent`,
+Key Vault **release** certificate `467a1075…2ba5`, Knox MDM deployable). For the
+optional **legacy** package `com.connectivity.agent`, prefix the command with
+`KNOX_APP_ID=com.connectivity.agent` — it emits the distinctly named
+`dronesensor-bonded<V>-knox-legacy-connectivity-agent.apk`. See
+[`../../docs/ANDROID_APK_SIGNING.md`](../../docs/ANDROID_APK_SIGNING.md).

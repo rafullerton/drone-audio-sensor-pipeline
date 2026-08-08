@@ -56,6 +56,11 @@ The only human action is **power on + pick a network**. Everything else is pushe
 > break a kiosk device you never physically touch — the #1 unattended-field
 > failure.
 
+> **The APK the MDM pushes** is built + signed with the existing signer lineages
+> from Azure Government Key Vault — see
+> [ANDROID_APK_SIGNING.md](ANDROID_APK_SIGNING.md). A new OTA/MDM push requires an
+> intentional `versionCode` increase; rebuilding alone does not advance a version.
+
 ---
 
 ## 3. Special cases that need a human — and how to avoid them

@@ -158,15 +158,39 @@ factory-fresh hardware:
 adb shell dpm set-device-owner com.dronesensor.app/.admin.DeviceOwnerReceiver
 ```
 
+## Build & sign release APKs
+
+Bonded's Standard and Knox release APKs are built and signed with their existing
+signer lineages held in **Azure Government Key Vault**. From the repository root:
+
+```bash
+GANON_EXPORT_PYTHON=/path/to/python-with-required-sklearn \
+  phone/tools/build_apks.sh 'https://<host>/v1/bursts'
+```
+
+`GANON_EXPORT_PYTHON` must point at a Python with the GANON gate-export deps
+(scikit-learn) — it is consumed by `phone/tools/stage_ganon.sh`, which the build
+script runs first. The result lands in `phone/build/release-apks/`
+(`dronesensor-bonded<V>-standard.apk`, `dronesensor-bonded<V>-knox.apk`, plus R8
+mapping files); set `KNOX_APP_ID=com.connectivity.agent` for the optional legacy
+Knox package. Bonded Standard signs with its historical certificate (the Key
+Vault **debug** profile — a certificate name, **not** a debug build: the APK is a
+non-debuggable, R8-minified production release); Knox signs with the **release**
+certificate.
+
+**Full runbook (Azure prerequisites, key custody, signing lineages, outputs,
+recovery copies): [`../docs/ANDROID_APK_SIGNING.md`](../docs/ANDROID_APK_SIGNING.md).**
+
 ## Prebuilt kits (fastest — no toolchain)
 
 Two ready-to-flash bundles so a field tech can provision a phone without the
 Android build tools — same `provision.sh` flow, different APK:
 
 - **`phone/kit/`** — plain debug build (readable stacks; dev/bench use).
-- **`phone/kit_rel/`** — **R8-obfuscated** build for field devices (still
-  debug-signed as an interim; see `kit_rel/README.md` for the signing story and
-  the mandatory on-device smoke test).
+- **`phone/kit_rel/`** — **R8-obfuscated** production build for field devices;
+  see [`kit_rel/README.md`](kit_rel/README.md) for the mandatory on-device smoke
+  test. Release APKs are built + signed via the Azure Key Vault flow — see
+  [Build & sign release APKs](#build--sign-release-apks) below.
 
 Each contains:
 

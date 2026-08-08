@@ -278,6 +278,20 @@ az acr build -r $ACR -t detector:v2 ./detector
 az containerapp update -g BattleLabAFTAC -n drone-audio-detector --image $ACR.azurecr.us/detector:v2
 ```
 
+### Build & sign Android APKs (Bonded / Gauger)
+
+Release APKs are built and signed with the existing signer lineages held in Azure
+Government Key Vault (`drone-audio-apk-kv`). From the repo root:
+
+```bash
+GANON_EXPORT_PYTHON=/path/to/python-with-required-sklearn \
+  phone/tools/build_apks.sh 'https://<host>/v1/bursts'      # Bonded
+gauger/tools/build_apks.sh 'https://<host>/v1/bursts'        # Gauger
+```
+
+Full runbook — Azure prerequisites, key custody, signing lineages, outputs, and
+recovery copies — is **[docs/ANDROID_APK_SIGNING.md](docs/ANDROID_APK_SIGNING.md)**.
+
 ### Deploy discipline (read before any `terraform apply`)
 
 - **Image AND env are `lifecycle.ignore_changes`d on every app** (drift policy,

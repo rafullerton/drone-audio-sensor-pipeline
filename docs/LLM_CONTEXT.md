@@ -769,21 +769,28 @@ ever paid when you deliberately pull audio back for re-processing.
     rogue trusted-CA MitM. **If Azure changes CA, update the pins or uploads fail
     closed.** (TLS itself was already enforced: ingress `allowInsecure=false` +
     `usesCleartextTraffic=false` + https-only `ingestUrl` guard.)
-  - **Build posture:** the `release` buildType is now **non-debuggable + R8
-    obfuscate/shrink (`isMinifyEnabled`/`isShrinkResources`) + real release
-    signing** (`signingConfigs.release` from a **gitignored** `phone/keystore.properties`
-    + `phone/keystore/release.jks` — **BACK THESE UP out-of-band; losing the
-    keystore = can't sign future updates**). Keep rules in `proguard-rules.pro`
-    (Azure IoT SDK + Tink are reflection-heavy). Release APK verified
-    non-debuggable, obfuscated (`La/a;`), 5.2 MB.
-  - **Obfuscation without the release key (`-PdebugSign`, kit_rel):** the release
-    buildType signed with the **shared debug key** gives an R8-obfuscated,
-    non-debuggable APK that still OTAs over debug-signed installs — this is what
-    `phone/kit_rel/` ships (interim until real release signing / Knox). The true
-    release key ≠ debug key, so a release-signed build ships by **fresh
-    reinstall** only (best timed with the Knox rollout). R8 builds need
-    **on-device smoke-test** before field use (reflective paths fail only at
-    runtime); `kit_rel/provision.sh` gates on that warning.
+  - **Build posture:** the `release` buildType is **non-debuggable + R8
+    obfuscate/shrink** (`isMinifyEnabled`/`isShrinkResources`). Keep rules in
+    `proguard-rules.pro` (reflection-heavy paths). Release APK verified
+    non-debuggable + obfuscated (`La/a;`).
+  - **Signing — Azure Key Vault (PR #335 / `6794c5c`, 2026-08-08):** both apps'
+    existing signer lineages live in Key Vault `drone-audio-apk-kv` and are pulled
+    at build time by `scripts/run_gradle_with_keyvault_signing.sh` (driven by
+    `phone/tools/build_apks.sh` / `gauger/tools/build_apks.sh`). **No signer
+    migration** — each variant keeps its original certificate: Bonded Standard =
+    the **debug** profile (that is the *name* of its historical certificate
+    `f2611c1e…54f0`, **not** a debug build — the APK is a non-debuggable
+    production release); Bonded Knox (`com.dronesensor.agent`) and both Gauger
+    variants (`com.connectivity.monitor`) = the **release** profile
+    (`467a1075…2ba5`). Certificates are unchanged, so builds OTA over their prior
+    installs with **no signer cutover / no wipe-reinstall**. There is **no**
+    `-PdebugSign`, `~/.android/debug.keystore`, `keystore.properties`, HSM, or CI
+    dependency in this path (the runner rejects `-PdebugSign`); builds run locally
+    or in CI. Canonical runbook: `docs/ANDROID_APK_SIGNING.md`. R8 builds still
+    need an **on-device smoke-test** before field use (reflective paths fail only
+    at runtime); `kit_rel/provision.sh` gates on that warning. PR #335 did **not**
+    bump Bonded 4.3 / Gauger GG 1.20 or publish replacement APKs — a future OTA
+    needs an intentional `versionCode` increase.
   - **On-disk audit (2026-06-19, still true):** secrets encrypted at rest
     (`EncryptedSharedPreferences` AES256; signing key in hardware
     Keystore/StrongBox); only plaintext item is the non-secret `device_id`
