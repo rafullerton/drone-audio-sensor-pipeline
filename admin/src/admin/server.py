@@ -1768,16 +1768,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 audio = await r.hgetall("sensors:audio") if r is not None else {}
             except Exception:  # noqa: BLE001
                 audio = {}
-            # Per-device clock drift = the ingest's delivery latency (received_ms -
-            # captured_ms), EWMA-smoothed. Near-zero when the station clock is synced;
-            # large positive = station clock BEHIND real time (e.g. MV12A ~17h — its
-            # audio + detections get misdated), negative = clock AHEAD. Distinct from
-            # `age` (which is derived from the station's own clock and so mislabels a
-            # skewed-but-live station as "stale").
-            try:
-                latency = await r.hgetall("sensors:latency") if r is not None else {}
-            except Exception:  # noqa: BLE001
-                latency = {}
             gov2bench = await _gov_bench_pairing(r)
             parsed, coords = [], set()
             for s in members:
@@ -1816,16 +1806,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     except Exception:  # noqa: BLE001
                         a_ms = None
                 aud_age = int(now - a_ms / 1000) if a_ms else None
-                drift_ms = None
-                lm = latency.get(dev)
-                if lm:
-                    try:
-                        _lj = json.loads(lm)
-                        dv = _lj.get("ewma_ms")
-                        drift_ms = int(dv) if dv is not None else (
-                            int(_lj["last_ms"]) if _lj.get("last_ms") is not None else None)
-                    except Exception:  # noqa: BLE001
-                        drift_ms = None
                 # `location` can arrive as a stringified object (some phones send its
                 # Kotlin toString() "{lat=…, lon=…}" instead of JSON) — guard so a
                 # non-dict value never 500s the whole /api/soh/status request.
@@ -1869,7 +1849,6 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "state": _rd_thermal_state(d.get("thermalState"), hr, bt),
                     "net": net, "rssi": rssi if isinstance(rssi, (int, float)) else None,
                     "age": int(now - int(rep) / 1000) if rep else None,
-                    "drift_ms": drift_ms,   # station clock skew (ingest received - captured)
                     "aud": (1 if aud_age < 900 else 0) if aud_age is not None else None,
                     "aud_age": aud_age,
                     # Approved in the admin but no SoH heartbeat yet — show as

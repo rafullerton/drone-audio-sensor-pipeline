@@ -47,26 +47,11 @@ def _last_archive_ms(cat, dev: int) -> int | None:
         parameters=[{"name": "@d", "value": dev}], partition_key=dev))
     return int(r[0]["last_captured_ms"]) if r and r[0].get("last_captured_ms") is not None else None
 
-
-# Clock-skew: the SoH's real receive time (Cosmos `_ts`, set on write) vs the
-# station's own `captured_ms`. Near-zero when synced; a big gap means the STATION
-# clock is wrong (e.g. MV12A ~17h slow -> its audio + detections are misdated). NOTE:
-# use SoH `_ts`, NOT audio_catalog written-vs-captured — the latter also picks up the
-# archiver's re-flush/merge lag and false-flags healthy stations (EJ0B8/JB101).
-SKEW_FLAG_MIN = 5  # minutes of (received - captured) beyond which we call it drift
-
-
-def _clock_skew_min(soh, dev: str) -> float | None:
-    r = list(soh.query_items(
-        query="SELECT TOP 1 c.captured_ms, c._ts FROM c WHERE c.device_id=@d "
-              "ORDER BY c.captured_ms DESC",
-        parameters=[{"name": "@d", "value": dev}], partition_key=dev))
-    if not r:
-        return None
-    cm, ts = r[0].get("captured_ms"), r[0].get("_ts")
-    if cm is None or ts is None:
-        return None
-    return (int(ts) * 1000 - int(cm)) / 60000.0   # real receive - station capture, minutes
+# NOTE: no clock-skew check here. `received - captured` (from any Cosmos source)
+# conflates a wrong station clock with late/erratic delivery and staleness — e.g.
+# EJ0B8's ENSCO unit delivers audio in late, jumbled batches, which reads as "skew"
+# but isn't. There's no reliable way to isolate clock skew from the archive/SoH
+# timestamps alone, so this check stays focused on ARCHIVE COVERAGE only.
 
 
 def _ago(now_ms: int, ms: int | None) -> str:
@@ -102,24 +87,9 @@ def main() -> int:
     print(f"  covered (SoH + archive): {len(covered)}")
     print(f"  MISSING (SoH, no archive in {args.hours:.0f}h): {len(missing)}")
 
-    # --- clock-skew scan over the SoH audio stations (SoH receive-time vs captured) ---
-    skewed = []
-    for d in audio:
-        s = _clock_skew_min(soh, d)
-        if s is not None and abs(s) > SKEW_FLAG_MIN:
-            skewed.append((d, s))
-    skewed.sort(key=lambda x: -abs(x[1]))
-    if skewed:
-        print(f"\nCLOCK SKEW ({len(skewed)} station(s) > {SKEW_FLAG_MIN}m SoH received-vs-captured — STATION clock, not archiver):")
-        for d, s in skewed:
-            mag = f"{abs(s)/60:.1f}h" if abs(s) >= 120 else f"{abs(s):.0f}m"
-            print(f"  {d:8s} : ~{mag} {'ahead' if s < 0 else 'behind'} real time")
-    else:
-        print("\nclock skew: none > %dm — all station clocks look sane." % SKEW_FLAG_MIN)
-
     if not missing:
         print("OK: every SoH audio station has recent archived data.")
-        return 1 if skewed else 0
+        return 0
 
     # Diagnose each missing station: when did it last archive at all?
     never, stale = [], []
