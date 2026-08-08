@@ -42,6 +42,10 @@ class Archiver:
         # hourly FLAC is archived — so a restart before flush recovers from blob, not
         # the trimmed Redis stream. Off => legacy ack-after-flush.
         self._outbox = cfg.outbox_enabled
+        # Bound the outbox persist fan-out so a batch (esp. a big startup reclaim)
+        # can't stampede the blob client's connection pool. Binds to the loop on
+        # first await inside run(). See _intake.
+        self._persist_sem = asyncio.Semaphore(cfg.outbox_write_concurrency)
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -226,11 +230,12 @@ class Archiver:
 
         async def _persist(msg_id, burst):
             mid = msg_id.decode() if isinstance(msg_id, bytes) else str(msg_id)
-            burst.outbox_name = await asyncio.to_thread(
-                self._blob.write_outbox, origin=burst.origin, device_id=burst.device_id,
-                seq=burst.seq, captured_ms=burst.captured_ms, msg_id=mid, flac=burst.flac,
-                sample_rate=burst.sample_rate, site=burst.site, codec=burst.codec,
-                bypass_voice=burst.bypass_voice, src_stream=burst.src_stream)
+            async with self._persist_sem:  # cap concurrent blob writes (pool-safe)
+                burst.outbox_name = await asyncio.to_thread(
+                    self._blob.write_outbox, origin=burst.origin, device_id=burst.device_id,
+                    seq=burst.seq, captured_ms=burst.captured_ms, msg_id=mid, flac=burst.flac,
+                    sample_rate=burst.sample_rate, site=burst.site, codec=burst.codec,
+                    bypass_voice=burst.bypass_voice, src_stream=burst.src_stream)
             return msg_id, burst
 
         for r in await asyncio.gather(*[_persist(m, b) for m, b in keep],

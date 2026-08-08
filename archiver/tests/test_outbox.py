@@ -125,6 +125,39 @@ def test_recover_rebuckets_uncompacted_outbox_after_crash():
     assert sum(len(b.outbox_names) for b in rb) == 3
 
 
+def test_persist_fanout_is_concurrency_bounded():
+    """The outbox gather must not exceed OUTBOX_WRITE_CONCURRENCY in-flight writes
+    (else it stampedes the blob client's connection pool). Instrument the fake to
+    record peak concurrency across the real to_thread worker threads."""
+    import threading
+    import time
+
+    cfg = _cfg()
+    cfg.outbox_write_concurrency = 3
+    blob = FakeBlob()
+    lock = threading.Lock()
+    state = {"cur": 0, "max": 0}
+    inner = blob.write_outbox
+
+    def tracked(**kw):
+        with lock:
+            state["cur"] += 1
+            state["max"] = max(state["max"], state["cur"])
+        time.sleep(0.02)                      # hold the slot so overlap is observable
+        try:
+            return inner(**kw)
+        finally:
+            with lock:
+                state["cur"] -= 1
+
+    blob.write_outbox = tracked
+    a = _archiver(blob, FakeConsumer(), cfg)
+    pairs = [(f"{i}-0".encode(), _burst(i)) for i in range(20)]
+    asyncio.run(a._intake(pairs, a._cfg.skip_origins))
+    assert len(blob.outbox) == 20             # all still persisted
+    assert state["max"] <= 3                   # never more than the configured bound in flight
+
+
 def test_finalize_deletes_outbox_blobs_on_archive():
     blob = FakeBlob()
     con = FakeConsumer()
