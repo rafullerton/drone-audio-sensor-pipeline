@@ -5,6 +5,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val signingBundleDir = (project.findProperty("signingBundleDir") as String?)
+    ?.let { rootProject.file(it) }
+val signingPropertiesFile = rootProject.file("keystore.properties")
+val debugSigningRequested = project.hasProperty("debugSign")
+val releaseSigningConfigured = signingBundleDir != null || signingPropertiesFile.exists()
+
 android {
     namespace = "com.connectivity.monitor"
     compileSdk = 34
@@ -46,7 +52,7 @@ android {
 
     // Two distributions (mirror phone/ + stillhouse/): USB/ADB provisioning vs
     // Knox MDM. Same applicationId either way — Knox just release-signs.
-    //   standard -> assembleStandardRelease  (USB kit; debug-signable with -PdebugSign)
+    //   standard -> assembleStandardRelease  (USB kit; release-key lineage)
     //   knox     -> assembleKnoxRelease       (Knox Mobile Enrollment; release key)
     flavorDimensions += "distribution"
     productFlavors {
@@ -55,9 +61,27 @@ android {
     }
 
     signingConfigs {
-        val propsFile = rootProject.file("keystore.properties")
-        if (propsFile.exists()) {
-            val ks = Properties().apply { propsFile.inputStream().use { load(it) } }
+        require(!(signingBundleDir != null && debugSigningRequested)) {
+            "signingBundleDir and debugSign are mutually exclusive"
+        }
+
+        if (signingBundleDir != null) {
+            val store = signingBundleDir.resolve("keystore.jks")
+            val storePasswordFile = signingBundleDir.resolve("store-password")
+            val aliasFile = signingBundleDir.resolve("key-alias")
+            val keyPasswordFile = signingBundleDir.resolve("key-password")
+            val required = listOf(store, storePasswordFile, aliasFile, keyPasswordFile)
+            require(required.all { it.isFile }) {
+                "signingBundleDir is missing one or more required signing files"
+            }
+            create("release") {
+                storeFile = store
+                storePassword = storePasswordFile.readText()
+                keyAlias = aliasFile.readText()
+                keyPassword = keyPasswordFile.readText()
+            }
+        } else if (signingPropertiesFile.exists()) {
+            val ks = Properties().apply { signingPropertiesFile.inputStream().use { load(it) } }
             create("release") {
                 storeFile = rootProject.file(ks.getProperty("storeFile"))
                 storePassword = ks.getProperty("storePassword")
@@ -72,10 +96,10 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            // -PdebugSign signs the R8 build with the shared debug key so any dev
-            // can build/load without the release HSM (USB kit); Knox uses the
-            // release key (no -PdebugSign).
-            signingConfig = if (project.hasProperty("debugSign"))
+            // tools/build_apks.sh supplies the release key from Key Vault for both
+            // variants. -PdebugSign remains only as a legacy local-build escape
+            // hatch and is rejected by the Key Vault runner.
+            signingConfig = if (debugSigningRequested)
                 signingConfigs.getByName("debug")
             else
                 signingConfigs.findByName("release")
@@ -90,6 +114,20 @@ android {
     kotlinOptions { jvmTarget = "17" }
     sourceSets { getByName("main") { java.srcDirs("src/main/kotlin") } }
     packaging { resources { excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES") } }
+}
+
+// AGP otherwise permits an unsigned artifact named "release" when no signing
+// config exists. Force the final packaging task to execute and fail explicitly.
+tasks.configureEach {
+    if (name.startsWith("package") && name.endsWith("Release") &&
+        !debugSigningRequested && !releaseSigningConfigured) {
+        outputs.upToDateWhen { false }
+        doFirst {
+            throw GradleException(
+                "Release APKs require gauger/tools/build_apks.sh or an explicit legacy signing source"
+            )
+        }
+    }
 }
 
 dependencies {

@@ -6,6 +6,12 @@ plugins {
     id("com.chaquo.python")   // embeds CPython to run the REAL GANON on-device (edge/both modes)
 }
 
+val signingBundleDir = (project.findProperty("signingBundleDir") as String?)
+    ?.let { rootProject.file(it) }
+val signingPropertiesFile = rootProject.file("keystore.properties")
+val debugSigningRequested = project.hasProperty("debugSign")
+val releaseSigningConfigured = signingBundleDir != null || signingPropertiesFile.exists()
+
 android {
     namespace = "com.dronesensor.app"
     compileSdk = 34
@@ -56,15 +62,33 @@ android {
         viewBinding = true
     }
 
-    // Release signing — keystore + passwords come from a gitignored
-    // keystore.properties (phone/keystore.properties). Absent => no release
-    // signingConfig (debug builds for OTA continuity still work). NOTE: the
-    // release key differs from the debug key, so a release build CANNOT OTA over
-    // a debug-signed install — it ships by fresh reinstall.
+    // Release signing. The Key Vault build scripts pass a private temporary
+    // directory containing the JKS and one file per credential; no password is
+    // placed on the Gradle command line or in the environment. The old gitignored
+    // keystore.properties path remains as a local fallback. If neither source is
+    // available, release packaging fails closed while debug builds still work.
     signingConfigs {
-        val propsFile = rootProject.file("keystore.properties")
-        if (propsFile.exists()) {
-            val ks = Properties().apply { propsFile.inputStream().use { load(it) } }
+        require(!(signingBundleDir != null && debugSigningRequested)) {
+            "signingBundleDir and debugSign are mutually exclusive"
+        }
+
+        if (signingBundleDir != null) {
+            val store = signingBundleDir.resolve("keystore.jks")
+            val storePasswordFile = signingBundleDir.resolve("store-password")
+            val aliasFile = signingBundleDir.resolve("key-alias")
+            val keyPasswordFile = signingBundleDir.resolve("key-password")
+            val required = listOf(store, storePasswordFile, aliasFile, keyPasswordFile)
+            require(required.all { it.isFile }) {
+                "signingBundleDir is missing one or more required signing files"
+            }
+            create("release") {
+                storeFile = store
+                storePassword = storePasswordFile.readText()
+                keyAlias = aliasFile.readText()
+                keyPassword = keyPasswordFile.readText()
+            }
+        } else if (signingPropertiesFile.exists()) {
+            val ks = Properties().apply { signingPropertiesFile.inputStream().use { load(it) } }
             create("release") {
                 storeFile = rootProject.file(ks.getProperty("storeFile"))
                 storePassword = ks.getProperty("storePassword")
@@ -76,8 +100,9 @@ android {
 
     flavorDimensions += "distribution"
     productFlavors {
-        // standard: existing USB/ADB provisioning path (debug-signed obfuscated release).
-        // Build: ./gradlew :app:assembleStandardRelease -PdebugSign -PingestUrl=...
+        // standard: existing USB/ADB provisioning path (debug-key lineage,
+        // R8-obfuscated release). Build through tools/build_apks.sh so the key is
+        // retrieved from Key Vault.
         create("standard") {
             dimension = "distribution"
         }
@@ -86,7 +111,7 @@ android {
         // openly "Bonded" now, so the old innocuous com.connectivity.agent id
         // bought nothing and no Knox unit was ever enrolled on it (fleet is
         // USB/standard, com.dronesensor.app).
-        // Build: ./gradlew :app:assembleKnoxRelease -PingestUrl=...
+        // Build through tools/build_apks.sh so the release key comes from Key Vault.
         create("knox") {
             dimension = "distribution"
             // Default id is com.dronesensor.agent. Override with -PknoxAppId= to
@@ -103,16 +128,16 @@ android {
     buildTypes {
         release {
             // Hardened production build: not debuggable, R8 obfuscate + shrink,
-            // real release signing. Requires keystore.properties + on-device
-            // validation (the Azure IoT SDK is reflection-heavy — see
-            // proguard-rules.pro keeps).
+            // and sign through the selected Key Vault lineage. On-device
+            // validation remains necessary because reflection-heavy code can be
+            // affected by R8 (see proguard-rules.pro keeps).
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            // Signing: real release key when present. Pass -PdebugSign to instead
-            // sign the (still R8-obfuscated) build with the shared DEBUG key — an
-            // interim that any dev can build/load with no release keystore/HSM.
-            signingConfig = if (project.hasProperty("debugSign"))
+            // tools/build_apks.sh supplies the appropriate Key Vault key through
+            // the release signing config. -PdebugSign remains only as a legacy
+            // local-build escape hatch and is rejected by the Key Vault runner.
+            signingConfig = if (debugSigningRequested)
                 signingConfigs.getByName("debug")
             else
                 signingConfigs.findByName("release")
@@ -169,6 +194,20 @@ chaquopy {
             install("numpy==1.23.3")
             install("scipy==1.8.1")
             install("scikit-image==0.18.3")
+        }
+    }
+}
+
+// AGP otherwise permits an unsigned artifact named "release" when no signing
+// config exists. Force the final packaging task to execute and fail explicitly.
+tasks.configureEach {
+    if (name.startsWith("package") && name.endsWith("Release") &&
+        !debugSigningRequested && !releaseSigningConfigured) {
+        outputs.upToDateWhen { false }
+        doFirst {
+            throw GradleException(
+                "Release APKs require phone/tools/build_apks.sh or an explicit legacy signing source"
+            )
         }
     }
 }

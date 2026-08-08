@@ -39,6 +39,10 @@ validator/src/validator/kilo_validator.py
 phone/keystore/
 phone/keystore.properties
 
+# Temporary local backup of Android signing material while Key Vault builds are
+# being proven. This directory must never be committed.
+.local-secrets/
+
 # Editor-local settings
 .vscode/
 
