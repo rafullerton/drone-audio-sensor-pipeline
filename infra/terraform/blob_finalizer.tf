@@ -850,6 +850,30 @@ resource "azurerm_cosmosdb_sql_role_assignment" "blob_finalizer_soh_writer" {
   scope               = "${azurerm_cosmosdb_account.detections.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${azurerm_cosmosdb_sql_container.soh_history.name}"
 }
 
+# Active archival consults confirmed detections before retaining voice-tagged
+# intervals. Keep this read-only and scoped to the one required container.
+resource "azurerm_cosmosdb_sql_role_assignment" "blob_finalizer_detection_reader" {
+  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_mode_active ? 1 : 0
+
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  role_definition_id  = "${azurerm_cosmosdb_account.detections.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000001"
+  principal_id        = azurerm_user_assigned_identity.blob_finalizer[0].principal_id
+  scope               = "${azurerm_cosmosdb_account.detections.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${azurerm_cosmosdb_sql_container.detections.name}"
+}
+
+# Gov token devices are idempotently auto-enrolled while their first source is
+# archived. The finalizer needs no access to device keys or configuration.
+resource "azurerm_cosmosdb_sql_role_assignment" "blob_finalizer_device_slots_writer" {
+  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_mode_active ? 1 : 0
+
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  role_definition_id  = "${azurerm_cosmosdb_account.detections.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
+  principal_id        = azurerm_user_assigned_identity.blob_finalizer[0].principal_id
+  scope               = "${azurerm_cosmosdb_account.detections.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${azurerm_cosmosdb_sql_container.device_slots.name}"
+}
+
 resource "azurerm_container_app" "blob_finalizer" {
   count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
 
@@ -1264,6 +1288,8 @@ resource "azurerm_container_app" "blob_finalizer" {
     azurerm_cosmosdb_sql_role_assignment.blob_finalizer_catalog_reader,
     azurerm_cosmosdb_sql_role_assignment.blob_finalizer_catalog_writer,
     azurerm_cosmosdb_sql_role_assignment.blob_finalizer_soh_writer,
+    azurerm_cosmosdb_sql_role_assignment.blob_finalizer_detection_reader,
+    azurerm_cosmosdb_sql_role_assignment.blob_finalizer_device_slots_writer,
     # Do not add unconditional gov receiver/worker dependencies here. External
     # sources such as AWS backfill must not pull unrelated live-gov drift into a
     # targeted apply. A live-gov handoff is a separate saved-plan/drain stage;
