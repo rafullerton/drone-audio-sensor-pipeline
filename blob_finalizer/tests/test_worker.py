@@ -903,6 +903,47 @@ def test_active_success_conditionally_downloads_deletes_then_acks():
     assert queue.deleted == [("message-1", "receipt-1")]
 
 
+def test_live_queue_preempts_reconciliation_backlog():
+    worker, backlog, _ledger, _recovery, finalizer, seen = build_worker()
+    live_event = event(
+        url="https://govaccount.blob.core.windows.net/landing/live.zip",
+        subject="/blobServices/default/containers/landing/blobs/live.zip",
+    )
+    live = FakeQueue(json.dumps(live_event))
+    worker.live_queue = live
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    assert backlog.receive_calls == 0
+    assert live.receive_calls == 1
+    assert live.deleted == [("message-1", "receipt-1")]
+    assert seen[0][1].name == "live.zip"
+    assert finalizer.calls[0][0].name == "live.zip"
+
+
+def test_empty_live_queue_falls_back_to_reconciliation_backlog():
+    worker, backlog, *_ = build_worker()
+    live = FakeQueue(None)
+    worker.live_queue = live
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    assert live.receive_calls == 1
+    assert backlog.receive_calls == 1
+    assert backlog.deleted == [("message-1", "receipt-1")]
+
+
+def test_live_queue_receive_failure_does_not_consume_backlog():
+    class FailedLiveQueue:
+        @staticmethod
+        def receive_messages(**_kwargs):
+            raise RuntimeError("live queue unavailable")
+
+    worker, backlog, *_ = build_worker()
+    worker.live_queue = FailedLiveQueue()
+
+    assert worker.run_once() is WorkerOutcome.RETRY
+    assert backlog.receive_calls == 0
+
+
 def test_terminal_ledger_redelivery_acks_without_redownloading_deleted_landing():
     worker, queue, ledger, recovery, _finalizer, seen = build_worker(delete=True)
     job = parse_worker_job(json.dumps(event()), {"gov-primary": route()})

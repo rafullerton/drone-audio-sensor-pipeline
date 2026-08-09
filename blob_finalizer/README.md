@@ -53,8 +53,11 @@ quarantined, and recovery objects have no age-only delete lifecycle.
 
 ## Worker flow
 
-1. Periodically list every allowlisted account/container in bounded pages and
-   enqueue a full name/size/ETag/version/upload-time identity. A Cosmos
+1. Dispatch fresh BlobCreated records from the account-key Change Feed into a
+   dedicated live queue, and periodically list every allowlisted
+   account/container in bounded pages on a separate reconciliation queue. The
+   worker always polls live first. Reconciliation enqueues a full
+   name/size/ETag/version/upload-time identity. A Cosmos
    per-generation dispatch claim suppresses repeated scans across replicas and
    releases a failed send for retry. Event Grid may enqueue the same immutable
    identity as an optional, duplicate low-latency trigger; it never replaces
@@ -110,7 +113,6 @@ reconciliation, and checksum-verified recovery.
 
 ## Deployment status
 
-The implementation and Terraform are repository work only. They have not been
-deployed. Do not deploy or enable `blob_source` archiver skip until all runbook
-acceptance gates have been reviewed and the user separately gives explicit
-deployment approval.
+Deployment is environment-specific and Terraform-managed. Keep landing and raw
+recovery deletion disabled unless their separate completion-proof acceptance
+gates have been explicitly approved.

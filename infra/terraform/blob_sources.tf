@@ -201,7 +201,7 @@ resource "azurerm_eventgrid_event_subscription" "blob_finalizer_source" {
 
   storage_queue_endpoint {
     storage_account_id                    = azurerm_storage_account.blob_finalizer_queue[0].id
-    queue_name                            = azurerm_storage_queue.blob_finalizer_jobs[0].name
+    queue_name                            = azurerm_storage_queue.blob_finalizer_live_jobs[0].name
     queue_message_time_to_live_in_seconds = -1
   }
 
@@ -215,7 +215,7 @@ resource "azurerm_eventgrid_event_subscription" "blob_finalizer_source" {
     # Live-gov consumer drain is deliberately staged and verified separately.
     # An external-source subscription must not acquire unrelated app updates.
     azurerm_storage_management_policy.blob_finalizer_source,
-    azurerm_storage_queue.blob_finalizer_jobs,
+    azurerm_storage_queue.blob_finalizer_live_jobs,
   ]
 
   lifecycle {

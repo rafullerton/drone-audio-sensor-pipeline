@@ -66,6 +66,7 @@ from .voice import build_voice_classifier
 
 
 log = logging.getLogger("blob_finalizer.worker")
+_QUEUE_RECEIVE_FAILED = object()
 
 _COMMITTED_BLOB_APIS = frozenset({
     "CopyBlob",
@@ -379,6 +380,7 @@ class BlobFinalizerWorker:
         source_config: SourceConfig,
         *,
         queue_client: Any,
+        live_queue_client: Any | None = None,
         finalizer: BlobFinalizer,
         ledger: SourceLedger,
         recovery: RecoveryStore,
@@ -393,6 +395,7 @@ class BlobFinalizerWorker:
         self.worker_config = worker_config
         self.source_config = source_config
         self.queue = queue_client
+        self.live_queue = live_queue_client
         self.finalizer = finalizer
         self.ledger = ledger
         self.recovery = recovery
@@ -728,22 +731,41 @@ class BlobFinalizerWorker:
 
         if self.config.mode is FinalizerMode.DISABLED:
             return WorkerOutcome.DISABLED
+
+        # The change-feed lane carries fresh detection work. Poll it before
+        # running reconciliation because a retained-container listing can take
+        # seconds at fleet scale. A live-queue outage fails closed instead of
+        # silently spending capacity on historical work while fresh jobs wait.
+        if self.live_queue is not None:
+            live = self._receive_one(self.live_queue, "live")
+            if live is _QUEUE_RECEIVE_FAILED:
+                return WorkerOutcome.RETRY
+            if live is not None:
+                return self._process_queue_message(self.live_queue, live)
+
         reconcile_failed = self._reconcile_if_due()
-        try:
-            messages = self.queue.receive_messages(
-                messages_per_page=1,
-                visibility_timeout=self.worker_config.queue_visibility_seconds,
-            )
-            message = next(iter(messages), None)
-        except Exception:
-            log.exception("queue receive failed")
+        message = self._receive_one(self.queue, "reconciliation")
+        if message is _QUEUE_RECEIVE_FAILED:
             return WorkerOutcome.RETRY
         if message is None:
             return WorkerOutcome.RETRY if reconcile_failed else WorkerOutcome.IDLE
+        return self._process_queue_message(self.queue, message)
 
+    def _receive_one(self, queue: Any, lane: str) -> Any:
+        try:
+            messages = queue.receive_messages(
+                messages_per_page=1,
+                visibility_timeout=self.worker_config.queue_visibility_seconds,
+            )
+            return next(iter(messages), None)
+        except Exception:
+            log.exception("%s queue receive failed", lane)
+            return _QUEUE_RECEIVE_FAILED
+
+    def _process_queue_message(self, queue: Any, message: Any) -> WorkerOutcome:
         try:
             with self._lease_factory(
-                self.queue,
+                queue,
                 message,
                 visibility_timeout_s=self.worker_config.queue_visibility_seconds,
                 renew_interval_s=self.worker_config.queue_renew_seconds,
@@ -1047,10 +1069,15 @@ def _identity_credential():
     return DefaultAzureCredential(**kwargs)
 
 
-def _queue_client(storage: _StorageAuth, credential: Any):
+def _queue_client(
+    storage: _StorageAuth,
+    credential: Any,
+    *,
+    queue_name: str | None = None,
+):
     from azure.storage.queue import QueueClient
 
-    queue_name = _required_env("FINALIZER_QUEUE_NAME")
+    queue_name = queue_name or _required_env("FINALIZER_QUEUE_NAME")
     if storage.mode == "account_key":
         return QueueClient.from_connection_string(
             storage.queue_connection_string, queue_name=queue_name
@@ -1235,6 +1262,16 @@ def build_worker_from_env():
         credential if storage.mode == "managed_identity" else None
     )
     queue = _queue_client(storage, storage_credential)
+    live_queue_name = os.environ.get("FINALIZER_LIVE_QUEUE_NAME", "").strip()
+    live_queue = (
+        _queue_client(
+            storage,
+            storage_credential,
+            queue_name=live_queue_name,
+        )
+        if live_queue_name
+        else None
+    )
     sources = _source_bindings(config, storage, storage_credential)
     _cosmos_client, database = _cosmos(credential)
     ledger = SourceLedger(
@@ -1285,6 +1322,7 @@ def build_worker_from_env():
         worker_config,
         source_config,
         queue_client=queue,
+        live_queue_client=live_queue,
         finalizer=finalizer,
         ledger=ledger,
         recovery=recovery,
@@ -1317,6 +1355,10 @@ def main() -> None:
         level=os.environ.get("FINALIZER_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # Azure's HTTP logging policy emits request headers and one line per SDK
+    # operation at INFO. Keep application telemetry readable and ensure a root
+    # INFO setting never turns the SDK wire trace back on.
+    logging.getLogger("azure").setLevel(logging.WARNING)
     worker = build_worker_from_env()
     stop = threading.Event()
 
