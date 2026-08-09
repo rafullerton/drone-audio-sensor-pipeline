@@ -27,14 +27,10 @@
   table.cov th.d { text-align:right; white-space:nowrap; padding-right:10px; }
   table.cov td { width:26px; height:22px; padding:0; border-radius:3px;
       background:#161c23; }
-  /* Five coverage steps, low -> full. These MUST stay scoped with `table.cov`:
-     the base `table.cov td` rule above is specificity (0,1,2) and a bare
-     `td.cN` is only (0,1,1), so the base background wins and every cell paints
-     as "no audio" — the grid renders complete markup and looks empty. */
-  table.cov td.c1 { background:#2b3743; } table.cov td.c2 { background:#44596b; }
-  table.cov td.c3 { background:#5f7d93; } table.cov td.c4 { background:#84a6bd; }
-  table.cov td.c5 { background:#b9d3e6; }
-  table.cov td.arch { box-shadow:inset 0 0 0 1px var(--yellow); }
+  /* Cell fill is an INLINE linear-gradient (tier segments x share-of-hour), not a
+     class. A class-based fill previously rendered blank because the base
+     `table.cov td` rule above is specificity (0,1,2) and beat a bare `td.cN`
+     (0,1,1). Inline styles outrank every selector, so that trap cannot recur. */
   table.cov td.hit { cursor:help; }
   .cov-legend { display:flex; gap:18px; align-items:center; margin-top:12px;
       font-size:11px; color:var(--muted); letter-spacing:1px; }
@@ -131,10 +127,9 @@
           {% for h in range(24) %}
             {% set cell = row.get(h) %}
             {% if cell %}
-              {% set pct = cell.sec / 3600.0 %}
-              {% set step = 1 if pct <= 0.2 else (2 if pct <= 0.4 else (3 if pct <= 0.6 else (4 if pct <= 0.8 else 5))) %}
-              <td class="hit c{{ step }} {{ 'arch' if cell.tier == 'Archive' else '' }}"
-                  title="{{ date }} {{ '%02d' % h }}:00 UTC&#10;Coverage: {{ (cell.sec / 60) | round | int }}m of 60m&#10;Tier: {{ cell.tier }}"></td>
+              {# Bar WIDTH = fraction of the hour present; SEGMENTS = the per-tier
+                 split. Inline style so no stylesheet rule can out-specify it. #}
+              <td class="hit" style="background:{{ cell.css }}" title="{{ cell.tip }}"></td>
             {% else %}
               <td></td>
             {% endif %}
@@ -146,12 +141,23 @@
   </div>
 
   <div class="cov-legend">
-    <span>COVERAGE
-      <i style="background:#2b3743"></i><i style="background:#44596b"></i><i style="background:#5f7d93"></i><i style="background:#84a6bd"></i><i style="background:#b9d3e6"></i>
-      less → more</span>
-    <span><i style="background:#161c23;box-shadow:inset 0 0 0 1px var(--yellow)"></i>archive (offline — needs rehydration)</span>
-    <span><i style="background:#161c23"></i>no audio archived</span>
+    <span>TIER
+      <i style="background:#f9a825"></i>Hot
+      <i style="background:#4fa3d1"></i>Cool
+      <i style="background:#3b6ea8"></i>Cold
+      <i style="background:#9aa0a6"></i>Archive <span class="muted">(offline — needs rehydration)</span></span>
+    <span>FILL
+      <i style="background:linear-gradient(90deg,#f9a825 0% 25%,#161c23 25% 100%)"></i>
+      <i style="background:linear-gradient(90deg,#f9a825 0% 50%,#161c23 50% 100%)"></i>
+      <i style="background:#f9a825"></i>
+      = share of the hour present</span>
+    <span><i style="background:#161c23"></i>no audio</span>
   </div>
+  {% if grid.tier_totals %}
+  <p class="hint" style="margin-top:8px">Across this window:
+    {% for t, s in grid.tier_totals | dictsort %}<strong>{{ t }}</strong> {{ (s / 3600) | round(1) }} h{{ '' if loop.last else ' · ' }}{% endfor %}
+    — hover any cell for the exact 15-minute windows, their tier, size, and what is missing.</p>
+  {% endif %}
 </section>
 
 {% elif mode == 'sensor' %}
