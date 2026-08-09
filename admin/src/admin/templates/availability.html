@@ -27,11 +27,14 @@
   table.cov th.d { text-align:right; white-space:nowrap; padding-right:10px; }
   table.cov td { width:26px; height:22px; padding:0; border-radius:3px;
       background:#161c23; }
-  /* five coverage steps, low -> full */
-  td.c1 { background:#2b3743; } td.c2 { background:#44596b; }
-  td.c3 { background:#5f7d93; } td.c4 { background:#84a6bd; }
-  td.c5 { background:#b9d3e6; }
-  td.arch { box-shadow:inset 0 0 0 1px var(--yellow); }
+  /* Five coverage steps, low -> full. These MUST stay scoped with `table.cov`:
+     the base `table.cov td` rule above is specificity (0,1,2) and a bare
+     `td.cN` is only (0,1,1), so the base background wins and every cell paints
+     as "no audio" — the grid renders complete markup and looks empty. */
+  table.cov td.c1 { background:#2b3743; } table.cov td.c2 { background:#44596b; }
+  table.cov td.c3 { background:#5f7d93; } table.cov td.c4 { background:#84a6bd; }
+  table.cov td.c5 { background:#b9d3e6; }
+  table.cov td.arch { box-shadow:inset 0 0 0 1px var(--yellow); }
   table.cov td.hit { cursor:help; }
   .cov-legend { display:flex; gap:18px; align-items:center; margin-top:12px;
       font-size:11px; color:var(--muted); letter-spacing:1px; }
