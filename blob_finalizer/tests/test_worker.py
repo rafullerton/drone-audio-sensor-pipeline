@@ -10,6 +10,7 @@ import pytest
 
 import blob_finalizer.worker as worker_module
 from archiver.blobstore import ArchivedRevisionRehydrating
+from archiver.packager import SemanticBurstConflict
 from blob_finalizer.config import SourceConfig
 from blob_finalizer.finalizer import SourceClockInvalid
 from blob_finalizer.ledger import LedgerError, canonical_source_key
@@ -1131,6 +1132,20 @@ def test_clock_invalid_acks_only_after_verified_quarantine_ledger_proof():
     assert recovery.quarantined == 1
     assert len(ledger.quarantine_calls) == 1
     assert ledger.quarantine_calls[0]["sha256"]
+    assert queue.deleted == [("message-1", "receipt-1")]
+
+
+def test_semantic_conflict_acks_only_after_verified_quarantine_ledger_proof():
+    worker, queue, ledger, recovery, *_ = build_worker(
+        failure=SemanticBurstConflict("range overlap conflict")
+    )
+
+    assert worker.run_once() is WorkerOutcome.QUARANTINED
+    assert recovery.quarantined == 1
+    assert len(ledger.quarantine_calls) == 1
+    proof = ledger.quarantine_calls[0]
+    assert proof["sha256"]
+    assert proof["reason"] == "SemanticBurstConflict: range overlap conflict"
     assert queue.deleted == [("message-1", "receipt-1")]
 
 
