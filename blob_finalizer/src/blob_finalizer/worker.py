@@ -48,7 +48,7 @@ from .ledger import (
     SourceLedger,
     canonical_source_key,
 )
-from .models import DownloadedSource
+from .models import DownloadedSource, canonical_etag
 from .queue import QueueJob, QueueJobError, VisibilityLease, parse_queue_job
 from .reconcile import SourceReconciler
 from .recovery import RecoveryStore
@@ -270,7 +270,7 @@ def parse_worker_job(
             raise QueueJobError(
                 "legacy dispatcher generation could not be verified"
             ) from exc
-        if etag and actual_etag != etag:
+        if etag and canonical_etag(actual_etag) != canonical_etag(etag):
             raise QueueJobError("legacy dispatcher ETag no longer matches the source")
         if version_id and actual_version != version_id:
             raise QueueJobError("legacy dispatcher version no longer matches the source")

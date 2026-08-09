@@ -168,6 +168,26 @@ def test_legacy_dispatcher_job_is_generation_verified_for_one_trusted_route():
     assert container.calls == [("folder/packet.zip", None)]
 
 
+def test_legacy_dispatcher_accepts_equivalent_bare_and_quoted_azure_etags():
+    container = LegacyContainer(
+        LegacyBlobClient(etag='"0x8DEF61EC896045F"')
+    )
+    binding = SourceBinding(route(), container)
+
+    job = parse_worker_job(
+        json.dumps({
+            "blob": "folder/packet.zip",
+            "up_ms": 1_786_192_496_123,
+            "etag": "0x8DEF61EC896045F",
+            "version_id": "",
+        }),
+        {"gov-primary": binding},
+    )
+
+    assert job.etag == "0x8DEF61EC896045F"
+    assert job.source.generation == "0x8DEF61EC896045F"
+
+
 def test_legacy_dispatcher_job_fails_closed_on_ambiguity_or_generation_drift():
     payload = json.dumps({
         "blob": "packet.zip", "up_ms": 1, "etag": '"old"',
