@@ -2184,12 +2184,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         servers = await pipeline.servers()
         reports = await pipeline.reports(3)
         gov = await pipeline.gov_feed()
+        finalizer = await pipeline.finalizer_feed()
         redis = await pipeline.redis_health()
         latest = reports[0] if reports else None
         return templates.TemplateResponse(request, "pipeline.html", {
             "cfg": cfg, "principal": p,
             "backlogs": backlogs, "servers": servers, "reports": reports, "latest": latest,
-            "gov": gov, "redis": redis,
+            "gov": gov, "finalizer": finalizer, "redis": redis,
             "live_rec": pipeline.live_rec(backlogs),
             "cost": cost_estimate(servers, await pipeline.sensor_count()),
             "quad": await pipeline.quad_detector(),

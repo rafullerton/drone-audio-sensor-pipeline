@@ -35,6 +35,30 @@
   <p class="hint">Lag = newest entry vs the group's last-delivered entry (0s = caught up). Depth at cap is NOT backlog — acked entries stay in the stream until the MAXLEN trim, so a grouped stream reads full by design.</p>
 
   <h2>Gov feed — blob ingress <span class="hint">— live, Redis-derived</span></h2>
+  {% if finalizer %}
+  <div class="note {% if finalizer.level == 'bad' %}err{% elif finalizer.level == 'warn' %}warn{% elif finalizer.level == 'good' %}ok{% endif %}" style="margin-bottom:10px;">
+    <strong>Blob Finalizer landing</strong> — {{ finalizer.status }}
+    {% if finalizer.age_s is not none %} · reflected {{ finalizer.age_s | dur }} ago{% endif %}
+  </div>
+  <table>
+    <thead><tr>
+      <th>Landed in inbound</th><th>Not finalized</th><th>Queued (backfill)</th>
+      <th>Queued (live)</th><th>Raw-recovery copies</th><th>Quarantined</th>
+    </tr></thead>
+    <tbody><tr>
+      <td>{{ "{:,}".format(finalizer.landing) }}</td>
+      <td><span class="{% if finalizer.unfinalized >= 100000 %}bad{% elif finalizer.unfinalized >= 20000 %}warn{% else %}good{% endif %}">{{ "{:,}".format(finalizer.unfinalized) }}</span></td>
+      <td>{{ "{:,}".format(finalizer.queue_jobs) }}</td>
+      <td>{{ "{:,}".format(finalizer.queue_live) }}</td>
+      <td>{{ "{:,}".format(finalizer.recovery) }}</td>
+      <td>{% if finalizer.quarantine > 0 %}<span class="warn">{{ "{:,}".format(finalizer.quarantine) }}</span>{% else %}<span class="good">0</span>{% endif %}</td>
+    </tr></tbody>
+  </table>
+  <p class="hint">Sources are retained, not deleted (<code>RECV_SOURCE_DELETE_ENABLED=false</code>,
+     <code>FINALIZER_DELETE_LANDING_ENABLED=false</code>), so "landed" only grows.
+     "Not finalized" = landed minus raw-recovery copies — the real unprocessed depth,
+     which is much larger than the queues, since those hold only what has been enqueued so far.</p>
+  {% endif %}
   {% if gov %}
   <div class="note {% if gov.level == 'bad' %}err{% elif gov.level == 'warn' %}warn{% elif gov.level == 'good' %}ok{% endif %}" style="margin-bottom:10px;">
     <strong>{{ gov.status }}</strong>
