@@ -850,26 +850,34 @@ resource "azurerm_cosmosdb_sql_role_assignment" "blob_finalizer_soh_writer" {
   scope               = "${azurerm_cosmosdb_account.detections.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${azurerm_cosmosdb_sql_container.soh_history.name}"
 }
 
-# Active archival consults confirmed detections before retaining voice-tagged
-# intervals. Keep this read-only and scoped to the one required container.
-resource "azurerm_cosmosdb_sql_role_assignment" "blob_finalizer_detection_reader" {
+# Gov token devices are idempotently auto-enrolled while their first source is
+# archived. This custom role can create a missing slot but cannot read, replace,
+# upsert, query, or delete signing state.
+resource "azurerm_cosmosdb_sql_role_definition" "blob_finalizer_device_enroller" {
   count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_mode_active ? 1 : 0
 
   resource_group_name = data.azurerm_resource_group.rg.name
   account_name        = azurerm_cosmosdb_account.detections.name
-  role_definition_id  = "${azurerm_cosmosdb_account.detections.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000001"
-  principal_id        = azurerm_user_assigned_identity.blob_finalizer[0].principal_id
-  scope               = "${azurerm_cosmosdb_account.detections.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${azurerm_cosmosdb_sql_container.detections.name}"
+  name                = "Blob Finalizer Device Enroller"
+  type                = "CustomRole"
+  assignable_scopes = [
+    "${azurerm_cosmosdb_account.detections.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${azurerm_cosmosdb_sql_container.device_slots.name}"
+  ]
+
+  permissions {
+    data_actions = [
+      "Microsoft.DocumentDB/databaseAccounts/readMetadata",
+      "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers/items/create",
+    ]
+  }
 }
 
-# Gov token devices are idempotently auto-enrolled while their first source is
-# archived. The finalizer needs no access to device keys or configuration.
-resource "azurerm_cosmosdb_sql_role_assignment" "blob_finalizer_device_slots_writer" {
+resource "azurerm_cosmosdb_sql_role_assignment" "blob_finalizer_device_enroller" {
   count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_mode_active ? 1 : 0
 
   resource_group_name = data.azurerm_resource_group.rg.name
   account_name        = azurerm_cosmosdb_account.detections.name
-  role_definition_id  = "${azurerm_cosmosdb_account.detections.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002"
+  role_definition_id  = azurerm_cosmosdb_sql_role_definition.blob_finalizer_device_enroller[0].id
   principal_id        = azurerm_user_assigned_identity.blob_finalizer[0].principal_id
   scope               = "${azurerm_cosmosdb_account.detections.id}/dbs/${azurerm_cosmosdb_sql_database.main.name}/colls/${azurerm_cosmosdb_sql_container.device_slots.name}"
 }
@@ -1288,8 +1296,7 @@ resource "azurerm_container_app" "blob_finalizer" {
     azurerm_cosmosdb_sql_role_assignment.blob_finalizer_catalog_reader,
     azurerm_cosmosdb_sql_role_assignment.blob_finalizer_catalog_writer,
     azurerm_cosmosdb_sql_role_assignment.blob_finalizer_soh_writer,
-    azurerm_cosmosdb_sql_role_assignment.blob_finalizer_detection_reader,
-    azurerm_cosmosdb_sql_role_assignment.blob_finalizer_device_slots_writer,
+    azurerm_cosmosdb_sql_role_assignment.blob_finalizer_device_enroller,
     # Do not add unconditional gov receiver/worker dependencies here. External
     # sources such as AWS backfill must not pull unrelated live-gov drift into a
     # targeted apply. A live-gov handoff is a separate saved-plan/drain stage;
