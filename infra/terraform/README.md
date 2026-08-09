@@ -183,6 +183,10 @@ page has reached the dedicated `blob-finalizer-live-jobs` queue. Workers always
 poll that queue before the historical reconciliation queue, so a retained-source
 backlog cannot age fresh detections out of the live window. Replayed or duplicate
 events remain safe because every job carries the immutable ETag/version identity.
+For sources that attest upload time follows capture time,
+`blob_finalizer_live_demotion_enabled=true` moves an expired priority job to the
+archival queue with destination-send-before-source-ACK ordering. Send or ACK
+failure can create a safe duplicate but cannot lose the immutable job.
 
 Do not apply this plane until the redesign's tests, shadow parity, cost evidence,
 and rollback plan have been reviewed and the user explicitly authorizes a

@@ -363,6 +363,36 @@ class VisibilityLease:
             )
         self._acked = True
 
+    def handoff_and_ack(self, durable_send: Callable[[], Any]) -> None:
+        """ACK only after an immutable job is durably handed to another queue.
+
+        The destination send runs while visibility renewal remains active.  A
+        failed send leaves the source message untouched.  If the send succeeds
+        but ownership or deletion later fails, both queues may contain the same
+        immutable job; downstream ledger/source leases make that duplicate safe.
+        """
+
+        self.raise_if_failed()
+        if not self._entered or self._closed:
+            raise QueueLeaseError(
+                "queue handoff requires an active visibility context"
+            )
+        if not callable(durable_send):
+            raise TypeError("durable_send must be a callback")
+
+        durable_send()
+        self.raise_if_failed()
+
+        # Stop renewal only after the destination durability boundary.  Delete
+        # with the last receipt exactly as the normal completion ACK does.
+        self.stop()
+        self.raise_if_failed()
+        with self._lock:
+            self._queue.delete_message(
+                self.message_id, pop_receipt=self._pop_receipt
+            )
+        self._acked = True
+
 
 # More explicit alias for callers migrating from the receiver's local class.
 QueueMessageLease = VisibilityLease

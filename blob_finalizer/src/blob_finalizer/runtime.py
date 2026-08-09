@@ -50,6 +50,7 @@ class FinalizerConfig:
     source_allowlist: tuple[str, ...] = ()
     live_window_ms: int = 1_800_000
     max_future_skew_ms: int = 300_000
+    live_demotion_enabled: bool = False
     redis_rate_per_second: float = 2.0
     redis_batch_size: int = 8
     redis_max_inflight: int = 8
@@ -125,6 +126,8 @@ class FinalizerConfig:
                 raise ValueError("active mode requires canonical catalog and SOH fencing")
         elif self.delete_landing_enabled or self.tier_recovery_enabled:
             raise ValueError("shadow/disabled mode cannot delete or tier source data")
+        if self.live_demotion_enabled and self.mode is not FinalizerMode.ACTIVE:
+            raise ValueError("live demotion is valid only in active mode")
 
     @classmethod
     def from_env(cls) -> "FinalizerConfig":
@@ -138,6 +141,9 @@ class FinalizerConfig:
             source_allowlist=_allowlist("FINALIZER_SOURCE_ALLOWLIST_JSON"),
             live_window_ms=_integer("FINALIZER_LIVE_WINDOW_MS", 1_800_000),
             max_future_skew_ms=_integer("FINALIZER_MAX_FUTURE_SKEW_MS", 300_000),
+            live_demotion_enabled=_bool(
+                "FINALIZER_LIVE_DEMOTION_ENABLED", False
+            ),
             redis_rate_per_second=_floating(
                 "FINALIZER_REDIS_RATE_PER_SECOND", 2.0
             ),

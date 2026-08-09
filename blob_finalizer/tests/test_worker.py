@@ -347,6 +347,21 @@ def _active_config() -> FinalizerConfig:
     )
 
 
+def test_live_demotion_is_explicit_and_active_mode_only(monkeypatch):
+    assert not _active_config().live_demotion_enabled
+    with pytest.raises(ValueError, match="active mode"):
+        FinalizerConfig(live_demotion_enabled=True)
+
+    monkeypatch.setenv("FINALIZER_MODE", "active")
+    monkeypatch.setenv("FINALIZER_SOURCE_ALLOWLIST_JSON", '["gov-primary"]')
+    monkeypatch.setenv("FINALIZER_ARCHIVE_HOLE_WINDOW_SECONDS", "3600")
+    monkeypatch.setenv(
+        "FINALIZER_ARCHIVE_NON_OWA_HOLE_WINDOW_SECONDS", "3600"
+    )
+    monkeypatch.setenv("FINALIZER_LIVE_DEMOTION_ENABLED", "true")
+    assert FinalizerConfig.from_env().live_demotion_enabled is True
+
+
 @pytest.mark.parametrize(
     "mode", [None, "default_azure_credential", "connection_string"]
 )
@@ -652,6 +667,9 @@ class FakeQueue:
     def __init__(self, content: str | None) -> None:
         self.receive_calls = 0
         self.deleted = []
+        self.sent = []
+        self.send_failure = None
+        self.delete_failure = None
         self.receipt = "receipt-1"
         self.message = None if content is None else SimpleNamespace(
             id="message-1",
@@ -674,6 +692,13 @@ class FakeQueue:
     def delete_message(self, message_id, *, pop_receipt):
         assert pop_receipt == self.receipt
         self.deleted.append((message_id, pop_receipt))
+        if self.delete_failure is not None:
+            raise self.delete_failure
+
+    def send_message(self, content):
+        if self.send_failure is not None:
+            raise self.send_failure
+        self.sent.append(content)
 
 
 class FakeLedger:
@@ -813,6 +838,8 @@ def build_worker(
     reconcile_enabled=True,
     reconciler=None,
     monotonic=None,
+    clock_ms=None,
+    live_demotion_enabled=False,
     empty_queue=False,
 ):
     queue = FakeQueue(queue_content or json.dumps(event()))
@@ -848,6 +875,7 @@ def build_worker(
         mode=mode,
         source_allowlist=("gov-primary",) if mode is not FinalizerMode.DISABLED else (),
         delete_landing_enabled=delete,
+        live_demotion_enabled=live_demotion_enabled,
         archive_hole_window_seconds=(
             0 if mode is FinalizerMode.DISABLED else 3600
         ),
@@ -874,6 +902,7 @@ def build_worker(
         download=download,
         reconciler=reconciler,
         monotonic=monotonic,
+        clock_ms=clock_ms,
     )
     return worker, queue, ledger, recovery, finalizer, seen
 
@@ -918,6 +947,108 @@ def test_live_queue_preempts_reconciliation_backlog():
     assert live.deleted == [("message-1", "receipt-1")]
     assert seen[0][1].name == "live.zip"
     assert finalizer.calls[0][0].name == "live.zip"
+
+
+def _immutable_job_at(uploaded_ms):
+    return QueueJob(
+        account="govaccount",
+        container="landing",
+        name="folder/packet.zip",
+        source_alias="gov-primary",
+        size_bytes=7,
+        etag='"etag-7"',
+        uploaded_ms=uploaded_ms,
+    )
+
+
+def test_expired_live_job_is_handed_off_exactly_without_download():
+    job = _immutable_job_at(1_000)
+    worker, backlog, _ledger, _recovery, finalizer, seen = build_worker(
+        live_demotion_enabled=True,
+        clock_ms=lambda: 1_801_001,
+    )
+    live = FakeQueue(job.to_json())
+    worker.live_queue = live
+
+    assert worker.run_once() is WorkerOutcome.HANDED_OFF
+    assert backlog.sent == [job.to_json()]
+    assert live.deleted == [("message-1", "receipt-1")]
+    assert seen == []
+    assert finalizer.calls == []
+
+
+def test_expired_live_handoff_send_failure_never_acks_or_downloads():
+    job = _immutable_job_at(1_000)
+    worker, backlog, _ledger, _recovery, _finalizer, seen = build_worker(
+        live_demotion_enabled=True,
+        clock_ms=lambda: 1_801_001,
+    )
+    backlog.send_failure = RuntimeError("backlog unavailable")
+    live = FakeQueue(job.to_json())
+    worker.live_queue = live
+
+    assert worker.run_once() is WorkerOutcome.RETRY
+    assert backlog.sent == []
+    assert live.deleted == []
+    assert seen == []
+
+
+def test_expired_live_handoff_ack_failure_leaves_safe_backlog_duplicate():
+    job = _immutable_job_at(1_000)
+    worker, backlog, _ledger, _recovery, _finalizer, seen = build_worker(
+        live_demotion_enabled=True,
+        clock_ms=lambda: 1_801_001,
+    )
+    live = FakeQueue(job.to_json())
+    live.delete_failure = RuntimeError("live ACK unavailable")
+    worker.live_queue = live
+
+    assert worker.run_once() is WorkerOutcome.RETRY
+    assert backlog.sent == [job.to_json()]
+    assert live.deleted == [("message-1", "receipt-1")]
+    assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("uploaded_ms", "now_ms"),
+    [
+        (0, 9_000_000),
+        (1_000, 1_801_000),
+        (1_000, 1_800_999),
+        (9_000_000, 1_000),
+    ],
+)
+def test_nonexpired_or_unknown_live_timestamp_uses_normal_path(
+    uploaded_ms, now_ms
+):
+    job = _immutable_job_at(uploaded_ms)
+    worker, backlog, _ledger, _recovery, finalizer, seen = build_worker(
+        live_demotion_enabled=True,
+        clock_ms=lambda: now_ms,
+    )
+    live = FakeQueue(job.to_json())
+    worker.live_queue = live
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    assert backlog.sent == []
+    assert live.deleted == [("message-1", "receipt-1")]
+    assert len(seen) == 1
+    assert len(finalizer.calls) == 1
+
+
+def test_expired_backlog_job_is_never_handed_back_to_itself():
+    job = _immutable_job_at(1_000)
+    worker, backlog, _ledger, _recovery, finalizer, seen = build_worker(
+        queue_content=job.to_json(),
+        live_demotion_enabled=True,
+        clock_ms=lambda: 1_801_001,
+    )
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    assert backlog.sent == []
+    assert backlog.deleted == [("message-1", "receipt-1")]
+    assert len(seen) == 1
+    assert len(finalizer.calls) == 1
 
 
 def test_empty_live_queue_falls_back_to_reconciliation_backlog():
