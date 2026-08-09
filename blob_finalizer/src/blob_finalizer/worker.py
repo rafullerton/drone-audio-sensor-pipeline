@@ -102,6 +102,7 @@ class WorkerOutcome(str, Enum):
     DISABLED = "disabled"
     IDLE = "idle"
     ACKED = "acked"
+    HANDED_OFF = "handed_off"
     QUARANTINED = "quarantined"
     RETRY = "retry"
 
@@ -390,6 +391,7 @@ class BlobFinalizerWorker:
         lease_factory: Callable[..., VisibilityLease] = VisibilityLease,
         reconciler: SourceReconciler | None = None,
         monotonic: Callable[[], float] | None = None,
+        clock_ms: Callable[[], int] | None = None,
     ) -> None:
         self.config = config
         self.worker_config = worker_config
@@ -406,6 +408,7 @@ class BlobFinalizerWorker:
         self._download = download
         self._lease_factory = lease_factory
         self._monotonic = monotonic or time.monotonic
+        self._clock_ms = clock_ms or (lambda: int(time.time() * 1000))
         self.reconciler: SourceReconciler | None = None
         self._next_reconcile_at = self._monotonic()
 
@@ -741,7 +744,9 @@ class BlobFinalizerWorker:
             if live is _QUEUE_RECEIVE_FAILED:
                 return WorkerOutcome.RETRY
             if live is not None:
-                return self._process_queue_message(self.live_queue, live)
+                return self._process_queue_message(
+                    self.live_queue, live, live_lane=True
+                )
 
         reconcile_failed = self._reconcile_if_due()
         message = self._receive_one(self.queue, "reconciliation")
@@ -762,7 +767,43 @@ class BlobFinalizerWorker:
             log.exception("%s queue receive failed", lane)
             return _QUEUE_RECEIVE_FAILED
 
-    def _process_queue_message(self, queue: Any, message: Any) -> WorkerOutcome:
+    def _handoff_expired_live(
+        self, message: Any, visibility: VisibilityLease
+    ) -> WorkerOutcome | None:
+        """Move an expired priority job to archival work without losing it.
+
+        Government Change Feed ``uploaded_ms`` is the priority-lane clock.  It
+        is observed after capture for this source contract; capture-time policy
+        remains authoritative inside the finalizer for every non-expired job.
+        Unknown, boundary-age, and future upload timestamps stay on the normal
+        path.  This method is called only for the dedicated live queue.
+        """
+
+        if not self.config.live_demotion_enabled:
+            return None
+        try:
+            job = parse_worker_job(message.content, self.sources)
+            self._binding(job)
+        except (QueueJobError, SourceNotAllowed):
+            return None
+        if job.uploaded_ms <= 0:
+            return None
+        if self._clock_ms() <= job.uploaded_ms + self.config.live_window_ms:
+            return None
+
+        visibility.handoff_and_ack(
+            lambda: self.queue.send_message(job.to_json())
+        )
+        log.debug(
+            "expired live job handed off to archival queue (%s/%s)",
+            job.source_alias,
+            job.name,
+        )
+        return WorkerOutcome.HANDED_OFF
+
+    def _process_queue_message(
+        self, queue: Any, message: Any, *, live_lane: bool = False
+    ) -> WorkerOutcome:
         try:
             with self._lease_factory(
                 queue,
@@ -770,6 +811,10 @@ class BlobFinalizerWorker:
                 visibility_timeout_s=self.worker_config.queue_visibility_seconds,
                 renew_interval_s=self.worker_config.queue_renew_seconds,
             ) as visibility:
+                if live_lane:
+                    handed_off = self._handoff_expired_live(message, visibility)
+                    if handed_off is not None:
+                        return handed_off
                 return self._process_owned_message(message, visibility)
         except Exception:
             log.exception("queue ownership/ack failure; message remains for retry")
@@ -1261,8 +1306,17 @@ def build_worker_from_env():
     storage_credential = (
         credential if storage.mode == "managed_identity" else None
     )
-    queue = _queue_client(storage, storage_credential)
+    backlog_queue_name = _required_env("FINALIZER_QUEUE_NAME")
+    queue = _queue_client(
+        storage, storage_credential, queue_name=backlog_queue_name
+    )
     live_queue_name = os.environ.get("FINALIZER_LIVE_QUEUE_NAME", "").strip()
+    if config.live_demotion_enabled and (
+        not live_queue_name or live_queue_name == backlog_queue_name
+    ):
+        raise RuntimeConfigurationError(
+            "live demotion requires a distinct FINALIZER_LIVE_QUEUE_NAME"
+        )
     live_queue = (
         _queue_client(
             storage,

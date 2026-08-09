@@ -209,3 +209,67 @@ def test_verified_quarantine_is_the_only_poison_alternative_to_ledger_ack():
 
     assert calls == ["verified"]
     assert queue.delete_calls == [("message-7", "receipt-1")]
+
+
+def test_handoff_sends_before_ack_and_uses_the_current_receipt():
+    queue = FakeQueue()
+    calls = []
+    with VisibilityLease(
+        queue,
+        message(),
+        visibility_timeout_s=30,
+        renew_interval_s=10,
+        background=False,
+    ) as lease:
+        lease.handoff_and_ack(
+            lambda: calls.append("sent")
+            if not queue.delete_calls
+            else pytest.fail("source ACK preceded destination send")
+        )
+
+    assert calls == ["sent"]
+    assert queue.delete_calls == [("message-7", "receipt-1")]
+    assert lease.acked
+
+
+def test_failed_handoff_send_leaves_the_source_message_unacknowledged():
+    queue = FakeQueue()
+    with pytest.raises(RuntimeError, match="destination unavailable"):
+        with VisibilityLease(
+            queue,
+            message(),
+            visibility_timeout_s=30,
+            renew_interval_s=10,
+            background=False,
+        ) as lease:
+            lease.handoff_and_ack(
+                lambda: (_ for _ in ()).throw(
+                    RuntimeError("destination unavailable")
+                )
+            )
+
+    assert queue.delete_calls == []
+    assert not lease.acked
+
+
+def test_handoff_ack_failure_leaves_a_safe_destination_duplicate():
+    class DeleteFailureQueue(FakeQueue):
+        def delete_message(self, message_id, *, pop_receipt):
+            super().delete_message(message_id, pop_receipt=pop_receipt)
+            raise RuntimeError("source delete failed")
+
+    queue = DeleteFailureQueue()
+    calls = []
+    with pytest.raises(RuntimeError, match="source delete failed"):
+        with VisibilityLease(
+            queue,
+            message(),
+            visibility_timeout_s=30,
+            renew_interval_s=10,
+            background=False,
+        ) as lease:
+            lease.handoff_and_ack(lambda: calls.append("sent"))
+
+    assert calls == ["sent"]
+    assert queue.delete_calls == [("message-7", "receipt-1")]
+    assert not lease.acked

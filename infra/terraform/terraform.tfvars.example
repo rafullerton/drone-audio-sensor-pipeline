@@ -52,6 +52,7 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 # blob_finalizer_eventgrid_enabled      = false # optional duplicate trigger; Gov provider may be unregistered
 # blob_finalizer_changefeed_enabled     = false # account-key live trigger; enable only with one active alias
 # blob_finalizer_changefeed_source_alias = ""
+# blob_finalizer_live_demotion_enabled  = false # enable only after verifying upload time follows capture time
 # blob_finalizer_reconcile_interval_seconds   = 60
 # blob_finalizer_reconcile_list_page_size     = 100
 # blob_finalizer_reconcile_max_blobs_per_pass = 1000

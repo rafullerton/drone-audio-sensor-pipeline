@@ -56,7 +56,10 @@ quarantined, and recovery objects have no age-only delete lifecycle.
 1. Dispatch fresh BlobCreated records from the account-key Change Feed into a
    dedicated live queue, and periodically list every allowlisted
    account/container in bounded pages on a separate reconciliation queue. The
-   worker always polls live first. Reconciliation enqueues a full
+   worker always polls live first. When explicitly enabled for a source whose
+   upload time follows capture time, an already-expired priority job is sent
+   durably to the archival queue before its live copy is acknowledged.
+   Reconciliation enqueues a full
    name/size/ETag/version/upload-time identity. A Cosmos
    per-generation dispatch claim suppresses repeated scans across replicas and
    releases a failed send for retry. Event Grid may enqueue the same immutable

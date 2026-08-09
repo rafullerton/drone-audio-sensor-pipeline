@@ -399,6 +399,12 @@ variable "blob_finalizer_live_queue_name" {
   }
 }
 
+variable "blob_finalizer_live_demotion_enabled" {
+  description = "Move Change Feed jobs that have aged beyond the live window to the archival queue using send-before-ACK handoff semantics. Keep false until the source upload-after-capture contract is verified."
+  type        = bool
+  default     = false
+}
+
 variable "blob_finalizer_ledger_container_name" {
   description = "Cosmos source-processing ledger container, partitioned by /source_key and retained indefinitely."
   type        = string
@@ -1073,6 +1079,10 @@ resource "azurerm_container_app" "blob_finalizer" {
       env {
         name  = "FINALIZER_LIVE_QUEUE_NAME"
         value = azurerm_storage_queue.blob_finalizer_live_jobs[0].name
+      }
+      env {
+        name  = "FINALIZER_LIVE_DEMOTION_ENABLED"
+        value = tostring(var.blob_finalizer_live_demotion_enabled)
       }
       env {
         name  = "FINALIZER_QUEUE_VISIBILITY_S"
