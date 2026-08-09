@@ -98,11 +98,20 @@ def _packet_zip(
 
 
 class _ChunkDownloader:
-    def __init__(self, payload: bytes, chunk_size: int, ref: SourceRef):
+    def __init__(
+        self,
+        payload: bytes,
+        chunk_size: int,
+        ref: SourceRef,
+        *,
+        properties_etag: str | None = None,
+    ):
         self.payload = payload
         self.chunk_size = chunk_size
         self.properties = SimpleNamespace(
-            size=len(payload), etag=ref.etag, version_id=ref.version_id
+            size=len(payload),
+            etag=ref.etag if properties_etag is None else properties_etag,
+            version_id=ref.version_id,
         )
         self.readall_called = False
 
@@ -150,6 +159,51 @@ def test_stream_download_is_chunked_seekable_spooled_and_hashes_separately():
     assert container.calls[0][1]["etag"] == ref.etag
     assert container.calls[0][1]["version_id"] == ref.version_id
     assert container.calls[0][1]["max_concurrency"] == 1
+
+
+@pytest.mark.parametrize(
+    ("queued_etag", "download_etag"),
+    [
+        ("0x8DEF61EC896045F", '"0x8DEF61EC896045F"'),
+        ('"0x8DEF61EC896045F"', "0x8DEF61EC896045F"),
+    ],
+)
+def test_stream_download_accepts_equivalent_bare_and_quoted_azure_etags(
+    queued_etag: str,
+    download_etag: str,
+):
+    payload = b"canary"
+    listed = _source_ref(etag=queued_etag)
+    downloader = _ChunkDownloader(
+        payload,
+        chunk_size=len(payload),
+        ref=listed,
+        properties_etag=download_etag,
+    )
+    container = _Container(downloader)
+
+    with stream_download(container, listed) as source:
+        assert source.ref.etag == download_etag
+        assert source.ref.generation == listed.generation
+        assert source.ref.source_id == listed.source_id
+
+    # Representation normalization is identity-only. The transport fence must
+    # remain the exact ETag received from the queue/list operation.
+    assert container.calls[0][1]["etag"] == queued_etag
+    assert container.calls[0][1]["match_condition"]
+
+
+def test_stream_download_rejects_a_genuinely_different_azure_etag():
+    listed = _source_ref(etag="0x8DEF61EC896045F")
+    downloader = _ChunkDownloader(
+        b"canary",
+        chunk_size=6,
+        ref=listed,
+        properties_etag='"0x8DEF61EC8960460"',
+    )
+
+    with pytest.raises(SourceError, match="source ETag changed"):
+        stream_download(_Container(downloader), listed)
 
 
 def test_stream_download_rejects_a_downloader_that_breaks_the_chunk_bound():

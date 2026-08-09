@@ -34,6 +34,7 @@ from .config import SourceConfig
 from .models import (
     ArchiveOnlyReason,
     AudioInterval,
+    canonical_etag,
     DownloadedSource,
     Location,
     PacketDescriptor,
@@ -137,7 +138,11 @@ def stream_download(
         got_version = str(
             _property(properties, "version_id", ref.version_id) or ref.version_id
         )
-        if ref.etag and got_etag and got_etag != ref.etag:
+        if (
+            ref.etag
+            and got_etag
+            and canonical_etag(got_etag) != canonical_etag(ref.etag)
+        ):
             raise SourceChangedError(
                 f"source ETag changed from {ref.etag!r} to {got_etag!r}"
             )
