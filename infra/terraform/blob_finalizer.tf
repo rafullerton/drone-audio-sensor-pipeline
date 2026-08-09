@@ -441,8 +441,8 @@ variable "blob_finalizer_max_replicas" {
   default     = 1
 
   validation {
-    condition     = var.blob_finalizer_max_replicas >= 1 && var.blob_finalizer_max_replicas <= 28 && floor(var.blob_finalizer_max_replicas) == var.blob_finalizer_max_replicas
-    error_message = "blob_finalizer_max_replicas must be between 1 and 28."
+    condition     = var.blob_finalizer_max_replicas >= 1 && var.blob_finalizer_max_replicas <= 36 && floor(var.blob_finalizer_max_replicas) == var.blob_finalizer_max_replicas
+    error_message = "blob_finalizer_max_replicas must be between 1 and 36."
   }
 }
 

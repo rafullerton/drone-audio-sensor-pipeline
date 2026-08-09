@@ -27,6 +27,7 @@ from urllib.parse import unquote, urlsplit
 from archiver.blobstore import BlobStore
 from archiver.catalog import AudioCatalog
 from archiver.config import Config as ArchiverConfig
+from archiver.packager import SemanticBurstConflict
 from archiver.publisher import ArchivePublisher
 
 from .admission import (
@@ -365,6 +366,7 @@ class ShadowSohStore:
 
 
 _PERMANENT_SOURCE_ERRORS = (
+    SemanticBurstConflict,
     SourceClockInvalid,
     UnsafeArchiveError,
     InvalidAudioError,
