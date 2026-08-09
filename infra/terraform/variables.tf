@@ -52,7 +52,37 @@ variable "prod_prefix" {
 variable "archiver_skip_origins" {
   description = "Comma-separated origins the archiver NEVER archives (acked + dropped). Set 'sim' so the 500-sensor load test doesn't churn the blob store; detection still runs."
   type        = string
-  default     = "sim"
+  default     = "sim,gov-noarchive"
+}
+
+variable "archiver_extra_streams" {
+  description = "Comma-separated additional Redis streams archived verbatim by the primary archiver. Mirrors its live hold-ring routing; OWA has a separate archiver app."
+  type        = string
+  default     = "audio_bursts_hold"
+}
+
+variable "archiver_segments_stream" {
+  description = "Pre-vetted segment Redis stream archived verbatim by the primary archiver."
+  type        = string
+  default     = "audio_segments"
+}
+
+variable "archiver_owa_image" {
+  description = "OWA archiver image. Empty uses archiver_image, then the placeholder; image rollouts remain out-of-band."
+  type        = string
+  default     = ""
+}
+
+variable "archiver_owa_window_seconds" {
+  description = "OWA device-hour bucket window (mirrors the live 15-minute setting)."
+  type        = number
+  default     = 900
+}
+
+variable "archiver_owa_max_open_seconds" {
+  description = "Maximum OWA bucket age before flush (mirrors the live 20-minute setting)."
+  type        = number
+  default     = 1200
 }
 
 variable "manifest_prefix" {
@@ -62,13 +92,19 @@ variable "manifest_prefix" {
 }
 
 variable "outbox_prefix" {
-  description = "Blob prefix for the archiver's durable pre-ACK outbox. A live outbox blob lives only minutes (deleted the moment its hour flushes); this prefix's lifecycle rule is the backstop that reaps orphans a handoff/hard-crash left behind."
+  description = "Default durable pre-ACK outbox prefix (used by the separately deployed OWA archiver). Lifecycle never time-deletes it."
   type        = string
   default     = "outbox"
 }
 
-variable "outbox_delete_after_days" {
-  description = "Delete outbox blobs this many days after last write. In-flight blobs are gone in minutes, so any blob older than this is an orphan (never compacted) — swept here. 1 = ~one daily pass past the flush horizon."
+variable "archiver_outbox_prefix" {
+  description = "Durable pre-ACK outbox prefix for the Terraform-managed primary/quad archiver. Kept distinct from the OWA archiver because Redis message ids are stream-local."
+  type        = string
+  default     = "outbox-quad"
+}
+
+variable "outbox_cool_after_days" {
+  description = "Days before a stranded outbox blob moves to Cool. Outbox blobs are never lifecycle-deleted because age alone cannot prove the hourly archive committed."
   type        = number
   default     = 1
 }

@@ -1,12 +1,27 @@
-# Blob lifecycle management — two rules keyed on the provenance prefix the
-# archiver writes (<container>/sim/... vs <container>/prod/...).
+# Blob lifecycle management — prefix-scoped rules for simulator audio,
+# production audio, manifests, and both durable outbox prefixes.
 #
 # NOTE: lifecycle policies are evaluated on a daily cycle, so "days" are the
 # only granularity and transitions happen on Azure's once-per-day pass — "48h"
 # means "~2 daily evaluations," not a precise 48.00h timer.
 
+locals {
+  archiver_outbox_prefixes_valid = (
+    trim(var.outbox_prefix, "/ ") != "" &&
+    trim(var.archiver_outbox_prefix, "/ ") != "" &&
+    trim(var.outbox_prefix, "/ ") != trim(var.archiver_outbox_prefix, "/ ")
+  )
+}
+
 resource "azurerm_storage_management_policy" "audio" {
   storage_account_id = azurerm_storage_account.audio.id
+
+  lifecycle {
+    precondition {
+      condition     = local.archiver_outbox_prefixes_valid
+      error_message = "outbox_prefix and archiver_outbox_prefix must be non-empty and distinct; Redis message ids are stream-local."
+    }
+  }
 
   # ---- SIMULATOR audio: prove costing cheaply, then disappear ----
   # Straight to Cold, deleted at ~48h. Cold carries a 90-day minimum-retention
@@ -81,24 +96,31 @@ resource "azurerm_storage_management_policy" "audio" {
     }
   }
 
-  # ---- OUTBOX: durable pre-ACK staging, swept clean ----
-  # The archiver writes each burst here BEFORE acking it, then DELETES it the moment
-  # its hour flushes (see archiver main._finalize) — so a healthy outbox blob lives
-  # only minutes. This rule is the BACKSTOP: a revision handoff or hard crash can
-  # leave an already-archived (duplicate) burst's blob un-deleted, and the periodic
-  # in-process reconcile (main._reconcile_outbox) reaps most, but this guarantees any
-  # survivor is gone within ~a day. Never tiers (short-lived) — delete only. Applied
-  # out-of-band via `az` (state is drifted; do not terraform apply).
+  # ---- OUTBOX: durable pre-ACK staging, retained until commit ----
+  # The archiver writes each burst here BEFORE acking it and deletes it only after
+  # the corresponding hour commits or an intentional voice-policy discard (see
+  # archiver main._finalize). A lifecycle rule cannot prove either condition: an
+  # old blob may be the only surviving copy after its Redis stream body was
+  # trimmed. It is therefore safe to lower the tier,
+  # but NEVER safe to time-delete this prefix. Periodic in-process reconciliation
+  # recovers stale blobs and performs the proof-based cleanup after a successful
+  # hourly commit. Any unreconciled survivor remains online indefinitely.
   rule {
-    name    = "outbox-sweep-orphans"
+    name    = "outbox-cool-keep-online"
     enabled = true
     filters {
-      prefix_match = ["${var.container_name}/${var.outbox_prefix}"]
-      blob_types   = ["blockBlob"]
+      # Primary and OWA archivers use distinct prefixes because Redis stream ids
+      # are only unique within one stream. Neither prefix may be time-deleted.
+      prefix_match = [
+        "${var.container_name}/${var.outbox_prefix}/",
+        "${var.container_name}/${var.archiver_outbox_prefix}/",
+      ]
+      blob_types = ["blockBlob"]
     }
     actions {
       base_blob {
-        delete_after_days_since_modification_greater_than = var.outbox_delete_after_days
+        tier_to_cool_after_days_since_modification_greater_than = var.outbox_cool_after_days
+        # No Archive/delete: a stranded blob may still be the only audio copy.
       }
     }
   }

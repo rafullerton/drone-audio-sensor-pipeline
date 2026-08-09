@@ -2,7 +2,7 @@
 
 Blob layout (under the container, default ``audio``):
 
-    <prefix>/<device_id>/<YYYY>/<MM>/<DD>/<HH>.flac            (FLAC audio)
+    <prefix>/<device_id>/<YYYY>/<MM>/<DD>/<HH>.revisions/<sha>.flac
     <manifest_prefix>/<prefix>/<device_id>/<YYYY>/.../<HH>.manifest.json
 
 ``prefix`` is ``sim`` or ``prod`` by burst origin; the Terraform lifecycle rules
@@ -11,9 +11,20 @@ manifest is written under a SEPARATE ``manifest_prefix`` (default ``manifests``)
 so the audio's archive lifecycle never tiers it — per-hour metadata stays online
 (Cool) and is readable without rehydrating the FLAC.
 
-Each FLAC also gets blob **index tags** (origin/device/site/day) so
-``Find Blobs by Tags`` answers "what audio exists" across any tier — including
-Archive — with no rehydration, as a native fallback to the Cosmos catalog.
+The manifest is the single atomic commit record.  It points at an immutable,
+content-addressed FLAC revision; readers fetch the manifest first and then that
+exact revision.  A renewable per-hour blob lease serializes read/merge/commit,
+and a durable ``.pending.json`` record lets an interrupted publication roll the
+exact candidate forward rather than merging it a second time.  Azure cannot
+atomically overwrite two independent blobs, so this indirection is what makes a
+FLAC + manifest pair atomic.
+
+Each FLAC revision also gets blob **index tags**
+(origin/device/site/day/archive_sha). ``Find Blobs by Tags`` discovers physical
+revisions across any tier without rehydration; the stable manifest's
+``_archive_commit.audio_sha256`` identifies which discovered revision is the
+committed one. This distinction matters because failed and superseded immutable
+candidates are intentionally retained.
 
 Auth: a connection string (Azurite or account key) if provided, otherwise an
 account URL + DefaultAzureCredential (managed identity in Azure).
@@ -21,12 +32,29 @@ account URL + DefaultAzureCredential (managed identity in Azure).
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import logging
 import re
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Callable
 
-from azure.core.exceptions import ResourceNotFoundError
-from azure.storage.blob import BlobServiceClient, StandardBlobTier
+from azure.core import MatchConditions
+from azure.core.exceptions import (
+    HttpResponseError,
+    ResourceExistsError,
+    ResourceModifiedError,
+    ResourceNotFoundError,
+)
+from azure.storage.blob import BlobLeaseClient, BlobServiceClient, StandardBlobTier
+
+import soundfile as sf
+
+from .packager import _decode, merge_hourly
 
 log = logging.getLogger("archiver.blobstore")
 
@@ -42,9 +70,99 @@ _TIERS = {
 # so sanitize before tagging — an invalid tag fails the whole upload.
 _TAG_DISALLOWED = re.compile(r"[^A-Za-z0-9 +\-./:=_]")
 
+_COMMIT_KEY = "_archive_commit"
+_COMMIT_SCHEMA = 2
+_LEASE_SECONDS = 60
+_LEASE_RENEW_SECONDS = 20
+_LEASE_WAIT_SECONDS = 120
+
+
+class HourCommitConflict(RuntimeError):
+    """The manifest changed despite the hour lease (lease loss/fencing event)."""
+
+
+class HourCommitCorrupt(RuntimeError):
+    """A committed manifest references missing or hash-mismatched audio."""
+
+
+@dataclass(frozen=True)
+class HourCommit:
+    """The exact device-hour generation made visible by the manifest commit."""
+
+    flac: bytes
+    manifest: dict
+    # Content-addressed path consumers should read.
+    blob_path: str
+    # Stable legacy path used only as the Cosmos document identity.  It need not
+    # exist for schema-v2 archives; keeping it stable prevents one catalog row per
+    # revision when a late burst reopens an hour.
+    catalog_id_path: str
+
+
+@dataclass(frozen=True)
+class _HourSnapshot:
+    flac: bytes
+    manifest: dict
+    manifest_etag: str | None
+    audio_name: str
+
 
 def _tag_value(v: str) -> str:
     return _TAG_DISALLOWED.sub("_", str(v))[:256]
+
+
+def _manifest_bytes(manifest: dict) -> bytes:
+    return json.dumps(manifest, indent=2, sort_keys=True).encode()
+
+
+def _etag(downloader) -> str | None:
+    props = getattr(downloader, "properties", None)
+    if isinstance(props, dict):
+        return props.get("etag")
+    return getattr(props, "etag", None)
+
+
+def _burst_keys(manifest: dict) -> set[tuple]:
+    return {
+        (entry.get("captured_ms"), entry.get("seq"))
+        for entry in (manifest.get("bursts") or [])
+    }
+
+
+def _includes(committed: dict, incoming: dict) -> bool:
+    """True when every auditable incoming burst is already committed."""
+    wanted = _burst_keys(incoming)
+    return bool(wanted) and wanted <= _burst_keys(committed)
+
+
+def _validated_legacy_flac(flac: bytes, manifest: dict, name: str) -> bytes:
+    """Repair the old FLAC-first partial-write shape using committed metadata.
+
+    The legacy writer built updates as ``old PCM + new PCM`` and overwrote the
+    FLAC before its manifest.  If that second upload failed, the still-committed
+    old manifest tells us the exact length of the valid prefix.  Returning that
+    prefix prevents the retry from appending the same candidate again.
+    """
+    expected = manifest.get("total_samples")
+    if not isinstance(expected, int) or expected < 0:
+        return flac
+    sample_rate = int(manifest.get("sample_rate") or 16000)
+    pcm = _decode(flac, "flac", sample_rate)
+    actual = len(pcm)
+    if actual < expected:
+        raise HourCommitCorrupt(
+            f"legacy audio is shorter than its committed manifest: "
+            f"{name} ({actual} < {expected})"
+        )
+    if actual == expected:
+        return flac
+    log.critical(
+        "repairing legacy partial publish %s: manifest commits %d/%d samples",
+        name, expected, actual,
+    )
+    buf = io.BytesIO()
+    sf.write(buf, pcm[:expected], sample_rate, format="FLAC", subtype="PCM_16")
+    return buf.getvalue()
 
 
 class BlobStore:
@@ -79,82 +197,505 @@ class BlobStore:
     def upload_tier_for(self, origin: str) -> str:
         return self._cfg.sim_upload_tier if origin == "sim" else self._cfg.prod_upload_tier
 
-    def write_hour(
-        self, *, origin: str, device_id: str, hour_key: str, flac: bytes,
-        manifest: bytes, site: str | None = None
-    ) -> str:
-        assert self._svc is not None, "connect() first"
-        prefix = self.prefix_for(origin)
-        base = f"{prefix}/{device_id}/{hour_key}"
-        flac_tier = _TIERS.get(self.upload_tier_for(origin).lower())
-        manifest_tier = _TIERS.get(self._cfg.manifest_tier.lower())
-        container = self._svc.get_container_client(self._cfg.container)
+    def _names(self, origin: str, device_id: str, hour_key: str) -> tuple[str, str, str, str]:
+        base = f"{self.prefix_for(origin)}/{device_id}/{hour_key}"
+        manifest_name = f"{self._cfg.manifest_prefix}/{base}.manifest.json"
+        return (
+            base,
+            manifest_name,
+            f"{manifest_name}.pending.json",
+            f"{manifest_name}.lock",
+        )
 
-        # Index tags: queryable across tiers (incl. Archive) with no rehydration.
-        # hour_key is YYYY/MM/DD/HH -> day = first 10 chars. Values sanitized to
-        # the blob-tag charset so a free-form site label can't fail the upload.
+    @staticmethod
+    def _lease_busy(exc: BaseException) -> bool:
+        code = str(getattr(exc, "error_code", "") or "").lower()
+        message = str(exc).lower()
+        return (
+            isinstance(exc, ResourceExistsError)
+            or "leasealreadypresent" in code
+            or "leaseisbreaking" in code
+            or "already present" in message
+        )
+
+    @contextmanager
+    def _hour_lease(self, container, lock_name: str):
+        """Acquire and renew a finite per-hour lease.
+
+        A finite lease self-recovers when a process is killed.  The renewer keeps
+        long FLAC merges fenced, and the manifest ETag CAS remains a second fence
+        if renewal is ever lost.
+        """
+        lock_blob = container.get_blob_client(lock_name)
+        try:
+            # Reads do not require the active lease ID. Avoid issuing a create PUT
+            # against an already-leased lock blob, which Azure can reject as
+            # LeaseIdMissing before evaluating If-None-Match.
+            lock_blob.get_blob_properties()
+        except ResourceNotFoundError:
+            try:
+                lock_blob.upload_blob(b"", overwrite=False)
+            except ResourceExistsError:  # another replica won the create race
+                pass
+
+        deadline = time.monotonic() + _LEASE_WAIT_SECONDS
+        lease = None
+        while lease is None:
+            candidate = BlobLeaseClient(lock_blob)
+            try:
+                candidate.acquire(lease_duration=_LEASE_SECONDS)
+                lease = candidate
+            except HttpResponseError as exc:
+                if not self._lease_busy(exc) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)
+
+        stop = threading.Event()
+        renewal_error: list[BaseException] = []
+
+        def renew() -> None:
+            while not stop.wait(_LEASE_RENEW_SECONDS):
+                try:
+                    lease.renew()
+                except BaseException as exc:  # noqa: BLE001 - surfaced by check()
+                    renewal_error.append(exc)
+                    return
+
+        thread = threading.Thread(
+            target=renew, name="archiver-hour-lease", daemon=True
+        )
+        thread.start()
+
+        def check() -> None:
+            if renewal_error:
+                raise HourCommitConflict(
+                    f"lost per-hour lease for {lock_name}: {renewal_error[0]}"
+                ) from renewal_error[0]
+
+        try:
+            yield check
+            check()
+        finally:
+            stop.set()
+            thread.join(timeout=2)
+            try:
+                lease.release()
+            except Exception as exc:  # lease may have expired; the CAS is the fence
+                log.warning("hour lease release failed for %s: %s", lock_name, exc)
+
+    @staticmethod
+    def _download(container, name: str) -> tuple[bytes, str | None]:
+        downloader = container.download_blob(name)
+        data = downloader.readall()
+        # Never pair downloaded bytes with a later HEAD's ETag: the blob could
+        # change between requests and an old manifest would then pass If-Match
+        # against the newer generation. Azure GET supplies the exact response
+        # ETag; absence fails closed downstream instead of using a racy fallback.
+        return data, _etag(downloader)
+
+    def _read_committed(self, container, *, base: str, manifest_name: str) -> _HourSnapshot | None:
+        """Read the atomic manifest pointer first, then its immutable FLAC.
+
+        A v1 archive has no pointer metadata and falls back to the old stable
+        ``<hour>.flac`` path.  This keeps already-written production data readable
+        while every new commit uses schema v2.
+        """
+        try:
+            manifest_bytes, manifest_etag = self._download(container, manifest_name)
+        except ResourceNotFoundError:
+            # A legacy FLAC without its manifest is the exact interrupted state
+            # that used to turn an 8k retry into 16k: there is no burst identity or
+            # commit proof, so it must never become merge input.  Leave the orphan
+            # untouched for forensics; the new revision commits independently.
+            legacy_name = f"{base}.flac"
+            try:
+                self._download(container, legacy_name)
+            except ResourceNotFoundError:
+                pass
+            else:
+                log.critical(
+                    "ignoring uncommitted legacy FLAC without manifest: %s", legacy_name
+                )
+            return None
+
+        try:
+            manifest = json.loads(manifest_bytes)
+        except (TypeError, ValueError) as exc:
+            raise HourCommitCorrupt(f"manifest is invalid JSON: {manifest_name}") from exc
+
+        commit = manifest.get(_COMMIT_KEY) or {}
+        audio_name = commit.get("audio_blob") or f"{base}.flac"
+        try:
+            flac, _ = self._download(container, audio_name)
+        except ResourceNotFoundError as exc:
+            raise HourCommitCorrupt(
+                f"committed manifest {manifest_name} references missing {audio_name}"
+            ) from exc
+        expected_sha = commit.get("audio_sha256")
+        if expected_sha and hashlib.sha256(flac).hexdigest() != expected_sha:
+            raise HourCommitCorrupt(
+                f"committed audio hash mismatch: {audio_name}"
+            )
+        if not commit:
+            flac = _validated_legacy_flac(flac, manifest, audio_name)
+        return _HourSnapshot(flac, manifest, manifest_etag, audio_name)
+
+    @staticmethod
+    def _pending_snapshot(container, pending: dict) -> _HourSnapshot:
+        audio_name = pending["audio_blob"]
+        flac = container.download_blob(audio_name).readall()
+        actual = hashlib.sha256(flac).hexdigest()
+        if actual != pending["audio_sha256"]:
+            raise HourCommitCorrupt(
+                f"pending audio hash mismatch: {audio_name} ({actual})"
+            )
+        return _HourSnapshot(flac, pending["manifest"], None, audio_name)
+
+    @staticmethod
+    def _delete_pending(container, pending_name: str) -> None:
+        try:
+            container.delete_blob(pending_name)
+        except ResourceNotFoundError:
+            pass
+        except Exception as exc:  # cleanup is recoverable on the next commit
+            log.warning("pending commit cleanup failed for %s: %s", pending_name, exc)
+
+    def _cas_manifest(self, container, manifest_name: str, manifest: dict,
+                      expected_etag: str | None) -> None:
+        client = container.get_blob_client(manifest_name)
+        tier = _TIERS.get(self._cfg.manifest_tier.lower())
+        try:
+            if expected_etag is None:
+                client.upload_blob(
+                    _manifest_bytes(manifest), overwrite=False,
+                    standard_blob_tier=tier,
+                )
+            else:
+                client.upload_blob(
+                    _manifest_bytes(manifest), overwrite=True,
+                    etag=expected_etag,
+                    match_condition=MatchConditions.IfNotModified,
+                    standard_blob_tier=tier,
+                )
+        except (ResourceExistsError, ResourceModifiedError) as exc:
+            raise HourCommitConflict(
+                f"manifest changed before commit: {manifest_name}"
+            ) from exc
+
+    def _recover_pending(
+        self, container, *, base: str, manifest_name: str, pending_name: str,
+    ) -> tuple[_HourSnapshot | None, _HourSnapshot | None, bool]:
+        """Roll an interrupted exact candidate forward when its base still wins.
+
+        Returns ``(committed, superseded_candidate, recovered_exact)``.  The
+        second element is only populated after a lease/fencing anomaly changed
+        the manifest since the pending record was staged; the caller merges that
+        candidate into the new winner rather than dropping either generation.
+        ``recovered_exact`` distinguishes an exact roll-forward from an ordinary
+        duplicate re-flush, which must still refresh enrichment/audit metadata.
+        """
+        try:
+            raw, _ = self._download(container, pending_name)
+        except ResourceNotFoundError:
+            return self._read_committed(
+                container, base=base, manifest_name=manifest_name
+            ), None, False
+        try:
+            pending = json.loads(raw)
+            pending_snapshot = self._pending_snapshot(container, pending)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HourCommitCorrupt(f"invalid pending commit: {pending_name}") from exc
+
+        committed = self._read_committed(
+            container, base=base, manifest_name=manifest_name
+        )
+        committed_tx = (
+            (committed.manifest.get(_COMMIT_KEY) or {}).get("transaction_id")
+            if committed else None
+        )
+        if committed_tx == pending.get("transaction_id"):
+            # Manifest commit succeeded and only cleanup was interrupted.
+            self._delete_pending(container, pending_name)
+            return committed, None, True
+
+        expected_etag = pending.get("base_manifest_etag")
+        actual_etag = committed.manifest_etag if committed else None
+        if committed is not None and actual_etag is None:
+            raise HourCommitConflict(
+                f"manifest GET returned no ETag: {manifest_name}"
+            )
+        if actual_etag == expected_etag:
+            try:
+                self._cas_manifest(
+                    container, manifest_name, pending_snapshot.manifest, expected_etag
+                )
+            except HourCommitConflict:
+                # A lost lease/fence can still race the CAS.  Re-read and preserve
+                # this staged candidate in the subsequent merge.
+                committed = self._read_committed(
+                    container, base=base, manifest_name=manifest_name
+                )
+                return committed, pending_snapshot, False
+            self._delete_pending(container, pending_name)
+            log.info("rolled forward interrupted hourly commit %s", pending["transaction_id"])
+            return self._read_committed(
+                container, base=base, manifest_name=manifest_name
+            ), None, True
+
+        log.warning(
+            "pending commit %s was superseded; merging both generations",
+            pending.get("transaction_id"),
+        )
+        return committed, pending_snapshot, False
+
+    def _stage(self, container, *, base: str, manifest_name: str,
+               pending_name: str, origin: str, device_id: str, hour_key: str,
+               flac: bytes, manifest: dict, expected_etag: str | None,
+               site: str | None, check: Callable[[], None]) -> dict:
+        """Durably stage one exact candidate before changing the commit record."""
+        clean_manifest = dict(manifest)
+        clean_manifest.pop(_COMMIT_KEY, None)
+        audio_sha = hashlib.sha256(flac).hexdigest()
+        manifest_fingerprint = json.dumps(
+            clean_manifest, sort_keys=True, separators=(",", ":")
+        ).encode()
+        transaction_id = hashlib.sha256(
+            audio_sha.encode() + b"\0" + manifest_fingerprint
+        ).hexdigest()
+        audio_name = f"{base}.revisions/{audio_sha}.flac"
+        final_manifest = {
+            **clean_manifest,
+            _COMMIT_KEY: {
+                "schema_version": _COMMIT_SCHEMA,
+                "transaction_id": transaction_id,
+                "audio_blob": audio_name,
+                "audio_sha256": audio_sha,
+            },
+        }
+
         tags = {
             "origin": _tag_value(origin),
             "device": _tag_value(device_id),
             "day": _tag_value(hour_key[:10]),
+            # Every physical revision is discoverable, but only the content hash
+            # referenced by the stable manifest is committed. The same bytes can
+            # participate in multiple metadata transactions, so tag the immutable
+            # audio identity rather than the transaction id.
+            "archive_schema": str(_COMMIT_SCHEMA),
+            "archive_sha": audio_sha,
         }
         if site:
             tags["site"] = _tag_value(site)
+        check()
+        try:
+            container.upload_blob(
+                name=audio_name, data=flac, overwrite=False,
+                standard_blob_tier=_TIERS.get(self.upload_tier_for(origin).lower()),
+                tags=tags,
+            )
+        except ResourceExistsError:
+            # The name is the full SHA-256, so an existing immutable revision is
+            # exactly the byte sequence this transaction needs.
+            pass
+
+        pending = {
+            "schema_version": _COMMIT_SCHEMA,
+            "transaction_id": transaction_id,
+            "base_manifest_etag": expected_etag,
+            "audio_blob": audio_name,
+            "audio_sha256": audio_sha,
+            "manifest": final_manifest,
+        }
+        check()
         container.upload_blob(
-            name=f"{base}.flac", data=flac, overwrite=True,
-            standard_blob_tier=flac_tier, tags=tags,
+            name=pending_name, data=_manifest_bytes(pending), overwrite=True,
+            standard_blob_tier=_TIERS.get(self._cfg.manifest_tier.lower()),
         )
-        # Manifest under the separate prefix at a never-archived tier.
-        container.upload_blob(
-            name=f"{self._cfg.manifest_prefix}/{base}.manifest.json", data=manifest,
-            overwrite=True, standard_blob_tier=manifest_tier,
+        return pending
+
+    def commit_hour(
+        self, *, origin: str, device_id: str, hour_key: str, flac: bytes,
+        manifest: dict, site: str | None = None,
+        enrich: Callable[[dict], dict] | None = None,
+        on_committed: Callable[[HourCommit], None] | None = None,
+    ) -> HourCommit:
+        """Merge and atomically publish an hourly generation.
+
+        ``flac``/``manifest`` describe only the caller's newly flushed bucket.
+        The existing committed generation is read and merged *under the hour
+        lease*.  Publication writes an immutable FLAC first, then conditionally
+        swaps the stable manifest pointer.  Until that one CAS succeeds, readers
+        continue to see the complete prior pair. ``on_committed`` runs while the
+        same hour lease is still held; callers use it for ordered publication of
+        secondary indexes that must never regress to an older revision.
+        """
+        assert self._svc is not None, "connect() first"
+        base, manifest_name, pending_name, lock_name = self._names(
+            origin, device_id, hour_key
         )
-        log.info(
-            "wrote %s.flac (%d bytes, tier=%s) + manifest (tier=%s)",
-            base, len(flac),
-            flac_tier.value if flac_tier else "default",
-            manifest_tier.value if manifest_tier else "default",
+        container = self._svc.get_container_client(self._cfg.container)
+        with self._hour_lease(container, lock_name) as check:
+            committed, pending_candidate, recovered_exact = self._recover_pending(
+                container, base=base, manifest_name=manifest_name,
+                pending_name=pending_name,
+            )
+            if committed is not None and committed.manifest_etag is None:
+                raise HourCommitConflict(
+                    f"manifest GET returned no ETag: {manifest_name}"
+                )
+            # The common retry path: the durable pending candidate was just rolled
+            # forward and already contains this outbox bucket.  Return it verbatim;
+            # do not re-merge or bump flush_count.
+            if (
+                committed is not None
+                and committed.manifest.get(_COMMIT_KEY)
+                and pending_candidate is None
+                and recovered_exact
+                and _includes(committed.manifest, manifest)
+            ):
+                result = self._result(base, committed)
+                if on_committed is not None:
+                    check()
+                    on_committed(result)
+                    check()
+                return result
+
+            candidate_flac = flac
+            candidate_manifest = dict(manifest)
+            sr = int(candidate_manifest.get("sample_rate") or 0)
+            if committed is not None:
+                candidate_flac, candidate_manifest = merge_hourly(
+                    committed.flac, committed.manifest,
+                    candidate_flac, candidate_manifest, sr,
+                )
+            if pending_candidate is not None:
+                if committed is None:
+                    candidate_flac = pending_candidate.flac
+                    candidate_manifest = dict(pending_candidate.manifest)
+                else:
+                    # It was based on an older ETag; merge it after the current
+                    # winner, then merge the caller's input once more below.  Burst
+                    # identities make both steps idempotent.
+                    candidate_flac, candidate_manifest = merge_hourly(
+                        committed.flac, committed.manifest,
+                        pending_candidate.flac, pending_candidate.manifest, sr,
+                    )
+                if not _includes(candidate_manifest, manifest):
+                    candidate_flac, candidate_manifest = merge_hourly(
+                        candidate_flac, candidate_manifest,
+                        flac, manifest, sr,
+                    )
+
+            candidate_manifest.pop(_COMMIT_KEY, None)
+            if enrich is not None:
+                candidate_manifest = enrich(candidate_manifest)
+            expected_etag = committed.manifest_etag if committed else None
+            pending = self._stage(
+                container, base=base, manifest_name=manifest_name,
+                pending_name=pending_name, origin=origin, device_id=device_id,
+                hour_key=hour_key, flac=candidate_flac,
+                manifest=candidate_manifest, expected_etag=expected_etag,
+                site=site, check=check,
+            )
+            check()
+            self._cas_manifest(
+                container, manifest_name, pending["manifest"], expected_etag
+            )
+            snapshot = _HourSnapshot(
+                candidate_flac, pending["manifest"], None, pending["audio_blob"]
+            )
+            log.info(
+                "committed %s -> %s (%d bytes, tx=%s)",
+                manifest_name, pending["audio_blob"], len(candidate_flac),
+                pending["transaction_id"][:12],
+            )
+            result = self._result(base, snapshot)
+            if on_committed is not None:
+                check()
+                on_committed(result)
+                check()
+            self._delete_pending(container, pending_name)
+            return result
+
+    def _result(self, base: str, snapshot: _HourSnapshot) -> HourCommit:
+        return HourCommit(
+            flac=snapshot.flac,
+            manifest=snapshot.manifest,
+            blob_path=f"{self._cfg.container}/{snapshot.audio_name}",
+            catalog_id_path=f"{self._cfg.container}/{base}.flac",
         )
-        return f"{self._cfg.container}/{base}.flac"
+
+    def write_hour(
+        self, *, origin: str, device_id: str, hour_key: str, flac: bytes,
+        manifest: bytes, site: str | None = None
+    ) -> str:
+        """Backward-compatible wrapper around the transactional API."""
+        return self.commit_hour(
+            origin=origin, device_id=device_id, hour_key=hour_key, flac=flac,
+            manifest=json.loads(manifest), site=site,
+        ).blob_path
 
     def read_hour(
         self, *, origin: str, device_id: str, hour_key: str
     ) -> tuple[bytes, dict] | None:
-        """Return the (flac, manifest) already archived for this (origin, device,
-        hour), or None if none exists. Used by _flush to MERGE a re-flush (late
-        bursts / backfill / restart) into the existing hour instead of clobbering
-        it with overwrite=True — the flush-overwrite data-loss bug."""
+        """Return the exact committed pair, reading the manifest pointer first."""
         assert self._svc is not None, "connect() first"
-        base = f"{self.prefix_for(origin)}/{device_id}/{hour_key}"
+        base, manifest_name, _, _ = self._names(origin, device_id, hour_key)
         container = self._svc.get_container_client(self._cfg.container)
+        snapshot = self._read_committed(
+            container, base=base, manifest_name=manifest_name
+        )
+        return (snapshot.flac, snapshot.manifest) if snapshot is not None else None
+
+    def is_current_commit(
+        self, *, origin: str, device_id: str, hour_key: str, transaction_id: str,
+    ) -> bool:
+        """Check the small stable manifest without downloading its FLAC.
+
+        Used as the causal fence for the secondary Cosmos index: a callback whose
+        lease was lost must not replace a catalog row after a newer manifest won.
+        """
+        assert self._svc is not None, "connect() first"
+        _, manifest_name, _, _ = self._names(origin, device_id, hour_key)
+        container = self._svc.get_container_client(self._cfg.container)
+        raw, _ = self._download(container, manifest_name)
         try:
-            flac = container.download_blob(f"{base}.flac").readall()
-        except ResourceNotFoundError:
-            return None
-        manifest: dict = {}
-        try:
-            mbytes = container.download_blob(
-                f"{self._cfg.manifest_prefix}/{base}.manifest.json"
-            ).readall()
-            manifest = json.loads(mbytes)
-        except Exception:  # flac exists but manifest missing/corrupt — merge audio anyway
-            log.warning("manifest unreadable for %s — merging audio without it", base)
-        return flac, manifest
+            manifest = json.loads(raw)
+        except (TypeError, ValueError) as exc:
+            raise HourCommitCorrupt(
+                f"manifest is invalid JSON: {manifest_name}"
+            ) from exc
+        return (
+            (manifest.get(_COMMIT_KEY) or {}).get("transaction_id")
+            == transaction_id
+        )
 
     # --- durable pre-ACK outbox ----------------------------------------------
     # Each read burst is persisted here BEFORE it is acked, so a crash before the
     # hourly flush recovers the audio from blob (durable) instead of the trimmed
     # Redis stream. The flush deletes a device-hour's outbox blobs once its hourly
     # FLAC is durably written. Lives under a SEPARATE outbox_prefix (never matched
-    # by the prod/ + sim/ lifecycle rules) so it is not tiered; a belt-and-braces
-    # lifecycle delete-rule on the outbox prefix cleans any orphan a permanent crash
-    # would leave. `msg_id` is encoded into the name (unique) so re-writes are idempotent.
+    # by the prod/ + sim/ Archive/delete rules); its dedicated policy may lower it
+    # to Cool but NEVER time-deletes it. Periodic reconciliation removes a blob
+    # only after proving its hourly commit succeeded; the flush may also remove an
+    # intentionally voice-stripped copy. Stream identity plus
+    # `msg_id` are encoded into the name so stream-local ids remain unique and
+    # re-writes are idempotent.
     def write_outbox(self, *, origin: str, device_id: str, seq: int, captured_ms: int,
                      msg_id: str | None, flac: bytes, sample_rate: int, site: str,
                      codec: str, bypass_voice: bool, src_stream: str) -> str:
         assert self._svc is not None, "connect() first"
         safe = re.sub(r"[^A-Za-z0-9]", "-", msg_id or f"{captured_ms}-{seq}")
-        name = f"{self._cfg.outbox_prefix}/{self.prefix_for(origin)}/{device_id}/{int(captured_ms)}_{int(seq)}_{safe}.flac"
+        # Redis ids are unique only inside one stream. The primary app consumes
+        # main + segment + hold rings under one outbox prefix, so stream identity
+        # must be part of the object key or equal ids/metadata can overwrite.
+        stream = src_stream or "main"
+        stream_safe = re.sub(r"[^A-Za-z0-9]", "-", stream)[:32] or "main"
+        stream_hash = hashlib.sha256(stream.encode()).hexdigest()[:12]
+        name = (
+            f"{self._cfg.outbox_prefix}/{self.prefix_for(origin)}/{device_id}/"
+            f"{stream_safe}-{stream_hash}_{int(captured_ms)}_{int(seq)}_{safe}.flac"
+        )
         md = {"origin": origin, "device_id": device_id, "seq": str(int(seq)),
               "captured_ms": str(int(captured_ms)), "sample_rate": str(int(sample_rate or 0)),
               "site": site or "", "codec": codec or "flac",
@@ -177,6 +718,40 @@ class BlobStore:
                 pass
             except Exception as e:  # noqa: BLE001 — one bad delete must not wedge the flush
                 log.warning("outbox delete failed for %s: %s", n, e)
+
+    def durable_outbox_msg_ids(
+        self, *, stream_key: str, msg_ids, default_stream: str,
+    ) -> set[str]:
+        """Return requested Redis ids that have a readable durable outbox blob.
+
+        Blob listing already returns user metadata. Filter the complete listing
+        by ``(src_stream,msg_id)`` first, then download only matching objects to
+        prove their bytes are readable. This avoids the old reclaim proof path
+        issuing one GET for every live outbox FLAC (tens of thousands at OWA
+        traffic) while intake is blocked.
+        """
+        assert self._svc is not None, "connect() first"
+        wanted = {m.decode() if isinstance(m, bytes) else str(m) for m in msg_ids}
+        if not wanted:
+            return set()
+        found: set[str] = set()
+        container = self._svc.get_container_client(self._cfg.container)
+        for props in container.list_blobs(
+            name_starts_with=f"{self._cfg.outbox_prefix}/", include=["metadata"]
+        ):
+            md = props.metadata or {}
+            mid = md.get("msg_id")
+            src_stream = md.get("src_stream") or default_stream
+            if mid not in wanted or src_stream != stream_key:
+                continue
+            try:
+                container.download_blob(props.name).readall()
+            except ResourceNotFoundError:
+                continue  # disappeared between LIST and GET; no durable proof
+            found.add(mid)
+            if found == wanted:
+                break
+        return found
 
     def recover_outbox(self, modified_before=None):
         """Yield pending outbox bursts (as dicts, incl. blob name) for re-bucketing —

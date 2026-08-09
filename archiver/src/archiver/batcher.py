@@ -38,7 +38,7 @@ class Batcher:
         # lost on restart). Measured on the monotonic clock so it can't be skewed by
         # the same bad device timestamps it guards against.
         self._max_open = cfg.batch.max_open_seconds
-        self._buckets: dict[tuple[str, int], HourBucket] = {}
+        self._buckets: dict[tuple[str, int, bool, str], HourBucket] = {}
 
     def add(self, b: Burst, msg_id: bytes | None = None) -> None:
         captured_s = b.captured_ms // 1000

@@ -31,7 +31,7 @@ STREAMS = [
     # audio_bursts_raw retired: the voice gate is a parallel consumer group on
     # audio_bursts now, not a relay from a pre-filter stream.
     ("audio_bursts", 10000),              # ingest INGEST_REDIS_MAXLEN=10000 (verified live 2026-07-02)
-    ("audio_bursts_owa", 2000),           # gov_receiver OWA ring (RECV_MAXLEN=2000) -> detector-owa
+    ("audio_bursts_owa", 10000),          # effective live cap: gov workers XADD RECV_MAXLEN=10000
     ("detection_candidates", 5000),       # detector CANDIDATES_MAXLEN default 5000
     ("detection_candidates_16k", 5000),   # Specter detector-16k -> validator-specter
     ("detections", 10000),                # validator DETECTIONS_MAXLEN default 10000

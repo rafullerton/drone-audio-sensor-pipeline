@@ -13,6 +13,9 @@ or Redis. Sync tests drive the coroutines with asyncio.run so no pytest-asyncio.
 """
 import asyncio
 import datetime as dt
+from unittest.mock import AsyncMock
+
+import pytest
 
 from archiver.config import Config
 from archiver.main import Archiver
@@ -34,7 +37,8 @@ class FakeBlob:
         if seq in self.fail_seq:
             raise RuntimeError(f"blob down (seq {seq})")
         prefix = "sim" if origin == "sim" else "prod"
-        name = f"outbox/{prefix}/{device_id}/{captured_ms}_{seq}_{msg_id or 'x'}.flac"
+        stream = src_stream or "main"
+        name = f"outbox/{prefix}/{device_id}/{stream}_{captured_ms}_{seq}_{msg_id or 'x'}.flac"
         self.outbox[name] = dict(
             origin=origin, device_id=device_id, seq=str(seq),
             captured_ms=str(captured_ms), sample_rate=str(sample_rate),
@@ -60,13 +64,35 @@ class FakeBlob:
                 bypass_voice=md["bypass_voice"] == "1", src_stream=md["src_stream"],
                 msg_id=(md["msg_id"] or None), last_modified=lm)
 
+    def durable_outbox_msg_ids(self, *, stream_key, msg_ids, default_stream):
+        wanted = {m.decode() if isinstance(m, bytes) else str(m) for m in msg_ids}
+        return {
+            md["msg_id"]
+            for md in self.outbox.values()
+            if md["msg_id"] in wanted
+            and (md["src_stream"] or default_stream) == stream_key
+        }
+
 
 class FakeConsumer:
     def __init__(self):
         self.acked = []
+        self.read_calls = 0
+
+    @property
+    def _bypass_streams(self):
+        return []
+
+    @property
+    def _main_bypass_voice(self):
+        return False
 
     async def ack(self, ids, stream_key=""):
         self.acked.extend(list(ids))
+
+    async def read(self):
+        self.read_calls += 1
+        return []
 
 
 def _cfg():
@@ -108,6 +134,191 @@ def test_intake_persists_before_ack_and_failed_write_stays_pending():
     assert sum(len(b.outbox_names) for b in buckets) == 2   # names tracked for delete
 
 
+def test_failed_write_is_retried_before_reading_another_batch():
+    """A failed persist retains the full Burst and applies backpressure. Once Blob
+    recovers, _read_or_retry drains that set without asking Redis for more data."""
+    blob = FakeBlob(fail_seq={1})
+    con = FakeConsumer()
+    a = _archiver(blob, con)
+
+    asyncio.run(a._intake([(b"1-0", _burst(1))], a._cfg.skip_origins))
+    assert len(a._outbox_retry) == 1
+    assert con.acked == []
+
+    blob.fail_seq.clear()
+    asyncio.run(a._read_or_retry(a._cfg.skip_origins))
+
+    assert con.read_calls == 0                       # retry branch and read branch are exclusive
+    assert a._outbox_retry == {}
+    assert con.acked == [b"1-0"]
+    assert len(blob.outbox) == 1
+    assert sum(len(b.bursts) for b in a._batcher.pop_all()) == 1
+
+
+def test_run_keeps_failed_payload_and_skips_blob_housekeeping(monkeypatch):
+    """A Blob outage must not let flush/reconcile crash away the retry map."""
+    monkeypatch.setattr("archiver.main._OUTBOX_RETRY_SECONDS", 0.001)
+    async def scenario():
+        blob = FakeBlob(fail_seq={1})
+        con = FakeConsumer()
+        con.read = AsyncMock(return_value=[(b"1-0", _burst(1))])
+        a = _archiver(blob, con)
+        a._recover_outbox = AsyncMock()
+        a._reclaim = AsyncMock()
+        a._flush = AsyncMock(side_effect=AssertionError("flush ran during retry"))
+        a._reconcile_outbox = AsyncMock(
+            side_effect=AssertionError("reconcile ran during retry")
+        )
+        stop = asyncio.Event()
+        task = asyncio.create_task(a.run(stop))
+        for _ in range(100):
+            if a._outbox_retry:
+                break
+            await asyncio.sleep(0)
+        assert list(a._outbox_retry) == [("audio_bursts", b"1-0")]
+        stop.set()
+        await asyncio.sleep(0)
+        assert not task.done()                         # fail-stop during Blob outage
+        blob.fail_seq.clear()                          # persistence recovers during drain
+        await task
+        a._flush.assert_not_awaited()
+        a._reconcile_outbox.assert_not_awaited()
+        assert a._outbox_retry == {}
+        assert con.acked == [b"1-0"]
+
+    asyncio.run(scenario())
+
+
+def test_mixed_retry_survives_ack_failure_during_shutdown(monkeypatch):
+    """ACK failure for a success must not unwind while another payload is sole-copy."""
+    monkeypatch.setattr("archiver.main._OUTBOX_RETRY_SECONDS", 0.001)
+
+    class AckOnceConsumer(FakeConsumer):
+        def __init__(self):
+            super().__init__()
+            self.ack_calls = 0
+
+        async def ack(self, ids, stream_key=""):
+            self.ack_calls += 1
+            if self.ack_calls == 1:
+                raise RuntimeError("temporary Redis ACK failure")
+            await super().ack(ids, stream_key)
+
+    async def scenario():
+        blob = FakeBlob(fail_seq={2})
+        con = AckOnceConsumer()
+        con.read = AsyncMock(return_value=[
+            (b"1-0", _burst(1)), (b"2-0", _burst(2)),
+        ])
+        a = _archiver(blob, con)
+        a._recover_outbox = AsyncMock()
+        a._reclaim = AsyncMock()
+        a._flush = AsyncMock()
+        a._reconcile_outbox = AsyncMock()
+        stop = asyncio.Event()
+        task = asyncio.create_task(a.run(stop))
+
+        for _ in range(100):
+            if a._outbox_retry and con.ack_calls:
+                break
+            await asyncio.sleep(0)
+        # seq 1 reached Blob but its ACK failed; seq 2 failed Blob. Both full
+        # payloads remain fail-stop until the respective intake step completes.
+        assert list(a._outbox_retry) == [
+            ("audio_bursts", b"1-0"),
+            ("audio_bursts", b"2-0"),
+        ]
+        assert not task.done()                         # ACK exception was contained
+        stop.set()
+        blob.fail_seq.clear()
+        await task
+
+        assert a._outbox_retry == {}
+        assert b"2-0" in con.acked
+        assert any("1-0" in name for name in blob.outbox)
+        assert any("2-0" in name for name in blob.outbox)
+
+    asyncio.run(scenario())
+
+
+def test_startup_outbox_listing_failure_retries_without_crash_loop():
+    async def scenario():
+        a = _archiver(FakeBlob(), FakeConsumer())
+        stop = asyncio.Event()
+        attempts = 0
+
+        async def recover():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("temporary LIST outage")
+            stop.set()
+
+        a._recover_outbox = recover
+        a._reclaim = AsyncMock()
+        a._flush = AsyncMock()
+        a._reconcile_outbox = AsyncMock()
+
+        await a.run(stop)
+
+        assert attempts == 2
+
+    asyncio.run(scenario())
+
+
+def test_outbox_mode_uses_short_periodic_reclaim_policy():
+    a = _archiver(FakeBlob(), FakeConsumer())
+    assert a._periodic_reclaim_policy() == (60_000, 60.0)
+
+    a._outbox = False
+    idle_ms, interval_s = a._periodic_reclaim_policy()
+    expected_idle_ms = (a._cfg.batch.max_open_seconds + 600) * 1000
+    assert idle_ms == expected_idle_ms               # legacy still protects open hour buckets
+    assert interval_s == 300.0
+
+
+def test_reclaim_marks_an_explicitly_vetted_main_ring_as_voice_bypass():
+    class MainBypassConsumer(FakeConsumer):
+        def __init__(self):
+            super().__init__()
+            self.reclaim_kwargs = None
+
+        async def reclaim_orphans(self, **kwargs):
+            self.reclaim_kwargs = kwargs
+            return [], 0, []
+
+    cfg = _cfg()
+    cfg.redis.main_bypass_voice = True
+    con = MainBypassConsumer()
+    a = _archiver(FakeBlob(), con, cfg)
+
+    asyncio.run(a._reclaim(a._cfg.skip_origins, min_idle_ms=60_000))
+
+    assert con.reclaim_kwargs["stream_key"] is None
+    assert con.reclaim_kwargs["bypass"] is True
+
+
+def test_trimmed_pending_ref_acked_only_with_matching_durable_outbox(caplog):
+    class ReclaimConsumer(FakeConsumer):
+        async def reclaim_orphans(self, **_kwargs):
+            return [], 2, [b"durable-0", b"lost-0"]
+
+    blob = FakeBlob()
+    blob.write_outbox(
+        origin="prod", device_id="DEV", seq=1, captured_ms=1000,
+        msg_id="durable-0", flac=b"audio", sample_rate=8000, site="S",
+        codec="flac", bypass_voice=False, src_stream="audio_bursts",
+    )
+    con = ReclaimConsumer()
+    a = _archiver(blob, con)
+
+    asyncio.run(a._reclaim(a._cfg.skip_origins, min_idle_ms=60_000))
+
+    assert con.acked == [b"durable-0"]
+    assert b"lost-0" not in con.acked
+    assert "leaving them unacked" in caplog.text
+
+
 def test_intake_skip_origin_acked_without_outbox_write():
     blob = FakeBlob()
     con = FakeConsumer()
@@ -131,6 +342,25 @@ def test_recover_rebuckets_uncompacted_outbox_after_crash():
     rb = a2._batcher.pop_all()
     assert sum(len(b.bursts) for b in rb) == 3      # every un-compacted burst re-bucketed
     assert sum(len(b.outbox_names) for b in rb) == 3
+
+
+def test_recover_forces_bypass_for_legacy_owa_outbox_metadata():
+    cfg = _cfg()
+    cfg.redis.stream_key = "audio_bursts_owa"
+    cfg.redis.main_bypass_voice = True
+    blob = FakeBlob()
+    blob.write_outbox(
+        origin="prod", device_id="OWA-1", seq=1, captured_ms=1000,
+        msg_id="1-0", flac=b"audio", sample_rate=8000, site="Honolulu",
+        codec="flac", bypass_voice=False, src_stream="audio_bursts_owa",
+    )
+    a = _archiver(blob, FakeConsumer(), cfg)
+
+    asyncio.run(a._recover_outbox())
+
+    (bucket,) = a._batcher.pop_all()
+    assert bucket.bypass_voice is True
+    assert bucket.bursts[0].bypass_voice is True
 
 
 def test_persist_fanout_is_concurrency_bounded():
@@ -177,6 +407,27 @@ def test_finalize_deletes_outbox_blobs_on_archive():
     asyncio.run(a._finalize(bucket))                # hour archived -> drop its outbox
     assert blob.outbox == {}                         # transient blobs cleaned up
     assert con.acked == [b"0-0", b"1-0"]             # acked already at intake, not re-acked here
+
+
+def test_failed_hour_commit_keeps_outbox_copy():
+    """Only a successful hourly commit may authorize outbox deletion."""
+    class FailingCommitBlob(FakeBlob):
+        def commit_hour(self, **_kwargs):
+            raise RuntimeError("hour commit failed")
+
+    blob = FailingCommitBlob()
+    a = _archiver(blob, FakeConsumer())
+    burst = _burst(1, src_stream="audio_bursts_owa")
+    burst.codec = "pcm16"
+    burst.flac = b"\x00\x00" * 8
+    burst.bypass_voice = True
+    asyncio.run(a._intake([(b"1-0", burst)], a._cfg.skip_origins))
+    (bucket,) = a._batcher.pop_all()
+
+    with pytest.raises(RuntimeError, match="hour commit failed"):
+        asyncio.run(a._flush([bucket]))
+
+    assert len(blob.outbox) == 1                     # still the durable recovery copy
 
 
 def test_reconcile_rebuckets_only_stale_blobs():

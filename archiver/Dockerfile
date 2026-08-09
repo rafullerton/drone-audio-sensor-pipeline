@@ -1,9 +1,9 @@
 # Hourly audio archiver — long-running Container App (no ingress).
 #
-# Consumes the (post-voice-filter) audio_bursts stream and batches an hour of
+# Consumes audio_bursts in parallel with the voice scorer and batches an hour of
 # FLAC per device into Azure Blob under sim/ or prod/ by origin — the prefixes
-# the Terraform storage lifecycle rules key off. Single replica: the hourly
-# batcher must own the stream so it produces one file per device-hour.
+# the Terraform storage lifecycle rules key off. Steady state is one replica;
+# lease/CAS publication safely merges brief revision overlap.
 FROM python:3.11-slim
 # Security: pull the latest patched base packages (OS-level CVEs).
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
