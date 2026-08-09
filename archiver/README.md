@@ -58,7 +58,10 @@ acked and **never archived**; origins in `AUTO_ENROLL_ORIGINS` (default `gov`)
 are registered into `device_slots` as keyless token slots so they show on the
 admin Registered tab. Manifests are written under a separate `manifests/`
 prefix with their own lifecycle rule (Cool, never archived) so per-hour
-metadata stays online; the Cosmos `audio_catalog` gets one doc per hourly blob.
+metadata stays online. Cosmos `audio_catalog` gets one stable document per
+device/hour and remains the authoritative discovery index for Admin, QST,
+replay, tier-sync, and other readers. A FLAC/manifest that is absent or stale in
+that catalog is not operationally complete, even if its Blob bytes exist.
 
 `ARCHIVER_OUTBOX_ENABLED` defaults to **true**. Every kept burst is staged under
 `outbox/` before its Redis ACK, then removed after its hourly archive commits or
@@ -74,6 +77,40 @@ is held in memory, flush/reconciliation are suspended so a related Blob outage
 cannot crash away the only full payload; startup likewise reclaims Redis PEL
 bodies before scanning a potentially large outbox. A normal SIGTERM is fail-stop:
 shutdown waits and keeps retrying until those payloads reach Blob and are ACKed.
+
+### Blob-source routing (implemented, not deployed)
+
+The stream archiver and the Blob Finalizer share
+`archiver.publisher.ArchivePublisher`. That boundary owns the existing
+packager, schema-v2 Blob lease/revision/manifest commit, SOH embedding, and
+fenced `audio_catalog` upsert, so the two durability adapters cannot introduce
+different reader-facing formats.
+
+Trusted Redis producers may add `archive_mode`:
+
+- `stream` (also the default for missing, unknown, or malformed values) follows
+  the normal outbox and hourly-publication path;
+- `blob_source` may ACK without a stream outbox only when the feature is enabled,
+  the server-stamped source alias is allowlisted, the immutable source identity
+  is structurally valid, and `source_sha256` is a 64-hex digest; and
+- `none` is reserved for an explicitly configured test/discard source.
+
+`blob_source` skip is repository-default off. Terraform cannot enable it unless
+the same alias is handled by an approved active finalizer. Unknown provenance
+therefore creates redundant durability rather than losing the only copy.
+
+In active mode the shared publisher treats the current Cosmos catalog write as
+required. If the fenced upsert fails or no longer corresponds to the current
+manifest revision, the finalizer cannot record that hour complete or ACK its
+queue job; the source ZIP remains recoverable and the same publication retries.
+The finalizer's separate source ledger records orchestration only and is never a
+replacement discovery index. Shadow mode writes only `audio-shadow` and never
+updates production Cosmos.
+
+This redesign has not been deployed. Follow
+[`docs/BLOB_FINALIZER_RUNBOOK.md`](../docs/BLOB_FINALIZER_RUNBOOK.md); deployment
+requires a separate explicit user approval after shadow, cost, migration, and
+rollback evidence are reviewed.
 
 ### Schema-v2 first production rollout
 

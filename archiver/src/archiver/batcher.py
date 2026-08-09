@@ -28,6 +28,12 @@ def _hour_key(bucket_start_s: int, window_seconds: int) -> str:
 class Batcher:
     def __init__(self, cfg) -> None:
         self._window = cfg.batch.window_seconds
+        self._pre_cutover_window = int(
+            getattr(cfg.batch, "pre_cutover_window_seconds", 0) or 0
+        )
+        self._partition_cutover_ms = int(
+            getattr(cfg.batch, "partition_cutover_ms", 0) or 0
+        )
         # Hold a bucket an extra suppression-window past its end before flushing,
         # so a drone detection arriving up to suppression_seconds after a late
         # voice burst has landed in Cosmos before we decide to keep or strip it.
@@ -38,21 +44,50 @@ class Batcher:
         # lost on restart). Measured on the monotonic clock so it can't be skewed by
         # the same bad device timestamps it guards against.
         self._max_open = cfg.batch.max_open_seconds
-        self._buckets: dict[tuple[str, int, bool, str], HourBucket] = {}
+        self._buckets: dict[
+            tuple[str, str, int, int, int, bool, str], HourBucket
+        ] = {}
 
-    def add(self, b: Burst, msg_id: bytes | None = None) -> None:
+    def window_for(self, captured_ms: int) -> int:
+        """Return this stream's proposed window before shared-marker resolution."""
+
+        if (
+            self._partition_cutover_ms
+            and captured_ms < self._partition_cutover_ms
+        ):
+            return self._pre_cutover_window
+        return self._window
+
+    def add(
+        self,
+        b: Burst,
+        msg_id: bytes | None = None,
+        *,
+        window_seconds: int | None = None,
+    ) -> None:
+        window = (
+            self.window_for(b.captured_ms)
+            if window_seconds is None
+            else int(window_seconds)
+        )
+        if window <= 0:
+            raise ValueError("archive partition window must be positive")
         captured_s = b.captured_ms // 1000
-        bucket_start = (captured_s // self._window) * self._window
-        # bypass_voice is part of the key so a bucket's ids all belong to ONE
-        # stream (segments vs audio_bursts) — the flush acks the whole bucket to
-        # the right group, and segment audio never mixes with cascade audio.
-        key = (b.device_id, bucket_start, b.bypass_voice, b.src_stream)
+        bucket_start = (captured_s // window) * window
+        # Origin and sample rate are archive semantics, not incidental metadata.
+        # Mixing either would stamp the whole object with the first burst's origin
+        # and encode later PCM at the wrong clock rate.  bypass_voice/src_stream
+        # likewise keep one bucket on one privacy and ACK path.
+        key = (
+            b.device_id, b.origin, b.sample_rate, bucket_start,
+            window, b.bypass_voice, b.src_stream,
+        )
         bucket = self._buckets.get(key)
         if bucket is None:
             bucket = HourBucket(
                 device_id=b.device_id,
                 origin=b.origin,
-                hour_key=_hour_key(bucket_start, self._window),
+                hour_key=_hour_key(bucket_start, window),
                 opened_monotonic=time.monotonic(),
                 bucket_start=bucket_start,
                 bypass_voice=b.bypass_voice,
@@ -66,7 +101,7 @@ class Batcher:
         mono = time.monotonic()
         due = []
         for key, bucket in list(self._buckets.items()):
-            window_due = now_s >= key[1] + self._window + self._grace
+            window_due = now_s >= key[3] + key[4] + self._grace
             open_too_long = (mono - bucket.opened_monotonic) >= self._max_open
             if window_due or open_too_long:
                 due.append(bucket)

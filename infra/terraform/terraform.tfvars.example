@@ -23,6 +23,93 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 # archiver_skip_origins   = "sim,gov-noarchive"
 # archiver_owa_window_seconds   = 900
 # archiver_owa_max_open_seconds = 1200
+# OWA archive-key migration: hourly before 2026-08-07T10:00:00Z, 15-minute after.
+# archiver_owa_pre_cutover_window_seconds = 3600
+# archiver_owa_partition_cutover_ms        = 1786096800000
+# Receiver source deletion requires every intended detector branch's exact v2
+# analysis receipt. Deploy detectors/validators first, copy each startup
+# `analysis_config_id` after runtime model + actual source-stream selection, then
+# populate the producer ring it serves. Do not paste a guessed or precomputed ID.
+# gov_analysis_config_ids_by_stream = {
+#   audio_bursts     = ["<lowercase-64-hex-id-for-each-intended-quad-branch>"]
+#   audio_bursts_owa = ["<lowercase-64-hex-id-for-each-intended-owa-branch>"]
+# }
+#
+# Blob Finalizer redesign — inert until a separately reviewed/approved rollout.
+# Existing landing accounts remain data-only references; do not add SAS tokens.
+# blob_finalizer_infrastructure_enabled = false
+# blob_finalizer_mode                   = "disabled" # disabled | shadow | active
+# blob_finalizer_image                  = "droneaudioacr.azurecr.us/blob-finalizer@sha256:<digest>"
+# blob_finalizer_grant_acr_pull         = true
+# blob_finalizer_cutover_approved       = false
+# blob_finalizer_managed_source_policy_aliases = [] # import existing account policy first
+# blob_finalizer_external_source_deleters_disabled = false
+# blob_finalizer_source_allowlist       = []
+# blob_finalizer_reconcile_enabled      = true  # authoritative missed-trigger safety net
+# blob_finalizer_eventgrid_enabled      = false # optional duplicate trigger; Gov provider may be unregistered
+# blob_finalizer_reconcile_interval_seconds   = 60
+# blob_finalizer_reconcile_list_page_size     = 100
+# blob_finalizer_reconcile_max_blobs_per_pass = 1000
+# blob_finalizer_reconcile_max_jobs_per_pass  = 100
+# blob_finalizer_reconcile_claim_ttl_seconds  = 300
+# blob_finalizer_reconcile_retry_after_seconds = 21600
+# AWS/backfill catalog-hole policy: preserve hourly history, then match OWA's
+# 15-minute layout from the UTC-hour-aligned 2026-08-07T10:00:00Z cutover.
+# Quad/hold holes remain hourly and never inherit the OWA cutover.
+# blob_finalizer_archive_hole_window_seconds          = 3600
+# blob_finalizer_archive_non_owa_hole_window_seconds  = 3600
+# blob_finalizer_archive_partition_cutover_ms         = 1786096800000
+# blob_finalizer_archive_post_cutover_window_seconds  = 900
+# Legacy gov consumer adoption/cutover. Keep false/empty until the existing
+# worker is imported in disabled mode. Terraform then owns both app images.
+# gov_worker_management_enabled = false
+# gov_blob_consumption_paused    = false
+# gov_source_delete_enabled      = false # explicit legacy-only opt-in; retain raw by default
+# gov_receiver_image = "droneaudioacr.azurecr.us/gov-receiver@sha256:<gate-compatible-digest>"
+# gov_receiver_blob_consume_gate_approved_images = [
+#   "droneaudioacr.azurecr.us/gov-receiver@sha256:<gate-compatible-digest>",
+# ]
+# Required only for active mode. These names match the Redis consumer topology
+# verified on 2026-08-08; review the ceilings against shadow lag measurements
+# before approval. Remove the two Specter rules only when enable_specter=false.
+# blob_finalizer_redis_headroom_rules = [
+#   { admission_stream = "audio_bursts", stream = "audio_bursts", group = "detector", max_pending = 100, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts", stream = "audio_bursts", group = "ast", max_pending = 100, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts", stream = "detection_candidates", group = "validator", max_pending = 64, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts", stream = "detections", group = "tak-publisher", max_pending = 100, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts", stream = "audio_bursts", group = "detector-16k", max_pending = 100, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts", stream = "detection_candidates_16k", group = "validator-specter", max_pending = 64, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts_owa", stream = "audio_bursts_owa", group = "owa", max_pending = 100, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts_owa", stream = "audio_bursts_owa", group = "poe", max_pending = 100, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts_owa", stream = "navi_windows", group = "navi", max_pending = 32, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts_owa", stream = "detections", group = "tak-publisher", max_pending = 100, max_lag_ms = 30000 },
+#   { admission_stream = "audio_bursts_hold", stream = "audio_bursts_hold", group = "archiver", max_pending = 100, max_lag_ms = 30000 },
+# ]
+# blob_finalizer_sources = {
+#   gov = {
+#     account_name   = "govinboundmchmr"
+#     container_name = "inbound"
+#     shadow_copy    = false # known live source: active only, never shadow
+#     generation_protection = "unverified" # active requires reviewed versioning|write_once
+#   }
+#   aws-backfill = {
+#     account_name   = "awsbackfillmchmr"
+#     container_name = "inbound"
+#     shadow_copy    = false # set true only if this is an isolated copied source
+#     generation_protection = "unverified"
+#   }
+#   gov-shadow-copy = {
+#     account_name   = "govshadowcopymchmr" # separate copied source, not live gov
+#     container_name = "inbound-copy"
+#     shadow_copy    = true
+#     generation_protection = "unverified" # acceptable only in isolated shadow
+#   }
+# }
+# archiver_blob_source_skip_enabled     = false
+# archiver_blob_source_allowlist        = []
+# blob_finalizer_shadow_container_name  = "audio-shadow"
+# blob_finalizer_delete_landing_enabled = false
+# blob_finalizer_archive_recovery_enabled = false
 # ingest_auth_token = "<bearer token the phone presents>"  # empty = auth off (dev)
 # ingest_image      = "droneaudioacr.azurecr.us/ingest:v1" # after `az acr build`
 # grant_acr_pull    = true   # set false if you lack role-assignment rights

@@ -16,6 +16,12 @@ Deploys into an **existing** resource group (RG-scoped access to
   external HTTPS ingress on 8080, `/healthz` + `/readyz` probes, KEDA HTTP scale.
 - Primary and OWA `azurerm_container_app` archivers — independent Redis rings,
   explicitly enabled durable outboxes, and separately enforced prefixes.
+- Optional **Blob Finalizer** plane (repository default: fully disabled):
+  existing landing accounts/containers are data-only references and source
+  lifecycle adoption is explicit; a dedicated managed identity writes archives,
+  a no-TTL Cosmos source ledger, private recovery/quarantine containers, and a
+  queue in an otherwise queue-only storage account. Neither raw container has
+  an age-delete lifecycle rule.
 - `azurerm_container_registry` + `azurerm_user_assigned_identity` (+ AcrPull).
 - `azurerm_log_analytics_workspace` — backs the Container Apps environment.
 - `azurerm_storage_account` / `_container` — Standard v2, LRS, TLS1.2, private.
@@ -25,9 +31,9 @@ Deploys into an **existing** resource group (RG-scoped access to
   - **`outbox/` + `outbox-quad/`** → **Cool (1d), never lifecycle-delete**; only the archiver
     removes a staged burst after its corresponding hourly archive commits.
 - `gov_receiver.tf` — `drone-audio-gov-receiver`, the **permanent** gov
-  blob→Redis ingress (SAS-written inbound container → 5 s FLAC bursts; poller
-  gated `gov_poll_enabled`, default true). Blob backend is out-of-band —
-  preserve it.
+  blob→Redis ingress, plus optional import-gated management of the existing
+  `drone-audio-gov-worker`. Terraform owns both apps' image and consumption
+  gates; the landing account/container remain out-of-band and must be preserved.
 - `specter.tf` — the parallel 16 kHz branch (`detector-16k` +
   `validator-specter`), gated `enable_specter` (default **true** so applies
   don't tear it down).
@@ -41,6 +47,10 @@ Deploys into an **existing** resource group (RG-scoped access to
 > are declared, so a plan detects/reconciles attempts to disable
 > `ARCHIVER_OUTBOX_ENABLED=true`, select the wrong Redis stream/outbox prefix,
 > or remove OWA's explicit main-stream voice bypass.
+> The gov receiver/worker migration controls and new Blob Finalizer are stricter:
+> Terraform owns their images and environments. A live-source cutover therefore
+> rolls the reviewed receiver digest and pauses both legacy consumers from the
+> saved plan instead of relying on out-of-band drift.
 > A full
 > plan without apply-time vars shows false
 > destroys on count-gated apps (notably `quarantine_watch_enabled`, default
@@ -99,6 +109,218 @@ unsafe pre-v2 writer. On 2026-08-09 the OWA import, targeted Cool-only outbox
 lifecycle apply, and stopped schema-v2 rollout were completed. The full plan
 also exposed unrelated application/count-variable drift and was deliberately
 not applied; continue to review and apply only the intended saved plan.
+
+## Blob Finalizer infrastructure (disabled; do not deploy yet)
+
+The Blob/drop redesign is represented by `blob_sources.tf` and
+`blob_finalizer.tf`, but its repository defaults are intentionally inert:
+
+```hcl
+blob_finalizer_infrastructure_enabled = false
+blob_finalizer_mode                           = "disabled"
+blob_finalizer_source_allowlist                = []
+blob_finalizer_managed_source_policy_aliases   = []
+blob_finalizer_external_source_deleters_disabled = false
+blob_finalizer_reconcile_enabled                  = true
+blob_finalizer_eventgrid_enabled                  = false
+archiver_blob_source_skip_enabled              = false
+archiver_blob_source_allowlist                 = []
+gov_worker_management_enabled                  = false
+gov_blob_consumption_paused                    = false
+gov_source_delete_enabled                      = false
+```
+
+`blob_finalizer_sources` names existing landing accounts and containers. They
+are `data` references, so Terraform never owns or destroys those raw accounts
+or containers. Enabling infrastructure creates a separate keyless recovery
+account with private `raw-recovery` and `quarantine` containers, a queue-only
+account, a protected `audio-shadow` container, a Cosmos ledger partitioned by
+`/source_key`, a dedicated identity/RBAC set, and a Container App sized by
+default at 2 vCPU / 4 GiB with a 120-second termination grace period.
+`FINALIZER_RAW_DELETE_ENABLED` is hard-coded `false`; there is no age-delete
+action on pending, quarantined, recovery, or shadow data. The queue scaler's
+connection string is limited to the queue-only account; all data access uses
+the finalizer identity.
+
+An ETag is a fence, not a backup: if an unversioned source is overwritten or
+deleted before download, the queued generation is unrecoverable. Every active
+source must therefore declare `generation_protection="versioning"` (Blob
+versioning enabled and no version-deletion policy) or
+`generation_protection="write_once"` (reviewed unique-name producer contract
+plus RBAC/process controls preventing overwrite and deletion). The default
+`unverified` fails active plans. The current live source accounts have not yet
+proven either contract, so that evidence is a deployment prerequisite.
+
+The enabled-by-default reconciliation scanner lists every allowlisted source in
+bounded pages and emits a full immutable `QueueJob`. Cosmos dispatch claims
+suppress repeated scans across replicas and release failed sends for retry.
+Sources attested as `generation_protection="versioning"` are listed with Blob
+versions and deleted generations included, so overwrite protection is actually
+consumed rather than leaving prior versions stranded behind the current name.
+`blob_finalizer_eventgrid_enabled=false` is the safe default while Event Grid is
+unregistered in Gov; when enabled later, its standard `EventGridSchema`
+envelope is only an optional duplicate trigger. Both paths resolve through
+trusted `FINALIZER_SOURCE_CONFIG_JSON` and can never supply arbitrary account
+URLs or aliases.
+
+Do not apply this plane until the redesign's tests, shadow parity, cost evidence,
+and rollback plan have been reviewed and the user explicitly authorizes a
+deployment. The intended staged configuration is:
+
+1. `blob_finalizer_infrastructure_enabled=true`,
+   `blob_finalizer_mode="disabled"`, stream archiver skip false;
+2. import/adopt each source account's singleton lifecycle policy through
+   `blob_finalizer_managed_source_policy_aliases`, review the plan that removes
+   every age-delete rule, and separately disable any external cleanup/deletion
+   path;
+3. configure a Terraform-owned immutable `blob_finalizer_image`
+   (`@sha256:...`) and shadow only an isolated copy under an alias explicitly
+   marked `shadow_copy=true`. The live `govinboundmchmr/inbound` source is
+   rejected in shadow. Keep landing deletion, recovery tiering, and archiver
+   skip false; shadow writes only to `audio-shadow`, reads `audio_catalog` to
+   preserve the authoritative historical partition family, and has no
+   production catalog/SOH or canonical-write role. Configure an explicit
+   `blob_finalizer_archive_hole_window_seconds` and an independent
+   `blob_finalizer_archive_non_owa_hole_window_seconds`; for the reviewed
+   AWS/OWA migration use hourly before `2026-08-07T10:00:00Z` and 15-minute
+   after via the cutover variables shown in `terraform.tfvars.example`, while
+   quad/hold holes remain hourly;
+4. before an active live-gov cutover, adopt/import
+   `drone-audio-gov-worker`, then use Terraform to roll both gov apps to the
+   same approved immutable gate-compatible `gov_receiver_image`. In a separate
+   saved plan set `gov_blob_consumption_paused=true`; this turns off dispatcher
+   poll/dispatch, removes the worker scaler, and forces its replica floor to
+   zero. Verify old revisions and queue leases have drained;
+5. configure `blob_finalizer_redis_headroom_rules` for every current Quad, OWA,
+   hold, voice, candidate, validator, Navi/POE, and detection-sink consumer
+   group (the reviewed topology is shown in `terraform.tfvars.example`), then
+   only after approval set `blob_finalizer_mode="active"` and
+   `blob_finalizer_cutover_approved=true`; and
+6. finally enable archiver skip for a non-empty subset of the finalizer
+   allowlist. Unknown/missing modes continue through stream archival.
+
+After the stateful plane is created/imported, pause it with
+`blob_finalizer_mode="disabled"`; do not flip
+`blob_finalizer_infrastructure_enabled` back to false. `prevent_destroy` will
+block that from removing the recovery account, containers, queue, ledger, or
+identity.
+
+Terraform preconditions reject an enabled mode without a trigger, immutable
+image, managed retention-only policy for every allowlisted source, required
+external-deleter attestation, or a valid source allowlist. Shadow rejects the
+known live gov source and any alias not marked `shadow_copy=true`. Active
+mode rejects any source without a reviewed generation-protection contract.
+Active live-gov mode additionally rejects an unmanaged/unpaused legacy worker
+or a gov image that is not both immutable and explicitly approved. Active mode
+also requires cutover approval and the complete Redis consumer headroom topology.
+Landing deletion/tiering and archiver skip have separate fail-closed gates. At
+runtime, missing groups and Redis probe failures fail closed; raw recovery
+deletion is not exposed as a variable.
+
+Storage lifecycle policy is account-wide and singleton. Enabling a source alias
+therefore adopts the entire policy for that account; it is not an additive rule.
+The declared replacement has one Cool-only rule per configured landing
+container and deliberately has no Archive/delete action. If a source account
+already has a management policy, import it before the first plan. A missing
+import would make Terraform propose a conflicting create and is a hard stop:
+
+```bash
+FINALIZER_TFVARS='<reviewed bootstrap tfvars>'
+test -r "$FINALIZER_TFVARS"
+SOURCE_ACCOUNT_ID='/subscriptions/<sub>/resourceGroups/<source-rg>/providers/Microsoft.Storage/storageAccounts/<source-account>'
+SOURCE_POLICY_ID="$SOURCE_ACCOUNT_ID/managementPolicies/default"
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_management_policy.blob_finalizer_source["<source-account>"]' \
+  "$SOURCE_POLICY_ID"
+```
+
+For an account confirmed to have no policy, a reviewed plan may create the
+retention-only policy. Do not enter shadow mode until that policy change has
+completed and every non-lifecycle deleter for the source has been disabled.
+
+The existing gov worker is import-gated. Adopt it while the finalizer remains
+disabled and legacy consumption remains on; never let Terraform propose a
+second app with the same name:
+
+```bash
+FINALIZER_TFVARS='<reviewed bootstrap tfvars>'
+GOV_WORKER_ID='/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.App/containerApps/drone-audio-gov-worker'
+
+# The bootstrap file sets:
+#   blob_finalizer_mode          = "disabled"
+#   gov_worker_management_enabled = true
+#   gov_blob_consumption_paused  = false
+#   gov_source_delete_enabled    = false
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_container_app.gov_worker[0]' "$GOV_WORKER_ID"
+terraform plan -var-file="$FINALIZER_TFVARS" -out=gov-worker-adoption.tfplan
+terraform show -no-color gov-worker-adoption.tfplan
+```
+
+The adoption plan may reconcile explicitly reviewed in-place fields, but must
+not create, replace, or destroy the worker. `prevent_destroy` intentionally
+makes a later attempt to turn `gov_worker_management_enabled` back off fail.
+After adoption, Terraform owns the worker image, environment, replicas, and
+scaler; secrets remain rotation-managed.
+
+If any finalizer-owned resource already exists out-of-band, import every
+stateful object before the first plan. Use a bootstrap var file with
+`blob_finalizer_infrastructure_enabled=true` and
+`blob_finalizer_mode="disabled"`; keep both allowlists empty and archiver skip
+false. The resource IDs follow these Azure Resource Manager forms (substitute
+the reviewed subscription, resource group, account, and object names):
+
+```bash
+set -euo pipefail
+cd infra/terraform
+FINALIZER_TFVARS='<reviewed bootstrap tfvars>'
+test -r "$FINALIZER_TFVARS"
+
+RECOVERY_ACCOUNT_ID='/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<recovery-account>'
+QUEUE_ACCOUNT_ID='/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<queue-account>'
+COSMOS_CONTAINER_ID='/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.DocumentDB/databaseAccounts/<cosmos>/sqlDatabases/drone/containers/<ledger-container>'
+
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_account.blob_finalizer_recovery[0]' "$RECOVERY_ACCOUNT_ID"
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_container.blob_finalizer_recovery[0]' \
+  "$RECOVERY_ACCOUNT_ID/blobServices/default/containers/raw-recovery"
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_container.blob_finalizer_quarantine[0]' \
+  "$RECOVERY_ACCOUNT_ID/blobServices/default/containers/quarantine"
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_container.blob_finalizer_shadow[0]' \
+  '/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<archive-account>/blobServices/default/containers/audio-shadow'
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_account.blob_finalizer_queue[0]' "$QUEUE_ACCOUNT_ID"
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_queue.blob_finalizer_jobs[0]' \
+  "$QUEUE_ACCOUNT_ID/queueServices/default/queues/blob-finalizer-jobs"
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_cosmosdb_sql_container.blob_source_ledger[0]' "$COSMOS_CONTAINER_ID"
+```
+
+Import the identity and Container App too if operators created them manually;
+do not let a plan propose duplicates. Role assignments require authorization to
+create role assignments. An RG Contributor whose permissions
+exclude `Microsoft.Authorization/*/Write` cannot bootstrap this identity; a
+User Access Administrator (or equivalent) must apply/create and then import the
+assignments. Do not bypass the RBAC resources or substitute account keys for
+audio/Cosmos access. After imports, save and inspect a full plan. It must show
+only the explicitly adopted retention-only source policies, no stateful destroy
+or replacement, no raw age-delete rule, `FINALIZER_MODE=disabled`, and
+`ARCHIVER_BLOB_SOURCE_SKIP_ENABLED=false` on both archivers.
+
+Event Grid is not required when the bounded reconciliation scanner is enabled.
+Keep `blob_finalizer_eventgrid_enabled=false` in the current subscription. Only
+if a later reviewed plan enables the optional duplicate trigger, verify provider
+registration first; a non-`Registered` result then blocks that optional plan and
+is not authorization to register it:
+
+```bash
+az provider show --namespace Microsoft.EventGrid \
+  --query registrationState -o tsv
+```
 
 ## Greenfield only
 
@@ -228,10 +450,13 @@ of why this working copy must not be blindly applied:
 
 - **`drone-audio-tracker`** — Bloodhound track-fusion side-tool; built + rolled
   manually (image `drone-audio-tracker`). No `tracker.tf` by design.
-- **`drone-audio-gov-worker`** — KEDA-scaled gov ingest workers (PR #97); shares
-  the `drone-audio-gov-receiver` image.
 - **`drone-audio-detector-8k`** — Kilo 8k comparison detector (currently parked;
   see docs/GLOSSARY.md).
+
+`drone-audio-gov-worker` is no longer permanently out-of-band: its Terraform
+resource is default-off only to require an explicit import. Once
+`gov_worker_management_enabled=true` is imported, Terraform owns its image,
+environment, replica bounds, and scaler and protects it from destroy.
 
 ## Observe the cost proof
 - Tiers per blob: `az storage blob list --account-name <acct> -c audio --query "[].{n:name,tier:properties.blobTier}" -o table`

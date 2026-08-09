@@ -11,6 +11,11 @@
 
 locals {
   archiver_owa_image = var.archiver_owa_image != "" ? var.archiver_owa_image : (var.archiver_image != "" ? var.archiver_image : var.worker_placeholder_image)
+  archiver_owa_partition_policy_valid = (
+    var.archiver_owa_partition_cutover_ms == 0 ?
+    var.archiver_owa_pre_cutover_window_seconds == 0 :
+    contains([900, 3600], var.archiver_owa_pre_cutover_window_seconds)
+  )
 }
 
 resource "azurerm_container_app" "archiver_owa" {
@@ -90,6 +95,10 @@ resource "azurerm_container_app" "archiver_owa" {
         value = azurerm_storage_container.audio.name
       }
       env {
+        name  = "ARCHIVER_MAX_ARCHIVE_PCM_BYTES"
+        value = tostring(256 * 1024 * 1024)
+      }
+      env {
         name  = "ARCHIVER_SIM_PREFIX"
         value = var.sim_prefix
       }
@@ -110,6 +119,14 @@ resource "azurerm_container_app" "archiver_owa" {
         value = tostring(var.archiver_owa_window_seconds)
       }
       env {
+        name  = "ARCHIVER_PRE_CUTOVER_WINDOW_SECONDS"
+        value = tostring(var.archiver_owa_pre_cutover_window_seconds)
+      }
+      env {
+        name  = "ARCHIVER_PARTITION_CUTOVER_MS"
+        value = tostring(var.archiver_owa_partition_cutover_ms)
+      }
+      env {
         name  = "ARCHIVER_MAX_OPEN_SECONDS"
         value = tostring(var.archiver_owa_max_open_seconds)
       }
@@ -124,6 +141,14 @@ resource "azurerm_container_app" "archiver_owa" {
       env {
         name  = "ARCHIVER_OUTBOX_PREFIX"
         value = var.outbox_prefix
+      }
+      env {
+        name  = "ARCHIVER_BLOB_SOURCE_SKIP_ENABLED"
+        value = tostring(var.archiver_blob_source_skip_enabled)
+      }
+      env {
+        name  = "ARCHIVER_BLOB_SOURCE_ALLOWLIST_JSON"
+        value = local.archiver_blob_source_allowlist_json
       }
       env {
         name  = "ARCHIVER_CATALOG_ENABLED"
@@ -153,6 +178,22 @@ resource "azurerm_container_app" "archiver_owa" {
     precondition {
       condition     = local.archiver_outbox_prefixes_valid
       error_message = "outbox_prefix and archiver_outbox_prefix must be non-empty and distinct; Redis message ids are stream-local."
+    }
+    precondition {
+      condition     = local.archiver_owa_partition_policy_valid
+      error_message = "OWA historical partition routing requires pre-cutover=0 with no cutover, or an explicit 900/3600-second width with a UTC-hour-aligned cutover."
+    }
+    precondition {
+      condition     = local.blob_finalizer_mode_configuration_valid
+      error_message = "Blob Finalizer mode is unsafe: require a trigger, immutable image, retention-only policy, and valid allowlist; shadow accepts only isolated copies, while active also requires generation protection and any live-gov consumers paused on an approved pinned image."
+    }
+    precondition {
+      condition     = local.archiver_blob_source_skip_safe
+      error_message = "Blob-source ACK/skip requires approved active finalization and a non-empty archiver allowlist fully contained in the finalizer allowlist."
+    }
+    precondition {
+      condition     = local.blob_finalizer_queue_lease_valid
+      error_message = "Blob Finalizer queue renewal cadence must be shorter than half its visibility lease."
     }
 
     # Image rollout remains operational/out-of-band. Env is Terraform-owned so

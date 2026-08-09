@@ -1,0 +1,11 @@
+.git/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.coverage
+**/tests/
+docs/
+infra/
+scripts/
+*.tfstate*
+.env

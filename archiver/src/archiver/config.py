@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 
@@ -32,6 +33,22 @@ def _env_bool(name: str, default: bool) -> bool:
     raise ValueError(
         f"ARCHIVER_{name} must be one of true/false, 1/0, yes/no; got {raw!r}"
     )
+
+
+def _env_json_string_set(name: str) -> frozenset[str]:
+    raw = _env(name, "[]")
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"ARCHIVER_{name} must be a JSON string array") from exc
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) or not item.strip() for item in value
+    ):
+        raise ValueError(f"ARCHIVER_{name} must be a JSON string array")
+    normalized = [item.strip() for item in value]
+    if len(normalized) != len(set(normalized)):
+        raise ValueError(f"ARCHIVER_{name} must not contain duplicate aliases")
+    return frozenset(normalized)
 
 
 @dataclass
@@ -138,6 +155,24 @@ class BatchConfig:
     # flushes if held open longer than max_open_seconds (covers low-traffic
     # devices and clean shutdown); set both small to exercise the path in tests.
     window_seconds: int = field(default_factory=lambda: _env_int("WINDOW_SECONDS", 3600))
+    # Historical OWA data before the canonical layout cutover belongs in the
+    # legacy hourly key even when it arrives late through Redis after the live
+    # deployment has moved to 15-minute windows. Both values are zero by
+    # default so non-OWA archivers retain the single-window behavior.
+    pre_cutover_window_seconds: int = field(
+        default_factory=lambda: _env_int("PRE_CUTOVER_WINDOW_SECONDS", 0)
+    )
+    partition_cutover_ms: int = field(
+        default_factory=lambda: _env_int("PARTITION_CUTOVER_MS", 0)
+    )
+    # Hard decoded-PCM ceiling per canonical partition. Publication retains
+    # existing + incoming FLAC while decoding and re-encoding their union, so a
+    # compressed-byte limit alone does not bound process memory.
+    max_archive_pcm_bytes: int = field(
+        default_factory=lambda: _env_int(
+            "MAX_ARCHIVE_PCM_BYTES", 256 * 1024 * 1024
+        )
+    )
     max_open_seconds: int = field(default_factory=lambda: _env_int("MAX_OPEN_SECONDS", 3900))
     flush_check_seconds: float = field(default_factory=lambda: _env_float("FLUSH_CHECK_SECONDS", 30.0))
     # Voice-suppression window: a voice-tagged burst is kept only if a confirmed
@@ -153,6 +188,24 @@ class BatchConfig:
     # during a gate outage.
     voice_fail_closed: bool = field(
         default_factory=lambda: _env("VOICE_FAIL_CLOSED", "true").lower() in {"1", "true", "yes"})
+
+    def __post_init__(self) -> None:
+        if self.window_seconds <= 0:
+            raise ValueError("ARCHIVER_WINDOW_SECONDS must be positive")
+        if self.partition_cutover_ms < 0:
+            raise ValueError("ARCHIVER_PARTITION_CUTOVER_MS cannot be negative")
+        if self.max_archive_pcm_bytes <= 0:
+            raise ValueError("ARCHIVER_MAX_ARCHIVE_PCM_BYTES must be positive")
+        if bool(self.pre_cutover_window_seconds) != bool(self.partition_cutover_ms):
+            raise ValueError(
+                "ARCHIVER_PRE_CUTOVER_WINDOW_SECONDS and "
+                "ARCHIVER_PARTITION_CUTOVER_MS must be configured together"
+            )
+        if self.partition_cutover_ms:
+            if self.pre_cutover_window_seconds <= 0:
+                raise ValueError("pre-cutover archive window must be positive")
+            if self.partition_cutover_ms % 3_600_000:
+                raise ValueError("archive partition cutover must align to a UTC hour")
 
 
 @dataclass
@@ -182,6 +235,22 @@ class Config:
     # prove an hourly commit or make an intentional privacy-policy discard.
     outbox_reconcile_seconds: int = field(
         default_factory=lambda: _env_int("OUTBOX_RECONCILE_SECONDS", 600))
+    # Short-lived proof consumed by gov_receiver before deleting a source ZIP.
+    # Each semantic burst is added only after its deterministic Blob outbox copy
+    # exists. The source's complete set normally arrives within minutes; refresh
+    # the TTL on every member so slow, paced multi-hour recordings remain covered.
+    durability_receipt_prefix: str = field(
+        default_factory=lambda: _env("DURABILITY_RECEIPT_PREFIX", "archive:durable:"))
+    durability_receipt_ttl_seconds: int = field(
+        default_factory=lambda: _env_int("DURABILITY_RECEIPT_TTL_SECONDS", 7200))
+    # Migration interlock for entries already owned by a checksummed, retained
+    # Blob source.  Disabled plus an empty allowlist is the universal-archiver
+    # default.  Routing also validates every entry's immutable generation and
+    # SHA-256; a bad/missing mode always takes the stream/outbox path.
+    blob_source_skip_enabled: bool = field(
+        default_factory=lambda: _env_bool("BLOB_SOURCE_SKIP_ENABLED", False))
+    blob_source_allowlist: frozenset[str] = field(
+        default_factory=lambda: _env_json_string_set("BLOB_SOURCE_ALLOWLIST_JSON"))
     # Origins whose audio is NEVER archived (acked + dropped, no blob/catalog).
     # Simulated data (origin=sim) is skipped by default — the "Sim" source is an
     # archive-prevention flag, not real audio to keep. Comma-separated; detection
@@ -189,3 +258,10 @@ class Config:
     skip_origins: frozenset = field(
         default_factory=lambda: frozenset(
             o.strip() for o in _env("SKIP_ORIGINS", "sim").split(",") if o.strip()))
+
+    def __post_init__(self) -> None:
+        if self.blob_source_skip_enabled and not self.blob_source_allowlist:
+            raise ValueError(
+                "ARCHIVER_BLOB_SOURCE_SKIP_ENABLED requires a non-empty "
+                "ARCHIVER_BLOB_SOURCE_ALLOWLIST_JSON"
+            )

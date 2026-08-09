@@ -9,12 +9,36 @@ normal operation, or after the hourly commit when legacy outbox mode is off.
 from __future__ import annotations
 
 import logging
+import re
 
 import redis.asyncio as aioredis
 
 from .packager import Burst
 
 log = logging.getLogger("archiver.consumer")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _text_field(fields: dict, key: bytes) -> str:
+    value = fields.get(key, b"")
+    if isinstance(value, bytes):
+        return value.decode(errors="replace")
+    return str(value or "")
+
+
+def _source_id_field(fields: dict) -> str:
+    value = _text_field(fields, b"source_id")
+    # Existing stream semantic identities are case-insensitive SHA-256 values;
+    # Blob generation identities contain case-sensitive names/ETags and must be
+    # preserved exactly for operational reconciliation.
+    return value.lower() if _SHA256_RE.fullmatch(value) else value
+
+
+def _optional_int_field(fields: dict, key: bytes) -> int | None:
+    value = fields.get(key)
+    if value in (None, b"", ""):
+        return None
+    return int(value)
 
 
 class StreamConsumer:
@@ -72,6 +96,15 @@ class StreamConsumer:
             site=fields.get(b"site", b"").decode(),
             flac=fields[b"audio"],
             codec=fields.get(b"codec", b"flac").decode(errors="replace"),
+            source_id=_source_id_field(fields),
+            interval_key=_text_field(fields, b"interval_key").lower(),
+            pcm_sha256=_text_field(fields, b"pcm_sha256").lower(),
+            burst_id=_text_field(fields, b"burst_id").lower(),
+            epoch_start_sample=_optional_int_field(fields, b"epoch_start_sample"),
+            timebase_hz=_optional_int_field(fields, b"timebase_hz"),
+            archive_mode=_text_field(fields, b"archive_mode"),
+            source_alias=_text_field(fields, b"source_alias"),
+            source_sha256=_text_field(fields, b"source_sha256").lower(),
             msg_id=msg_id,
             is_voice=(not bypass_voice) and fields.get(b"is_voice", b"0") == b"1",
             voice_score=float(fields.get(b"voice_score", b"0") or b"0"),
@@ -103,6 +136,20 @@ class StreamConsumer:
             except Exception:
                 continue
         return out
+
+    async def record_durability_receipt(
+        self, source_id: str, burst_id: str, *, prefix: str, ttl_seconds: int,
+    ) -> None:
+        """Atomically add one durable burst proof and refresh its source TTL."""
+        assert self._client is not None, "connect() first"
+        if ttl_seconds <= 0:
+            raise ValueError("durability receipt TTL must be positive")
+        pipe = self._client.pipeline(transaction=True)
+        pipe.sadd(f"{prefix}{source_id}", burst_id)
+        pipe.expire(f"{prefix}{source_id}", int(ttl_seconds))
+        result = await pipe.execute()
+        if len(result) != 2 or not result[1]:
+            raise RuntimeError("durability receipt TTL refresh failed")
 
     async def read(self) -> list[tuple[bytes, Burst]]:
         """Return (message_id, Burst) pairs; empty list on idle timeout. When the

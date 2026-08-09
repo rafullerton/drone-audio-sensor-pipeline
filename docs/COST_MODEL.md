@@ -99,6 +99,90 @@ $ are commercial (×1.25 for Gov).
 > read is RBAC-denied on the RG-scoped account, so dollar figures are bottom-up
 > from this rate card, not Cost-Management actuals.
 
+## Blob-source archive redesign — not yet in the live totals
+
+The repository now contains a Blob Finalizer design for durable ZIP/drop input,
+but it is **not deployed** and is not included in the baseline or projection
+tables below. Do not quote savings until shadow/canary measurements are
+collected. The redesign changes transaction shape, not the canonical archive or
+its long-term FLAC capacity:
+
+- an all-historical ZIP performs zero Redis `XADD`s and creates no per-burst
+  stream-archiver outbox objects;
+- a mixed ZIP sends only intervals still inside the 30-minute live window
+  through bounded Redis admission;
+- retained intervals still produce the same hourly FLAC revision, stable
+  manifest, SOH, and one stable Cosmos `audio_catalog` row per device/hour;
+- the source ledger adds Cosmos reads/writes for leases, state transitions,
+  hour/event dispositions, and recovery proof; and
+- the full-fidelity ZIP is retained in restricted recovery storage and tiered
+  to Azure Archive only after verified completion. Raw deletion is not a cost
+lever in the current design.
+
+The release candidate deliberately buys memory safety at the archive boundary:
+the primary archiver moves from 0.5 vCPU/1 GiB to 2 vCPU/4 GiB, matching OWA,
+and an enabled finalizer runs one 2-vCPU/4-GiB replica. Before measured usage,
+the incremental primary envelope is roughly $39/mo idle or $117/mo active at
+the commercial rates above (~$49/$146 with the provisional Gov multiplier).
+The enabled finalizer envelope is roughly $52/mo idle or $156/mo active
+(~$65/$195 Gov). These are ceilings for budgeting, not measured bills; queue
+processing and Container Apps idle billing determine the realized mix. The
+256-MiB decoded-partition bound and 4-GiB containers are data-safety controls,
+not cost-tuning knobs.
+
+Cosmos `audio_catalog` is the authoritative discovery index and must remain
+current. Its fenced upsert is part of active completion, not an optional
+best-effort transaction that may be disabled to save RU. If it fails, the queue
+job remains pending and source storage is retained for retry. Shadow mode never
+writes the production catalog, so shadow RU measurements include only its
+isolated operational ledger, not a fake production availability record.
+
+Model the incremental Blob path from measured quantities rather than assumed
+provider prices:
+
+```text
+monthly finalizer compute
+  = active vCPU-s * Gov vCPU rate + active GiB-s * Gov memory rate
+
+monthly raw recovery capacity
+  = retained compressed source GiB-month * Archive storage rate
+    + pending Hot/Cool source GiB-month * corresponding tier rate
+
+monthly finalizer operations
+  = landing read/list + canonical revision/manifest/lease operations
+    + recovery copy/verify/tier + queue operations + Event Grid delivery
+
+monthly Cosmos delta
+  = source-ledger RU + normalized SOH-history RU
+    + required audio_catalog RU (same logical row count as today)
+
+avoided operations
+  = historical Redis XADD/consumer work
+    + historical per-burst outbox PUT/LIST/GET/DELETE work
+```
+
+Canonical FLAC capacity must not be counted as a saving; the exact same archive
+remains. Raw recovery capacity is additional and cumulative for the approved
+retention period. Duplicate landing plus recovery capacity also overlaps while
+work is pending and before any approved landing deletion.
+
+The Terraform candidate sizes one running finalizer replica at 2 vCPU / 4 GiB
+in shadow/active mode and scales up on queue depth. Before cutover, measure and
+record at least:
+
+- ZIP bytes, expanded PCM bytes, channels, duration, and peak RSS;
+- recent versus historical interval counts and actual Redis XADDs;
+- Blob operations by type, bytes by Hot/Cool/Archive tier, and recovery overlap
+  time;
+- queue/Event Grid operations and worker active vCPU/GiB seconds;
+- ledger, SOH, and catalog request/RU totals including retry injection; and
+- detector/validator/voice lag at the configured maximum admission rate.
+
+Publish monthly and yearly low/expected/high projections from those measured
+values before requesting active cutover. Correctness gates override cost:
+pending, failed, quarantined, and recovery objects have no age-only delete rule,
+and a current catalog row cannot be traded away for lower RU.
+
 The earlier right-sizing
 (detector 2/4→1/2, validator 1/2→0.5/1) still holds per-replica. KEDA adds active
 replicas above the baseline only under burst load.
@@ -197,8 +281,11 @@ rate). The 300-sensor switch point is the *assumption*, not a measured crossover
 Compute is no longer the driver, so the levers shifted:
 1. **Log Analytics ingestion** — 10+ apps at per-burst INFO can be several GB/day;
    the fuzziest and now likely-largest variable line. Trim log verbosity.
-2. **Storage retention** — archive GB scales with fleet × retention; tier/expire
-   aggressively (sim→delete 48h already; tune prod Archive window).
+2. **Storage retention** — archive GB scales with fleet × retention. Existing
+   simulator/canonical policies may be tuned under their approved contracts,
+   but Blob Finalizer pending, failed, quarantined, and recovery sources cannot
+   be age-deleted. Raw recovery retention/deletion requires a separate explicit
+   privacy/cost decision; the current implementation retains it.
 3. **SoH volume → Cosmos + Log Analytics** — SoH @ 60 s ≈ 1,440 reports/day/sensor
    now lands via signed `/v1/soh` on ingest (no IoT Hub units to bump). Lengthen the
    SoH interval to trim Cosmos writes + log lines at large fleets.

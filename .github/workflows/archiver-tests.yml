@@ -4,17 +4,23 @@ on:
   pull_request:
     paths:
       - "archiver/**"
+      - "blob_finalizer/**"
+      - "gov_receiver/**"
       - "scripts/backfill_manifest_soh.py"
       - "ingest/src/ingest/soh_history.py"
       - "infra/terraform/**"
       - ".github/workflows/archiver-tests.yml"
+      - ".github/workflows/build-images.yml"
   push:
     paths:
       - "archiver/**"
+      - "blob_finalizer/**"
+      - "gov_receiver/**"
       - "scripts/backfill_manifest_soh.py"
       - "ingest/src/ingest/soh_history.py"
       - "infra/terraform/**"
       - ".github/workflows/archiver-tests.yml"
+      - ".github/workflows/build-images.yml"
   workflow_dispatch:
 
 jobs:
@@ -26,13 +32,67 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: archiver/requirements.txt
-      - name: Install archiver and test dependencies
-        run: python -m pip install -r archiver/requirements.txt pytest
-      - name: Run archiver regression suite
+          cache-dependency-path: |
+            archiver/requirements.txt
+            blob_finalizer/requirements.txt
+      - name: Install archive-plane and test dependencies
+        run: python -m pip install -r blob_finalizer/requirements.txt pytest
+      - name: Run archive-plane regression suites
         env:
-          PYTHONPATH: archiver/src
-        run: python -m pytest -q archiver/tests
+          PYTHONPATH: .:archiver/src:blob_finalizer/src:gov_receiver
+        run: |
+          python -m pytest -q archiver/tests
+          python -m pytest -q blob_finalizer/tests --ignore=blob_finalizer/tests/integration
+          python -m pytest -q gov_receiver/tests
+
+  redis-azurite:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: blob_finalizer/requirements.txt
+      - name: Install integration dependencies
+        run: python -m pip install -r blob_finalizer/requirements.txt pytest
+      - name: Start Azurite with current SDK API-version compatibility
+        run: >-
+          docker run --rm -d --name blob-finalizer-azurite
+          -p 10000:10000 -p 10001:10001
+          mcr.microsoft.com/azure-storage/azurite:3.33.0
+          azurite --skipApiVersionCheck
+          --blobHost 0.0.0.0 --queueHost 0.0.0.0
+      - name: Wait for Azurite Blob endpoint
+        run: >-
+          timeout 30 bash -c
+          'until curl -s -o /dev/null http://127.0.0.1:10000/devstoreaccount1;
+          do sleep 1; done'
+      - name: Exercise restart and verified recovery with real SDK services
+        env:
+          PYTHONPATH: .:archiver/src:blob_finalizer/src
+          FINALIZER_TEST_AZURITE_CONNECTION_STRING: UseDevelopmentStorage=true
+          FINALIZER_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+        run: >-
+          python -m pytest -q
+          blob_finalizer/tests/integration/test_redis_azurite.py
+
+  finalizer-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the root-context Blob Finalizer image
+        run: docker build -f blob_finalizer/Dockerfile .
 
   terraform:
     runs-on: ubuntu-latest

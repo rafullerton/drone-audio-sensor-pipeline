@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import hashlib
 import io
 import json as jsonlib
 import logging
@@ -58,13 +59,16 @@ import threading
 import time
 import uuid
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlsplit
 
 import numpy as np
 import redis
 import soundfile as sf
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core import MatchConditions
+from azure.core.exceptions import ResourceModifiedError, ResourceNotFoundError
 from azure.storage.blob import ContainerClient
 
 # Module-level ON PURPOSE: a missing/broken geo_site must kill the container at
@@ -72,6 +76,15 @@ from azure.storage.blob import ContainerClient
 # being consumed — 2026-07-08 the owa-geo-v2 image shipped without geo_site.py
 # and the lazy in-function import destroyed the sender's first 19 real packets.
 from geo_site import locate
+from source_contract import (
+    DEFAULT_GROUP_SITE,
+    DEFAULT_GROUP_US,
+    DEFAULT_STATION_LOC,
+    device_fallback,
+    missing_location,
+    parse_start_ms,
+    resolve_site_stream,
+)
 
 log = logging.getLogger("gov_receiver")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -105,6 +118,29 @@ POLL_CONCURRENCY = int(os.environ.get("RECV_POLL_CONCURRENCY", "8"))
 # but does NOT start the blob poller — so uploaded *.zip blobs ACCUMULATE in the
 # container (not consumed/deleted) and can be inspected before we trust ingest.
 POLL_ENABLED = os.environ.get("RECV_POLL_ENABLED", "1").strip().lower() in ("1", "true", "yes")
+
+
+def _strict_env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "true" if default else "false").strip().lower()
+    if raw in {"1", "true", "yes"}:
+        return True
+    if raw in {"0", "false", "no"}:
+        return False
+    raise ValueError(f"{name} must be true/false, 1/0, or yes/no")
+
+
+# Blob consumption is a stronger migration boundary than source deletion. When
+# false, this process must not list, enqueue, dequeue, download, or Redis-publish
+# landing Blob work. The direct HTTP endpoint remains independent and available.
+BLOB_CONSUME_ENABLED = _strict_env_bool("RECV_BLOB_CONSUME_ENABLED", True)
+# Source deletion is a second, independent defense. Cutover sets both gates
+# false before the finalizer is allowed to consume the live landing source.
+# It is fail-closed by default: a repository/image rebuild may publish a packet
+# to Redis, but it cannot destroy the only raw copy without an explicit opt-in.
+DEFAULT_SOURCE_DELETE_ENABLED = False
+SOURCE_DELETE_ENABLED = _strict_env_bool(
+    "RECV_SOURCE_DELETE_ENABLED", DEFAULT_SOURCE_DELETE_ENABLED
+)
 # Ring choice is GEOGRAPHIC (2026-07-04): US stations (50 states + DC) → the
 # QUAD ring (Angels Envy/GANON cascade); OCONUS (foreign, territories, open
 # water) → the OWA ring (Thrifty → detections direct). Unknown location → OWA
@@ -142,10 +178,11 @@ WORKER_CONCURRENCY = int(os.environ.get("RECV_WORKER_CONCURRENCY", "4"))
 # is the dequeue latency floor when traffic is sparse; each check is one cheap
 # HTTP call, so a sub-second tick costs ~nothing and keeps push-like latency.
 WORKER_IDLE_S = float(os.environ.get("RECV_WORKER_IDLE_S", "0.25"))
-# Enqueue-once marker TTL. If a message is still queued when this lapses the
-# dispatcher may enqueue a duplicate — harmless: the second worker finds the
-# blob already deleted and just acks.
-ENQ_MARK_TTL_S = int(os.environ.get("RECV_ENQ_MARK_TTL_S", "3600"))
+# Match Storage Queue's normal seven-day retention window. Workers remove the
+# exact generation marker only after source deletion and queue ACK both succeed.
+# Retained sources keep the marker so the dispatcher cannot immediately replay
+# the same bytes through Redis.
+ENQ_MARK_TTL_S = int(os.environ.get("RECV_ENQ_MARK_TTL_S", "604800"))
 
 _r = redis.from_url(REDIS_URL, decode_responses=False)
 
@@ -164,6 +201,18 @@ def _stat(mapping=None, incr=None) -> None:
         pass
 
 
+def _blob_consumption_allowed(operation: str) -> bool:
+    """Fail closed before any landing Blob or queue operation."""
+
+    if BLOB_CONSUME_ENABLED:
+        return True
+    log.warning(
+        "Blob consumption disabled by RECV_BLOB_CONSUME_ENABLED=false; "
+        "skipping %s", operation,
+    )
+    return False
+
+
 def _flac(samples: np.ndarray, sr: int) -> bytes:
     buf = io.BytesIO()
     sf.write(buf, samples, sr, format="FLAC")
@@ -173,11 +222,11 @@ def _flac(samples: np.ndarray, sr: int) -> bytes:
 # Gov feed group code -> canonical admin site name (admin site.py KNOWN_SITES).
 # The sender's `group` is an opaque code ("HI"); map it to the operator-facing
 # site. Extend as new gov groups/locations come online.
-GROUP_SITE = {"HI": "Honolulu", "SH": "Shaw"}
+GROUP_SITE = dict(DEFAULT_GROUP_SITE)
 # Known groups' US-ness (rings for mapped groups without trusting per-upload
 # GPS): Hawaii → quad; Shaw AFB (South Carolina) → quad. A mapped group NOT
 # listed here falls back to geolocation (see _site_ring_for) rather than OWA.
-GROUP_US = {"HI": True, "SH": True}
+GROUP_US = dict(DEFAULT_GROUP_US)
 
 # Site bucket for any station with no usable position (0/0 or missing) that has
 # no fixed-location override. These are archived only — never detected (see the
@@ -192,22 +241,13 @@ NULL_ISLAND_SITE = "Null Island"
 # wrong country). All are OCONUS → OWA ring. Applied ONLY when the upload's own
 # location is missing/0-0 (see _missing_loc), so a station that starts sending a
 # real GPS fix is never overridden. Add a row as new no-GPS stations come online.
-STATION_LOC = {
-    "MV11A": (30.2851, 35.0111, "Israel"),
-    "MV12A": (29.5779, 47.4335, "Kuwait"),
-    "MV28A": (29.530492, 47.657242, "Kuwait"),
-    "MV30A": (30.121124, 34.786727, "Israel"),
-    "MV32A": (31.425, 36.7241, "Jordan"),
-    "MV35A": (31.522122, 36.54107, "Jordan"),
-}
+STATION_LOC = dict(DEFAULT_STATION_LOC)
 
 
 def _missing_loc(lat, lon) -> bool:
     """True when an upload carries no usable GPS fix: non-numeric, or the 0/0
     null-island sentinel that a station with no lock reports."""
-    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
-        return True
-    return lat == 0 and lon == 0
+    return missing_location(lat, lon)
 
 
 def _site_ring_for(group, lat=None, lon=None) -> tuple[str, str]:
@@ -218,24 +258,16 @@ def _site_ring_for(group, lat=None, lon=None) -> tuple[str, str]:
     Ring: US (50 states + DC) → QUAD_STREAM; OCONUS/water → OWA_STREAM;
     undeterminable (no group knowledge AND no usable location) → OWA + warn.
     """
-    g = str(group or "").strip()
-    if g and g.upper() in GROUP_SITE:
-        site = GROUP_SITE[g.upper()]
-        # GROUP_US wins when set; else geolocate (don't silently default to OWA).
-        us = GROUP_US[g.upper()] if g.upper() in GROUP_US else locate(lat, lon)["us"]
-    elif g:
-        # Unmapped group: geolocate rather than leaking the raw code as the site
-        # label. The group is still preserved in the device_id (GOV-<GROUP>-<hash>).
-        info = locate(lat, lon)
-        site, us = info["site"], info["us"]
-    else:
-        info = locate(lat, lon)
-        site, us = info["site"], info["us"]
-    if us is None:
-        log.warning("ring undeterminable (group=%r, loc=%s) — defaulting to OWA",
-                    g or None, "y" if isinstance(lat, (int, float)) else "n")
-        us = False
-    return site, (QUAD_STREAM if us else OWA_STREAM)
+    return resolve_site_stream(
+        group,
+        lat,
+        lon,
+        locate=locate,
+        quad_stream=QUAD_STREAM,
+        owa_stream=OWA_STREAM,
+        group_site=GROUP_SITE,
+        group_us=GROUP_US,
+    )
 
 
 def _device_fallback(group, lat, lon) -> str:
@@ -245,14 +277,7 @@ def _device_fallback(group, lat, lon) -> str:
     location (2 decimals ≈ 1.1 km, GPS-jitter safe): GOV-<GROUP>-<hash> /
     GOV-<hash>. Senders with identical metadata are genuinely
     indistinguishable and share an id (transport-level trust only)."""
-    import hashlib
-    g = str(group or "").strip().upper()
-    la = f"{lat:.2f}" if isinstance(lat, (int, float)) else ""
-    lo = f"{lon:.2f}" if isinstance(lon, (int, float)) else ""
-    if not (g or la):
-        return "GOV-UNKNOWN"
-    h = hashlib.sha1(f"{g}|{la}|{lo}".encode()).hexdigest()[:6].upper()
-    return f"GOV-{g}-{h}" if g else f"GOV-{h}"
+    return device_fallback(group, lat, lon)
 
 
 def _num_bytes(v) -> bytes:
@@ -264,23 +289,9 @@ def _parse_start_ms(s) -> int | None:
     """Parse the gov feed's capture time to epoch ms, or None if unusable.
 
     The sender does NOT send `captured_ms`; it sends `start_time` as a UTC string
-    'YYYY-MM-DD HH:MM:SS[.fraction]' (RedVox/ENSCO). strptime's %f caps at 6
-    fractional digits and the feed sends more, so split on '.' and add the
-    fractional seconds as a float (sub-ms here — the whole seconds carry it)."""
-    if not isinstance(s, str) or not s.strip():
-        return None
-    date_part, _, frac = s.strip().replace("T", " ").partition(".")
-    try:
-        dt = datetime.strptime(date_part, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-    except ValueError:
-        return None
-    ms = int(dt.timestamp() * 1000)
-    if frac:
-        try:
-            ms += int(float("0." + frac) * 1000)
-        except ValueError:
-            pass
-    return ms
+    'YYYY-MM-DD HH:MM:SS[.fraction]' (RedVox/ENSCO). The shared Blob-adapter
+    contract accepts the feed's arbitrary fractional precision."""
+    return parse_start_ms(s)
 
 
 def _xadd(*, stream, device_id, seq, sr, captured_ms, audio, site, origin, transport,
@@ -487,12 +498,22 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
 
 
 # ---- SAS path: poll the gov blob, download, process, delete -----------------
-def _process_zip(cc, name: str, up_ms: int) -> None:
+def _process_zip(
+    cc,
+    name: str,
+    up_ms: int,
+    *,
+    etag: str = "",
+    version_id: str = "",
+) -> None:
     """Download → handle → (park in quarantine container on error) → delete. Runs in a worker
     thread; handle()/Redis/soundfile are all thread-safe. NEVER destroys a packet a
     bug couldn't process (the 2026-07-08 lesson: delete-in-finally ate 19 packets)."""
+    if not _blob_consumption_allowed("poll source processing"):
+        return
     try:
-        data = cc.download_blob(name).readall()
+        source = _QueuedSource(name, up_ms, etag, version_id)
+        data, source = _download_queued_source(cc, source)
     except Exception as e:  # noqa: BLE001 — list/download race; just retry next pass
         log.warning("download %s failed: %s — retry next pass", name, e)
         return
@@ -507,13 +528,12 @@ def _process_zip(cc, name: str, up_ms: int) -> None:
         except Exception:  # noqa: BLE001 — even quarantine failed: leave original for retry
             log.error("SAS zip %s failed AND quarantine failed — left in place", name)
             return
-    try:
-        cc.delete_blob(name)  # consume
-    except Exception as e:  # noqa: BLE001
-        log.warning("delete %s failed: %s", name, e)
+    _delete_queued_source(cc, source)
 
 
 def poll_blob() -> None:
+    if not _blob_consumption_allowed("landing-container polling"):
+        return
     cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
     log.info("SAS path: polling %s/%s every %.0fs (concurrency=%d)",
              ACCOUNT, CONTAINER, POLL_S, POLL_CONCURRENCY)
@@ -535,11 +555,19 @@ def poll_blob() -> None:
                 _stat(mapping={"inbound_backlog": len(blobs)})
                 if blobs:
                     futs = []
-                    for name, lm in blobs:
+                    for source in blobs:
                         if _stop_poll.is_set():
                             break  # graceful: stop taking new work, let in-flight finish
+                        name, lm = source.name, source.last_modified
                         up_ms = int(lm.timestamp() * 1000) if lm else int(time.time() * 1000)
-                        futs.append(pool.submit(_process_zip, cc, name, up_ms))
+                        futs.append(pool.submit(
+                            _process_zip,
+                            cc,
+                            name,
+                            up_ms,
+                            etag=source.etag,
+                            version_id=source.version_id,
+                        ))
                     concurrent.futures.wait(futs)
                     if not _stop_poll.is_set():
                         continue  # drain hard: re-list immediately instead of sleeping
@@ -571,8 +599,56 @@ def _park_quarantine(name: str, data: bytes) -> None:
     _qcc.upload_blob(name, data, overwrite=True)
 
 
+@dataclass(frozen=True)
+class _DeleteResult:
+    settle: bool
+    marker_releasable: bool
 
-def _list_root_zips(cc):
+    def __bool__(self) -> bool:
+        return self.settle
+
+
+def _delete_source(
+    cc, name: str, *, etag: str = "", version_id: str = ""
+) -> _DeleteResult:
+    """Delete only when the migration gate permits it.
+
+    ``True`` means the caller may settle its queue work: either the exact source
+    was deleted, or retention was intentionally selected. A real delete error
+    returns ``False`` so queue work remains retryable.
+    """
+    if not SOURCE_DELETE_ENABLED:
+        log.info("retaining landing source for Blob Finalizer: %s", name)
+        return _DeleteResult(settle=True, marker_releasable=False)
+    kwargs = {}
+    if etag:
+        kwargs.update(etag=etag, match_condition=MatchConditions.IfNotModified)
+    if version_id:
+        kwargs["version_id"] = version_id
+    try:
+        cc.delete_blob(name, **kwargs)
+        return _DeleteResult(settle=True, marker_releasable=True)
+    except (ResourceModifiedError, ResourceNotFoundError):
+        # The queued generation is already absent. A same-name replacement is
+        # left untouched and receives its own generation marker/job.
+        return _DeleteResult(settle=True, marker_releasable=False)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("delete %s failed: %s", name, exc)
+        return _DeleteResult(settle=False, marker_releasable=False)
+
+
+
+@dataclass(frozen=True)
+class _ListedSource:
+    """One generation observed by the landing-container listing."""
+
+    name: str
+    last_modified: datetime | None
+    etag: str
+    version_id: str
+
+
+def _list_root_zips(cc) -> list[_ListedSource]:
     """Shallow-list ONLY root-level *.zip blobs. Azure listing is prefix-
     inclusive, so a flat list_blobs() enumerates the whole container — including
     the tens of thousands of retained held/ zips — turning a "cheap" pass into a
@@ -586,14 +662,83 @@ def _list_root_zips(cc):
         if isinstance(b, BlobPrefix):
             continue                      # held/, failed/ — skipped server-side
         if b.name.lower().endswith(".zip"):
-            out.append((b.name, b.last_modified))
-    out.sort(key=lambda t: t[1] or datetime.min.replace(tzinfo=timezone.utc))
+            out.append(_ListedSource(
+                name=b.name,
+                last_modified=b.last_modified,
+                etag=str(getattr(b, "etag", "") or ""),
+                version_id=str(getattr(b, "version_id", "") or ""),
+            ))
+    out.sort(key=lambda source: (
+        source.last_modified or datetime.min.replace(tzinfo=timezone.utc),
+        source.name,
+    ))
     return out
+
+
+def _source_marker(source: _ListedSource) -> bytes:
+    """Redis marker scoped to an immutable blob generation, not just its name."""
+
+    material = "\0".join((
+        "blob-generation-v1", source.name, source.etag, source.version_id,
+    )).encode()
+    return f"gov:enq:{hashlib.sha256(material).hexdigest()}".encode()
+
+
+@dataclass(frozen=True)
+class _QueuedSource:
+    """One exact source generation carried by a queue message."""
+
+    name: str
+    up_ms: int
+    etag: str = ""
+    version_id: str = ""
+
+    @property
+    def marker(self) -> bytes | None:
+        if not self.etag and not self.version_id:
+            return None
+        return _source_marker(_ListedSource(
+            name=self.name,
+            last_modified=None,
+            etag=self.etag,
+            version_id=self.version_id,
+        ))
+
+
+def _enqueue_source(qc, source: _ListedSource) -> bool:
+    """Enqueue an immutable source once; roll back the marker if send fails."""
+
+    if not _blob_consumption_allowed("source enqueue"):
+        return False
+    if not source.etag and not source.version_id:
+        raise ValueError(
+            f"listing for {source.name!r} has no ETag or version ID; refusing mutable job"
+        )
+    marker = _source_marker(source)
+    if not _r.set(marker, b"1", nx=True, ex=ENQ_MARK_TTL_S):
+        return False
+    up_ms = (
+        int(source.last_modified.timestamp() * 1000)
+        if source.last_modified else int(time.time() * 1000)
+    )
+    try:
+        qc.send_message(jsonlib.dumps({
+            "blob": source.name,
+            "up_ms": up_ms,
+            "etag": source.etag,
+            "version_id": source.version_id,
+        }))
+    except Exception:
+        _r.delete(marker)
+        raise
+    return True
 
 def dispatch_loop() -> None:
     """ONE replica: list the container, enqueue each new blob name exactly once.
     No download, no processing — a list pass is milliseconds, so discovery
     latency is ~POLL_S while the heavy work scales horizontally in workers."""
+    if not _blob_consumption_allowed("landing-container dispatch"):
+        return
     qc = _queue_client()
     cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
     log.info("dispatcher: %s/%s -> queue %r every %.0fs", ACCOUNT, CONTAINER, QUEUE_NAME, POLL_S)
@@ -611,13 +756,12 @@ def dispatch_loop() -> None:
             _stat(mapping={"inbound_backlog": len(blobs),
                            "list_ms": int((time.time() - t_list) * 1000)})
             enq = 0
-            for name, lm in blobs:
+            for source in blobs:
                 if _stop_poll.is_set():
                     break
-                # SETNX marker = enqueue-once across passes AND restarts.
-                if _r.set(f"gov:enq:{name}".encode(), b"1", nx=True, ex=ENQ_MARK_TTL_S):
-                    up_ms = int(lm.timestamp() * 1000) if lm else int(time.time() * 1000)
-                    qc.send_message(jsonlib.dumps({"blob": name, "up_ms": up_ms}))
+                # The marker and queue payload both identify the exact generation.
+                # A replacement under the same name therefore gets its own job.
+                if _enqueue_source(qc, source):
                     enq += 1
             if enq:
                 log.info("dispatcher: enqueued %d new blob(s)", enq)
@@ -627,8 +771,8 @@ def dispatch_loop() -> None:
     log.info("dispatcher stopped (SIGTERM)")
 
 
-def _msg_blob(content) -> tuple[str, int]:
-    """Queue message -> (blob_name, upload_ms). Accepts our dispatcher JSON, a
+def _msg_blob(content) -> _QueuedSource:
+    """Queue message -> exact source generation. Accepts dispatcher JSON, a
     bare blob name, or an Event Grid BlobCreated event (raw or base64) so a
     future Event Grid subscription can feed the SAME queue unchanged."""
     now_ms = int(time.time() * 1000)
@@ -648,39 +792,124 @@ def _msg_blob(content) -> tuple[str, int]:
                 pass
     if isinstance(j, dict):
         if "blob" in j:  # dispatcher format
-            return str(j["blob"]), int(j.get("up_ms") or now_ms)
+            return _QueuedSource(
+                str(j["blob"]),
+                int(j.get("up_ms") or now_ms),
+                str(j.get("etag") or ""),
+                str(j.get("version_id") or ""),
+            )
         data = j.get("data") or {}
         url = data.get("url") or ""
         if url and f"/{CONTAINER}/" in url:  # Event Grid BlobCreated
-            return url.split(f"/{CONTAINER}/", 1)[1], now_ms
-    return text, now_ms
+            path = unquote(urlsplit(url).path)
+            return _QueuedSource(
+                path.split(f"/{CONTAINER}/", 1)[1],
+                now_ms,
+                str(data.get("eTag") or data.get("etag") or ""),
+                str(data.get("versionId") or data.get("version_id") or ""),
+            )
+    return _QueuedSource(text, now_ms)
+
+
+def _ack_message(qc, msg, source: _QueuedSource, *, release_marker: bool) -> None:
+    """ACK first; only then release the exact successfully consumed marker."""
+
+    qc.delete_message(msg)
+    if release_marker and source.marker is not None:
+        _r.delete(source.marker)
+
+
+def _download_queued_source(cc, source: _QueuedSource) -> tuple[bytes, _QueuedSource]:
+    """Download one generation and bind legacy name-only work to its response.
+
+    Old queue messages contain only a blob name. Azure's downloader properties
+    identify the generation that supplied the bytes; carrying that ETag/version
+    into the subsequent delete prevents a same-name replacement from being
+    removed after the old bytes have already been processed.
+    """
+    kwargs = {}
+    if source.etag:
+        kwargs.update(
+            etag=source.etag,
+            match_condition=MatchConditions.IfNotModified,
+        )
+    if source.version_id:
+        kwargs["version_id"] = source.version_id
+    downloader = cc.download_blob(source.name, **kwargs)
+    data = downloader.readall()
+    properties = getattr(downloader, "properties", None)
+
+    def property_value(*names: str) -> str:
+        for key in names:
+            if isinstance(properties, dict):
+                value = properties.get(key)
+            else:
+                value = getattr(properties, key, None)
+            if value:
+                return str(value)
+        return ""
+
+    return data, _QueuedSource(
+        name=source.name,
+        up_ms=source.up_ms,
+        etag=source.etag or property_value("etag", "eTag"),
+        version_id=source.version_id or property_value("version_id", "versionId"),
+    )
+
+
+def _delete_queued_source(cc, source: _QueuedSource) -> _DeleteResult:
+    """Generation-fenced queue deletion; retention mode performs no delete."""
+    if SOURCE_DELETE_ENABLED and not source.etag and not source.version_id:
+        log.error(
+            "refusing unfenced landing delete for %s: download returned no generation",
+            source.name,
+        )
+        return _DeleteResult(settle=False, marker_releasable=False)
+    return _delete_source(
+        cc, source.name, etag=source.etag, version_id=source.version_id
+    )
 
 
 def _work_one(qc, cc, msg) -> None:
     """Process one queue message: download -> handle -> delete blob -> ack.
     Retries ride the visibility timeout; repeated failures park the blob under
     failed/ (never destroy a packet a bug couldn't process)."""
-    name, up_ms = _msg_blob(msg.content)
+    if not _blob_consumption_allowed("queue message processing"):
+        return
+    message_source = _msg_blob(msg.content)
+    source = message_source
+    name, up_ms = source.name, source.up_ms
     if not name or not name.lower().endswith(".zip") or name.startswith("failed/"):
-        qc.delete_message(msg)
+        _ack_message(qc, msg, source, release_marker=False)
         return
     if (msg.dequeue_count or 0) > MAX_DEQUEUE:
         try:  # poison: park what's left, then drop the message
-            data = cc.download_blob(name).readall()
+            data, source = _download_queued_source(cc, source)
             _park_quarantine(name, data)
-            cc.delete_blob(name)
+            delete_result = _delete_queued_source(cc, source)
+            if not delete_result:
+                return
             log.error("POISON %s after %d attempts — parked in quarantine/",
                       name, msg.dequeue_count)
             _stat(mapping={"last_fail_ms": int(time.time() * 1000),
                            "last_fail_blob": name}, incr={"zips_failed": 1})
-        except Exception:  # noqa: BLE001 — blob already gone or unreachable
-            pass
-        qc.delete_message(msg)
+        except (ResourceModifiedError, ResourceNotFoundError):
+            _ack_message(qc, msg, message_source, release_marker=False)
+            return
+        except Exception as exc:  # noqa: BLE001 — retain work for retry
+            log.error("poison quarantine failed for %s — retry: %s", name, exc)
+            return
+        _ack_message(
+            qc, msg, message_source,
+            release_marker=delete_result.marker_releasable,
+        )
         return
     try:
-        data = cc.download_blob(name).readall()
-    except ResourceNotFoundError:
-        qc.delete_message(msg)   # a peer already consumed it (duplicate message)
+        data, source = _download_queued_source(cc, source)
+    except (ResourceModifiedError, ResourceNotFoundError):
+        # A peer consumed this exact generation or the name now identifies a
+        # replacement. The replacement has its own marker and remains intact.
+        _ack_message(qc, msg, message_source, release_marker=False)
         return
     except Exception as e:  # noqa: BLE001 — transient: retry via visibility timeout
         log.warning("download %s failed: %s — retry after visibility", name, e)
@@ -690,24 +919,32 @@ def _work_one(qc, cc, msg) -> None:
     except Exception as e:  # noqa: BLE001
         try:
             _park_quarantine(name, data)
-            cc.delete_blob(name)
+            delete_result = _delete_queued_source(cc, source)
+            if not delete_result:
+                return
             log.error("zip %s FAILED (%s) — parked in quarantine/, not ingested", name, e)
             _stat(mapping={"last_fail_ms": int(time.time() * 1000),
                            "last_fail_blob": name}, incr={"zips_failed": 1})
-            qc.delete_message(msg)
+            _ack_message(
+                qc, msg, message_source,
+                release_marker=delete_result.marker_releasable,
+            )
         except Exception:  # noqa: BLE001 — quarantine failed too: retry via visibility
             log.error("zip %s failed AND quarantine failed — retry after visibility", name)
         return
-    try:
-        cc.delete_blob(name)     # consume
-    except Exception as e:  # noqa: BLE001
-        log.warning("delete %s failed: %s", name, e)
-    qc.delete_message(msg)
+    delete_result = _delete_queued_source(cc, source)
+    if delete_result:
+        _ack_message(
+            qc, msg, message_source,
+            release_marker=delete_result.marker_releasable,
+        )
 
 
 def worker_loop() -> None:
     """KEDA-scaled replicas: drain the queue concurrently. Visibility timeouts
     make multi-replica dequeue safe — a message is owned or it isn't."""
+    if not _blob_consumption_allowed("queue worker dequeue"):
+        return
     qc = _queue_client()
     cc = ContainerClient(account_url=BLOB_HOST, container_name=CONTAINER, credential=ACCOUNT_KEY)
     me = os.environ.get("HOSTNAME", f"worker-{uuid.uuid4().hex[:6]}")
@@ -791,12 +1028,12 @@ if __name__ == "__main__":
         worker_loop()
     else:
         bg_thread = None
-        if POLL_ENABLED:
+        if POLL_ENABLED and BLOB_CONSUME_ENABLED:
             target = dispatch_loop if MODE == "dispatch" else poll_blob
             bg_thread = threading.Thread(target=target, daemon=True)
             bg_thread.start()
         else:
-            log.warning("SAS/blob poller DISABLED (RECV_POLL_ENABLED=0) — *.zip blobs "
+            log.warning("SAS/blob consumer DISABLED — *.zip blobs "
                         "will accumulate in %s/%s for inspection; DIRECT path still serves",
                         ACCOUNT, CONTAINER)
         serve_http()                     # blocks until SIGTERM shuts it down

@@ -18,15 +18,18 @@ import asyncio
 import logging
 import signal
 
-from .batcher import Batcher
+from .batcher import Batcher, _hour_key
 from .blobstore import BlobStore
 from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
-from .packager import Burst, HourBucket, package
-from .soh import attach_soh
+from .packager import Burst, HourBucket, SemanticBurstIdentityError
+from .publisher import ArchivePublisher
+from .routing import ArchiveRoute, archive_route
 
 log = logging.getLogger("archiver")
+
+_PARTITION_WINDOW_CACHE_MAX = 4096
 
 _OUTBOX_RETRY_SECONDS = 1.0
 _OUTBOX_RECLAIM_IDLE_MS = 60_000
@@ -39,8 +42,10 @@ class Archiver:
         self._cfg = cfg
         self._consumer = StreamConsumer(cfg)
         self._batcher = Batcher(cfg)
+        self._partition_windows: dict[tuple[str, str, str], int] = {}
         self._blob = BlobStore(cfg)
         self._catalog = AudioCatalog(cfg)
+        self._publisher = ArchivePublisher(cfg, self._blob, self._catalog)
         # Durable pre-ACK outbox: when on, each read burst is persisted to blob
         # BEFORE it is acked, and a device-hour's outbox blobs are deleted once its
         # hourly FLAC is archived — so a restart before flush recovers from blob, not
@@ -51,11 +56,56 @@ class Archiver:
         # first await inside run(). See _intake.
         self._persist_sem = asyncio.Semaphore(cfg.outbox_write_concurrency)
         self._reconcile_interval = cfg.outbox_reconcile_seconds
+        self._receipt_prefix = cfg.durability_receipt_prefix
+        self._receipt_ttl = cfg.durability_receipt_ttl_seconds
         # A failed outbox write or post-write Redis ACK must not wait for the
         # hourly PEL sweep. Retain the complete burst and stop reading new batches
         # until both steps finish; this retries promptly and bounds memory to the
         # batch already read from Redis.
         self._outbox_retry: dict[tuple[str, bytes], tuple[bytes, Burst]] = {}
+
+    def _archive_route(self, burst: Burst, discard_origins) -> ArchiveRoute:
+        # Preserve the long-standing explicit origin discard (currently sim).
+        # ``archive_mode=none`` cannot expand that set from inside a message.
+        if burst.origin in discard_origins:
+            return ArchiveRoute.NONE
+        return archive_route(
+            burst.archive_mode,
+            origin=burst.origin,
+            source_alias=burst.source_alias,
+            source_id=burst.source_id,
+            source_sha256=burst.source_sha256,
+            blob_source_skip_enabled=self._cfg.blob_source_skip_enabled,
+            blob_source_allowlist=self._cfg.blob_source_allowlist,
+            discard_origins=discard_origins,
+        )
+
+    async def _archive_window(self, burst: Burst) -> int:
+        """Resolve one immutable origin/device/clock-hour layout before batching."""
+
+        captured_s = burst.captured_ms // 1000
+        clock_start_s = (captured_s // 3600) * 3600
+        clock_hour_key = _hour_key(clock_start_s, 3600)
+        cache_key = (burst.origin, burst.device_id, clock_hour_key)
+        cached = self._partition_windows.get(cache_key)
+        if cached is not None:
+            # Refresh insertion order without depending on OrderedDict; tests
+            # and lightweight adapters may provide an ordinary mapping.
+            self._partition_windows.pop(cache_key, None)
+            self._partition_windows[cache_key] = cached
+            return cached
+        proposed = self._batcher.window_for(burst.captured_ms)
+        winner = await asyncio.to_thread(
+            self._publisher.resolve_partition_window,
+            origin=burst.origin,
+            device_id=burst.device_id,
+            clock_hour_key=clock_hour_key,
+            proposed_window=proposed,
+        )
+        self._partition_windows[cache_key] = winner
+        while len(self._partition_windows) > _PARTITION_WINDOW_CACHE_MAX:
+            del self._partition_windows[next(iter(self._partition_windows))]
+        return winner
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -63,24 +113,13 @@ class Archiver:
         await asyncio.to_thread(self._blob.connect)
         await asyncio.to_thread(self._catalog.connect)
         log.info(
-            "archiver up: window=%ss container=%s",
+            "archiver up: window=%ss pre_cutover_window=%ss "
+            "partition_cutover_ms=%s container=%s",
             self._cfg.batch.window_seconds,
+            self._cfg.batch.pre_cutover_window_seconds,
+            self._cfg.batch.partition_cutover_ms,
             self._cfg.blob.container,
         )
-
-    def _enrich_soh(self, manifest: dict) -> dict:
-        """Best-effort: embed the hour's SoH (a ``sensor_info`` header + every
-        heartbeat under ``soh_records``) into the manifest so an archived hour is
-        self-describing. Disabled (or catalog off) => manifest unchanged. Runs the
-        Cosmos range read inline (sync SDK); the caller drives it via to_thread."""
-        if not self._cfg.catalog.soh_embed_enabled:
-            return manifest
-        records = self._catalog.read_soh_window(
-            manifest.get("device_id"),
-            manifest.get("first_captured_ms"),
-            manifest.get("last_captured_ms"),
-        )
-        return attach_soh(manifest, records)
 
     def _strip_voice(self, bucket: HourBucket) -> int:
         """Drop voice-tagged bursts that have NO confirmed detection within the
@@ -152,56 +191,35 @@ class Archiver:
                          bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
                          stripped, len(bucket.msg_ids))
                 continue
-            flac, manifest = await asyncio.to_thread(package, bucket)
-            # The blob store holds a renewable per-hour lease across read + merge +
-            # SoH enrichment + publication.  Its immutable FLAC revision is made
-            # visible by one conditional manifest-pointer write, so overlapping
-            # Container App revisions cannot last-writer-wins an hour and a retry
-            # after a partial write cannot concatenate the same burst twice.
-            def _index_committed(commit) -> None:
-                # This observer runs inside BlobStore's per-hour lease. If two
-                # replicas overlap, their stable Cosmos row therefore advances in
-                # the same order as the manifest pointer instead of an older,
-                # slower completion overwriting the newer union revision.
-                transaction_id = (
-                    (commit.manifest.get("_archive_commit") or {}).get("transaction_id")
+            # Both Redis and durable-Blob adapters call this exact publication
+            # boundary. It owns packaging, schema-v2 lease/CAS commit, SoH shape,
+            # catalog fencing, and enrollment; adapter cleanup stays below.
+            try:
+                commit = await asyncio.to_thread(self._publisher.publish_hour, bucket)
+            except SemanticBurstIdentityError as exc:
+                # Preserve every durable outbox object for operator/finalizer
+                # reconciliation, but do not let one ambiguous overlap prevent
+                # unrelated device-hours from flushing.  The periodic outbox
+                # sweep will rediscover this bucket; no source audio is deleted.
+                log.critical(
+                    "archive semantic conflict for %s %s: %s; outbox retained",
+                    bucket.origin, f"{bucket.device_id}/{bucket.hour_key}", exc,
                 )
-
-                def _still_current() -> bool:
-                    return bool(transaction_id) and self._blob.is_current_commit(
-                        origin=bucket.origin,
-                        device_id=bucket.device_id,
-                        hour_key=bucket.hour_key,
-                        transaction_id=transaction_id,
-                    )
-
-                self._catalog.upsert(
-                    commit.manifest,
-                    blob_path=commit.blob_path,
-                    catalog_id_path=commit.catalog_id_path,
-                    origin=bucket.origin,
-                    flac_tier=self._blob.upload_tier_for(bucket.origin),
-                    size_bytes=len(commit.flac),
-                    is_current=_still_current,
+                continue
+            except Exception as exc:  # noqa: BLE001 -- isolate durable device-hours
+                # Catalog, partition-fence, Blob lease/CAS, and rehydration
+                # failures are retryable from the retained outbox/PEL. One bad
+                # historical hour must not crash-loop the process and starve
+                # unrelated devices whose buckets are already due.
+                log.error(
+                    "archive publication failed for %s %s: %s; durable input retained",
+                    bucket.origin,
+                    f"{bucket.device_id}/{bucket.hour_key}",
+                    exc,
+                    exc_info=True,
                 )
-
-            commit = await asyncio.to_thread(
-                self._blob.commit_hour,
-                origin=bucket.origin,
-                device_id=bucket.device_id,
-                hour_key=bucket.hour_key,
-                flac=flac,
-                manifest=manifest,
-                site=bucket.site,
-                enrich=self._enrich_soh,
-                on_committed=_index_committed,
-            )
+                continue
             flac, manifest = commit.flac, commit.manifest
-            # Auto-enroll token feeders (gov blob) as known devices on first sight.
-            await asyncio.to_thread(
-                self._catalog.enroll_token_device,
-                bucket.device_id, bucket.origin, bucket.site,
-            )
             await self._finalize(bucket)
             log.info(
                 "flushed %s %s: %d bursts (%d voice stripped) -> %d B, %d SoH (acked %d)",
@@ -229,16 +247,26 @@ class Archiver:
         if not self._outbox:
             skipped = []
             for msg_id, burst in pairs:
-                if burst.origin in skip:
+                if self._archive_route(burst, skip) is not ArchiveRoute.STREAM:
                     skipped.append(msg_id)  # ack + drop: never archived (e.g. sim load test)
                 else:
-                    self._batcher.add(burst, msg_id)
+                    try:
+                        window = await self._archive_window(burst)
+                    except Exception as exc:  # noqa: BLE001 -- leave this PEL row pending
+                        log.error(
+                            "archive layout unresolved for %s/%s: %s; Redis entry retained",
+                            burst.origin,
+                            burst.device_id,
+                            exc,
+                        )
+                        continue
+                    self._batcher.add(burst, msg_id, window_seconds=window)
             return skipped
 
         ack_by_stream: dict[str, list] = {}
         keep = []
         for msg_id, burst in pairs:
-            if burst.origin in skip:
+            if self._archive_route(burst, skip) is not ArchiveRoute.STREAM:
                 ack_by_stream.setdefault(burst.src_stream, []).append(msg_id)
             else:
                 keep.append((msg_id, burst))
@@ -250,8 +278,25 @@ class Archiver:
                     self._blob.write_outbox, origin=burst.origin, device_id=burst.device_id,
                     seq=burst.seq, captured_ms=burst.captured_ms, msg_id=mid, flac=burst.flac,
                     sample_rate=burst.sample_rate, site=burst.site, codec=burst.codec,
-                    bypass_voice=burst.bypass_voice, src_stream=burst.src_stream)
-            return msg_id, burst
+                    bypass_voice=burst.bypass_voice, src_stream=burst.src_stream,
+                    source_id=burst.source_id, interval_key=burst.interval_key,
+                    pcm_sha256=burst.pcm_sha256, burst_id=burst.burst_id,
+                    epoch_start_sample=burst.epoch_start_sample,
+                    timebase_hz=burst.timebase_hz)
+            if burst.source_id and burst.burst_id:
+                # The producer may delete its ZIP once every expected burst id is
+                # present. Receipt publication therefore sits strictly between a
+                # successful durable outbox write and XACK; any Redis error leaves
+                # this entry pending and in the bounded retry set.
+                await self._consumer.record_durability_receipt(
+                    burst.source_id.lower(), burst.burst_id.lower(),
+                    prefix=self._receipt_prefix, ttl_seconds=self._receipt_ttl,
+                )
+            try:
+                window = await self._archive_window(burst)
+            except Exception as exc:  # durable outbox owns this burst; defer layout
+                return msg_id, burst, None, exc
+            return msg_id, burst, window, None
 
         results = await asyncio.gather(*[_persist(m, b) for m, b in keep],
                                        return_exceptions=True)
@@ -266,13 +311,22 @@ class Archiver:
                 log.warning("outbox write failed — burst left pending; retrying in %.1fs: %s",
                             _OUTBOX_RETRY_SECONDS, r)
                 continue  # NOT acked -> stays in PEL -> redelivered/retried
-            msg_id, burst = r
+            msg_id, burst, window, layout_error = r
             # Keep even a successfully persisted entry in the retry set until its
             # Redis ACK succeeds. Otherwise an ACK failure followed by close()
             # could commit/delete the outbox while its PEL body is later trimmed,
             # leaving a tombstone that can no longer be tied to durable audio.
             self._outbox_retry[retry_key] = (pending_msg_id, pending_burst)
-            self._batcher.add(burst, msg_id)
+            if window is None:
+                log.critical(
+                    "archive layout unresolved for durable outbox burst %s/%s: %s; "
+                    "ACKing the durable copy and deferring compaction",
+                    burst.origin,
+                    burst.device_id,
+                    layout_error,
+                )
+            else:
+                self._batcher.add(burst, msg_id, window_seconds=window)
             ack_by_stream.setdefault(burst.src_stream, []).append(msg_id)
             persisted_keys_by_stream.setdefault(burst.src_stream, []).append(retry_key)
 
@@ -350,7 +404,10 @@ class Archiver:
             # entry is a failed persist/orphan, never a legitimate open-hour burst.
             return _OUTBOX_RECLAIM_IDLE_MS, _OUTBOX_RECLAIM_INTERVAL_SECONDS
         bc = self._cfg.batch
-        idle_ms = (max(bc.window_seconds + bc.suppression_seconds,
+        partition_window = max(
+            bc.window_seconds, bc.pre_cutover_window_seconds or 0
+        )
+        idle_ms = (max(partition_window + bc.suppression_seconds,
                        bc.max_open_seconds) + 600) * 1000
         return idle_ms, _LEGACY_RECLAIM_INTERVAL_SECONDS
 
@@ -368,6 +425,13 @@ class Archiver:
             device_id=rec["device_id"], origin=rec["origin"], seq=rec["seq"],
             captured_ms=rec["captured_ms"], sample_rate=rec["sample_rate"],
             site=rec["site"], flac=rec["flac"], codec=rec["codec"],
+            source_id=rec.get("source_id", ""),
+            source_ids=tuple(rec.get("source_ids") or ()),
+            interval_key=rec.get("interval_key", ""),
+            pcm_sha256=rec.get("pcm_sha256", ""),
+            burst_id=rec.get("burst_id", ""),
+            epoch_start_sample=rec.get("epoch_start_sample"),
+            timebase_hz=rec.get("timebase_hz"),
             bypass_voice=bypass_voice, src_stream=rec["src_stream"],
             msg_id=(rec["msg_id"].encode() if rec["msg_id"] else None),
             outbox_name=rec["name"],
@@ -377,11 +441,31 @@ class Archiver:
         """Startup: re-bucket any outbox burst a crash left un-compacted (audio that
         was acked but never archived). The normal flush then compacts + deletes them."""
         recs = await asyncio.to_thread(lambda: list(self._blob.recover_outbox()))
+        rebucketed = 0
         for rec in recs:
-            self._batcher.add(self._burst_from_rec(rec),
-                              (rec["msg_id"].encode() if rec["msg_id"] else None))
+            burst = self._burst_from_rec(rec)
+            try:
+                window = await self._archive_window(burst)
+            except Exception as exc:  # noqa: BLE001 -- isolate mixed/corrupt hours
+                log.error(
+                    "outbox recovery deferred for %s/%s: %s; blob retained",
+                    burst.origin,
+                    burst.device_id,
+                    exc,
+                )
+                continue
+            self._batcher.add(
+                burst,
+                (rec["msg_id"].encode() if rec["msg_id"] else None),
+                window_seconds=window,
+            )
+            rebucketed += 1
         if recs:
-            log.info("outbox recovery: re-bucketed %d un-compacted bursts", len(recs))
+            log.info(
+                "outbox recovery: re-bucketed %d/%d un-compacted bursts",
+                rebucketed,
+                len(recs),
+            )
 
     async def _reconcile_outbox(self) -> None:
         """Periodic: re-bucket outbox blobs older than a full flush horizon that are
@@ -395,22 +479,56 @@ class Archiver:
         so in-flight ones are never disturbed or re-downloaded."""
         import datetime as dt
         bc = self._cfg.batch
-        horizon = max(bc.window_seconds + bc.suppression_seconds, bc.max_open_seconds) + 600
+        partition_window = max(
+            bc.window_seconds, bc.pre_cutover_window_seconds or 0
+        )
+        horizon = max(
+            partition_window + bc.suppression_seconds, bc.max_open_seconds
+        ) + 600
         cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=horizon)
         recs = await asyncio.to_thread(
             lambda: list(self._blob.recover_outbox(modified_before=cutoff)))
+        rebucketed = 0
         for rec in recs:
-            self._batcher.add(self._burst_from_rec(rec),
-                              (rec["msg_id"].encode() if rec["msg_id"] else None))
+            burst = self._burst_from_rec(rec)
+            try:
+                window = await self._archive_window(burst)
+            except Exception as exc:  # noqa: BLE001 -- isolate mixed/corrupt hours
+                log.error(
+                    "outbox reconcile deferred for %s/%s: %s; blob retained",
+                    burst.origin,
+                    burst.device_id,
+                    exc,
+                )
+                continue
+            self._batcher.add(
+                burst,
+                (rec["msg_id"].encode() if rec["msg_id"] else None),
+                window_seconds=window,
+            )
+            rebucketed += 1
         if recs:
-            log.info("outbox reconcile: re-bucketed %d stale un-compacted bursts "
-                     "(older than %ss)", len(recs), horizon)
+            log.info(
+                "outbox reconcile: re-bucketed %d/%d stale un-compacted bursts "
+                "(older than %ss)",
+                rebucketed,
+                len(recs),
+                horizon,
+            )
 
     async def _finalize(self, bucket: HourBucket) -> None:
         """After a bucket's hour is durably archived: outbox on => delete its outbox
         blobs (already acked at intake); off => ack its stream ids now."""
         if self._outbox:
-            await asyncio.to_thread(self._blob.delete_outbox, bucket.outbox_names)
+            expected_sources: dict[str, set[str]] = {}
+            for burst in bucket.bursts:
+                if burst.outbox_name and burst.source_id:
+                    expected_sources.setdefault(burst.outbox_name, set()).update(
+                        source.lower() for source in (burst.source_id, *burst.source_ids)
+                    )
+            await asyncio.to_thread(
+                self._blob.delete_outbox, bucket.outbox_names, expected_sources,
+            )
         else:
             await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
 

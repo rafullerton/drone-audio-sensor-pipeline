@@ -5,6 +5,11 @@ name: build-images
 # via OIDC federated credentials. Optionally rolls the Container Apps to the
 # new image on manual dispatch.
 #
+# The deploy option intentionally rolls only the four stateless stream services.
+# Archiver, gov-receiver/worker, and Blob Finalizer images are publication-only
+# here: their rollout requires digest pinning plus the Terraform migration and
+# source-consumer interlocks documented in BLOB_FINALIZER_RUNBOOK.md.
+#
 # Required repo secrets (Settings -> Secrets and variables -> Actions):
 #   AZURE_CLIENT_ID        app registration (federated) with AcrPush on the ACR
 #   AZURE_TENANT_ID        Gov tenant (85df99c2-...)
@@ -18,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: "Roll the Container Apps to the freshly built images"
+        description: "Roll the four stateless stream apps (archive plane is Terraform-only)"
         type: boolean
         default: false
 
@@ -31,15 +36,19 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # Image repo == container-app name (drone-audio-*), 1:1. `dir` is the build
-      # context (Python package dir); `image` is the canonical ACR repo. Primary
-      # tag is the git sha (immutable, traceable to a commit) + a moving :latest.
+      # `context` and `dockerfile` are explicit because the Blob Finalizer needs
+      # the repository root while the existing services use package-local
+      # contexts. Primary tag is the git sha (immutable and traceable) plus a
+      # convenience moving :latest tag; deployments pin the resulting digest.
       matrix:
         include:
-          - { dir: ingest,        image: drone-audio-ingest }
-          - { dir: detector,      image: drone-audio-detector }
-          - { dir: validator,     image: drone-audio-validator }
-          - { dir: tak_publisher, image: drone-audio-tak-publisher }
+          - { context: ingest,         dockerfile: Dockerfile,                   image: drone-audio-ingest }
+          - { context: detector,       dockerfile: Dockerfile,                   image: drone-audio-detector }
+          - { context: validator,      dockerfile: Dockerfile,                   image: drone-audio-validator }
+          - { context: tak_publisher,  dockerfile: Dockerfile,                   image: drone-audio-tak-publisher }
+          - { context: archiver,       dockerfile: Dockerfile,                   image: drone-audio-archiver }
+          - { context: gov_receiver,   dockerfile: Dockerfile,                   image: gov-receiver }
+          - { context: .,              dockerfile: blob_finalizer/Dockerfile,    image: blob-finalizer }
     steps:
       - uses: actions/checkout@v4
 
@@ -57,7 +66,8 @@ jobs:
             --registry "${{ secrets.ACR_NAME }}" \
             --image "${{ matrix.image }}:${{ github.sha }}" \
             --image "${{ matrix.image }}:latest" \
-            "./${{ matrix.dir }}"
+            --file "${{ matrix.dockerfile }}" \
+            "${{ matrix.context }}"
 
   deploy:
     needs: build
@@ -80,7 +90,9 @@ jobs:
         run: |
           set -euo pipefail
           login_server="$(az acr show -n "$ACR" --query loginServer -o tsv)"
-          # image repo == app name (drone-audio-*), so the roll is a 1:1 loop.
+          # Archive-plane images are deliberately excluded. Their deploy is a
+          # digest-pinned Terraform operation with migration safety gates.
+          # For these stateless services image repo == app name, so roll 1:1.
           for app in drone-audio-ingest drone-audio-detector drone-audio-validator drone-audio-tak-publisher; do
             az containerapp update -g "$RG" -n "$app" \
               --image "$login_server/$app:$SHA"
