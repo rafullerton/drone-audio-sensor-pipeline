@@ -16,7 +16,14 @@ terraform {
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    storage {
+      # Recovery storage disables Shared Key authorization. All containers in
+      # this root use ARM IDs and no account config uses queue_properties or
+      # static_website, so suppress AzureRM's legacy key-auth data-plane probe.
+      data_plane_available = false
+    }
+  }
   # Azure Government. Override via ARM_ENVIRONMENT / ARM_SUBSCRIPTION_ID env if
   # you prefer not to pin these in HCL.
   environment     = var.azure_environment
