@@ -1,55 +1,205 @@
 {% extends "base.html" %}
 {% block title %}Availability · Drone Sensor Admin{% endblock %}
+{% block head %}
+<style>
+  .av-pick { display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap; }
+  .av-pick label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+  .av-pick select, .av-pick input[type=date] { background:#233040; color:var(--text);
+      border:1px solid var(--line); border-radius:6px; padding:6px 9px; font:inherit; min-width:190px; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .seg a { padding:6px 13px; color:var(--muted); text-decoration:none; background:#233040; }
+  .seg a + a { border-left:1px solid var(--line); }
+  .seg a.on { background:var(--yellow); color:#101418; font-weight:600; }
+  .seg a:hover:not(.on) { color:var(--text); }
+
+  .cov-head { display:flex; justify-content:space-between; align-items:flex-start;
+      gap:16px; flex-wrap:wrap; }
+  .cov-title { font-size:19px; font-weight:700; letter-spacing:.3px;
+      font-family:ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .cov-pct { font-size:26px; font-weight:700; }
+  .cov-pct small { font-size:11px; color:var(--muted); font-weight:400;
+      letter-spacing:1.2px; display:block; }
+
+  .cov-wrap { overflow-x:auto; margin-top:14px; }
+  table.cov { border-collapse:separate; border-spacing:2px; font-size:11px; }
+  table.cov th { color:var(--muted); font-weight:500; padding:2px 4px;
+      font-family:ui-monospace, SFMono-Regular, Menlo, monospace; }
+  table.cov th.d { text-align:right; white-space:nowrap; padding-right:10px; }
+  table.cov td { width:26px; height:22px; padding:0; border-radius:3px;
+      background:#161c23; }
+  /* five coverage steps, low -> full */
+  td.c1 { background:#2b3743; } td.c2 { background:#44596b; }
+  td.c3 { background:#5f7d93; } td.c4 { background:#84a6bd; }
+  td.c5 { background:#b9d3e6; }
+  td.arch { box-shadow:inset 0 0 0 1px var(--yellow); }
+  table.cov td.hit { cursor:help; }
+  .cov-legend { display:flex; gap:18px; align-items:center; margin-top:12px;
+      font-size:11px; color:var(--muted); letter-spacing:1px; }
+  .cov-legend i { display:inline-block; width:13px; height:13px; border-radius:3px;
+      vertical-align:-2px; margin-right:3px; }
+</style>
+{% endblock %}
 {% block content %}
+
 <section class="panel">
-    <h2>Audio availability</h2>
-    <p class="hint">Coverage across the storage stages, freshest first:
-        <strong>Live</strong> (buffered in Redis, not yet archived) →
-        <strong>Hot</strong> → <strong>Cool</strong> → <strong>Cold</strong> →
-        <strong>Archive</strong>. The archive tiers come from the Cosmos
-        <code>audio_catalog</code> (tier stamped by the archiver — no blob walk, no
-        Archive rehydration); Live scans every live burst ring (quad + OWA + hold +
-        edge segments).
-        {% if not principal.sees_all %}Filtered to your sites.{% endif %}</p>
-    {% if not catalog_ok %}<p class="err">Audio catalog not configured / unreachable.</p>{% endif %}
-    <div class="cards">
-        {% for t in tiers %}
-        <div class="card">
-            <div class="card-head"><span class="dot"></span><strong>{{ t.tier }}</strong></div>
-            <div class="card-body">
-                <div style="font-size:22px;color:var(--ink,inherit);font-weight:700">{{ t.ndevices }}</div>
-                device{{ '' if t.ndevices == 1 else 's' }}<br>
-                {{ t.hours }} {{ t.unit }}<br>
-                {{ t.bytes | hsize }}<br>
-                <span class="muted">{{ t.src }}</span>
-            </div>
-        </div>
-        {% endfor %}
+  <h2>Audio availability</h2>
+  <p class="hint">Archive coverage from the Cosmos <code>audio_catalog</code> — no blob
+     walk, no Archive rehydration. Coverage is real audio duration
+     (<code>duration_s</code>), so 15-minute and hourly windows are counted alike.
+     {% if not principal.sees_all %}Filtered to your sites.{% endif %}</p>
+  {% if not catalog_ok %}<p class="err">Audio catalog not configured / unreachable.</p>{% endif %}
+
+  <form class="av-pick" method="get" action="/availability">
+    <div>
+      <label>View by</label>
+      <span class="seg">
+        <a class="{{ 'on' if mode == 'site' else '' }}" href="/availability?mode=site{% if sel_site %}&amp;site={{ sel_site|urlencode }}{% endif %}">Site</a>
+        <a class="{{ 'on' if mode == 'sensor' else '' }}" href="/availability?mode=sensor{% if sel_sensor %}&amp;sensor={{ sel_sensor|urlencode }}{% endif %}">Sensor</a>
+      </span>
     </div>
+    <input type="hidden" name="mode" value="{{ mode }}">
+    {% if mode == 'site' %}
+    <div>
+      <label for="site">Site</label>
+      <select id="site" name="site" onchange="this.form.submit()">
+        <option value="">— all sites —</option>
+        {% for s in sites %}<option value="{{ s }}" {{ 'selected' if s == sel_site else '' }}>{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    {% else %}
+    <div>
+      <label for="sensor">Sensor</label>
+      <select id="sensor" name="sensor" onchange="this.form.submit()">
+        <option value="">— select a sensor —</option>
+        {% for o in sensors %}<option value="{{ o.device_id }}" {{ 'selected' if o.device_id == sel_sensor else '' }}>{{ o.device_id }} · {{ o.site }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Range</label>
+      <span class="seg">
+        {% for d in [7, 14, 30, 60, 90, 180, 365] %}
+        <a class="{{ 'on' if days == d else '' }}"
+           href="/availability?mode=sensor&amp;sensor={{ sel_sensor|urlencode }}&amp;days={{ d }}{% if end %}&amp;end={{ end }}{% endif %}">{{ d }}d</a>
+        {% endfor %}
+      </span>
+    </div>
+    <div>
+      <label for="end">Ending</label>
+      <input type="date" id="end" name="end" value="{{ grid.end if grid else end }}" onchange="this.form.submit()">
+      <input type="hidden" name="days" value="{{ days }}">
+    </div>
+    {% endif %}
+  </form>
 </section>
 
-<div style="display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start">
-{% for t in tiers %}
-    <section class="panel" style="flex:1 1 260px; min-width:0; overflow:hidden">
-        <h2>{{ t.tier }} <span class="muted">— {{ t.ndevices }} device{{ '' if t.ndevices == 1 else 's' }}</span></h2>
-        <div style="overflow-x:auto; max-width:100%">
-        <table class="grid">
-            <thead><tr><th>Device</th><th>Size</th><th>First</th><th>Last</th></tr></thead>
-            <tbody>
-            {% for dev, d in t.devices.items() %}
-                <tr>
-                    <td>{{ dev }}</td>
-                    <td>{{ d.bytes | hsize }}</td>
-                    <td>{{ d.first or '—' }}</td>
-                    <td>{{ d.last or '—' }}</td>
-                </tr>
+{% if mode == 'sensor' and grid %}
+{% set hb = heartbeat or {} %}
+<section class="panel">
+  <div class="cov-head">
+    <div>
+      <div class="cov-title">{{ sel_sensor }} · audio</div>
+      <p class="hint" style="margin:6px 0 0">
+        Hourly coverage (UTC) · {{ grid.start }} → {{ grid.end }}
+        {% if hb.lat and hb.lon %} · {{ hb.lat }}, {{ hb.lon }}{% endif %}
+        {% if hb.sample_rate %} · {{ hb.sample_rate }} Hz{% endif %}
+        {% if grid.site %} · {{ grid.site }}{% endif %}
+      </p>
+    </div>
+    <div style="text-align:right">
+      <div class="cov-pct"><small>COVERED</small>{{ grid.covered_pct }}%</div>
+      <p class="hint" style="margin:4px 0 0">
+        {{ (grid.total_sec / 3600) | round(1) }} h of {{ (grid.span_sec / 3600) | int }} h
+        {% if grid.last %}<br>latest {{ grid.last }}Z{% endif %}
+      </p>
+    </div>
+  </div>
+
+  <div class="cov-wrap">
+    <table class="cov">
+      <thead>
+        <tr><th class="d">UTC Date</th>
+        {% for h in range(24) %}<th>{{ '%02d' % h }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for date in grid.dates %}
+        {% set row = grid.cells.get(date, {}) %}
+        <tr>
+          <th class="d">{{ date }}</th>
+          {% for h in range(24) %}
+            {% set cell = row.get(h) %}
+            {% if cell %}
+              {% set pct = cell.sec / 3600.0 %}
+              {% set step = 1 if pct <= 0.2 else (2 if pct <= 0.4 else (3 if pct <= 0.6 else (4 if pct <= 0.8 else 5))) %}
+              <td class="hit c{{ step }} {{ 'arch' if cell.tier == 'Archive' else '' }}"
+                  title="{{ date }} {{ '%02d' % h }}:00 UTC&#10;Coverage: {{ (cell.sec / 60) | round | int }}m of 60m&#10;Tier: {{ cell.tier }}"></td>
             {% else %}
-                <tr><td colspan="4" class="muted">none</td></tr>
-            {% endfor %}
-            </tbody>
-        </table>
-        </div>
-    </section>
-{% endfor %}
-</div>
+              <td></td>
+            {% endif %}
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="cov-legend">
+    <span>COVERAGE
+      <i style="background:#2b3743"></i><i style="background:#44596b"></i><i style="background:#5f7d93"></i><i style="background:#84a6bd"></i><i style="background:#b9d3e6"></i>
+      less → more</span>
+    <span><i style="background:#161c23;box-shadow:inset 0 0 0 1px var(--yellow)"></i>archive (offline — needs rehydration)</span>
+    <span><i style="background:#161c23"></i>no audio archived</span>
+  </div>
+</section>
+
+{% elif mode == 'sensor' %}
+<section class="panel"><p class="muted">Pick a sensor to see its hourly coverage.</p></section>
+
+{% else %}
+<section class="panel">
+  <h2>{{ sel_site or 'All sites' }}
+      <span class="muted">— {{ site_rows | length }} sensor{{ '' if site_rows | length == 1 else 's' }}</span></h2>
+  <div style="overflow-x:auto">
+  <table class="grid">
+    <thead><tr><th>Sensor</th><th>Site</th><th>Coverage</th><th>Windows</th><th>Size</th>
+               <th>First</th><th>Last</th><th>Tiers</th><th></th></tr></thead>
+    <tbody>
+    {% for r in site_rows %}
+      <tr>
+        <td>{{ r.device_id }}</td>
+        <td>{{ r.site }}</td>
+        <td>{{ r.hours | round(1) }} h</td>
+        <td>{{ r.windows }}</td>
+        <td>{{ r.bytes | hsize }}</td>
+        <td>{{ r.first or '—' }}</td>
+        <td>{{ r.last or '—' }}</td>
+        <td class="muted">{% for t, n in r.tiers.items() %}{{ t }} {{ n }}{{ '' if loop.last else ' · ' }}{% endfor %}</td>
+        <td><a class="lnk" href="/availability?mode=sensor&amp;sensor={{ r.device_id|urlencode }}&amp;days=30">hourly →</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="9" class="muted">none</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>Storage stages <span class="muted">— whole fleet</span></h2>
+  <p class="hint">Live (buffered in Redis, not yet archived) → Hot → Cool → Cold → Archive.</p>
+  <div class="cards">
+    {% for t in tiers %}
+    <div class="card">
+      <div class="card-head"><span class="dot"></span><strong>{{ t.tier }}</strong></div>
+      <div class="card-body">
+        <div style="font-size:22px;color:var(--ink,inherit);font-weight:700">{{ t.ndevices }}</div>
+        device{{ '' if t.ndevices == 1 else 's' }}<br>
+        {{ t.hours | round(1) if t.tier != 'Live' else t.hours }} {{ t.unit }}<br>
+        {{ t.bytes | hsize }}<br>
+        <span class="muted">{{ t.src }}</span>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
 {% endblock %}
