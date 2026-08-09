@@ -1,10 +1,10 @@
 # Blob Finalizer operations and cutover runbook
 
-## Current status and deployment hold
+## Repository defaults and deployment gate
 
-The Blob Finalizer, shared archive publisher, routing gate, tests, and Terraform
-are implemented in the repository but are **not deployed**. Repository defaults
-remain inert:
+The repository defaults remain inert. Do not infer any environment's live state
+from these defaults; inspect the running revision, environment variables, queue
+depth, and saved Terraform plan before an operational change:
 
 ```hcl
 blob_finalizer_infrastructure_enabled = false
@@ -12,6 +12,10 @@ blob_finalizer_mode                   = "disabled"
 blob_finalizer_storage_auth_mode      = "managed_identity"
 blob_finalizer_source_allowlist       = []
 blob_finalizer_eventgrid_enabled      = false
+blob_finalizer_delete_landing_enabled = false
+blob_finalizer_delete_source_allowlist = []
+blob_finalizer_delete_hold_container_name = "raw-delete-hold"
+blob_finalizer_delete_hold_after_days = 7
 archiver_blob_source_skip_enabled     = false
 archiver_blob_source_allowlist        = []
 gov_worker_management_enabled         = false
@@ -47,7 +51,8 @@ its optional trigger remains disabled.
 The source-processing ledger and Cosmos `audio_catalog` have different jobs:
 
 - the ledger is an operational journal for source identity, leases, expected
-  hours/events, retry progress, SOH history, quarantine, and raw-recovery proof;
+  hours/events, retry progress, SOH history, quarantine, raw-recovery proof,
+  and any generation-fenced delete-hold/landing-cleanup proof;
 - the stable manifest plus referenced immutable FLAC proves the canonical audio
   bytes; and
 - Cosmos DB `audio_catalog` remains the authoritative discovery index used by
@@ -128,8 +133,12 @@ For an active, successfully archived source, reconcile all of the following:
    was never bulk-loaded into Redis.
 7. The restricted raw-recovery object exists and its length, ETag, and SHA-256
    have been verified and recorded.
-8. The terminal ledger state is `raw_archived` (or the separately approved
-   `raw_deleted` policy, which is not exposed by current Terraform).
+8. If landing cleanup is disabled, the terminal ledger state is `raw_archived`.
+   If cleanup is enabled, the current canonical Blob/manifest, `audio_catalog`,
+   nonempty SOH in both Cosmos and the canonical manifest, source-coverage
+   receipt, and recovery proof have been revalidated; an exact-generation ZIP
+   has been checksum-verified in `raw-delete-hold`; and only the matching source
+   generation has been conditionally deleted before state becomes `raw_deleted`.
 
 Queue ACK proves the terminal ledger/recovery state; it does not replace any of
 the canonical/catalog checks above. If the worker crashes after terminal state
@@ -186,9 +195,13 @@ with `blob_finalizer_infrastructure_enabled=true` and
 empty. Verify:
 
 - the source ledger is partitioned by `/source_key` and has no default TTL;
-- recovery, quarantine, queue, shadow, and identity resources have
+- recovery, quarantine, delete-hold, queue, shadow, and identity resources have
   `prevent_destroy` where declared;
 - landing, recovery, quarantine, and shadow data have no age-delete lifecycle;
+- the recovery-account lifecycle policy has exactly one enabled rule, matching
+  only `raw-delete-hold/` block Blobs; it deletes base blobs, prior versions,
+  and snapshots only after their respective lifecycle age exceeds the
+  configured threshold of at least seven days;
 - account-key mode has zero Blob/Queue/ACR ARM role assignments and the
   managed identity retains only the required Cosmos roles;
 - no source, recovery, or publication connection-string secret is injected
@@ -372,8 +385,52 @@ at a time while reconciling finalizer jobs, manifests, `audio_catalog`, Redis
 consumer lag, and both archiver PEL/outbox sets.
 
 Only after a separate retention approval may landing deletion and verified
-recovery Archive tiering be enabled. Current policy retains the raw ZIP and
-never deletes it.
+recovery Archive tiering be enabled. Keep the proof-gated cleanup switch off
+until the next stage's canary evidence is complete.
+
+## Stage 5: proof-gated landing cleanup with seven-day safety copy
+
+The cleanup safety copy is not `raw-recovery` and is never quarantine. It is a
+second, temporary copy of the exact immutable source generation in the private
+`raw-delete-hold` container in the existing recovery account. The finalizer
+uses the same `recovery-connection-string` Container App secret for both
+containers; this stage must not add Blob RBAC/ABAC assignments, a managed-
+identity Blob grant, or another credential.
+
+Before enabling `blob_finalizer_delete_landing_enabled`, inspect the saved
+Terraform plan and prove all of the following:
+
+- `FINALIZER_DELETE_HOLD_CONTAINER=raw-delete-hold` is present and the container
+  is private and protected from destroy;
+- the recovery-account singleton management policy matches only
+  `raw-delete-hold/` block Blobs; it deletes base blobs, prior versions, and
+  snapshots only after their respective lifecycle age exceeds
+  `blob_finalizer_delete_hold_after_days`, whose validated minimum is seven
+  days. `raw-recovery` and `quarantine` are absent from every delete filter;
+- account versioning plus 30-day Blob/container soft delete remain enabled as
+  defense-in-depth. Lifecycle eligibility starts only after age exceeds seven
+  days, and asynchronous execution can lag one or more policy runs; and
+- the running image enforces fresh canonical Blob/manifest, matching
+  `audio_catalog`, nonempty SOH in both Cosmos and manifest, committed-only hour
+  dispositions, source-coverage receipt, verified raw recovery, verified
+  delete-hold checksum/length, and ETag/version-fenced source deletion.
+
+Canary one immutable generation first by setting
+`blob_finalizer_delete_source_allowlist` to that generation's exact source
+ledger `source_key`. A Blob name is mutable and is never a cleanup selector.
+Keep the literal `"*"` out of the allowlist until the single-key canary passes;
+only then may `["*"]` be reviewed to select the fully verified backlog.
+
+Record the landing object identity, source ledger key, delete-hold
+ETag/length/SHA-256, source conditional-delete result, ledger `raw_deleted`
+transition, and queue ACK. Restore the ZIP from `raw-delete-hold` in a
+non-production destination as acceptance evidence, then confirm later daily
+lifecycle evaluation removes the hold base Blob, prior versions, and snapshots
+without touching either durable raw container. A missing/empty SOH record,
+`policy_omitted` hour, stale canonical/catalog revision, missing source-coverage
+receipt, hold-copy mismatch, or conditional-delete conflict must retain the
+landing ZIP and leave the job retryable. Never age-delete landing data to clear
+the backlog.
 
 ## Monitoring and incident response
 
@@ -390,8 +447,10 @@ Alert on:
   write latency/errors;
 - SOH history failures or attempted Redis latest-state regression;
 - Redis publication rate/in-flight ceilings and detector/validator/voice lag;
-- landing objects lacking ledger jobs, recovery objects lacking ledger proofs,
-  and lifecycle-policy drift; and
+- landing objects lacking ledger jobs, recovery/delete-hold objects lacking
+  ledger proofs, delete-hold objects older than the lifecycle window, and
+  lifecycle-policy drift (especially any delete filter outside
+  `raw-delete-hold/`); and
 - any landing delete attempted before verified recovery and terminal state.
 
 Failure handling is retention-first:
@@ -405,6 +464,9 @@ Failure handling is retention-first:
   proof; do not age-delete it.
 - Recovery copy/tiering failure: retain the verified landing or Hot/Cool
   recovery object and retry. Archive-tier cost savings never justify deletion.
+- Delete-hold copy/checksum or conditional source-delete failure: retain the
+  landing generation, do not record `raw_deleted`, and retry from the durable
+  proof state. Never bypass the hold because durable raw recovery also exists.
 - Catalog reconciliation later finds drift: treat the archive as undiscoverable,
   stop allowlist expansion, and repair the stable row from the still-current
   manifest under the publication fence.
@@ -416,8 +478,9 @@ live landing source back to the legacy consumer without overlap:
 
 1. Set `ARCHIVER_BLOB_SOURCE_SKIP_ENABLED=false` on both archivers and clear the
    skip allowlist. Verify new Blob-derived entries take the stream/outbox path.
-2. Keep all source deletion disabled and retain recovery objects while pending
-   finalizer queue leases expire; never purge the queue or ledger.
+2. Keep all source deletion disabled and retain recovery/delete-hold objects
+   while pending finalizer queue leases expire; never purge the queue or ledger.
+   Leave the narrowly scoped delete-hold lifecycle policy in place.
 3. Set the finalizer to `disabled` while leaving its stateful infrastructure and
    retention-only lifecycle in place. Verify its replicas and scanner are
    stopped before changing the legacy gate.

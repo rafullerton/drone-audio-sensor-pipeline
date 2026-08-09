@@ -11,6 +11,10 @@ import pytest
 import blob_finalizer.worker as worker_module
 from archiver.blobstore import ArchivedRevisionRehydrating
 from archiver.packager import SemanticBurstConflict
+from blob_finalizer.cleanup import (
+    CanonicalCleanupPermanentlyIneligible,
+    CanonicalCleanupVerificationError,
+)
 from blob_finalizer.config import SourceConfig
 from blob_finalizer.finalizer import SourceClockInvalid
 from blob_finalizer.ledger import LedgerError, canonical_source_key
@@ -425,6 +429,7 @@ def test_account_key_storage_wires_queue_source_recovery_and_archive(
     monkeypatch,
 ):
     connections = _account_key_runtime_env(monkeypatch)
+    monkeypatch.setenv("FINALIZER_DELETE_HOLD_CONTAINER", "raw-delete-hold")
     config = _active_config()
 
     class FakeQueueClient:
@@ -481,7 +486,9 @@ def test_account_key_storage_wires_queue_source_recovery_and_archive(
     storage = _storage_auth(config)
     queue = _queue_client(storage, None)
     sources = _source_bindings(config, storage, None)
-    recovery = _recovery_store(storage, None)
+    recovery = _recovery_store(
+        storage, None, delete_landing_enabled=True
+    )
     publisher, catalog = _publisher(config.mode, SourceConfig(), storage)
 
     assert repr(storage) == "_StorageAuth(mode='account_key')"
@@ -502,6 +509,10 @@ def test_account_key_storage_wires_queue_source_recovery_and_archive(
         connections["recovery"],
         "raw-quarantine",
     )
+    assert recovery._delete_hold == (
+        connections["recovery"],
+        "raw-delete-hold",
+    )
     assert captured == {
         "archive_connection_string": connections["archive"],
         "archive_account_url": "",
@@ -510,6 +521,35 @@ def test_account_key_storage_wires_queue_source_recovery_and_archive(
     }
     assert isinstance(publisher, FakePublisher)
     assert isinstance(catalog, FakeCatalog)
+
+
+def test_default_disabled_builder_never_constructs_credentials_or_clients(
+    monkeypatch,
+):
+    monkeypatch.setenv("FINALIZER_MODE", "disabled")
+    monkeypatch.setenv("FINALIZER_DELETE_LANDING_ENABLED", "false")
+    monkeypatch.setenv("FINALIZER_TIER_RECOVERY_ENABLED", "false")
+
+    def forbidden(_config):
+        raise AssertionError("disabled worker must not construct storage auth")
+
+    monkeypatch.setattr(worker_module, "_storage_auth", forbidden)
+
+    worker = worker_module.build_worker_from_env()
+
+    assert worker.run_once() is WorkerOutcome.DISABLED
+
+
+@pytest.mark.parametrize("reserved", ["raw-recovery", "raw-quarantine"])
+def test_cleanup_runtime_requires_a_distinct_delete_hold_container(
+    monkeypatch, reserved
+):
+    _account_key_runtime_env(monkeypatch)
+    monkeypatch.setenv("FINALIZER_DELETE_HOLD_CONTAINER", reserved)
+    storage = _storage_auth(_active_config())
+
+    with pytest.raises(RuntimeConfigurationError, match="must be distinct"):
+        _recovery_store(storage, None, delete_landing_enabled=True)
 
 
 def test_managed_identity_storage_rejects_injected_account_keys_without_leak(
@@ -707,6 +747,8 @@ class FakeLedger:
         self.summaries = {}
         self.quarantine_calls = []
         self.transitions = []
+        self.cleanup_calls = []
+        self.hold_calls = []
 
     def receive(self, **kwargs):
         summary = self.summaries.setdefault(
@@ -739,6 +781,57 @@ class FakeLedger:
         self.summaries[lease.source_key]["state"] = state
         self.transitions.append(state)
 
+    def reconciliation(self, source_key):
+        summary = self.require(source_key)
+        return {
+            "hours": summary.get("hours", [{"disposition": "committed"}]),
+        }
+
+    def record_cleanup_ineligible(self, lease, *, reason):
+        self.summaries[lease.source_key].update(
+            cleanup_status="ineligible", cleanup_reason=reason
+        )
+
+    def record_cleanup_verification(self, lease, **kwargs):
+        self.cleanup_calls.append(kwargs)
+        self.summaries[lease.source_key].update(
+            cleanup_status="verified",
+            cleanup_verified=True,
+            cleanup_proof_id="cleanup:proof",
+            cleanup_document={
+                "id": "cleanup:proof",
+                "current_hours": kwargs["current_hours"],
+                "soh_record_ids": list(kwargs["soh_record_ids"]),
+                "soh_documents_sha256": kwargs["soh_documents_sha256"],
+            },
+        )
+        return self.summaries[lease.source_key]
+
+    def record_delete_hold(self, lease, **kwargs):
+        self.hold_calls.append(kwargs)
+        self.summaries[lease.source_key].update(
+            delete_hold_verified=True,
+            delete_hold_proof_id="delete-hold:proof",
+        )
+        return self.summaries[lease.source_key]
+
+    def record_source_deleted(self, lease, *, deleted, already_absent):
+        assert deleted != already_absent
+        self.summaries[lease.source_key].update(
+            state="raw_deleted",
+            deleted=deleted,
+            already_absent=already_absent,
+        )
+
+    def current_recovery(self, source_key):
+        return self.require(source_key).get("recovery_document")
+
+    def current_cleanup(self, source_key):
+        return self.require(source_key).get("cleanup_document")
+
+    def current_delete_hold(self, source_key):
+        return self.require(source_key).get("delete_hold_document")
+
     def record_verified_quarantine(self, lease, **kwargs):
         summary = self.summaries[lease.source_key]
         summary.update(
@@ -750,10 +843,20 @@ class FakeLedger:
 
 
 class FakeFinalizer:
-    def __init__(self, ledger, *, failure=None, authoritative=True):
+    def __init__(
+        self,
+        ledger,
+        *,
+        failure=None,
+        authoritative=True,
+        soh_written=True,
+        hour_disposition="committed",
+    ):
         self.ledger = ledger
         self.failure = failure
         self.authoritative = authoritative
+        self.soh_written = soh_written
+        self.hour_disposition = hour_disposition
         self.calls = []
 
     def process(self, source, *, owner, source_alias):
@@ -766,6 +869,9 @@ class FakeFinalizer:
             "recovery_verified": self.authoritative,
             "source_sha256": source.sha256,
             "source_size_bytes": source.size_bytes,
+            "soh_disposition": "written" if self.soh_written else "not_present",
+            "soh_history_record_ids": ["DEV-1:1"] if self.soh_written else [],
+            "hours": [{"disposition": self.hour_disposition}],
         }
         proof = SimpleNamespace(
             container="raw",
@@ -790,11 +896,17 @@ class FakeRecovery:
         self.quarantined = 0
         self.deleted = 0
         self.preserved = 0
+        self.delete_result = LandingDeleteResult(deleted=True)
+        self.before_completion = None
 
     @staticmethod
     def _proof(source, purpose):
         return SimpleNamespace(
-            container="quarantine" if purpose == "quarantine" else "raw",
+            container=(
+                "quarantine" if purpose == "quarantine"
+                else "raw-delete-hold" if purpose == "delete_hold"
+                else "raw"
+            ),
             blob=f"sha256/{source.sha256}.zip",
             etag='"proof"',
             sha256=source.sha256,
@@ -812,11 +924,62 @@ class FakeRecovery:
             raise self.quarantine_failure
         return self._proof(source, "quarantine")
 
+    def preserve_delete_hold(self, source):
+        return self._proof(source, "delete_hold")
+
     def delete_landing(self, _container, _ref, **kwargs):
+        if self.before_completion is not None:
+            self.before_completion()
         assert kwargs["completion_allowed"]()
         assert kwargs["recovery_proof"].purpose == "recovery"
+        assert kwargs["delete_hold_proof"].purpose == "delete_hold"
         self.deleted += 1
-        return LandingDeleteResult(deleted=True)
+        return self.delete_result
+
+
+class FakeCleanupVerifier:
+    def __init__(self):
+        self.calls = []
+        self.refence_calls = []
+        self.refence_failure = None
+
+    def verify(self, source, source_key):
+        self.calls.append((source, source_key))
+        hour = SimpleNamespace(
+            device_id="DEV-1",
+            origin="gov",
+            hour_key="2026/08/08/12",
+            manifest_path="manifests/prod/DEV-1/2026/08/08/12.manifest.json",
+            catalog_id_path="audio/prod/DEV-1/2026/08/08/12.flac",
+            transaction_id="1" * 64,
+            audio_sha256="2" * 64,
+            manifest_sha256="3" * 64,
+            archive_pcm_sha256="4" * 64,
+            catalog_etag='"catalog"',
+            catalog_document_sha256="7" * 64,
+            soh_record_count=1,
+            retained_intervals=1,
+            retained_samples=7,
+            retained_identities_sha256="8" * 64,
+            voice_omitted_intervals=0,
+            voice_omitted_samples=0,
+            voice_omitted_identities_sha256="9" * 64,
+        )
+        return SimpleNamespace(
+            evidence_sha256="5" * 64,
+            coverage_sha256="6" * 64,
+            source_intervals=1,
+            retained_intervals=1,
+            soh_record_ids=("DEV-1:1",),
+            soh_documents_sha256="a" * 64,
+            hours=(hour,),
+        )
+
+    def refence(self, proof):
+        self.refence_calls.append(proof)
+        if self.refence_failure is not None:
+            raise self.refence_failure
+        return True
 
 
 def downloaded(ref, size=7):
@@ -842,6 +1005,10 @@ def build_worker(
     clock_ms=None,
     live_demotion_enabled=False,
     empty_queue=False,
+    download_failure=None,
+    soh_written=True,
+    hour_disposition="committed",
+    cleanup_verifier=None,
 ):
     queue = FakeQueue(queue_content or json.dumps(event()))
     if empty_queue:
@@ -849,12 +1016,18 @@ def build_worker(
     ledger = FakeLedger()
     recovery = FakeRecovery(quarantine_failure=quarantine_failure)
     finalizer = FakeFinalizer(
-        ledger, failure=failure, authoritative=mode is FinalizerMode.ACTIVE
+        ledger,
+        failure=failure,
+        authoritative=mode is FinalizerMode.ACTIVE,
+        soh_written=soh_written,
+        hour_disposition=hour_disposition,
     )
     seen = []
 
     def download(container, ref, config):
         seen.append((container, ref, config))
+        if download_failure is not None:
+            raise download_failure
         return downloaded(ref)
 
     if reconcile_enabled and reconciler is None:
@@ -876,6 +1049,7 @@ def build_worker(
         mode=mode,
         source_allowlist=("gov-primary",) if mode is not FinalizerMode.DISABLED else (),
         delete_landing_enabled=delete,
+        delete_source_allowlist=("*",) if delete else (),
         live_demotion_enabled=live_demotion_enabled,
         archive_hole_window_seconds=(
             0 if mode is FinalizerMode.DISABLED else 3600
@@ -904,6 +1078,11 @@ def build_worker(
         reconciler=reconciler,
         monotonic=monotonic,
         clock_ms=clock_ms,
+        cleanup_verifier=(
+            cleanup_verifier
+            if cleanup_verifier is not None
+            else FakeCleanupVerifier() if delete else None
+        ),
     )
     return worker, queue, ledger, recovery, finalizer, seen
 
@@ -929,7 +1108,88 @@ def test_active_success_conditionally_downloads_deletes_then_acks():
     assert ref.name == "folder/packet.zip"
     assert finalizer.calls[0][2] == "gov-primary"
     assert recovery.deleted == 1
-    assert ledger.transitions == ["raw_deleted"]
+    assert ledger.transitions == []
+    assert ledger.summaries["source-key"]["state"] == "raw_deleted"
+    assert len(ledger.cleanup_calls) == 1
+    assert len(ledger.hold_calls) == 1
+    assert queue.deleted == [("message-1", "receipt-1")]
+
+
+def test_post_verification_canonical_drift_blocks_delete_and_ack():
+    verifier = FakeCleanupVerifier()
+    worker, queue, ledger, recovery, *_ = build_worker(
+        delete=True, cleanup_verifier=verifier
+    )
+
+    def drift_after_restricted_copy_reads():
+        verifier.refence_failure = CanonicalCleanupVerificationError(
+            "canonical manifest was superseded"
+        )
+
+    recovery.before_completion = drift_after_restricted_copy_reads
+
+    assert worker.run_once() is WorkerOutcome.RETRY
+    assert recovery.deleted == 0
+    assert queue.deleted == []
+    assert ledger.summaries["source-key"]["state"] == "raw_archived"
+    assert len(verifier.refence_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "pointer",
+    ["cleanup_proof_id", "delete_hold_proof_id"],
+)
+def test_cleanup_receipt_pointer_race_blocks_delete_and_ack(pointer):
+    worker, queue, ledger, recovery, *_ = build_worker(delete=True)
+
+    def replace_proof_pointer():
+        ledger.summaries["source-key"][pointer] = f"{pointer}:replacement"
+
+    recovery.before_completion = replace_proof_pointer
+
+    assert worker.run_once() is WorkerOutcome.RETRY
+    assert recovery.deleted == 0
+    assert queue.deleted == []
+    assert ledger.summaries["source-key"]["state"] == "raw_archived"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"soh_written": False}, "SOH"),
+        ({"hour_disposition": "policy_omitted"}, "policy_omitted"),
+    ],
+)
+def test_cleanup_ineligible_source_is_retained_and_queue_is_settled(kwargs, reason):
+    worker, queue, ledger, recovery, *_ = build_worker(delete=True, **kwargs)
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    summary = ledger.summaries["source-key"]
+    assert summary["state"] == "raw_archived"
+    assert summary["cleanup_status"] == "ineligible"
+    assert reason in summary["cleanup_reason"]
+    assert recovery.deleted == 0
+    assert queue.deleted == [("message-1", "receipt-1")]
+
+
+def test_verifier_permanent_ineligibility_is_settled_without_deletion():
+    worker, queue, ledger, recovery, *_ = build_worker(delete=True)
+
+    class IneligibleVerifier:
+        @staticmethod
+        def verify(_source, _source_key):
+            raise CanonicalCleanupPermanentlyIneligible(
+                "immutable cleanup exclusion"
+            )
+
+    worker.cleanup_verifier = IneligibleVerifier()
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    summary = ledger.summaries["source-key"]
+    assert summary["state"] == "raw_archived"
+    assert summary["cleanup_status"] == "ineligible"
+    assert summary["cleanup_reason"] == "immutable cleanup exclusion"
+    assert recovery.deleted == 0
     assert queue.deleted == [("message-1", "receipt-1")]
 
 
@@ -1096,6 +1356,116 @@ def test_terminal_ledger_redelivery_acks_without_redownloading_deleted_landing()
     assert seen == []
     assert recovery.deleted == 0
     assert queue.deleted == [("message-1", "receipt-1")]
+
+
+class MissingLanding(Exception):
+    status_code = 404
+
+
+def _seed_absent_cleanup(ledger, job):
+    key = canonical_source_key(
+        job.account, job.container, job.name, job.source.generation
+    )
+    source_sha = hashlib.sha256(b"payload").hexdigest()
+    ledger.summaries[key] = {
+        "state": "raw_archived",
+        "account": job.account,
+        "container": job.container,
+        "blob_name": job.name,
+        "immutable_version": job.source.generation,
+        "source_size_bytes": job.size_bytes,
+        "source_sha256": source_sha,
+        "recovery_verified": True,
+        "cleanup_status": "verified",
+        "cleanup_verified": True,
+        "cleanup_proof_id": "cleanup:proof",
+        "cleanup_document": {
+            "id": "cleanup:proof",
+            "current_hours": [],
+            "soh_record_ids": ["DEV-1:1"],
+            "soh_documents_sha256": "a" * 64,
+        },
+        "delete_hold_verified": True,
+        "delete_hold_proof_id": "delete-hold:proof",
+        "recovery_document": {
+            "container": "raw",
+            "blob": f"sha256/{source_sha}.zip",
+            "etag": '"recovery"',
+            "sha256": source_sha,
+            "bytes_verified": job.size_bytes,
+        },
+        "delete_hold_document": {
+            "id": "delete-hold:proof",
+            "container": "raw-delete-hold",
+            "blob": f"source/hold/{source_sha}.zip",
+            "etag": '"hold"',
+            "sha256": source_sha,
+            "bytes_verified": job.size_bytes,
+        },
+    }
+    return key
+
+
+def test_404_after_physical_delete_repairs_receipt_from_persisted_proofs():
+    worker, queue, ledger, recovery, finalizer, seen = build_worker(
+        delete=True,
+        download_failure=MissingLanding("source is absent"),
+    )
+    recovery.delete_result = LandingDeleteResult(
+        deleted=False, already_absent=True
+    )
+    job = parse_worker_job(json.dumps(event()), {"gov-primary": route()})
+    key = _seed_absent_cleanup(ledger, job)
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    assert len(seen) == 1
+    assert finalizer.calls == []
+    assert ledger.summaries[key]["state"] == "raw_deleted"
+    assert ledger.summaries[key]["already_absent"] is True
+    assert recovery.deleted == 1
+    assert queue.deleted == [("message-1", "receipt-1")]
+
+
+def test_404_repair_never_authorizes_a_different_cleanup_child_after_aba():
+    worker, queue, ledger, recovery, finalizer, seen = build_worker(
+        delete=True,
+        download_failure=MissingLanding("source is absent"),
+    )
+    recovery.delete_result = LandingDeleteResult(
+        deleted=False, already_absent=True
+    )
+    job = parse_worker_job(json.dumps(event()), {"gov-primary": route()})
+    key = _seed_absent_cleanup(ledger, job)
+    original_require = ledger.require
+    original_current_cleanup = ledger.current_cleanup
+    original_current_delete_hold = ledger.current_delete_hold
+
+    # Model separate Cosmos reads: the cleanup pointer advances to B while its
+    # child is read, then returns to A before the final authorization callback.
+    # The callback must compare against child B, not the stale initial summary A.
+    def snapshot_require(source_key):
+        return json.loads(json.dumps(original_require(source_key)))
+
+    def current_cleanup_after_advance(source_key):
+        summary = ledger.summaries[source_key]
+        summary["cleanup_proof_id"] = "cleanup:proof-b"
+        summary["cleanup_document"]["id"] = "cleanup:proof-b"
+        return original_current_cleanup(source_key)
+
+    def current_hold_after_cleanup_aba(source_key):
+        ledger.summaries[source_key]["cleanup_proof_id"] = "cleanup:proof"
+        return original_current_delete_hold(source_key)
+
+    ledger.require = snapshot_require
+    ledger.current_cleanup = current_cleanup_after_advance
+    ledger.current_delete_hold = current_hold_after_cleanup_aba
+
+    assert worker.run_once() is WorkerOutcome.RETRY
+    assert len(seen) == 1
+    assert finalizer.calls == []
+    assert ledger.summaries[key]["state"] == "raw_archived"
+    assert recovery.deleted == 0
+    assert queue.deleted == []
 
 
 def test_transient_publication_failure_never_deletes_or_acks():

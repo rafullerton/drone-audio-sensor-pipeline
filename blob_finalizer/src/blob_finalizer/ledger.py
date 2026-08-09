@@ -366,7 +366,7 @@ _STATE_ORDER = {
     "recent_detection_pending": 4,
     "complete": 5,
     "raw_archived": 6,
-    "raw_deleted": 6,
+    "raw_deleted": 7,
 }
 _ACKABLE_STATES = {"raw_archived", "raw_deleted"}
 
@@ -434,6 +434,9 @@ class SourceLedger:
             "settled_recent_events": 0,
             "soh_history_committed": False,
             "recovery_verified": False,
+            "cleanup_status": "pending",
+            "cleanup_verified": False,
+            "delete_hold_verified": False,
             "created_ms": now,
             "updated_ms": now,
         }
@@ -765,6 +768,11 @@ class SourceLedger:
         return self._mutate(lease.source_key, record)
 
     def transition(self, lease: Lease, state: str) -> dict:
+        if state == "raw_deleted":
+            raise InvalidTransition(
+                "raw_deleted requires an atomic deletion receipt"
+            )
+
         def change(doc: dict) -> None:
             self._assert_lease_doc(doc, lease, self._clock_ms())
             self._validate_gate(doc, state)
@@ -784,7 +792,11 @@ class SourceLedger:
             raise InvalidTransition("quarantined source cannot advance automatically")
         if _STATE_ORDER[state] < _STATE_ORDER[current]:
             raise InvalidTransition(f"state regression: {current} -> {state}")
-        if current in _ACKABLE_STATES and state != current:
+        if (
+            current in _ACKABLE_STATES
+            and state != current
+            and not (current == "raw_archived" and state == "raw_deleted")
+        ):
             raise InvalidTransition(f"terminal source cannot change disposition: {current}")
         doc["state"] = state
 
@@ -807,6 +819,11 @@ class SourceLedger:
                 raise IncompleteSource("recent detector delivery is not fully settled")
         if state in {"raw_archived", "raw_deleted"} and not doc.get("recovery_verified"):
             raise IncompleteSource("raw recovery checksum proof is missing")
+        if state == "raw_deleted":
+            if doc.get("cleanup_verified") is not True:
+                raise IncompleteSource("canonical cleanup proof is missing")
+            if doc.get("delete_hold_verified") is not True:
+                raise IncompleteSource("temporary delete-hold proof is missing")
 
     def record_hour(self, lease: Lease, disposition: HourDisposition) -> dict:
         disposition.validate()
@@ -1106,6 +1123,321 @@ class SourceLedger:
 
         return self._mutate(lease.source_key, mark)
 
+    def current_recovery(self, source_key: str) -> dict | None:
+        proof = self._store.read(source_key, "recovery")
+        if proof is None:
+            return None
+        summary = self.require(source_key)
+        if summary.get("recovery_verified") is not True:
+            raise LedgerError("recovery proof exists without a verified summary")
+        return proof
+
+    def current_cleanup(self, source_key: str) -> dict | None:
+        summary = self.require(source_key)
+        proof_id = str(summary.get("cleanup_proof_id") or "")
+        if not proof_id:
+            return None
+        if summary.get("cleanup_verified") is not True:
+            raise LedgerError("cleanup proof pointer exists without a verified summary")
+        proof = self._store.read(source_key, proof_id)
+        if proof is None:
+            raise LedgerError("cleanup summary pointer has no proof document")
+        if (
+            proof.get("id") != proof_id
+            or proof.get("source_key") != source_key
+            or proof.get("kind") != "cleanup"
+        ):
+            raise LedgerError("cleanup proof identity disagrees with its summary pointer")
+        return proof
+
+    def record_cleanup_verification(
+        self,
+        lease: Lease,
+        *,
+        proof_sha256: str,
+        coverage_sha256: str,
+        source_intervals: int,
+        retained_intervals: int,
+        retained_samples: int,
+        current_hours: Iterable[Mapping[str, Any]],
+        soh_record_ids: Iterable[str],
+        soh_documents_sha256: str,
+    ) -> dict:
+        """Persist the live Blob/Cosmos/source-coverage proof for deletion.
+
+        Canonical hours can legitimately be superseded by later merges.  Each
+        verification therefore gets a content-addressed child and the summary
+        points at the newest proof, rather than treating the original archive
+        transaction as permanently current.
+        """
+
+        def digest(value: str, label: str) -> str:
+            normalized = str(value).strip().lower()
+            if len(normalized) != 64 or any(
+                char not in "0123456789abcdef" for char in normalized
+            ):
+                raise ValueError(f"{label} must be a lower-case SHA-256 digest")
+            return normalized
+
+        proof_digest = digest(proof_sha256, "cleanup proof")
+        coverage_digest = digest(coverage_sha256, "source coverage")
+        soh_documents_digest = digest(
+            soh_documents_sha256, "source SOH documents"
+        )
+        if min(source_intervals, retained_intervals, retained_samples) < 0:
+            raise ValueError("cleanup coverage counts cannot be negative")
+        if retained_intervals > source_intervals:
+            raise ValueError("retained cleanup intervals exceed source intervals")
+        hours = sorted(
+            (copy.deepcopy(dict(item)) for item in current_hours),
+            key=lambda item: str(item.get("identity") or ""),
+        )
+        required_hour_fields = {
+            "identity",
+            "device_id",
+            "origin",
+            "hour_key",
+            "manifest_path",
+            "catalog_id_path",
+            "transaction_id",
+            "audio_sha256",
+            "manifest_sha256",
+            "archive_pcm_sha256",
+            "catalog_etag",
+            "catalog_document_sha256",
+            "retained_identities_sha256",
+            "voice_omitted_identities_sha256",
+        }
+        if not hours or any(
+            not required_hour_fields.issubset(item)
+            or any(not str(item.get(field) or "").strip() for field in required_hour_fields)
+            for item in hours
+        ):
+            raise ValueError("complete current canonical hour proofs are required")
+        if len(hours) != len({str(item["identity"]) for item in hours}):
+            raise ValueError("cleanup proof contains duplicate canonical hours")
+        ids = sorted(set(str(value).strip() for value in soh_record_ids if str(value).strip()))
+        if not ids:
+            raise ValueError("cleanup proof requires nonempty SOH record identities")
+
+        summary = self.require(lease.source_key)
+        self._assert_lease_doc(summary, lease, self._clock_ms())
+        if summary.get("state") != "raw_archived":
+            raise InvalidTransition("cleanup verification requires raw_archived state")
+        if summary.get("recovery_verified") is not True:
+            raise IncompleteSource("cleanup verification requires raw recovery proof")
+        if summary.get("soh_disposition") != "written":
+            raise IncompleteSource("cleanup verification requires written SOH")
+        if sorted(summary.get("soh_history_record_ids") or []) != ids:
+            raise LedgerConflict("cleanup SOH identities differ from the source ledger")
+        if int(summary.get("expected_hours") or 0) != len(hours):
+            raise IncompleteSource("cleanup proof does not cover every expected hour")
+
+        document_id = f"cleanup:{proof_digest}"
+        body = {
+            "id": document_id,
+            "source_key": lease.source_key,
+            "kind": "cleanup",
+            "schema_version": 1,
+            "proof_sha256": proof_digest,
+            "coverage_sha256": coverage_digest,
+            "source_intervals": int(source_intervals),
+            "retained_intervals": int(retained_intervals),
+            "retained_samples": int(retained_samples),
+            "current_hours": hours,
+            "soh_record_ids": ids,
+            "soh_documents_sha256": soh_documents_digest,
+            "verified_ms": self._clock_ms(),
+        }
+        existing = self._store.read(lease.source_key, document_id)
+        if existing is None:
+            self._store.create(lease.source_key, body)
+        elif any(
+            existing.get(field) != body.get(field)
+            for field in (
+                "proof_sha256",
+                "coverage_sha256",
+                "source_intervals",
+                "retained_intervals",
+                "retained_samples",
+                "current_hours",
+                "soh_record_ids",
+                "soh_documents_sha256",
+            )
+        ):
+            raise LedgerConflict("content-addressed cleanup proof changed")
+
+        def mark(doc: dict) -> None:
+            self._assert_lease_doc(doc, lease, self._clock_ms())
+            if doc.get("state") != "raw_archived":
+                raise InvalidTransition("cleanup proof cannot attach after deletion")
+            doc["cleanup_status"] = "verified"
+            doc["cleanup_verified"] = True
+            doc["cleanup_proof_id"] = document_id
+            doc.pop("cleanup_reason", None)
+
+        return self._mutate(lease.source_key, mark)
+
+    def record_cleanup_ineligible(self, lease: Lease, *, reason: str) -> dict:
+        """Settle an immutable proof failure without deleting or hot-looping."""
+
+        normalized = " ".join(str(reason).split())[:512]
+        if not normalized:
+            raise ValueError("cleanup ineligibility reason is required")
+
+        def mark(doc: dict) -> None:
+            self._assert_lease_doc(doc, lease, self._clock_ms())
+            if doc.get("state") != "raw_archived":
+                raise InvalidTransition("cleanup ineligibility requires raw_archived")
+            doc["cleanup_status"] = "ineligible"
+            doc["cleanup_verified"] = False
+            doc["cleanup_reason"] = normalized
+            doc["cleanup_checked_ms"] = self._clock_ms()
+
+        return self._mutate(lease.source_key, mark)
+
+    def record_delete_hold(
+        self,
+        lease: Lease,
+        *,
+        container: str,
+        blob: str,
+        etag: str,
+        sha256: str,
+        bytes_verified: int,
+    ) -> dict:
+        """Persist a fully reread temporary copy before landing deletion."""
+
+        summary = self.require(lease.source_key)
+        self._assert_lease_doc(summary, lease, self._clock_ms())
+        if summary.get("state") != "raw_archived":
+            raise InvalidTransition("delete hold requires raw_archived state")
+        if summary.get("cleanup_verified") is not True:
+            raise IncompleteSource("delete hold requires canonical cleanup proof")
+        if sha256 != summary.get("source_sha256"):
+            raise LedgerConflict("delete-hold checksum differs from accepted source")
+        if bytes_verified != summary.get("source_size_bytes"):
+            raise LedgerConflict("delete-hold length differs from accepted source")
+        if not container or not blob or not etag or bytes_verified < 0:
+            raise ValueError("complete delete-hold proof is required")
+        proof_id = "delete-hold:" + hashlib.sha256(
+            f"{container}\0{blob}\0{etag}".encode()
+        ).hexdigest()
+        body = {
+            "id": proof_id,
+            "source_key": lease.source_key,
+            "kind": "delete_hold",
+            "schema_version": 1,
+            "container": container,
+            "blob": blob,
+            "etag": etag,
+            "sha256": sha256,
+            "bytes_verified": bytes_verified,
+            "verified_ms": self._clock_ms(),
+        }
+        existing = self._store.read(lease.source_key, proof_id)
+        if existing is None:
+            self._store.create(lease.source_key, body)
+        elif any(
+            existing.get(field) != body.get(field)
+            for field in ("container", "blob", "etag", "sha256", "bytes_verified")
+        ):
+            raise LedgerConflict("content-addressed delete-hold proof changed")
+
+        def mark(doc: dict) -> None:
+            self._assert_lease_doc(doc, lease, self._clock_ms())
+            if doc.get("state") != "raw_archived":
+                raise InvalidTransition("delete hold cannot attach after deletion")
+            doc["delete_hold_verified"] = True
+            doc["delete_hold_proof_id"] = proof_id
+
+        return self._mutate(lease.source_key, mark)
+
+    def current_delete_hold(self, source_key: str) -> dict | None:
+        summary = self.require(source_key)
+        proof_id = str(summary.get("delete_hold_proof_id") or "")
+        if not proof_id:
+            return None
+        if summary.get("delete_hold_verified") is not True:
+            raise LedgerError(
+                "delete-hold proof pointer exists without a verified summary"
+            )
+        proof = self._store.read(source_key, proof_id)
+        if proof is None:
+            raise LedgerError("delete-hold summary pointer has no proof document")
+        if (
+            proof.get("id") != proof_id
+            or proof.get("source_key") != source_key
+            or proof.get("kind") != "delete_hold"
+        ):
+            raise LedgerError(
+                "delete-hold proof identity disagrees with its summary pointer"
+            )
+        return proof
+
+    def record_source_deleted(
+        self,
+        lease: Lease,
+        *,
+        deleted: bool,
+        already_absent: bool,
+    ) -> dict:
+        """Atomically write the deletion receipt and terminal summary state."""
+
+        if bool(deleted) == bool(already_absent):
+            raise ValueError("deletion receipt requires exactly one terminal outcome")
+        current = self.require(lease.source_key)
+        summary_etag = current.pop("_etag", None)
+        if summary_etag is None:
+            raise LedgerError("ledger read returned no ETag")
+        self._assert_lease_doc(current, lease, self._clock_ms())
+        self._validate_gate(current, "raw_deleted")
+        cleanup_id = str(current.get("cleanup_proof_id") or "")
+        hold_id = str(current.get("delete_hold_proof_id") or "")
+        if not cleanup_id or not hold_id:
+            raise IncompleteSource("deletion receipt proof pointers are missing")
+        self._advance_doc(current, "raw_deleted")
+        now = self._clock_ms()
+        current["deleted_ms"] = now
+        current["updated_ms"] = now
+        receipt = {
+            "id": "deletion",
+            "source_key": lease.source_key,
+            "kind": "deletion",
+            "schema_version": 1,
+            "cleanup_proof_id": cleanup_id,
+            "delete_hold_proof_id": hold_id,
+            "source_sha256": current.get("source_sha256"),
+            "source_size_bytes": current.get("source_size_bytes"),
+            "immutable_version": current.get("immutable_version"),
+            "deleted": bool(deleted),
+            "already_absent": bool(already_absent),
+            "deleted_ms": now,
+        }
+        existing = self._store.read(lease.source_key, "deletion")
+        if existing is not None:
+            if any(
+                existing.get(field) != receipt.get(field)
+                for field in (
+                    "cleanup_proof_id",
+                    "delete_hold_proof_id",
+                    "source_sha256",
+                    "source_size_bytes",
+                    "immutable_version",
+                    "deleted",
+                    "already_absent",
+                )
+            ):
+                raise LedgerConflict("source deletion receipt changed across retry")
+            return self.require(lease.source_key)
+        self._store.write_child_and_summary(
+            lease.source_key,
+            child=receipt,
+            summary=current,
+            summary_etag=summary_etag,
+        )
+        return self.require(lease.source_key)
+
     def quarantine(self, lease: Lease, *, reason: str) -> dict:
         """Mark investigation state without authorizing queue acknowledgement."""
         if not reason:
@@ -1180,6 +1512,16 @@ class SourceLedger:
         summary = self.require(source_key)
         hours = list(self._store.query_kind(source_key, "hour"))
         events = list(self._store.query_kind(source_key, "event"))
+        cleanup_proof = None
+        cleanup_proof_id = summary.get("cleanup_proof_id")
+        if cleanup_proof_id:
+            cleanup_proof = self._store.read(source_key, str(cleanup_proof_id))
+        delete_hold_proof = None
+        delete_hold_proof_id = summary.get("delete_hold_proof_id")
+        if delete_hold_proof_id:
+            delete_hold_proof = self._store.read(
+                source_key, str(delete_hold_proof_id)
+            )
         return {
             "source_key": source_key,
             "state": summary.get("state"),
@@ -1196,6 +1538,15 @@ class SourceLedger:
             "event_documents": len(events),
             "source_sha256": summary.get("source_sha256"),
             "recovery_verified": bool(summary.get("recovery_verified")),
+            "soh_disposition": summary.get("soh_disposition"),
+            "soh_history_record_ids": list(
+                summary.get("soh_history_record_ids") or []
+            ),
+            "cleanup_status": summary.get("cleanup_status"),
+            "cleanup_verified": bool(summary.get("cleanup_verified")),
+            "cleanup_proof": cleanup_proof,
+            "delete_hold_verified": bool(summary.get("delete_hold_verified")),
+            "delete_hold_proof": delete_hold_proof,
             "hours": hours,
             "events": events,
         }

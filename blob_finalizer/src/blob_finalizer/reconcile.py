@@ -60,6 +60,8 @@ class SourceReconciler:
         max_jobs_per_pass: int,
         claim_ttl_ms: int,
         retry_after_ms: int,
+        delete_landing_enabled: bool = False,
+        delete_source_allowlist: tuple[str, ...] = (),
     ) -> None:
         if mode is FinalizerMode.DISABLED:
             raise ValueError("a disabled finalizer cannot reconcile sources")
@@ -88,6 +90,8 @@ class SourceReconciler:
         self.max_jobs_per_pass = int(max_jobs_per_pass)
         self.claim_ttl_ms = int(claim_ttl_ms)
         self.retry_after_ms = int(retry_after_ms)
+        self.delete_landing_enabled = bool(delete_landing_enabled)
+        self.delete_source_allowlist = tuple(delete_source_allowlist)
         self._continuations: dict[str, str | None] = {
             alias: None for alias in aliases
         }
@@ -124,6 +128,23 @@ class SourceReconciler:
             raise SourceReconciliationError(
                 "ledger identity disagrees with listed immutable generation"
             )
+        state = summary.get("state")
+        cleanup_selected = bool(
+            self.delete_landing_enabled
+            and (
+                "*" in self.delete_source_allowlist
+                or source_key in self.delete_source_allowlist
+            )
+        )
+        if (
+            self.mode is FinalizerMode.ACTIVE
+            and state == "raw_archived"
+            and cleanup_selected
+        ):
+            # A proof-ineligible source remains durably archived in both landing
+            # and recovery.  Do not hot-loop it; every other selected archived
+            # source must be queued so the verifier can clean old backlog too.
+            return summary.get("cleanup_status") == "ineligible"
         if self.ledger.ack_allowed(source_key):
             return True
         return (

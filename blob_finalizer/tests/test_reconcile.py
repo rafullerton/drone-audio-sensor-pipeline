@@ -146,6 +146,8 @@ def _scanner(
     max_blobs=1000,
     max_jobs=100,
     generation_protection="write_once",
+    delete_landing_enabled=False,
+    delete_source_allowlist=(),
 ):
     binding = SourceBinding(
         _route(generation_protection=generation_protection), container
@@ -162,7 +164,33 @@ def _scanner(
         max_jobs_per_pass=max_jobs,
         claim_ttl_ms=300_000,
         retry_after_ms=21_600_000,
+        delete_landing_enabled=delete_landing_enabled,
+        delete_source_allowlist=delete_source_allowlist,
     )
+
+
+def _archived_summary(item, *, cleanup_status="pending"):
+    job = QueueJob(
+        account="govaccount",
+        container="landing",
+        name=item.name,
+        source_alias="gov-primary",
+        size_bytes=item.size,
+        etag=item.etag,
+        version_id=item.version_id,
+    )
+    source_key = canonical_source_key(
+        job.account, job.container, job.name, job.source.generation
+    )
+    return source_key, {
+        "state": "raw_archived",
+        "cleanup_status": cleanup_status,
+        "account": job.account,
+        "container": job.container,
+        "blob_name": job.name,
+        "immutable_version": job.source.generation,
+        "source_size_bytes": job.size_bytes,
+    }
 
 
 def test_old_blob_is_enqueued_as_complete_immutable_job_without_age_filter():
@@ -190,27 +218,99 @@ def test_ackable_terminal_generation_is_skipped_from_queue():
     container = Container([item])
     queue = Queue()
     ledger = Ledger()
-    job = QueueJob(
-        account="govaccount",
-        container="landing",
-        name=item.name,
-        source_alias="gov-primary",
-        size_bytes=item.size,
-        etag=item.etag,
-    )
-    source_key = canonical_source_key(
-        "govaccount", "landing", item.name, job.source.generation
-    )
-    ledger.summaries[source_key] = {
-        "state": "raw_archived",
-        "account": "govaccount",
-        "container": "landing",
-        "blob_name": item.name,
-        "immutable_version": job.source.generation,
-        "source_size_bytes": item.size,
-    }
+    source_key, summary = _archived_summary(item)
+    ledger.summaries[source_key] = summary
 
     result = _scanner(container, queue, ledger).scan_once()
+
+    assert result.terminal_skipped == 1
+    assert result.jobs_enqueued == 0
+    assert queue.messages == []
+
+
+def test_selected_raw_archived_backlog_is_requeued_for_cleanup():
+    item = _blob()
+    container = Container([item])
+    queue = Queue()
+    ledger = Ledger()
+    source_key, summary = _archived_summary(item)
+    ledger.summaries[source_key] = summary
+
+    result = _scanner(
+        container,
+        queue,
+        ledger,
+        delete_landing_enabled=True,
+        delete_source_allowlist=(source_key,),
+    ).scan_once()
+
+    assert result.jobs_enqueued == 1
+    assert result.terminal_skipped == 0
+    assert parse_queue_job(queue.messages[0]).etag == item.etag
+
+
+def test_non_selected_raw_archived_backlog_remains_terminal():
+    item = _blob()
+    container = Container([item])
+    queue = Queue()
+    ledger = Ledger()
+    source_key, summary = _archived_summary(item)
+    ledger.summaries[source_key] = summary
+
+    result = _scanner(
+        container,
+        queue,
+        ledger,
+        delete_landing_enabled=True,
+        delete_source_allowlist=("some-other-source-key",),
+    ).scan_once()
+
+    assert result.terminal_skipped == 1
+    assert result.jobs_enqueued == 0
+    assert queue.messages == []
+
+
+def test_wildcard_selects_archived_backlog_but_ineligible_cleanup_stays_terminal():
+    selected = _blob(name="older/selected.zip", etag='"etag-selected"')
+    ineligible = _blob(name="older/ineligible.zip", etag='"etag-ineligible"')
+    container = Container([selected, ineligible])
+    queue = Queue()
+    ledger = Ledger()
+    selected_key, selected_summary = _archived_summary(selected)
+    ineligible_key, ineligible_summary = _archived_summary(
+        ineligible, cleanup_status="ineligible"
+    )
+    ledger.summaries[selected_key] = selected_summary
+    ledger.summaries[ineligible_key] = ineligible_summary
+
+    result = _scanner(
+        container,
+        queue,
+        ledger,
+        delete_landing_enabled=True,
+        delete_source_allowlist=("*",),
+    ).scan_once()
+
+    assert result.jobs_enqueued == 1
+    assert result.terminal_skipped == 1
+    assert parse_queue_job(queue.messages[0]).name == selected.name
+
+
+def test_cleanup_allowlist_does_not_requeue_when_deletion_is_disabled():
+    item = _blob()
+    container = Container([item])
+    queue = Queue()
+    ledger = Ledger()
+    source_key, summary = _archived_summary(item)
+    ledger.summaries[source_key] = summary
+
+    result = _scanner(
+        container,
+        queue,
+        ledger,
+        delete_landing_enabled=False,
+        delete_source_allowlist=(source_key,),
+    ).scan_once()
 
     assert result.terminal_skipped == 1
     assert result.jobs_enqueued == 0

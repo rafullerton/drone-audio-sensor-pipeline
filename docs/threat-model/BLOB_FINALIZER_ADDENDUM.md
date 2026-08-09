@@ -2,11 +2,11 @@
 
 ## Status and scope
 
-This addendum covers the repository's Blob/drop archive redesign. The code and
-Terraform are **not deployed**. The deployed Threat Dragon diagram still
-describes the universal gov-worker-to-Redis path; this document records the
-new trust boundaries and cutover threats that must be reviewed before the
-diagram is regenerated for an approved rollout.
+This addendum covers the repository's Blob/drop archive redesign. Repository
+defaults are inert; deployment state must be checked in the target environment.
+The Threat Dragon diagram may still describe the universal gov-worker-to-Redis
+path; this document records the new trust boundaries and cutover threats that
+must be reviewed before the diagram is regenerated for an approved rollout.
 
 In scope:
 
@@ -16,7 +16,9 @@ In scope:
 - the Blob Finalizer managed identity and Container App;
 - canonical and shadow Blob containers;
 - the Cosmos source ledger, `soh_history`, and `audio_catalog`;
-- the restricted full-fidelity recovery/quarantine containers; and
+- the restricted full-fidelity recovery/quarantine containers;
+- the separate temporary `raw-delete-hold` cleanup container and its
+  lifecycle; and
 - trusted `archive_mode=blob_source` routing between the finalizer, Redis, and
   stream archiver.
 
@@ -54,9 +56,9 @@ The only-copy invariant crosses landing, canonical, and recovery storage:
 | BF-5 | Denial of service | High | A ZIP bomb, hostile member path, huge expansion, or hours-long WAV exhausts memory/disk/CPU. | Bounded chunked download and spooling; exact member/type constraints; encrypted/path-traversal rejection; source, expanded-byte, metadata, compression-ratio, and block-decode limits; quarantine without age deletion. Size finalizer at 2 CPU/4 GiB and require representative peak-RSS evidence. | Open pending measured RSS. |
 | BF-6 | Denial of service | High | A recent-tail or malformed-clock dump floods Redis and starves detector/validator/voice consumers. | Apply the 30-minute rule per interval immediately before publication; archive-only invalid/future timestamps; deterministic dedupe; token-bucket rate, batch, in-flight, and consumer-headroom bounds. Historical intervals perform zero XADDs. | Open pending live-lag canary. |
 | BF-7 | Information disclosure | High | Restricted recovery/quarantine ZIPs expose full-fidelity voice, locations, and source metadata omitted from canonical FLAC. | Private storage with public access disabled; a dedicated account; Container App secret-only key injection; no normal availability/catalog indexing; access diagnostics; and explicit recovery-access, key-rotation, and retention review. Canonical voice omission never authorizes raw deletion or broader access. | Open; privacy owner review required. |
-| BF-8 | Tampering | High | A queue ACK, landing delete, lifecycle rule, or Archive-tier action removes the only operational copy before canonical/recovery completion. | ETag-CAS source ledger and source lease; verify canonical manifest/revision/catalog/SOH and recovery checksum before active terminal state; active ACK requires terminal recovery/quarantine proof; shadow ACK never permits source deletion or archiver skip; no age-delete on pending/quarantine/recovery; raw delete hard-disabled; landing delete/tiering allowed only in explicitly approved active mode. | Open; policy drift must alert. |
+| BF-8 | Tampering | High | A queue ACK, landing delete, lifecycle rule, or Archive-tier action removes the only operational copy before canonical/recovery completion. | ETag-CAS source ledger and source lease; select deletion by one exact immutable source ledger key for canary, never by Blob name, and permit literal `"*"` only after canary acceptance; verify canonical manifest/revision/catalog/nonempty SOH, source coverage, and recovery checksum before cleanup; checksum-verify an exact-generation `raw-delete-hold` copy before generation-fenced landing deletion; active ACK requires terminal recovery/quarantine proof; shadow ACK never permits source deletion or archiver skip; no age-delete on pending/quarantine/recovery; the only raw lifecycle delete filter is the dedicated hold container, where base blobs, prior versions, and snapshots expire only after a threshold of at least seven days. | Open; policy drift must alert. |
 | BF-9 | Repudiation | Medium | An operator or worker claims a source completed without reconcilable hour/event/recovery evidence. | Immutable source key plus SHA; child documents for hour/event dispositions; transaction, manifest, catalog identity, audio SHA, counters, recovery ETag/length/SHA, timestamps, owner epoch, and conditional mutations. Preserve logs and saved cutover plans. | Open pending audit-retention decision. |
-| BF-10 | Elevation of privilege | High | The finalizer or queue scaler credential gains broad Blob/Cosmos access and can modify unrelated data. | Auth mode is explicit. The limited-privilege `account_key` deployment creates no Blob/Queue/ACR ARM roles, keeps Cosmos on its dedicated identity, exposes keys only for allowlisted source and dedicated queue/recovery accounts, and publishes shadow output with the isolated source-account key instead of the production archive key. Source deletion remains disabled; `prevent_destroy`, scoped saved-plan review, and key rotation are required. | Open; account keys retain account-wide data-plane privilege. |
+| BF-10 | Elevation of privilege | High | The finalizer or queue scaler credential gains broad Blob/Cosmos access and can modify unrelated data. | Auth mode is explicit. The limited-privilege `account_key` deployment creates no Blob/Queue/ACR ARM roles, keeps Cosmos on its dedicated identity, exposes keys only for allowlisted source and dedicated queue/recovery accounts, and publishes shadow output with the isolated source-account key instead of the production archive key. The delete-hold container reuses the existing recovery account-key secret and adds no role or credential; `prevent_destroy`, scoped saved-plan review, and key rotation are required. | Open; account keys retain account-wide data-plane privilege. |
 | BF-11 | Information disclosure | High | SAS tokens or account credentials leak into Redis, the ledger, logs, queue payloads, Terraform state, or saved plans. | Reject SAS/credential-bearing URLs and queue payloads; accept only validated AccountKey connection strings from Container App secret references; never place literal secrets in tfvars or outputs; mark composed values sensitive; encrypt/restrict remote state; create saved plans only as mode-0600 temporary files; and review logs for secret redaction. | Open pending state/log access review. |
 | BF-12 | Tampering | Medium | A historical SOH packet overwrites newer operational sensor state or diverges between history and the manifest. | Normalize once; idempotently write Cosmos history and canonical manifest; update `sensors:soh`, audio liveness, and gov metadata only with timestamp-CAS. Active completion requires SOH publication; shadow cannot write production SOH. | Open pending mixed-age parity. |
 | BF-13 | Denial of service | High | Periodic full-container scans or multiple replicas amplify one long-running source into an unbounded duplicate queue. | Bound list page, examined Blobs, and accepted jobs per pass; persist one per-generation Cosmos dispatch claim before enqueue; suppress successful sends until retry-after; release failed sends and recover abandoned claims after TTL. Event Grid is an optional immutable duplicate, not the sole discovery path. | Open pending canary queue-rate evidence. |
@@ -73,6 +75,12 @@ The only-copy invariant crosses landing, canonical, and recovery storage:
   because the finalizer exists.
 - Recovery Archive tiering and landing deletion are later explicit decisions;
   raw recovery deletion is not currently exposed.
+- Landing deletion starts with one exact immutable source ledger-key canary.
+  Mutable Blob names never select cleanup; literal `"*"` is allowed only after
+  the canary's restore, deletion-receipt, and ACK evidence passes review.
+- The recovery-account age-delete policy matches only `raw-delete-hold/` and
+  covers base blobs, prior versions, and snapshots after a minimum seven-day
+  threshold; `raw-recovery` and `quarantine` remain outside every delete filter.
 
 See [`../BLOB_FINALIZER_RUNBOOK.md`](../BLOB_FINALIZER_RUNBOOK.md) for the
 operational proof and rollback sequence.

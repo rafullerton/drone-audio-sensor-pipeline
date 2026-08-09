@@ -110,6 +110,80 @@ class AudioCatalog:
             log.warning("soh window read failed for %s: %s", device_id, exc)
             return []
 
+    def read_archive_entry(
+        self,
+        device_id: str,
+        catalog_id_path: str,
+        *,
+        strict: bool = False,
+    ) -> dict | None:
+        """Read one stable ``audio_catalog`` row by its logical Blob identity.
+
+        Cleanup verification uses this as a fail-closed secondary-index fence:
+        the row must still identify the same *current* manifest transaction and
+        immutable FLAC revision that were read from Blob.  The Cosmos ``_etag``
+        is intentionally retained so a caller can prove the row stayed stable
+        across a longer source-verification pass.
+        """
+
+        if not device_id or not catalog_id_path:
+            if strict:
+                raise CatalogCommitError(
+                    "audio catalog read requires device_id and catalog_id_path"
+                )
+            return None
+        if not self._active or self._container is None:
+            if strict:
+                raise CatalogCommitError("audio catalog is not connected")
+            return None
+        doc_id = catalog_id_path.translate({ord(c): "_" for c in "/\\?#"})
+        try:
+            item = self._container.read_item(
+                item=doc_id,
+                partition_key=device_id,
+            )
+            return dict(item)
+        except Exception as exc:  # noqa: BLE001 -- SDK boundary
+            if strict:
+                raise CatalogCommitError(
+                    f"audio catalog read failed for {catalog_id_path}: {exc}"
+                ) from exc
+            log.warning("audio catalog read failed for %s: %s", catalog_id_path, exc)
+            return None
+
+    def read_soh_history_record(
+        self,
+        device_id: str,
+        record_id: str,
+        *,
+        strict: bool = False,
+    ) -> dict | None:
+        """Read one exact SoH history record, preserving its Cosmos ``_etag``."""
+
+        if not device_id or not record_id:
+            if strict:
+                raise CatalogCommitError(
+                    "SOH history read requires device_id and record_id"
+                )
+            return None
+        if not self._active or self._soh_history is None:
+            if strict:
+                raise CatalogCommitError("SOH history catalog is not connected")
+            return None
+        try:
+            item = self._soh_history.read_item(
+                item=record_id,
+                partition_key=device_id,
+            )
+            return dict(item)
+        except Exception as exc:  # noqa: BLE001 -- SDK boundary
+            if strict:
+                raise CatalogCommitError(
+                    f"SOH history read failed for {record_id}: {exc}"
+                ) from exc
+            log.warning("SOH history read failed for %s: %s", record_id, exc)
+            return None
+
     def enroll_token_device(self, device_id: str, origin: str, site: str = "") -> None:
         """Auto-register a token-auth feeder (gov blob) as a keyless known device
         so it shows in the admin Registered tab. Idempotent: create-if-absent,

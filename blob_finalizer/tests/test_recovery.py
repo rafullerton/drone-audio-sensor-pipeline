@@ -12,6 +12,7 @@ from blob_finalizer.recovery import (
     RecoverySafetyError,
     RecoveryStore,
     checksum_blob_name,
+    delete_hold_blob_name,
 )
 
 
@@ -77,15 +78,14 @@ class FakeContainer:
 
     def upload_blob(self, *, name, data, overwrite, metadata, **kwargs):
         self.upload_calls.append((name, overwrite, metadata, kwargs))
-        assert overwrite is False
-        if name in self.blobs:
+        if name in self.blobs and not overwrite:
             raise FakeAzureError(409)
         payload = data.read()
         self._etag += 1
         self.blobs[name] = {
             "data": payload,
             "etag": f'"etag-{self._etag}"',
-            "metadata": metadata,
+            "metadata": dict(metadata),
             "tier": "Hot",
         }
         return {"etag": self.blobs[name]["etag"]}
@@ -127,6 +127,21 @@ def stores():
     return store, recovery, quarantine
 
 
+def stores_with_delete_hold():
+    recovery = FakeContainer("raw-recovery")
+    quarantine = FakeContainer("raw-quarantine")
+    delete_hold = FakeContainer("raw-delete-hold")
+    store = RecoveryStore(
+        recovery,
+        recovery_container_name="raw-recovery",
+        quarantine_container=quarantine,
+        quarantine_container_name="raw-quarantine",
+        delete_hold_container=delete_hold,
+        delete_hold_container_name="raw-delete-hold",
+    )
+    return store, recovery, quarantine, delete_hold
+
+
 def test_preserve_is_immutable_checksum_addressed_and_restreams_destination():
     store, recovery, _ = stores()
     downloaded = source()
@@ -152,6 +167,71 @@ def test_preserve_is_immutable_checksum_addressed_and_restreams_destination():
     assert retry == proof
     assert len(recovery.upload_calls) == 2
     assert recovery.blobs[proof.blob]["etag"] == '"etag-1"'
+
+
+def test_delete_hold_is_generation_specific_immutable_and_fully_verified():
+    store, _, _, delete_hold = stores_with_delete_hold()
+    downloaded = source()
+    downloaded.file.seek(5)
+
+    proof = store.preserve_delete_hold(downloaded)
+
+    staging_id = proof.blob.rsplit("/", 1)[1].removesuffix(".zip")
+    assert proof.blob == delete_hold_blob_name(
+        downloaded.ref, downloaded.sha256, staging_id=staging_id
+    )
+    assert proof.container == "raw-delete-hold"
+    assert proof.sha256 == downloaded.sha256
+    assert proof.bytes_verified == downloaded.size_bytes
+    assert proof.purpose == "delete_hold"
+    assert downloaded.file.tell() == 5
+    assert delete_hold.blobs[proof.blob]["data"] == b"full-fidelity-source"
+    assert delete_hold.upload_calls[0][1] is False
+    metadata = delete_hold.blobs[proof.blob]["metadata"]
+    assert metadata["retention"] == "lifecycle-managed-delete-hold"
+    assert len(metadata["source_identity_sha256"]) == 64
+    assert all(not item.readall_called for item in delete_hold.downloaders)
+
+    # Every pre-delete retry creates a fresh base blob, so Last-Modified starts
+    # a new lifecycle window without leaving an overwritten Blob version behind.
+    delete_hold.blobs[proof.blob]["metadata"]["retention"] = "stale"
+    retry = store.preserve_delete_hold(downloaded)
+    assert retry.blob != proof.blob
+    assert retry.etag != proof.etag
+    assert retry.sha256 == proof.sha256
+    assert retry.bytes_verified == proof.bytes_verified
+    assert len(delete_hold.upload_calls) == 2
+    assert len(delete_hold.downloaders) == 2
+    assert len(delete_hold.blobs) == 2
+    assert all(call[1] is False for call in delete_hold.upload_calls)
+    assert delete_hold.blobs[retry.blob]["metadata"]["retention"] == (
+        "lifecycle-managed-delete-hold"
+    )
+
+
+def test_delete_hold_path_does_not_alias_different_source_generations():
+    store, _, _, delete_hold = stores_with_delete_hold()
+    first = source(b"same bytes")
+    second_ref = SourceRef(
+        account=first.ref.account,
+        container=first.ref.container,
+        name=first.ref.name,
+        etag='"new-landing-etag"',
+        version_id="version-4",
+    )
+    second = DownloadedSource(
+        ref=second_ref,
+        sha256=first.sha256,
+        size_bytes=first.size_bytes,
+        file=io.BytesIO(b"same bytes"),
+    )
+
+    first_proof = store.preserve_delete_hold(first)
+    second_proof = store.preserve_delete_hold(second)
+
+    assert first_proof.blob != second_proof.blob
+    assert first_proof.blob.split("/")[2] != second_proof.blob.split("/")[2]
+    assert len(delete_hold.blobs) == 2
 
 
 def test_existing_different_content_at_checksum_path_is_never_overwritten():
@@ -266,6 +346,119 @@ def test_landing_delete_requires_matching_reverified_proof_and_completion():
     assert kwargs["etag"] == downloaded.ref.etag
     assert kwargs["version_id"] == downloaded.ref.version_id
     assert "match_condition" in kwargs
+
+
+def test_landing_delete_requires_and_reverifies_persisted_delete_hold_proof():
+    store, recovery, _, delete_hold = stores_with_delete_hold()
+    landing = FakeContainer("landing")
+    downloaded = source()
+    recovery_proof = store.preserve(downloaded)
+
+    with pytest.raises(RecoverySafetyError, match="delete-hold proof is required"):
+        store.delete_landing(
+            landing,
+            downloaded.ref,
+            source_sha256=downloaded.sha256,
+            source_size_bytes=downloaded.size_bytes,
+            recovery_proof=recovery_proof,
+            completion_allowed=lambda: True,
+        )
+    assert landing.delete_calls == []
+
+    hold_proof = store.preserve_delete_hold(downloaded)
+    downloads_before_delete = len(delete_hold.downloaders)
+    recovery_downloads_before_delete = len(recovery.downloaders)
+
+    def completion_after_copy_rereads():
+        assert len(delete_hold.downloaders) == downloads_before_delete + 1
+        assert len(recovery.downloaders) == recovery_downloads_before_delete + 1
+        assert landing.delete_calls == []
+        return True
+
+    result = store.delete_landing(
+        landing,
+        downloaded.ref,
+        source_sha256=downloaded.sha256,
+        source_size_bytes=downloaded.size_bytes,
+        recovery_proof=recovery_proof,
+        delete_hold_proof=hold_proof,
+        completion_allowed=completion_after_copy_rereads,
+    )
+
+    assert result.deleted
+    assert result.delete_hold_proof == hold_proof
+    # The persisted proof is fully re-read in the destructive call itself.
+    assert len(delete_hold.downloaders) == downloads_before_delete + 1
+    assert len(recovery.downloaders) >= 2
+    name, kwargs = landing.delete_calls[-1]
+    assert name == downloaded.ref.name
+    assert kwargs["etag"] == downloaded.ref.etag
+    assert kwargs["version_id"] == downloaded.ref.version_id
+    assert "match_condition" in kwargs
+
+
+def test_tampered_or_wrong_generation_delete_hold_proof_blocks_deletion():
+    store, _, _, delete_hold = stores_with_delete_hold()
+    landing = FakeContainer("landing")
+    downloaded = source()
+    recovery_proof = store.preserve(downloaded)
+    hold_proof = store.preserve_delete_hold(downloaded)
+    delete_hold.blobs[hold_proof.blob]["data"] = b"tampered"
+
+    with pytest.raises(RecoveryConflict):
+        store.delete_landing(
+            landing,
+            downloaded.ref,
+            source_sha256=downloaded.sha256,
+            source_size_bytes=downloaded.size_bytes,
+            recovery_proof=recovery_proof,
+            delete_hold_proof=hold_proof,
+            completion_allowed=lambda: True,
+        )
+    assert landing.delete_calls == []
+
+    delete_hold.blobs[hold_proof.blob]["data"] = b"full-fidelity-source"
+    replacement = SourceRef(
+        account=downloaded.ref.account,
+        container=downloaded.ref.container,
+        name=downloaded.ref.name,
+        etag='"replacement-etag"',
+        version_id="replacement-version",
+    )
+    with pytest.raises(RecoverySafetyError, match="does not match landing source"):
+        store.delete_landing(
+            landing,
+            replacement,
+            source_sha256=downloaded.sha256,
+            source_size_bytes=downloaded.size_bytes,
+            recovery_proof=recovery_proof,
+            delete_hold_proof=hold_proof,
+            completion_allowed=lambda: True,
+        )
+    assert landing.delete_calls == []
+
+
+def test_delete_hold_proof_is_returned_on_idempotent_delete_retry():
+    store, _, _, _ = stores_with_delete_hold()
+    landing = FakeContainer("landing")
+    landing.delete_status = 404
+    downloaded = source()
+    recovery_proof = store.preserve(downloaded)
+    hold_proof = store.preserve_delete_hold(downloaded)
+
+    result = store.delete_landing(
+        landing,
+        downloaded.ref,
+        source_sha256=downloaded.sha256,
+        source_size_bytes=downloaded.size_bytes,
+        recovery_proof=recovery_proof,
+        delete_hold_proof=hold_proof,
+        completion_allowed=lambda: True,
+    )
+
+    assert not result.deleted
+    assert result.already_absent
+    assert result.delete_hold_proof == hold_proof
 
 
 @pytest.mark.parametrize(

@@ -99,13 +99,13 @@ $ are commercial (×1.25 for Gov).
 > read is RBAC-denied on the RG-scoped account, so dollar figures are bottom-up
 > from this rate card, not Cost-Management actuals.
 
-## Blob-source archive redesign — not yet in the live totals
+## Blob-source archive redesign — excluded from these baseline totals
 
-The repository now contains a Blob Finalizer design for durable ZIP/drop input,
-but it is **not deployed** and is not included in the baseline or projection
-tables below. Do not quote savings until shadow/canary measurements are
-collected. The redesign changes transaction shape, not the canonical archive or
-its long-term FLAC capacity:
+The Blob Finalizer design for durable ZIP/drop input is not included in the
+baseline or projection tables below. Deployment state varies by environment;
+do not quote savings until that environment's shadow/canary measurements are
+collected. The redesign changes transaction shape, not the canonical archive
+or its long-term FLAC capacity:
 
 - an all-historical ZIP performs zero Redis `XADD`s and creates no per-burst
   stream-archiver outbox objects;
@@ -283,9 +283,14 @@ Compute is no longer the driver, so the levers shifted:
    the fuzziest and now likely-largest variable line. Trim log verbosity.
 2. **Storage retention** — archive GB scales with fleet × retention. Existing
    simulator/canonical policies may be tuned under their approved contracts,
-   but Blob Finalizer pending, failed, quarantined, and recovery sources cannot
-   be age-deleted. Raw recovery retention/deletion requires a separate explicit
-   privacy/cost decision; the current implementation retains it.
+   but Blob Finalizer pending, failed, quarantined, and durable recovery sources
+   cannot be age-deleted. Raw recovery retention/deletion requires a separate
+   explicit privacy/cost decision; the current implementation retains it. Only
+   proof-gated source-delete safety copies in the separate `raw-delete-hold`
+   container have a bounded lifecycle: base blobs, prior versions, and snapshots
+   are deleted only after their respective lifecycle age exceeds a configured
+   threshold of at least seven days. The rule's container-prefix filter excludes
+   `raw-recovery` and `quarantine`.
 3. **SoH volume → Cosmos + Log Analytics** — SoH @ 60 s ≈ 1,440 reports/day/sensor
    now lands via signed `/v1/soh` on ingest (no IoT Hub units to bump). Lengthen the
    SoH interval to trim Cosmos writes + log lines at large fleets.

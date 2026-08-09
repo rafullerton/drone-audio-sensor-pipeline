@@ -125,6 +125,9 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 # blob_finalizer_shadow_container_name  = "audio-shadow"
 # blob_finalizer_shadow_account_source_alias = "aws-backfill" # required for account_key shadow; never inject the production archive key
 # blob_finalizer_delete_landing_enabled = false
+# blob_finalizer_delete_source_allowlist = [] # exact immutable source ledger key for one canary; Blob names never match; ["*"] only after acceptance
+# blob_finalizer_delete_hold_container_name = "raw-delete-hold"
+# blob_finalizer_delete_hold_after_days = 7 # >=7d; deletes hold base blobs + versions + snapshots only; raw-recovery/quarantine are excluded
 # blob_finalizer_archive_recovery_enabled = false
 # ingest_auth_token = "<bearer token the phone presents>"  # empty = auth off (dev)
 # ingest_image      = "droneaudioacr.azurecr.us/ingest:v1" # after `az acr build`
