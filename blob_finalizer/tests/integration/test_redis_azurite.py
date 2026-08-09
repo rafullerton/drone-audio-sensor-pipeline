@@ -26,6 +26,7 @@ from archiver.config import Config as ArchiverConfig
 from archiver.publisher import ArchivePublisher
 from blob_finalizer.admission import LiveAdmissionController
 from blob_finalizer.config import SourceConfig
+from blob_finalizer.cleanup import CanonicalCleanupVerifier
 from blob_finalizer.finalizer import BlobFinalizer
 from blob_finalizer.ledger import MemoryDocumentStore, SourceLedger
 from blob_finalizer.models import SourceRef
@@ -56,6 +57,7 @@ class CatalogDiscoveryIndex:
     def __init__(self) -> None:
         self.soh: dict[str, list[dict]] = {}
         self.documents: dict[str, dict] = {}
+        self._etag = 0
 
     def write_soh_history(self, device_id, soh, *, strict=False):
         assert strict
@@ -63,14 +65,21 @@ class CatalogDiscoveryIndex:
         record_id = f"{device_id}:{record['captured_ms']}"
         record.update(id=record_id, device_id=device_id)
         existing = self.soh.setdefault(device_id, [])
-        if not any(item["id"] == record_id for item in existing):
+        self._etag += 1
+        record["_etag"] = f'"soh-{self._etag}"'
+        for index, item in enumerate(existing):
+            if item["id"] == record_id:
+                existing[index] = record
+                break
+        else:
             existing.append(record)
+        existing.sort(key=lambda item: item["captured_ms"])
         return record_id
 
     def read_soh_window(self, device_id, start_ms, end_ms, *, strict=False):
         assert strict
         return [
-            dict(item)
+            {key: value for key, value in item.items() if not key.startswith("_")}
             for item in self.soh.get(device_id, [])
             if start_ms <= item["captured_ms"] <= end_ms
         ]
@@ -79,16 +88,39 @@ class CatalogDiscoveryIndex:
         assert kwargs["strict"]
         assert kwargs["is_current"]()
         key = kwargs["catalog_id_path"]
+        self._etag += 1
         self.documents[key] = {
+            "id": key.translate({ord(char): "_" for char in "/\\?#"}),
             "catalog_id_path": key,
             "blob_path": kwargs["blob_path"],
             "device_id": manifest["device_id"],
             "origin": kwargs["origin"],
             "hour": manifest["hour"],
+            "size_bytes": kwargs["size_bytes"],
+            "sample_rate": manifest["sample_rate"],
             "burst_count": manifest["burst_count"],
-            "transaction_id": manifest["_archive_commit"]["transaction_id"],
+            "first_captured_ms": manifest["first_captured_ms"],
+            "last_captured_ms": manifest["last_captured_ms"],
+            "archive_transaction_id": manifest["_archive_commit"]["transaction_id"],
+            "_etag": f'"catalog-{self._etag}"',
         }
         return True
+
+    def read_archive_entry(
+        self, device_id, catalog_id_path, *, strict=False
+    ):
+        assert strict
+        document = self.documents[catalog_id_path]
+        assert document["device_id"] == device_id
+        return dict(document)
+
+    def read_soh_history_record(self, device_id, record_id, *, strict=False):
+        assert strict
+        return next(
+            dict(item)
+            for item in self.soh[device_id]
+            if item["id"] == record_id
+        )
 
     def partition_keys_for_hour(
         self, device_id, clock_hour_key, *, origin, strict=False
@@ -203,6 +235,7 @@ def test_mixed_age_restart_reconciles_canonical_catalog_redis_and_raw_recovery()
         "audio": f"audio-{suffix}",
         "recovery": f"recovery-{suffix}",
         "quarantine": f"quarantine-{suffix}",
+        "delete_hold": f"delete-hold-{suffix}",
     }
     service = BlobServiceClient.from_connection_string(AZURITE)
     for name in names.values():
@@ -214,7 +247,8 @@ def test_mixed_age_restart_reconciles_canonical_catalog_redis_and_raw_recovery()
     now_ms = int(seconds) * 1000 + int(micros) // 1000
     # The final interval ends one second after acceptance; it remains inside the
     # documented future-skew allowance while the last 30 minutes are live.
-    payload = _source_zip(captured_ms=now_ms - 2 * 60 * 60 * 1000 + 1_000)
+    captured_ms = now_ms - 2 * 60 * 60 * 1000 + 1_000
+    payload = _source_zip(captured_ms=captured_ms)
     landing = service.get_container_client(names["landing"])
     landing.upload_blob("drop/source.zip", payload, overwrite=False)
     properties = landing.get_blob_client("drop/source.zip").get_blob_properties()
@@ -234,6 +268,17 @@ def test_mixed_age_restart_reconciles_canonical_catalog_redis_and_raw_recovery()
     blob_store = BlobStore(archiver_config)
     blob_store.connect()
     catalog = CatalogDiscoveryIndex()
+    # Real sensors report SoH throughout a long packet. Seed each canonical
+    # partition so the destructive integration path can require nonempty SoH
+    # in every manifest, while the source's own exact record is still upserted
+    # by the finalizer below.
+    for device_id in ("INT-GOV_1", "INT-GOV_2"):
+        for offset_ms in range(0, 2 * 60 * 60 * 1000 + 1, 15 * 60 * 1000):
+            catalog.write_soh_history(
+                device_id,
+                {"captured_ms": captured_ms + offset_ms, "battery_percent": 87},
+                strict=True,
+            )
     publisher = ArchivePublisher(
         archiver_config,
         blob_store,
@@ -246,6 +291,8 @@ def test_mixed_age_restart_reconciles_canonical_catalog_redis_and_raw_recovery()
         recovery_container_name=names["recovery"],
         quarantine_container=service.get_container_client(names["quarantine"]),
         quarantine_container_name=names["quarantine"],
+        delete_hold_container=service.get_container_client(names["delete_hold"]),
+        delete_hold_container_name=names["delete_hold"],
     )
     admission = LiveAdmissionController(
         redis_client,
@@ -294,11 +341,86 @@ def test_mixed_age_restart_reconciles_canonical_catalog_redis_and_raw_recovery()
             source_alias="gov-integration",
         )
 
+        # Exercise the complete destructive boundary with real Blob APIs and
+        # the same ledger/catalog contracts used for Cosmos in production.
+        verifier = CanonicalCleanupVerifier(
+            ledger=ledger,
+            source_config=SourceConfig(),
+            resolver=GovMetadataResolver(),
+            publisher=publisher,
+            voice=NoVoice(),
+            voice_threshold=0.5,
+        )
+        cleanup = verifier.verify(downloaded, result.source_key)
+        lease = ledger.acquire(result.source_key, "worker-after-restart", 60_000)
+        ledger.record_cleanup_verification(
+            lease,
+            proof_sha256=cleanup.evidence_sha256,
+            coverage_sha256=cleanup.coverage_sha256,
+            source_intervals=cleanup.source_intervals,
+            retained_intervals=cleanup.retained_intervals,
+            retained_samples=sum(hour.retained_samples for hour in cleanup.hours),
+            current_hours=[
+                {
+                    "identity": f"{hour.device_id}/{hour.hour_key}",
+                    "device_id": hour.device_id,
+                    "origin": hour.origin,
+                    "hour_key": hour.hour_key,
+                    "manifest_path": hour.manifest_path,
+                    "catalog_id_path": hour.catalog_id_path,
+                    "transaction_id": hour.transaction_id,
+                    "audio_sha256": hour.audio_sha256,
+                    "manifest_sha256": hour.manifest_sha256,
+                    "archive_pcm_sha256": hour.archive_pcm_sha256,
+                    "catalog_etag": hour.catalog_etag,
+                    "catalog_document_sha256": hour.catalog_document_sha256,
+                    "retained_identities_sha256": (
+                        hour.retained_identities_sha256
+                    ),
+                    "voice_omitted_identities_sha256": (
+                        hour.voice_omitted_identities_sha256
+                    ),
+                }
+                for hour in cleanup.hours
+            ],
+            soh_record_ids=cleanup.soh_record_ids,
+            soh_documents_sha256=cleanup.soh_documents_sha256,
+        )
+        hold = recovery.preserve_delete_hold(downloaded)
+        lease = ledger.acquire(result.source_key, "worker-after-restart", 60_000)
+        ledger.record_delete_hold(
+            lease,
+            container=hold.container,
+            blob=hold.blob,
+            etag=hold.etag,
+            sha256=hold.sha256,
+            bytes_verified=hold.bytes_verified,
+        )
+        deletion = recovery.delete_landing(
+            landing,
+            downloaded.ref,
+            source_sha256=downloaded.sha256,
+            source_size_bytes=downloaded.size_bytes,
+            recovery_proof=result.recovery_proof,
+            delete_hold_proof=hold,
+            completion_allowed=lambda: (
+                ledger.require(result.source_key).get("cleanup_verified") is True
+                and ledger.require(result.source_key).get("delete_hold_verified") is True
+                and verifier.refence(cleanup)
+            ),
+        )
+        assert deletion.deleted
+        lease = ledger.acquire(result.source_key, "worker-after-restart", 60_000)
+        ledger.record_source_deleted(
+            lease, deleted=True, already_absent=False
+        )
+
     assert result.state == "raw_archived"
     assert result.queue_ack_allowed and retry.queue_ack_allowed
     reconciliation = ledger.reconciliation(result.source_key)
     assert reconciliation["hour_documents"] >= 2
     assert reconciliation["recovery_verified"] is True
+    assert ledger.require(result.source_key)["state"] == "raw_deleted"
 
     redis_rows = redis_client.xrange("audio_bursts")
     assert redis_rows
@@ -336,7 +458,11 @@ def test_mixed_age_restart_reconciles_canonical_catalog_redis_and_raw_recovery()
         recovery_blob
     ).readall()
     assert hashlib.sha256(recovered).digest() == hashlib.sha256(payload).digest()
-    assert landing.get_blob_client("drop/source.zip").exists()
+    assert not landing.get_blob_client("drop/source.zip").exists()
+    held = service.get_container_client(names["delete_hold"]).download_blob(
+        hold.blob
+    ).readall()
+    assert hashlib.sha256(held).digest() == hashlib.sha256(payload).digest()
 
     redis_client.flushdb()
     blob_store.close()

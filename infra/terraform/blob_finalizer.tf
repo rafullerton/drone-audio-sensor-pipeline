@@ -3,7 +3,9 @@
 # This plane is additive and disabled by default. It never owns a landing
 # account/container. Its own stateful resources are protected from destroy, raw
 # recovery deletion is hard-disabled, and no age-based management policy is
-# attached to pending, quarantine, or recovery data.
+# attached to pending, quarantine, or recovery data. The separate delete-hold
+# container is the sole exception: it keeps a verified source-delete safety copy
+# online for a bounded period after landing cleanup.
 
 locals {
   blob_finalizer_image = var.blob_finalizer_image != "" ? var.blob_finalizer_image : var.worker_placeholder_image
@@ -349,6 +351,28 @@ variable "blob_finalizer_recovery_container_name" {
   }
 }
 
+variable "blob_finalizer_delete_hold_container_name" {
+  description = "Restricted temporary safety-copy container used immediately before a completion-proven landing delete. Its blobs, prior versions, and snapshots alone receive the bounded delete-hold lifecycle."
+  type        = string
+  default     = "raw-delete-hold"
+
+  validation {
+    condition     = can(regex("^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$", var.blob_finalizer_delete_hold_container_name)) && !strcontains(var.blob_finalizer_delete_hold_container_name, "--")
+    error_message = "blob_finalizer_delete_hold_container_name must be a valid 3-63 character Azure container name."
+  }
+}
+
+variable "blob_finalizer_delete_hold_after_days" {
+  description = "Whole days (minimum one week) before Azure lifecycle removes blobs, prior versions, and snapshots from the temporary source-delete safety container. Raw recovery and quarantine are excluded by container prefix."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.blob_finalizer_delete_hold_after_days >= 7 && var.blob_finalizer_delete_hold_after_days <= 365 && floor(var.blob_finalizer_delete_hold_after_days) == var.blob_finalizer_delete_hold_after_days
+    error_message = "blob_finalizer_delete_hold_after_days must be a whole number from 7 through 365."
+  }
+}
+
 variable "blob_finalizer_quarantine_container_name" {
   description = "Restricted malformed/unknown-source quarantine container. No lifecycle deletion is configured."
   type        = string
@@ -417,9 +441,23 @@ variable "blob_finalizer_ledger_container_name" {
 }
 
 variable "blob_finalizer_delete_landing_enabled" {
-  description = "Allow deletion of a prior landing copy only after canonical completion plus checksum-verified recovery proof. False retains both copies and is the safe migration default."
+  description = "Allow deletion of a prior landing copy only after current canonical Blob/Cosmos/SOH coverage plus recovery and temporary delete-hold proofs. False retains both copies and is the safe migration default."
   type        = bool
   default     = false
+}
+
+variable "blob_finalizer_delete_source_allowlist" {
+  description = "Exact immutable source ledger keys selected for proof-gated cleanup. Use one key for canary; the literal '*' alone explicitly selects the fully verified backlog. Mutable Blob names are not accepted by the worker."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = (
+      alltrue([for value in var.blob_finalizer_delete_source_allowlist : trimspace(value) != ""]) &&
+      (!contains(var.blob_finalizer_delete_source_allowlist, "*") || length(var.blob_finalizer_delete_source_allowlist) == 1)
+    )
+    error_message = "blob_finalizer_delete_source_allowlist must contain nonempty exact values, or the literal '*' by itself."
+  }
 }
 
 variable "blob_finalizer_archive_recovery_enabled" {
@@ -682,6 +720,30 @@ resource "azurerm_storage_container" "blob_finalizer_recovery" {
   }
 }
 
+# This container is separate from indefinite raw recovery and quarantine. The
+# worker writes an exact, verified source-generation safety copy here before it
+# performs the proof-gated landing delete. It uses the existing recovery-account
+# credential; no additional identity grant or secret is needed.
+resource "azurerm_storage_container" "blob_finalizer_delete_hold" {
+  count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
+
+  name                  = var.blob_finalizer_delete_hold_container_name
+  storage_account_id    = azurerm_storage_account.blob_finalizer_recovery[0].id
+  container_access_type = "private"
+
+  lifecycle {
+    prevent_destroy = true
+
+    precondition {
+      condition = (
+        var.blob_finalizer_delete_hold_container_name != var.blob_finalizer_recovery_container_name &&
+        var.blob_finalizer_delete_hold_container_name != var.blob_finalizer_quarantine_container_name
+      )
+      error_message = "The Blob Finalizer delete-hold container must be distinct from raw recovery and quarantine."
+    }
+  }
+}
+
 resource "azurerm_storage_container" "blob_finalizer_quarantine" {
   count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
 
@@ -691,6 +753,61 @@ resource "azurerm_storage_container" "blob_finalizer_quarantine" {
 
   lifecycle {
     prevent_destroy = true
+  }
+}
+
+# A Storage account has one lifecycle management policy. This is intentionally
+# the recovery account's only policy and its only rule matches the dedicated
+# delete-hold container. Raw recovery and quarantine are not prefix matches and
+# therefore retain their no-age-delete contract. Eligibility begins only after
+# the configured age is exceeded; execution is asynchronous and can lag one or
+# more policy runs, so the threshold is not a precise wall-clock deadline.
+resource "azurerm_storage_management_policy" "blob_finalizer_recovery" {
+  count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
+
+  storage_account_id = azurerm_storage_account.blob_finalizer_recovery[0].id
+
+  rule {
+    name    = "delete-verified-source-hold"
+    enabled = true
+
+    filters {
+      prefix_match = ["${var.blob_finalizer_delete_hold_container_name}/"]
+      blob_types   = ["blockBlob"]
+    }
+
+    actions {
+      base_blob {
+        delete_after_days_since_modification_greater_than = var.blob_finalizer_delete_hold_after_days
+      }
+      # Versioning can turn a lifecycle-deleted base Blob into a prior version.
+      # Delete those versions on the same bounded schedule so temporary holds
+      # cannot become permanent storage. The container prefix still excludes
+      # raw recovery and quarantine; 30-day soft delete remains defense-in-depth.
+      version {
+        delete_after_days_since_creation = var.blob_finalizer_delete_hold_after_days
+      }
+      # A current Blob cannot be lifecycle-deleted while a snapshot remains.
+      # Cover snapshots under the same narrowly scoped hold prefix so an
+      # accidental/manual snapshot cannot defeat the bounded-retention contract.
+      snapshot {
+        delete_after_days_since_creation_greater_than = var.blob_finalizer_delete_hold_after_days
+      }
+    }
+  }
+
+  depends_on = [azurerm_storage_container.blob_finalizer_delete_hold]
+
+  lifecycle {
+    prevent_destroy = true
+
+    precondition {
+      condition = (
+        var.blob_finalizer_delete_hold_container_name != var.blob_finalizer_recovery_container_name &&
+        var.blob_finalizer_delete_hold_container_name != var.blob_finalizer_quarantine_container_name
+      )
+      error_message = "The recovery-account lifecycle rule may target only a delete-hold container distinct from raw recovery and quarantine."
+    }
   }
 }
 
@@ -1145,12 +1262,20 @@ resource "azurerm_container_app" "blob_finalizer" {
         value = azurerm_storage_container.blob_finalizer_recovery[0].name
       }
       env {
+        name  = "FINALIZER_DELETE_HOLD_CONTAINER"
+        value = azurerm_storage_container.blob_finalizer_delete_hold[0].name
+      }
+      env {
         name  = "FINALIZER_QUARANTINE_CONTAINER"
         value = azurerm_storage_container.blob_finalizer_quarantine[0].name
       }
       env {
         name  = "FINALIZER_DELETE_LANDING_ENABLED"
         value = tostring(var.blob_finalizer_delete_landing_enabled)
+      }
+      env {
+        name  = "FINALIZER_DELETE_SOURCE_ALLOWLIST_JSON"
+        value = jsonencode(sort(tolist(var.blob_finalizer_delete_source_allowlist)))
       }
       env {
         name  = "FINALIZER_TIER_RECOVERY_ENABLED"
@@ -1402,6 +1527,7 @@ resource "azurerm_container_app" "blob_finalizer" {
     # targeted apply. A live-gov handoff is a separate saved-plan/drain stage;
     # the executable preconditions above still reject an unpaused cutover.
     azurerm_storage_management_policy.blob_finalizer_source,
+    azurerm_storage_management_policy.blob_finalizer_recovery,
   ]
 
   lifecycle {
@@ -1435,6 +1561,10 @@ resource "azurerm_container_app" "blob_finalizer" {
     precondition {
       condition     = var.blob_finalizer_mode == "disabled" || var.blob_finalizer_reconcile_enabled
       error_message = "A non-disabled Blob Finalizer requires version-aware periodic source reconciliation; Event Grid is additive only."
+    }
+    precondition {
+      condition     = !var.blob_finalizer_delete_landing_enabled || length(var.blob_finalizer_delete_source_allowlist) > 0
+      error_message = "Landing deletion requires an explicit exact-source cleanup allowlist; use one source for canary before selecting '*'."
     }
     precondition {
       condition     = local.blob_finalizer_reconcile_bounds_valid
@@ -1521,6 +1651,11 @@ output "blob_finalizer_app" {
 output "blob_finalizer_recovery_account" {
   description = "Restricted raw-recovery account name, or empty while infrastructure is disabled."
   value       = var.blob_finalizer_infrastructure_enabled ? azurerm_storage_account.blob_finalizer_recovery[0].name : ""
+}
+
+output "blob_finalizer_delete_hold_container" {
+  description = "Temporary source-delete safety container name, or empty while infrastructure is disabled."
+  value       = var.blob_finalizer_infrastructure_enabled ? azurerm_storage_container.blob_finalizer_delete_hold[0].name : ""
 }
 
 output "blob_finalizer_shadow_container" {

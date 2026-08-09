@@ -37,8 +37,8 @@ discoverable production audio.
 - `shadow`: decode and publish into the protected shadow container; retain the
   landing ZIP; keep universal Redis archival enabled.
 - `active`: publish canonical audio and current `audio_catalog`/SOH records;
-  optionally delete the landing copy only after verified raw recovery and
-  durable completion.
+  optionally delete the landing copy only after verified raw recovery, durable
+  completion, and a second checksum-verified temporary delete-hold copy.
 
 All modes fail closed. `active` requires a non-empty trusted source allowlist,
 required catalog and SOH publication, managed source-retention policies, an
@@ -49,7 +49,20 @@ stream archiver's universal durability path.
 Raw recovery deletion is not exposed as a production option. The full-fidelity
 source ZIP is copied to a restricted container, checksum-verified, recorded in
 the ledger, and only then may it be tiered to Archive. Pending, failed,
-quarantined, and recovery objects have no age-only delete lifecycle.
+quarantined, and recovery objects have no age-only delete lifecycle. A distinct
+`raw-delete-hold` container is the narrowly scoped cleanup safety net: before a
+proof-gated landing delete, the worker copies and verifies that exact immutable
+source generation there. Azure lifecycle removes that container's base blobs
+and prior versions only after each reaches the configured minimum
+age of at least seven days. Its container-prefix rule does not match
+`raw-recovery` or `quarantine`; 30-day soft delete remains an additional
+restore window.
+
+Landing cleanup selection is generation-specific. Every canary entry in
+`FINALIZER_DELETE_SOURCE_ALLOWLIST_JSON` must be the exact immutable source
+ledger key (`source_key`), never a mutable Blob name. Start with one key; use
+the literal `"*"` only after that canary's delete-hold restore, deletion receipt,
+and queue-ACK evidence have passed review.
 
 ## Worker flow
 
@@ -82,7 +95,11 @@ quarantined, and recovery objects have no age-only delete lifecycle.
    rate/in-flight limits, and consumer-headroom checks.
 7. Create and verify the restricted recovery copy, then durably record the
    recovery proof.
-8. In active mode, ACK the queue only when the ledger proves terminal
+8. When landing cleanup is explicitly enabled, revalidate canonical Blob,
+   `audio_catalog`, SOH, and source-coverage proof; create and checksum-verify
+   an exact-generation copy in `raw-delete-hold`; then conditionally delete only
+   the matching source generation.
+9. In active mode, ACK the queue only when the ledger proves terminal
    recovery/quarantine, every expected hour/event is settled, and the current
    Cosmos discovery row committed. Shadow may ACK its isolated comparison job
    after shadow completion because landing deletion and stream-archiver skip

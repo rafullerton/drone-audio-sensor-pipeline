@@ -101,9 +101,74 @@ class ArchivePublisher:
         return attach_soh(manifest, records)
 
     def manifest_path_for(self, bucket: HourBucket) -> str:
-        return self._blob.manifest_path_for(
-            bucket.origin, bucket.device_id, bucket.hour_key
+        return self.manifest_path_for_identity(
+            origin=bucket.origin,
+            device_id=bucket.device_id,
+            hour_key=bucket.hour_key,
         )
+
+    def manifest_path_for_identity(
+        self, *, origin: str, device_id: str, hour_key: str
+    ) -> str:
+        """Return the stable manifest identity for a canonical partition."""
+
+        return self._blob.manifest_path_for(origin, device_id, hour_key)
+
+    def read_current_hour(
+        self, *, origin: str, device_id: str, hour_key: str
+    ) -> tuple[bytes, dict] | None:
+        """Read the current manifest pointer and its referenced immutable FLAC."""
+
+        return self._blob.read_hour(
+            origin=origin,
+            device_id=device_id,
+            hour_key=hour_key,
+        )
+
+    def is_current_commit(
+        self,
+        *,
+        origin: str,
+        device_id: str,
+        hour_key: str,
+        transaction_id: str,
+    ) -> bool:
+        """Re-read the stable manifest pointer as an end-of-pass fence."""
+
+        return self._blob.is_current_commit(
+            origin=origin,
+            device_id=device_id,
+            hour_key=hour_key,
+            transaction_id=transaction_id,
+        )
+
+    def read_catalog_entry(self, device_id: str, catalog_id_path: str) -> dict:
+        """Strictly read the current stable ``audio_catalog`` row."""
+
+        item = self._catalog.read_archive_entry(
+            device_id,
+            catalog_id_path,
+            strict=True,
+        )
+        if item is None:  # Defensive for non-conforming catalog adapters.
+            raise ArchivePublicationError(
+                f"audio catalog row is missing: {catalog_id_path}"
+            )
+        return item
+
+    def read_soh_history_record(self, device_id: str, record_id: str) -> dict:
+        """Strictly read one exact SoH record from Cosmos history."""
+
+        item = self._catalog.read_soh_history_record(
+            device_id,
+            record_id,
+            strict=True,
+        )
+        if item is None:  # Defensive for non-conforming catalog adapters.
+            raise ArchivePublicationError(
+                f"SOH history record is missing: {record_id}"
+            )
+        return item
 
     def partition_keys_for_hour(
         self, device_id: str, clock_hour_key: str, *, origin: str

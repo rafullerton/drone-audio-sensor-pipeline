@@ -70,6 +70,10 @@ class FinalizerConfig:
     # post-cutover clock hour cannot inherit OWA's 15-minute fallback.
     archive_non_owa_hole_window_seconds: int = 0
     delete_landing_enabled: bool = False
+    # Source deletion is intentionally narrower than ingestion.  Operators
+    # must name an exact immutable source ledger key for a canary, or explicitly
+    # opt into the full proven backlog with the literal ``*`` sentinel.
+    delete_source_allowlist: tuple[str, ...] = ()
     tier_recovery_enabled: bool = False
     catalog_required: bool = True
     soh_required: bool = True
@@ -119,11 +123,27 @@ class FinalizerConfig:
             raise ValueError(
                 "archive post-cutover window requires a partition cutover"
             )
+        if any(
+            not isinstance(value, str) or not value.strip()
+            for value in self.delete_source_allowlist
+        ):
+            raise ValueError("cleanup allowlist values must be nonempty strings")
+        if (
+            "*" in self.delete_source_allowlist
+            and len(self.delete_source_allowlist) != 1
+        ):
+            raise ValueError(
+                "the cleanup wildcard '*' must be the only cleanup allowlist value"
+            )
         if self.mode is FinalizerMode.ACTIVE:
             if not self.source_allowlist:
                 raise ValueError("active mode requires an explicit source allowlist")
             if not self.catalog_required or not self.soh_required:
                 raise ValueError("active mode requires canonical catalog and SOH fencing")
+            if self.delete_landing_enabled and not self.delete_source_allowlist:
+                raise ValueError(
+                    "landing deletion requires an explicit source cleanup allowlist"
+                )
         elif self.delete_landing_enabled or self.tier_recovery_enabled:
             raise ValueError("shadow/disabled mode cannot delete or tier source data")
         if self.live_demotion_enabled and self.mode is not FinalizerMode.ACTIVE:
@@ -166,6 +186,9 @@ class FinalizerConfig:
             delete_landing_enabled=_bool(
                 "FINALIZER_DELETE_LANDING_ENABLED", False
             ),
+            delete_source_allowlist=_allowlist(
+                "FINALIZER_DELETE_SOURCE_ALLOWLIST_JSON"
+            ),
             tier_recovery_enabled=_bool(
                 "FINALIZER_TIER_RECOVERY_ENABLED", False
             ),
@@ -182,6 +205,23 @@ class FinalizerConfig:
         return any(
             value and value in self.source_allowlist
             for value in (source_alias, source_id, blob_name)
+        )
+
+    def source_cleanup_allowed(self, source_key: str, blob_name: str = "") -> bool:
+        """Return whether destructive cleanup was explicitly selected.
+
+        There is no prefix or glob matching.  ``*`` is a conspicuous Terraform
+        opt-in used only after the exact-source canary has passed.
+        """
+
+        del blob_name  # A mutable name cannot select one immutable generation.
+        allowed = self.delete_source_allowlist
+        return bool(
+            self.delete_landing_enabled
+            and (
+                "*" in allowed
+                or source_key in allowed
+            )
         )
 
 

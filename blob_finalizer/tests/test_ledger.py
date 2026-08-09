@@ -10,6 +10,7 @@ from blob_finalizer.ledger import (
     InvalidTransition,
     LeaseLost,
     LedgerConflict,
+    LedgerError,
     MemoryDocumentStore,
     SourceLedger,
     canonical_source_key,
@@ -126,6 +127,75 @@ def _hour_expectation(
     )
 
 
+def _raw_archived(
+    *, store: MemoryDocumentStore | None = None
+):
+    ledger, store, clock, key = _received(store=store)
+    lease = ledger.acquire(key, "worker", 60_000)
+    expectation = _hour_expectation()
+    ledger.initialize_work(
+        lease, hour_expectations=[expectation], expected_recent_events=0
+    )
+    ledger.record_hour(lease, _committed_hour())
+    ledger.record_soh_history(lease, record_id="DEV-1:1000")
+    ledger.record_decode_complete(lease, [expectation])
+    ledger.transition(lease, "complete")
+    ledger.record_recovery(
+        lease,
+        recovery_container="raw-recovery",
+        recovery_blob="sha256/aa/packet.zip",
+        recovery_etag='"recovery-etag"',
+        recovery_sha256="a" * 64,
+        bytes_verified=1234,
+    )
+    ledger.transition(lease, "raw_archived")
+    return ledger, store, clock, key, lease
+
+
+def _record_cleanup(ledger: SourceLedger, lease) -> dict:
+    return ledger.record_cleanup_verification(
+        lease,
+        proof_sha256="e" * 64,
+        coverage_sha256="f" * 64,
+        source_intervals=2,
+        retained_intervals=1,
+        retained_samples=80_000,
+        current_hours=[
+            {
+                "identity": "DEV-1/2026/08/08/20",
+                "device_id": "DEV-1",
+                "origin": "gov",
+                "hour_key": "2026/08/08/20",
+                "manifest_path": (
+                    "audio/manifests/prod/DEV-1/2026/08/08/20.json"
+                ),
+                "catalog_id_path": "audio/prod/DEV-1/2026/08/08/20.flac",
+                "transaction_id": "1" * 64,
+                "audio_sha256": "b" * 64,
+                "manifest_sha256": "c" * 64,
+                "archive_pcm_sha256": "d" * 64,
+                "catalog_etag": '"catalog-etag"',
+                "catalog_document_sha256": "7" * 64,
+                "retained_identities_sha256": "8" * 64,
+                "voice_omitted_identities_sha256": "9" * 64,
+            }
+        ],
+        soh_record_ids=["DEV-1:1000"],
+        soh_documents_sha256="6" * 64,
+    )
+
+
+def _record_delete_hold(ledger: SourceLedger, lease) -> dict:
+    return ledger.record_delete_hold(
+        lease,
+        container="raw-delete-hold",
+        blob="sha256/aa/packet.zip",
+        etag='"hold-etag"',
+        sha256="a" * 64,
+        bytes_verified=1234,
+    )
+
+
 def test_source_identity_is_idempotent_but_cannot_be_rebound():
     ledger, _, _, key = _received()
     again = ledger.receive(
@@ -209,6 +279,116 @@ def test_completion_requires_hours_soh_events_and_recovery_proof():
     )
     ledger.transition(lease, "raw_archived")
     assert ledger.ack_allowed(key)
+
+
+def test_source_deletion_requires_cleanup_and_delete_hold_proofs():
+    ledger, store, _, key, lease = _raw_archived()
+
+    with pytest.raises(IncompleteSource, match="canonical cleanup proof"):
+        ledger.record_source_deleted(
+            lease, deleted=True, already_absent=False
+        )
+
+    _record_cleanup(ledger, lease)
+    with pytest.raises(IncompleteSource, match="delete-hold proof"):
+        ledger.record_source_deleted(
+            lease, deleted=True, already_absent=False
+        )
+
+    _record_delete_hold(ledger, lease)
+    deleted = ledger.record_source_deleted(
+        lease, deleted=True, already_absent=False
+    )
+
+    assert deleted["state"] == "raw_deleted"
+    receipt = store.read(key, "deletion")
+    assert receipt["deleted"] is True
+    assert receipt["already_absent"] is False
+    assert receipt["cleanup_proof_id"] == deleted["cleanup_proof_id"]
+    assert receipt["delete_hold_proof_id"] == deleted["delete_hold_proof_id"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "current_method", "pointer_field"),
+    [
+        ("cleanup", "current_cleanup", "cleanup_proof_id"),
+        ("delete_hold", "current_delete_hold", "delete_hold_proof_id"),
+    ],
+)
+def test_current_destructive_proof_rejects_child_identity_mismatch(
+    kind, current_method, pointer_field
+):
+    ledger, store, _, key, lease = _raw_archived()
+    _record_cleanup(ledger, lease)
+    _record_delete_hold(ledger, lease)
+    pointer = ledger.require(key)[pointer_field]
+    store.documents[(key, pointer)]["kind"] = f"not-{kind}"
+
+    with pytest.raises(LedgerError, match="identity disagrees"):
+        getattr(ledger, current_method)(key)
+
+
+def test_deletion_receipt_and_summary_commit_atomically_then_retry_idempotently():
+    store = FailBeforeAtomicWriteStore()
+    store.fail_once = False
+    ledger, _, _, key, lease = _raw_archived(store=store)
+    _record_cleanup(ledger, lease)
+    _record_delete_hold(ledger, lease)
+
+    store.fail_once = True
+    with pytest.raises(RuntimeError, match="injected batch transport failure"):
+        ledger.record_source_deleted(
+            lease, deleted=True, already_absent=False
+        )
+
+    assert store.read(key, "deletion") is None
+    assert ledger.require(key)["state"] == "raw_archived"
+
+    first = ledger.record_source_deleted(
+        lease, deleted=True, already_absent=False
+    )
+    first_receipt = store.read(key, "deletion")
+    retry = ledger.record_source_deleted(
+        lease, deleted=True, already_absent=False
+    )
+
+    assert first["state"] == retry["state"] == "raw_deleted"
+    assert store.read(key, "deletion") == first_receipt
+    assert len(list(store.query_kind(key, "deletion"))) == 1
+
+    with pytest.raises(LedgerConflict, match="receipt changed"):
+        ledger.record_source_deleted(
+            lease, deleted=False, already_absent=True
+        )
+
+
+def test_generic_transition_cannot_claim_source_was_deleted_without_receipt():
+    ledger, store, _, key, lease = _raw_archived()
+    _record_cleanup(ledger, lease)
+    _record_delete_hold(ledger, lease)
+
+    with pytest.raises(InvalidTransition, match="atomic deletion receipt"):
+        ledger.transition(lease, "raw_deleted")
+
+    assert ledger.require(key)["state"] == "raw_archived"
+    assert store.read(key, "deletion") is None
+
+
+def test_cleanup_ineligible_source_remains_archived_and_ackable():
+    ledger, _, _, key, lease = _raw_archived()
+
+    result = ledger.record_cleanup_ineligible(
+        lease, reason="canonical hour was policy omitted"
+    )
+
+    assert result["state"] == "raw_archived"
+    assert result["cleanup_status"] == "ineligible"
+    assert result["cleanup_verified"] is False
+    assert ledger.ack_allowed(key)
+    with pytest.raises(IncompleteSource, match="canonical cleanup proof"):
+        ledger.record_source_deleted(
+            lease, deleted=True, already_absent=False
+        )
 
 
 def test_descriptor_hour_proofs_are_retry_stable_and_gate_decode_completion():

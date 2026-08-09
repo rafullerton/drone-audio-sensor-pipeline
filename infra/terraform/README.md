@@ -21,8 +21,11 @@ Deploys into an **existing** resource group (RG-scoped access to
   lifecycle adoption is explicit; an explicit auth mode selects managed
   identity or account-key Blob/Queue access, while a dedicated identity owns
   Cosmos access. The plane includes a no-TTL Cosmos source ledger, private
-  recovery/quarantine containers, and a queue in an otherwise queue-only
-  storage account. Neither raw container has an age-delete lifecycle rule.
+  `raw-recovery`, `quarantine`, and `raw-delete-hold` containers, and a queue in
+  an otherwise queue-only storage account. Recovery and quarantine have no
+  age-delete lifecycle; only the dedicated delete-hold container's base blobs,
+  prior versions, and snapshots expire after their respective lifecycle age
+  exceeds a configured threshold of at least seven days.
 - `azurerm_container_registry` + `azurerm_user_assigned_identity` (+ AcrPull).
 - `azurerm_log_analytics_workspace` — backs the Container Apps environment.
 - `azurerm_storage_account` / `_container` — Standard v2, LRS, TLS1.2, private.
@@ -111,10 +114,11 @@ lifecycle apply, and stopped schema-v2 rollout were completed. The full plan
 also exposed unrelated application/count-variable drift and was deliberately
 not applied; continue to review and apply only the intended saved plan.
 
-## Blob Finalizer infrastructure (disabled; do not deploy yet)
+## Blob Finalizer infrastructure (inert repository defaults)
 
 The Blob/drop redesign is represented by `blob_sources.tf` and
-`blob_finalizer.tf`, but its repository defaults are intentionally inert:
+`blob_finalizer.tf`. Its repository defaults are intentionally inert; inspect
+the target environment rather than treating these values as deployment status:
 
 ```hcl
 blob_finalizer_infrastructure_enabled = false
@@ -127,6 +131,10 @@ blob_finalizer_reconcile_enabled      = true
 blob_finalizer_eventgrid_enabled      = false
 blob_finalizer_changefeed_enabled     = false
 blob_finalizer_changefeed_source_alias = ""
+blob_finalizer_delete_landing_enabled = false
+blob_finalizer_delete_source_allowlist = []
+blob_finalizer_delete_hold_container_name = "raw-delete-hold"
+blob_finalizer_delete_hold_after_days = 7
 archiver_blob_source_skip_enabled     = false
 archiver_blob_source_allowlist        = []
 gov_worker_management_enabled         = false
@@ -137,24 +145,35 @@ gov_source_delete_enabled             = false
 `blob_finalizer_sources` names existing landing accounts and containers. They
 are `data` references, so Terraform never owns or destroys those raw accounts
 or containers. Enabling infrastructure creates a separate recovery account
-with private `raw-recovery` and `quarantine` containers, a queue-only account,
-the existing protected archive-account `audio-shadow` container, a Cosmos
-ledger partitioned by `/source_key`, a dedicated Cosmos identity, and a
-Container App sized by default at 2 vCPU / 4 GiB with a 120-second termination
-grace period.
-`FINALIZER_RAW_DELETE_ENABLED` is hard-coded `false`; there is no age-delete
-action on pending, quarantined, recovery, or shadow data.
+with private `raw-recovery`, `quarantine`, and `raw-delete-hold` containers, a
+queue-only account, the existing protected archive-account `audio-shadow`
+container, a Cosmos ledger partitioned by `/source_key`, a dedicated Cosmos
+identity, and a Container App sized by default at 2 vCPU / 4 GiB with a
+120-second termination grace period. `FINALIZER_RAW_DELETE_ENABLED` is
+hard-coded `false`; there is no age-delete action on pending, quarantined,
+recovery, or shadow data. A separate recovery-account management policy matches
+only `raw-delete-hold/` and removes base blobs, prior versions, and snapshots
+after their respective lifecycle age exceeds
+`blob_finalizer_delete_hold_after_days`, whose validated minimum is seven days.
+It never matches `raw-recovery` or `quarantine`.
+
+`blob_finalizer_delete_source_allowlist` accepts an exact immutable source
+ledger `source_key`, not a Blob name. Enable cleanup for one key as the canary;
+the literal `["*"]` backlog selection is valid only after that canary's restore,
+deletion-receipt, and queue-ACK evidence passes review.
 
 `blob_finalizer_storage_auth_mode` is explicit. The backward-compatible
 `managed_identity` value creates the mode-specific Blob/Queue/AcrPull role
 assignments. The current limited-privilege deployment sets `account_key`:
 Terraform creates none of those ARM role assignments, uses ACR admin credentials,
 and injects the allowlisted source, queue, recovery, and publication connection
-strings only through Container App secrets. Cosmos continues to use the
-dedicated managed identity and Cosmos SQL role assignments. Terraform state and
-saved plans contain secret values even though normal CLI rendering redacts them;
-keep state access-controlled and encrypted, create saved plans only in a
-mode-`0700` temporary directory with files mode `0600`, and never commit them.
+strings only through Container App secrets. `raw-delete-hold` reuses that same
+recovery connection-string secret; it adds no credential or role assignment.
+Cosmos continues to use the dedicated managed identity and Cosmos SQL role
+assignments. Terraform state and saved plans contain secret values even though
+normal CLI rendering redacts them; keep state access-controlled and encrypted,
+create saved plans only in a mode-`0700` temporary directory with files mode
+`0600`, and never commit them.
 
 An ETag is a fence, not a backup: if an unversioned source is overwritten or
 deleted before download, the queued generation is unrecoverable. Every active
@@ -235,8 +254,8 @@ deployment. The intended staged configuration is:
 After the stateful plane is created/imported, pause it with
 `blob_finalizer_mode="disabled"`; do not flip
 `blob_finalizer_infrastructure_enabled` back to false. `prevent_destroy` will
-block that from removing the recovery account, containers, queue, ledger, or
-identity.
+block that from removing the recovery account, containers, recovery-account
+lifecycle policy, queue, ledger, or identity.
 
 Terraform preconditions reject an enabled mode without a trigger, immutable
 image, managed retention-only policy for every allowlisted source, required
@@ -321,6 +340,15 @@ terraform import -var-file="$FINALIZER_TFVARS" \
 terraform import -var-file="$FINALIZER_TFVARS" \
   'azurerm_storage_container.blob_finalizer_quarantine[0]' \
   "$RECOVERY_ACCOUNT_ID/blobServices/default/containers/quarantine"
+# If raw-delete-hold or the recovery-account singleton management policy was
+# created out of band, import it too. Otherwise the reviewed bootstrap plan
+# creates both resources.
+# terraform import -var-file="$FINALIZER_TFVARS" \
+#   'azurerm_storage_container.blob_finalizer_delete_hold[0]' \
+#   "$RECOVERY_ACCOUNT_ID/blobServices/default/containers/raw-delete-hold"
+# terraform import -var-file="$FINALIZER_TFVARS" \
+#   'azurerm_storage_management_policy.blob_finalizer_recovery[0]' \
+#   "$RECOVERY_ACCOUNT_ID/managementPolicies/default"
 terraform import -var-file="$FINALIZER_TFVARS" \
   'azurerm_storage_container.blob_finalizer_shadow[0]' \
   '/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<archive-account>/blobServices/default/containers/audio-shadow'
@@ -347,7 +375,11 @@ plan must create zero `azurerm_role_assignment.blob_finalizer_*` instances and
 must retain the Cosmos identity/SQL roles. Never put literal credentials in a
 var file. After imports, save and inspect a full plan. It must show only the
 explicitly adopted retention-only source policies, no stateful destroy or
-replacement, no raw age-delete rule, `FINALIZER_MODE=disabled`, and
+replacement, and exactly one raw age-delete rule scoped to
+`raw-delete-hold/` block Blobs, covering base blobs, prior versions, and
+snapshots only after a threshold of at least seven days. The plan must leave
+`raw-recovery` and `quarantine` outside every delete filter, set
+`FINALIZER_MODE=disabled`, and keep
 `ARCHIVER_BLOB_SOURCE_SKIP_ENABLED=false` on both archivers.
 
 Event Grid is not required. Keep `blob_finalizer_eventgrid_enabled=false` in the

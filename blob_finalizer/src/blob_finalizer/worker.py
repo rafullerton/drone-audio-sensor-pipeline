@@ -36,6 +36,10 @@ from .admission import (
     RedisHeadroom,
 )
 from .config import SourceConfig
+from .cleanup import (
+    CanonicalCleanupPermanentlyIneligible,
+    CanonicalCleanupVerifier,
+)
 from .finalizer import (
     BlobFinalizer,
     FinalizationResult,
@@ -52,7 +56,7 @@ from .ledger import (
 from .models import DownloadedSource, canonical_etag
 from .queue import QueueJob, QueueJobError, VisibilityLease, parse_queue_job
 from .reconcile import SourceReconciler
-from .recovery import RecoveryStore
+from .recovery import RecoveryProof, RecoveryStore
 from .runtime import FinalizerConfig, FinalizerMode, WorkerConfig
 from .source import (
     GovMetadataResolver,
@@ -77,6 +81,16 @@ _COMMITTED_BLOB_APIS = frozenset({
     "PutBlockList",
     "SftpCommit",
 })
+
+
+def _status_code(exc: BaseException) -> int | None:
+    value = getattr(exc, "status_code", None)
+    if value is None:
+        value = getattr(getattr(exc, "response", None), "status_code", None)
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 class RuntimeConfigurationError(ValueError):
@@ -394,6 +408,7 @@ class BlobFinalizerWorker:
         reconciler: SourceReconciler | None = None,
         monotonic: Callable[[], float] | None = None,
         clock_ms: Callable[[], int] | None = None,
+        cleanup_verifier: CanonicalCleanupVerifier | None = None,
     ) -> None:
         self.config = config
         self.worker_config = worker_config
@@ -411,6 +426,7 @@ class BlobFinalizerWorker:
         self._lease_factory = lease_factory
         self._monotonic = monotonic or time.monotonic
         self._clock_ms = clock_ms or (lambda: int(time.time() * 1000))
+        self.cleanup_verifier = cleanup_verifier
         self.reconciler: SourceReconciler | None = None
         self._next_reconcile_at = self._monotonic()
 
@@ -423,6 +439,10 @@ class BlobFinalizerWorker:
                 raise RuntimeConfigurationError(
                     "a non-disabled worker requires version-aware source "
                     "reconciliation; Event Grid is additive only"
+                )
+            if config.delete_landing_enabled and cleanup_verifier is None:
+                raise RuntimeConfigurationError(
+                    "landing deletion requires a canonical cleanup verifier"
                 )
             missing = set(config.source_allowlist) - set(self.sources)
             if missing:
@@ -448,6 +468,8 @@ class BlobFinalizerWorker:
                 retry_after_ms=(
                     worker_config.reconcile_retry_after_seconds * 1000
                 ),
+                delete_landing_enabled=config.delete_landing_enabled,
+                delete_source_allowlist=config.delete_source_allowlist,
             )
 
     def _binding(self, job: QueueJob) -> SourceBinding:
@@ -522,6 +544,14 @@ class BlobFinalizerWorker:
             "raw_archived",
             "raw_deleted",
         }:
+            if (
+                state == "raw_archived"
+                and self.config.source_cleanup_allowed(source_key)
+                and summary.get("cleanup_status") != "ineligible"
+            ):
+                # Selected archived sources must pass through the live cleanup
+                # verifier; the old terminal fast path stranded the backlog.
+                return None
             visibility.ack_when_safe(
                 ledger_ack_allowed=lambda: self.ledger.ack_allowed(source_key)
             )
@@ -541,12 +571,62 @@ class BlobFinalizerWorker:
             and summary.get("state") == "complete"
         )
 
-    def _completion_allowed(self, source_key: str) -> bool:
+    def _completion_allowed(
+        self,
+        source_key: str,
+        *,
+        cleanup_proof_id: str,
+        delete_hold_proof_id: str,
+    ) -> bool:
         summary = self.ledger.require(source_key)
         return (
-            summary.get("state") in {"raw_archived", "raw_deleted"}
+            summary.get("state") == "raw_archived"
             and summary.get("recovery_verified") is True
+            and summary.get("cleanup_status") == "verified"
+            and summary.get("cleanup_verified") is True
+            and summary.get("delete_hold_verified") is True
+            and summary.get("cleanup_proof_id") == cleanup_proof_id
+            and summary.get("delete_hold_proof_id") == delete_hold_proof_id
             and self.ledger.ack_allowed(source_key)
+        )
+
+    def _cleanup_ineligible_reason(self, source_key: str) -> str:
+        summary = self.ledger.require(source_key)
+        if (
+            summary.get("soh_disposition") != "written"
+            or not summary.get("soh_history_record_ids")
+        ):
+            return "source ledger has no nonempty written SOH proof"
+        reconciliation = self.ledger.reconciliation(source_key)
+        if any(
+            hour.get("disposition") == "policy_omitted"
+            for hour in reconciliation.get("hours") or []
+        ):
+            return "one or more source hours were policy_omitted"
+        return ""
+
+    def _record_cleanup_ineligible(
+        self, source_key: str, blob_name: str, reason: str
+    ) -> None:
+        lease = self.ledger.acquire(
+            source_key, self.owner, self.config.worker_lease_ms
+        )
+        self.ledger.record_cleanup_ineligible(lease, reason=reason)
+        log.warning(
+            "landing retained because cleanup proof is ineligible: %s (%s)",
+            blob_name,
+            reason,
+        )
+
+    @staticmethod
+    def _recovery_proof(document: Mapping[str, Any], purpose: str) -> RecoveryProof:
+        return RecoveryProof(
+            container=str(document.get("container") or ""),
+            blob=str(document.get("blob") or ""),
+            etag=str(document.get("etag") or ""),
+            sha256=str(document.get("sha256") or ""),
+            bytes_verified=int(document.get("bytes_verified") or 0),
+            purpose=purpose,
         )
 
     def _delete_landing_if_enabled(
@@ -559,26 +639,131 @@ class BlobFinalizerWorker:
             return
         if not result.authoritative or result.state != "raw_archived":
             return
+        if not self.config.source_cleanup_allowed(
+            result.source_key, source.ref.name
+        ):
+            return
+        if self.cleanup_verifier is None:  # Constructor validates this invariant.
+            raise RuntimeConfigurationError("canonical cleanup verifier is missing")
 
-        # A retry resumed from raw_archived does not carry a process-local
-        # proof. Content-addressed preserve performs a complete destination
-        # re-read and safely reconstructs it.
+        ineligible = self._cleanup_ineligible_reason(result.source_key)
+        if ineligible:
+            self._record_cleanup_ineligible(
+                result.source_key,
+                source.ref.name,
+                ineligible,
+            )
+            return
+
+        # Finish the large restricted-copy work before taking the delete-time
+        # canonical snapshot. A retry resumed from raw_archived does not carry
+        # a process-local recovery proof; content-addressed preserve performs a
+        # complete destination re-read and reconstructs it. An abandoned fresh
+        # hold simply expires under its dedicated lifecycle rule.
         proof = result.recovery_proof or self.recovery.preserve(source)
+        delete_hold = self.recovery.preserve_delete_hold(source)
+
+        try:
+            canonical = self.cleanup_verifier.verify(source, result.source_key)
+        except CanonicalCleanupPermanentlyIneligible as exc:
+            self._record_cleanup_ineligible(
+                result.source_key,
+                source.ref.name,
+                str(exc),
+            )
+            return
+        current_hours = []
+        for hour in canonical.hours:
+            current_hours.append({
+                "identity": f"{hour.device_id}/{hour.hour_key}",
+                "device_id": hour.device_id,
+                "origin": hour.origin,
+                "hour_key": hour.hour_key,
+                "manifest_path": hour.manifest_path,
+                "catalog_id_path": hour.catalog_id_path,
+                "transaction_id": hour.transaction_id,
+                "audio_sha256": hour.audio_sha256,
+                "manifest_sha256": hour.manifest_sha256,
+                "archive_pcm_sha256": hour.archive_pcm_sha256,
+                "catalog_etag": hour.catalog_etag,
+                "catalog_document_sha256": hour.catalog_document_sha256,
+                "soh_record_count": hour.soh_record_count,
+                "retained_intervals": hour.retained_intervals,
+                "retained_samples": hour.retained_samples,
+                "retained_identities_sha256": (
+                    hour.retained_identities_sha256
+                ),
+                "voice_omitted_intervals": hour.voice_omitted_intervals,
+                "voice_omitted_samples": hour.voice_omitted_samples,
+                "voice_omitted_identities_sha256": (
+                    hour.voice_omitted_identities_sha256
+                ),
+            })
+        lease = self.ledger.acquire(
+            result.source_key, self.owner, self.config.worker_lease_ms
+        )
+        cleanup_summary = self.ledger.record_cleanup_verification(
+            lease,
+            proof_sha256=canonical.evidence_sha256,
+            coverage_sha256=canonical.coverage_sha256,
+            source_intervals=canonical.source_intervals,
+            retained_intervals=canonical.retained_intervals,
+            retained_samples=sum(hour.retained_samples for hour in canonical.hours),
+            current_hours=current_hours,
+            soh_record_ids=canonical.soh_record_ids,
+            soh_documents_sha256=canonical.soh_documents_sha256,
+        )
+        cleanup_proof_id = str(cleanup_summary.get("cleanup_proof_id") or "")
+        if not cleanup_proof_id:
+            raise RuntimeConfigurationError(
+                "cleanup verification returned no durable proof pointer"
+            )
+        lease = self.ledger.acquire(
+            result.source_key, self.owner, self.config.worker_lease_ms
+        )
+        hold_summary = self.ledger.record_delete_hold(
+            lease,
+            container=delete_hold.container,
+            blob=delete_hold.blob,
+            etag=delete_hold.etag,
+            sha256=delete_hold.sha256,
+            bytes_verified=delete_hold.bytes_verified,
+        )
+        delete_hold_proof_id = str(
+            hold_summary.get("delete_hold_proof_id") or ""
+        )
+        if not delete_hold_proof_id:
+            raise RuntimeConfigurationError(
+                "delete-hold verification returned no durable proof pointer"
+            )
+
+        def completion_allowed() -> bool:
+            if not self._completion_allowed(
+                result.source_key,
+                cleanup_proof_id=cleanup_proof_id,
+                delete_hold_proof_id=delete_hold_proof_id,
+            ):
+                return False
+            return self.cleanup_verifier.refence(canonical)
+
         deletion = self.recovery.delete_landing(
             landing_container,
             source.ref,
             source_sha256=source.sha256,
             source_size_bytes=source.size_bytes,
             recovery_proof=proof,
-            completion_allowed=lambda: self._completion_allowed(
-                result.source_key
-            ),
+            delete_hold_proof=delete_hold,
+            completion_allowed=completion_allowed,
         )
         if deletion.deleted or deletion.already_absent:
             lease = self.ledger.acquire(
                 result.source_key, self.owner, self.config.worker_lease_ms
             )
-            self.ledger.transition(lease, "raw_deleted")
+            self.ledger.record_source_deleted(
+                lease,
+                deleted=deletion.deleted,
+                already_absent=deletion.already_absent,
+            )
         elif deletion.generation_changed:
             log.warning(
                 "landing name now points at a different generation; preserved it: %s",
@@ -589,6 +774,100 @@ class BlobFinalizerWorker:
     def _quarantine_reason(exc: BaseException) -> str:
         text = " ".join(str(exc).split())
         return f"{type(exc).__name__}: {text}"[:1024]
+
+    def _resume_absent_cleanup(
+        self,
+        job: QueueJob,
+        landing_container: Any,
+        visibility: VisibilityLease,
+        exc: BaseException,
+    ) -> bool:
+        """Close the delete-before-receipt crash window after a 404 download."""
+
+        if _status_code(exc) != 404:
+            return False
+        source_key = self._source_ref_key(job.source)
+        try:
+            summary = self.ledger.require(source_key)
+            if (
+                not self.config.source_cleanup_allowed(source_key)
+                or summary.get("state") != "raw_archived"
+                or summary.get("cleanup_verified") is not True
+                or summary.get("delete_hold_verified") is not True
+            ):
+                return False
+            recovery_document = self.ledger.current_recovery(source_key)
+            cleanup_document = self.ledger.current_cleanup(source_key)
+            hold_document = self.ledger.current_delete_hold(source_key)
+            if (
+                recovery_document is None
+                or cleanup_document is None
+                or hold_document is None
+                or self.cleanup_verifier is None
+            ):
+                return False
+            # The three reads above are not one Cosmos transaction. Derive the
+            # IDs from the child documents actually re-fenced/reverified, then
+            # require the final summary snapshot to point at exactly those
+            # children. A stale initial summary must never authorize different
+            # proof bytes after a concurrent cleanup attempt advances pointers.
+            cleanup_proof_id = str(cleanup_document.get("id") or "")
+            delete_hold_proof_id = str(hold_document.get("id") or "")
+            if not cleanup_proof_id or not delete_hold_proof_id:
+                return False
+
+            def completion_allowed() -> bool:
+                if not self._completion_allowed(
+                    source_key,
+                    cleanup_proof_id=cleanup_proof_id,
+                    delete_hold_proof_id=delete_hold_proof_id,
+                ):
+                    return False
+                return self.cleanup_verifier.refence(cleanup_document)
+
+            result = self.recovery.delete_landing(
+                landing_container,
+                job.source,
+                source_sha256=str(summary.get("source_sha256") or ""),
+                source_size_bytes=(
+                    int(summary["source_size_bytes"])
+                    if summary.get("source_size_bytes") is not None
+                    else -1
+                ),
+                recovery_proof=self._recovery_proof(
+                    recovery_document, "recovery"
+                ),
+                delete_hold_proof=self._recovery_proof(
+                    hold_document, "delete_hold"
+                ),
+                completion_allowed=completion_allowed,
+            )
+            if not (result.deleted or result.already_absent):
+                return False
+            lease = self.ledger.acquire(
+                source_key, self.owner, self.config.worker_lease_ms
+            )
+            self.ledger.record_source_deleted(
+                lease,
+                deleted=result.deleted,
+                already_absent=result.already_absent,
+            )
+            visibility.ack_when_safe(
+                ledger_ack_allowed=lambda: (
+                    self.ledger.require(source_key).get("state") == "raw_deleted"
+                )
+            )
+            log.info(
+                "completed deletion receipt after landing generation was absent: %s",
+                job.name,
+            )
+            return True
+        except Exception:
+            log.exception(
+                "absent landing cleanup could not prove its deletion receipt: %s",
+                job.name,
+            )
+            return False
 
     def _quarantine_and_ack(
         self,
@@ -668,7 +947,11 @@ class BlobFinalizerWorker:
                 exc,
             )
             return WorkerOutcome.RETRY
-        except Exception:
+        except Exception as exc:
+            if self._resume_absent_cleanup(
+                job, binding.container_client, visibility, exc
+            ):
+                return WorkerOutcome.ACKED
             log.exception(
                 "transient source download failure (%s/%s)",
                 job.source_alias,
@@ -1217,7 +1500,12 @@ def _cosmos(credential: Any):
     return client, database
 
 
-def _recovery_store(storage: _StorageAuth, credential: Any) -> RecoveryStore:
+def _recovery_store(
+    storage: _StorageAuth,
+    credential: Any,
+    *,
+    delete_landing_enabled: bool = False,
+) -> RecoveryStore:
     service = _blob_service(
         storage,
         connection_string=storage.recovery_connection_string,
@@ -1226,11 +1514,31 @@ def _recovery_store(storage: _StorageAuth, credential: Any) -> RecoveryStore:
     )
     recovery_name = _required_env("FINALIZER_RECOVERY_CONTAINER")
     quarantine_name = _required_env("FINALIZER_QUARANTINE_CONTAINER")
+    delete_hold_name = os.environ.get(
+        "FINALIZER_DELETE_HOLD_CONTAINER", ""
+    ).strip()
+    if delete_landing_enabled and not delete_hold_name:
+        raise RuntimeConfigurationError(
+            "FINALIZER_DELETE_HOLD_CONTAINER is required for landing deletion"
+        )
+    if delete_landing_enabled and delete_hold_name in {
+        recovery_name,
+        quarantine_name,
+    }:
+        raise RuntimeConfigurationError(
+            "the delete-hold container must be distinct from recovery and quarantine"
+        )
     return RecoveryStore(
         service.get_container_client(recovery_name),
         recovery_container_name=recovery_name,
         quarantine_container=service.get_container_client(quarantine_name),
         quarantine_container_name=quarantine_name,
+        delete_hold_container=(
+            service.get_container_client(delete_hold_name)
+            if delete_hold_name
+            else None
+        ),
+        delete_hold_container_name=delete_hold_name,
     )
 
 
@@ -1337,7 +1645,11 @@ def build_worker_from_env():
             )
         )
     )
-    recovery = _recovery_store(storage, storage_credential)
+    recovery = _recovery_store(
+        storage,
+        storage_credential,
+        delete_landing_enabled=config.delete_landing_enabled,
+    )
     publisher, catalog = _publisher(config.mode, source_config, storage)
 
     if config.mode is FinalizerMode.ACTIVE:
@@ -1358,20 +1670,34 @@ def build_worker_from_env():
             "the offline government geo_site resolver is missing from the image"
         ) from exc
 
+    resolver = GovMetadataResolver(
+        locate=locate,
+        max_future_skew_ms=config.max_future_skew_ms,
+    )
+    voice = build_voice_classifier()
     finalizer = BlobFinalizer(
         config,
         source_config,
         ledger=ledger,
         publisher=publisher,
         soh_store=soh_store,
-        voice=build_voice_classifier(),
+        voice=voice,
         admission=admission,
         recovery=recovery if config.mode is FinalizerMode.ACTIVE else None,
-        resolver=GovMetadataResolver(
-            locate=locate,
-            max_future_skew_ms=config.max_future_skew_ms,
-        ),
+        resolver=resolver,
         latest_state=latest_state,
+    )
+    cleanup_verifier = (
+        CanonicalCleanupVerifier(
+            ledger=ledger,
+            source_config=source_config,
+            resolver=resolver,
+            publisher=publisher,
+            voice=voice,
+            voice_threshold=config.voice_threshold,
+        )
+        if config.delete_landing_enabled
+        else None
     )
     return BlobFinalizerWorker(
         config,
@@ -1383,6 +1709,7 @@ def build_worker_from_env():
         ledger=ledger,
         recovery=recovery,
         sources=sources,
+        cleanup_verifier=cleanup_verifier,
     )
 
 
