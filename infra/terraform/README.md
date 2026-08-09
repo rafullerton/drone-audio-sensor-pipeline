@@ -222,7 +222,11 @@ deployment. The intended staged configuration is:
    zero. Verify old revisions and queue leases have drained;
 5. configure `blob_finalizer_redis_headroom_rules` for every current Quad, OWA,
    hold, voice, candidate, validator, OWA archive/Navi, and detection-sink consumer
-   group (the reviewed topology is shown in `terraform.tfvars.example`), then
+   group (the reviewed topology is shown in `terraform.tfvars.example`). Size
+   the OWA archiver lag ceiling above its measured blocking flush sweep while
+   retaining the tighter Navi and detection-path gates; the current fleet uses
+   60 seconds for the archiver's approximately 50-second sweep and permits its
+   single 100-entry read batch before declaring the pending ceiling. Then
    only after approval set `blob_finalizer_mode="active"` and
    `blob_finalizer_cutover_approved=true`; and
 6. finally enable archiver skip for a non-empty subset of the finalizer
