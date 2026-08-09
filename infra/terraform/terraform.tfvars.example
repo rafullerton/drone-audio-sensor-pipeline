@@ -36,11 +36,14 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 # }
 #
 # Blob Finalizer redesign — inert until a separately reviewed/approved rollout.
-# Existing landing accounts remain data-only references; do not add SAS tokens.
+# Existing landing accounts remain data-only references. Account-key mode reads
+# their keys through ARM and injects connection strings only as Container App
+# secrets; never add SAS tokens or literal keys to tfvars.
 # blob_finalizer_infrastructure_enabled = false
 # blob_finalizer_mode                   = "disabled" # disabled | shadow | active
 # blob_finalizer_image                  = "droneaudioacr.azurecr.us/blob-finalizer@sha256:<digest>"
-# blob_finalizer_grant_acr_pull         = true
+# blob_finalizer_storage_auth_mode      = "account_key" # explicit production override; default is managed_identity
+# blob_finalizer_grant_acr_pull         = false # account_key always uses ACR admin credentials and creates no AcrPull assignment
 # blob_finalizer_cutover_approved       = false
 # blob_finalizer_managed_source_policy_aliases = [] # import existing account policy first
 # blob_finalizer_external_source_deleters_disabled = false
@@ -95,7 +98,7 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 #   aws-backfill = {
 #     account_name   = "awsbackfillmchmr"
 #     container_name = "inbound"
-#     shadow_copy    = false # set true only if this is an isolated copied source
+#     shadow_copy    = true # isolated copied source used for account-key shadow
 #     generation_protection = "unverified"
 #   }
 #   gov-shadow-copy = {
@@ -108,6 +111,7 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 # archiver_blob_source_skip_enabled     = false
 # archiver_blob_source_allowlist        = []
 # blob_finalizer_shadow_container_name  = "audio-shadow"
+# blob_finalizer_shadow_account_source_alias = "aws-backfill" # required for account_key shadow; never inject the production archive key
 # blob_finalizer_delete_landing_enabled = false
 # blob_finalizer_archive_recovery_enabled = false
 # ingest_auth_token = "<bearer token the phone presents>"  # empty = auth off (dev)

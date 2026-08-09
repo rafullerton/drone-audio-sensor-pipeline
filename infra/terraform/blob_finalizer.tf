@@ -8,6 +8,46 @@
 locals {
   blob_finalizer_image = var.blob_finalizer_image != "" ? var.blob_finalizer_image : var.worker_placeholder_image
 
+  blob_finalizer_account_key_auth = var.blob_finalizer_storage_auth_mode == "account_key"
+  blob_finalizer_managed_identity_auth = (
+    var.blob_finalizer_storage_auth_mode == "managed_identity"
+  )
+  # Account-key mode deliberately avoids Microsoft.Authorization role writes.
+  # The finalizer identity remains attached for Cosmos DB only.
+  blob_finalizer_acr_admin_auth = (
+    local.blob_finalizer_account_key_auth || !var.blob_finalizer_grant_acr_pull
+  )
+  blob_finalizer_shadow_uses_source_account = (
+    var.blob_finalizer_shadow_account_source_alias != ""
+  )
+  blob_finalizer_shadow_account_source_valid = try(
+    contains(
+      var.blob_finalizer_source_allowlist,
+      var.blob_finalizer_shadow_account_source_alias,
+    ) &&
+    var.blob_finalizer_sources[var.blob_finalizer_shadow_account_source_alias].shadow_copy &&
+    var.blob_finalizer_sources[var.blob_finalizer_shadow_account_source_alias].account_name != azurerm_storage_account.audio.name,
+    false,
+  )
+  # Shadow account-key deployments publish only into their isolated source
+  # account. The production archive key is selected only for active mode.
+  blob_finalizer_archive_connection_string = sensitive(
+    local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_shadow && local.blob_finalizer_shadow_uses_source_account ?
+    try(
+      data.azurerm_storage_account.blob_finalizer_source[var.blob_finalizer_shadow_account_source_alias].primary_connection_string,
+      "",
+    ) :
+    azurerm_storage_account.audio.primary_connection_string
+  )
+  blob_finalizer_archive_account_url = (
+    local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_shadow && local.blob_finalizer_shadow_uses_source_account ?
+    try(
+      data.azurerm_storage_account.blob_finalizer_source[var.blob_finalizer_shadow_account_source_alias].primary_blob_endpoint,
+      "",
+    ) :
+    azurerm_storage_account.audio.primary_blob_endpoint
+  )
+
   blob_finalizer_source_allowlist_json = jsonencode(sort(tolist(var.blob_finalizer_source_allowlist)))
   blob_finalizer_source_config_json    = jsonencode(local.blob_finalizer_source_config)
   blob_finalizer_redis_headroom_rules_json = jsonencode(
@@ -253,8 +293,19 @@ variable "blob_finalizer_image" {
   default     = ""
 }
 
+variable "blob_finalizer_storage_auth_mode" {
+  description = "Blob Finalizer Blob/Queue and ACR authentication mode. managed_identity preserves the RBAC deployment; account_key injects sensitive storage connection strings and ACR admin credentials without creating Blob/Queue/ACR ARM role assignments. Cosmos DB continues to use the dedicated managed identity."
+  type        = string
+  default     = "managed_identity"
+
+  validation {
+    condition     = contains(["managed_identity", "account_key"], var.blob_finalizer_storage_auth_mode)
+    error_message = "blob_finalizer_storage_auth_mode must be managed_identity or account_key."
+  }
+}
+
 variable "blob_finalizer_grant_acr_pull" {
-  description = "Grant AcrPull to the dedicated finalizer identity. Keep true; the finalizer data-plane RBAC already requires a privileged bootstrap."
+  description = "Grant AcrPull to the dedicated finalizer identity in managed_identity mode. Account-key mode always uses ACR admin credentials and ignores this switch."
   type        = bool
   default     = true
 }
@@ -271,7 +322,7 @@ variable "blob_finalizer_recovery_account_name" {
 }
 
 variable "blob_finalizer_queue_account_name" {
-  description = "Dedicated queue-only storage account. Its key is exposed only to the Container Apps scaler and cannot read source, recovery, or canonical audio."
+  description = "Dedicated queue-only storage account. Its key is exposed to the Container Apps scaler and, in account_key mode, the finalizer worker; it cannot read source, recovery, or canonical audio."
   type        = string
   default     = "dronefinalizerqmchmr"
 
@@ -311,6 +362,17 @@ variable "blob_finalizer_shadow_container_name" {
   validation {
     condition     = can(regex("^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$", var.blob_finalizer_shadow_container_name)) && !strcontains(var.blob_finalizer_shadow_container_name, "--")
     error_message = "blob_finalizer_shadow_container_name must be a valid 3-63 character Azure container name."
+  }
+}
+
+variable "blob_finalizer_shadow_account_source_alias" {
+  description = "Optional source alias whose isolated storage account owns the protected shadow container. Required for account_key shadow mode so the production archive account key is never injected into a shadow revision. Keep the alias configured after cutover to avoid relocating a prevent_destroy container."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.blob_finalizer_shadow_account_source_alias == "" || can(regex("^[a-z0-9][a-z0-9-]{0,48}$", var.blob_finalizer_shadow_account_source_alias))
+    error_message = "blob_finalizer_shadow_account_source_alias must be empty or a valid declared source alias."
   }
 }
 
@@ -513,9 +575,9 @@ resource "azurerm_storage_account" "blob_finalizer_recovery" {
   min_tls_version                 = "TLS1_2"
   allow_nested_items_to_be_public = false
   public_network_access_enabled   = true
-  shared_access_key_enabled       = false
+  shared_access_key_enabled       = local.blob_finalizer_account_key_auth
   local_user_enabled              = false
-  default_to_oauth_authentication = true
+  default_to_oauth_authentication = local.blob_finalizer_managed_identity_auth
 
   blob_properties {
     versioning_enabled  = true
@@ -580,6 +642,34 @@ resource "azurerm_storage_container" "blob_finalizer_shadow" {
   }
 }
 
+# Account-key shadow processing must not receive the production archive key.
+# Keep the original archive-account shadow container above in state; this
+# additive container lives with the isolated copied source and remains after a
+# later active cutover.
+resource "azurerm_storage_container" "blob_finalizer_account_key_shadow" {
+  count = (
+    var.blob_finalizer_infrastructure_enabled &&
+    local.blob_finalizer_account_key_auth &&
+    local.blob_finalizer_shadow_uses_source_account &&
+    contains(keys(data.azurerm_storage_account.blob_finalizer_source), var.blob_finalizer_shadow_account_source_alias)
+  ) ? 1 : 0
+
+  name = var.blob_finalizer_shadow_container_name
+  storage_account_id = (
+    data.azurerm_storage_account.blob_finalizer_source[var.blob_finalizer_shadow_account_source_alias].id
+  )
+  container_access_type = "private"
+
+  lifecycle {
+    prevent_destroy = true
+
+    precondition {
+      condition     = !local.blob_finalizer_mode_shadow || local.blob_finalizer_shadow_account_source_valid
+      error_message = "The account-key shadow container requires an allowlisted shadow_copy source alias outside the production archive account."
+    }
+  }
+}
+
 # Isolate the scaler's unavoidable account-key secret in an account containing
 # queue messages only. No Blob containers or lifecycle policy are created here.
 resource "azurerm_storage_account" "blob_finalizer_queue" {
@@ -597,7 +687,7 @@ resource "azurerm_storage_account" "blob_finalizer_queue" {
   allow_nested_items_to_be_public = false
   public_network_access_enabled   = true
   shared_access_key_enabled       = true
-  default_to_oauth_authentication = true
+  default_to_oauth_authentication = local.blob_finalizer_managed_identity_auth
 
   tags = merge(var.tags, {
     plane      = "blob-finalizer"
@@ -650,7 +740,7 @@ resource "azurerm_user_assigned_identity" "blob_finalizer" {
 }
 
 resource "azurerm_role_assignment" "blob_finalizer_acr_pull" {
-  count = var.blob_finalizer_infrastructure_enabled && var.blob_finalizer_grant_acr_pull ? 1 : 0
+  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_managed_identity_auth && var.blob_finalizer_grant_acr_pull ? 1 : 0
 
   scope                = azurerm_container_registry.acr.id
   role_definition_name = "AcrPull"
@@ -661,7 +751,7 @@ resource "azurerm_role_assignment" "blob_finalizer_acr_pull" {
 # Shadow mode can only read landing objects. The stronger source role does not
 # exist until post-proof landing deletion is explicitly enabled.
 resource "azurerm_role_assignment" "blob_finalizer_source_reader" {
-  for_each = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_mode_enabled ? {
+  for_each = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_managed_identity_auth && local.blob_finalizer_mode_enabled ? {
     for alias, account in data.azurerm_storage_account.blob_finalizer_source : alias => account
     if contains(var.blob_finalizer_source_allowlist, alias)
   } : {}
@@ -673,7 +763,7 @@ resource "azurerm_role_assignment" "blob_finalizer_source_reader" {
 }
 
 resource "azurerm_role_assignment" "blob_finalizer_source_delete" {
-  for_each = var.blob_finalizer_infrastructure_enabled && var.blob_finalizer_delete_landing_enabled ? {
+  for_each = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_managed_identity_auth && var.blob_finalizer_delete_landing_enabled ? {
     for alias, account in data.azurerm_storage_account.blob_finalizer_source : alias => account
     if contains(var.blob_finalizer_source_allowlist, alias)
   } : {}
@@ -685,7 +775,7 @@ resource "azurerm_role_assignment" "blob_finalizer_source_delete" {
 }
 
 resource "azurerm_role_assignment" "blob_finalizer_recovery_writer" {
-  count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
+  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_managed_identity_auth ? 1 : 0
 
   scope                = azurerm_storage_account.blob_finalizer_recovery[0].id
   role_definition_name = "Storage Blob Data Contributor"
@@ -694,7 +784,7 @@ resource "azurerm_role_assignment" "blob_finalizer_recovery_writer" {
 }
 
 resource "azurerm_role_assignment" "blob_finalizer_shadow_writer" {
-  count = var.blob_finalizer_infrastructure_enabled && var.blob_finalizer_mode == "shadow" ? 1 : 0
+  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_managed_identity_auth && var.blob_finalizer_mode == "shadow" ? 1 : 0
 
   scope                = azurerm_storage_container.blob_finalizer_shadow[0].id
   role_definition_name = "Storage Blob Data Contributor"
@@ -703,7 +793,7 @@ resource "azurerm_role_assignment" "blob_finalizer_shadow_writer" {
 }
 
 resource "azurerm_role_assignment" "blob_finalizer_archive_writer" {
-  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_mode_active ? 1 : 0
+  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_managed_identity_auth && local.blob_finalizer_mode_active ? 1 : 0
 
   scope                = azurerm_storage_container.audio.id
   role_definition_name = "Storage Blob Data Contributor"
@@ -712,7 +802,7 @@ resource "azurerm_role_assignment" "blob_finalizer_archive_writer" {
 }
 
 resource "azurerm_role_assignment" "blob_finalizer_queue_worker" {
-  count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
+  count = var.blob_finalizer_infrastructure_enabled && local.blob_finalizer_managed_identity_auth ? 1 : 0
 
   scope                = azurerm_storage_queue.blob_finalizer_jobs[0].id
   role_definition_name = "Storage Queue Data Contributor"
@@ -775,14 +865,14 @@ resource "azurerm_container_app" "blob_finalizer" {
   }
 
   dynamic "registry" {
-    for_each = var.blob_finalizer_grant_acr_pull ? [1] : []
+    for_each = local.blob_finalizer_acr_admin_auth ? [] : [1]
     content {
       server   = azurerm_container_registry.acr.login_server
       identity = azurerm_user_assigned_identity.blob_finalizer[0].id
     }
   }
   dynamic "registry" {
-    for_each = var.blob_finalizer_grant_acr_pull ? [] : [1]
+    for_each = local.blob_finalizer_acr_admin_auth ? [1] : []
     content {
       server               = azurerm_container_registry.acr.login_server
       username             = azurerm_container_registry.acr.admin_username
@@ -790,22 +880,43 @@ resource "azurerm_container_app" "blob_finalizer" {
     }
   }
 
-  # KEDA currently requires a connection-string secret for the Azure Queue
-  # scale rule. The account is queue-only; application data access uses the
-  # dedicated managed identity and RBAC instead.
+  # KEDA requires a connection-string secret for the Azure Queue scale rule.
+  # In account-key mode the worker reuses it; in managed-identity mode only the
+  # scaler sees the key and the worker continues to use RBAC.
   secret {
     name  = "queue-scaler-connection"
-    value = azurerm_storage_account.blob_finalizer_queue[0].primary_connection_string
+    value = sensitive(azurerm_storage_account.blob_finalizer_queue[0].primary_connection_string)
   }
   secret {
     name  = "redis-url"
     value = local.redis_url
   }
   dynamic "secret" {
-    for_each = var.blob_finalizer_grant_acr_pull ? [] : [1]
+    for_each = local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_enabled ? [1] : []
+    content {
+      name  = "source-connection-strings"
+      value = local.blob_finalizer_source_connection_strings_json
+    }
+  }
+  dynamic "secret" {
+    for_each = local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_enabled ? [1] : []
+    content {
+      name  = "recovery-connection-string"
+      value = sensitive(azurerm_storage_account.blob_finalizer_recovery[0].primary_connection_string)
+    }
+  }
+  dynamic "secret" {
+    for_each = local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_enabled ? [1] : []
+    content {
+      name  = "archive-connection-string"
+      value = local.blob_finalizer_archive_connection_string
+    }
+  }
+  dynamic "secret" {
+    for_each = local.blob_finalizer_acr_admin_auth ? [1] : []
     content {
       name  = "acr-password"
-      value = azurerm_container_registry.acr.admin_password
+      value = sensitive(azurerm_container_registry.acr.admin_password)
     }
   }
 
@@ -827,6 +938,10 @@ resource "azurerm_container_app" "blob_finalizer" {
         value = var.blob_finalizer_mode
       }
       env {
+        name  = "FINALIZER_STORAGE_AUTH_MODE"
+        value = var.blob_finalizer_storage_auth_mode
+      }
+      env {
         name  = "FINALIZER_SOURCE_ALLOWLIST_JSON"
         value = local.blob_finalizer_source_allowlist_json
       }
@@ -834,9 +949,23 @@ resource "azurerm_container_app" "blob_finalizer" {
         name  = "FINALIZER_SOURCE_CONFIG_JSON"
         value = local.blob_finalizer_source_config_json
       }
+      dynamic "env" {
+        for_each = local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_enabled ? [1] : []
+        content {
+          name        = "FINALIZER_SOURCE_CONNECTION_STRINGS_JSON"
+          secret_name = "source-connection-strings"
+        }
+      }
       env {
         name  = "FINALIZER_QUEUE_ACCOUNT_URL"
         value = azurerm_storage_account.blob_finalizer_queue[0].primary_queue_endpoint
+      }
+      dynamic "env" {
+        for_each = local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_enabled ? [1] : []
+        content {
+          name        = "FINALIZER_QUEUE_CONNECTION_STRING"
+          secret_name = "queue-scaler-connection"
+        }
       }
       env {
         name  = "FINALIZER_QUEUE_NAME"
@@ -885,6 +1014,13 @@ resource "azurerm_container_app" "blob_finalizer" {
       env {
         name  = "FINALIZER_RECOVERY_ACCOUNT_URL"
         value = azurerm_storage_account.blob_finalizer_recovery[0].primary_blob_endpoint
+      }
+      dynamic "env" {
+        for_each = local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_enabled ? [1] : []
+        content {
+          name        = "FINALIZER_RECOVERY_CONNECTION_STRING"
+          secret_name = "recovery-connection-string"
+        }
       }
       env {
         name  = "FINALIZER_RECOVERY_CONTAINER"
@@ -978,11 +1114,26 @@ resource "azurerm_container_app" "blob_finalizer" {
       # Reuse the stream archiver's canonical publisher configuration exactly.
       env {
         name  = "ARCHIVER_BLOB_ACCOUNT_URL"
-        value = azurerm_storage_account.audio.primary_blob_endpoint
+        value = local.blob_finalizer_archive_account_url
+      }
+      dynamic "env" {
+        for_each = local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_enabled ? [1] : []
+        content {
+          name        = "ARCHIVER_BLOB_CONNECTION_STRING"
+          secret_name = "archive-connection-string"
+        }
       }
       env {
-        name  = "ARCHIVER_BLOB_CONTAINER"
-        value = local.blob_finalizer_mode_active ? azurerm_storage_container.audio.name : azurerm_storage_container.blob_finalizer_shadow[0].name
+        name = "ARCHIVER_BLOB_CONTAINER"
+        value = (
+          local.blob_finalizer_mode_active ?
+          azurerm_storage_container.audio.name :
+          (
+            local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_shadow && local.blob_finalizer_shadow_account_source_valid ?
+            azurerm_storage_container.blob_finalizer_account_key_shadow[0].name :
+            azurerm_storage_container.blob_finalizer_shadow[0].name
+          )
+        )
       }
       env {
         name  = "ARCHIVER_SIM_PREFIX"
@@ -1098,6 +1249,9 @@ resource "azurerm_container_app" "blob_finalizer" {
     }
   }
 
+  # The Blob/Queue/ACR role collections below have zero instances in
+  # account_key mode, so that mode has no Microsoft.Authorization dependency.
+  # Cosmos role assignments remain because Cosmos continues to use the identity.
   depends_on = [
     azurerm_role_assignment.blob_finalizer_acr_pull,
     azurerm_role_assignment.blob_finalizer_source_reader,
@@ -1125,6 +1279,25 @@ resource "azurerm_container_app" "blob_finalizer" {
     precondition {
       condition     = var.blob_finalizer_mode == "disabled" || var.blob_finalizer_infrastructure_enabled
       error_message = "A non-disabled Blob Finalizer mode requires blob_finalizer_infrastructure_enabled=true."
+    }
+    precondition {
+      condition = (
+        !local.blob_finalizer_account_key_auth ||
+        (
+          azurerm_storage_account.blob_finalizer_recovery[0].shared_access_key_enabled &&
+          azurerm_storage_account.blob_finalizer_queue[0].shared_access_key_enabled &&
+          azurerm_container_registry.acr.admin_enabled
+        )
+      )
+      error_message = "Blob Finalizer account_key mode requires Shared Key on the finalizer recovery/queue accounts and ACR admin credentials."
+    }
+    precondition {
+      condition = (
+        !local.blob_finalizer_account_key_auth ||
+        !local.blob_finalizer_mode_shadow ||
+        local.blob_finalizer_shadow_account_source_valid
+      )
+      error_message = "Blob Finalizer account_key shadow mode requires blob_finalizer_shadow_account_source_alias to name an allowlisted shadow_copy source in an account other than the production archive account."
     }
     precondition {
       condition     = var.blob_finalizer_mode == "disabled" || var.blob_finalizer_reconcile_enabled
@@ -1214,8 +1387,21 @@ output "blob_finalizer_recovery_account" {
 }
 
 output "blob_finalizer_shadow_container" {
-  description = "Protected shadow publication container, or empty while infrastructure is disabled."
-  value       = var.blob_finalizer_infrastructure_enabled ? azurerm_storage_container.blob_finalizer_shadow[0].name : ""
+  description = "Protected container selected for the current shadow mode, or empty while infrastructure is disabled."
+  value = var.blob_finalizer_infrastructure_enabled ? (
+    local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_shadow && local.blob_finalizer_shadow_account_source_valid ?
+    azurerm_storage_container.blob_finalizer_account_key_shadow[0].name :
+    azurerm_storage_container.blob_finalizer_shadow[0].name
+  ) : ""
+}
+
+output "blob_finalizer_shadow_account" {
+  description = "Storage account selected for the current shadow publication target, or empty while infrastructure is disabled."
+  value = var.blob_finalizer_infrastructure_enabled ? (
+    local.blob_finalizer_account_key_auth && local.blob_finalizer_mode_shadow && local.blob_finalizer_shadow_account_source_valid ?
+    data.azurerm_storage_account.blob_finalizer_source[var.blob_finalizer_shadow_account_source_alias].name :
+    azurerm_storage_account.audio.name
+  ) : ""
 }
 
 output "blob_finalizer_queue" {

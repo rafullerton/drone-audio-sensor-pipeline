@@ -9,6 +9,7 @@ remain inert:
 ```hcl
 blob_finalizer_infrastructure_enabled = false
 blob_finalizer_mode                   = "disabled"
+blob_finalizer_storage_auth_mode      = "managed_identity"
 blob_finalizer_source_allowlist       = []
 blob_finalizer_eventgrid_enabled      = false
 archiver_blob_source_skip_enabled     = false
@@ -31,11 +32,15 @@ Known Azure bootstrap constraints:
   authoritative missed-trigger path and Event Grid is only an optional
   duplicate accelerator; and
 - the current resource-group identity cannot create the required role
-  assignments, which remains an authorized-operator blocker.
+  assignments for Blob, Queue, or ACR pull.
 
-Do not work around the role-assignment blocker with account keys for Blob/Cosmos
-data access. Event Grid registration is unnecessary while its optional trigger
-remains disabled.
+For the current limited-privilege deployment, explicitly set
+`blob_finalizer_storage_auth_mode="account_key"`. This uses ARM-listed account
+keys for Blob/Queue clients and ACR admin credentials, and creates no Blob,
+Queue, or ACR ARM role assignments. The dedicated managed identity and Cosmos
+SQL roles remain mandatory; never put Cosmos keys, storage keys, connection
+strings, or SAS tokens in tfvars. Event Grid registration is unnecessary while
+its optional trigger remains disabled.
 
 ## Non-negotiable completion contract
 
@@ -61,12 +66,13 @@ hour proof and advance toward completion. Therefore:
 - operators must never manually force the ledger terminal or ACK the queue to
   clear a Cosmos incident.
 
-`shadow` deliberately never updates production Cosmos. It writes only to the
-protected `audio-shadow` container, disables catalog/SOH publication, and has
-only a read-only `audio_catalog` role so it can follow the authoritative
-historical hourly/15-minute partition layout. It has no production catalog,
-SOH, or canonical-archive write role. A shadow source is comparison evidence,
-not discoverable production audio.
+`shadow` deliberately never updates production Cosmos. Account-key shadow
+writes only to the protected `audio-shadow` container in the isolated copied
+source account named by `blob_finalizer_shadow_account_source_alias`; it never
+receives the production archive account key. It disables catalog/SOH
+publication and has only a read-only `audio_catalog` Cosmos role so it can
+follow the authoritative historical hourly/15-minute partition layout. A
+shadow source is comparison evidence, not discoverable production audio.
 
 ## Trigger and source-reconciliation contract
 
@@ -161,9 +167,16 @@ Before any Azure mutation:
    identity, or archive container is a hard stop.
 8. Confirm the saved plan keeps both stream archivers universal:
    `ARCHIVER_BLOB_SOURCE_SKIP_ENABLED=false` and an empty skip allowlist.
+9. For `account_key`, verify the plan creates no
+   `azurerm_role_assignment.blob_finalizer_*` instances, uses ACR admin auth,
+   leaves both source-deletion flags false, and targets the isolated shadow
+   account rather than the production archive account.
 
 Keep the full Terraform plan scoped and saved. The existing state contains
-unrelated drift, so never run an unreviewed full apply.
+unrelated drift, so never run an unreviewed full apply. Account-key plans and
+state contain secrets even when normal CLI output redacts them: create plans in
+a mode-`0700` temporary directory, keep each plan mode `0600`, and never commit
+or copy one into a shared workspace.
 
 ## Stage 1: disabled infrastructure
 
@@ -176,8 +189,10 @@ empty. Verify:
 - recovery, quarantine, queue, shadow, and identity resources have
   `prevent_destroy` where declared;
 - landing, recovery, quarantine, and shadow data have no age-delete lifecycle;
-- the queue account key is scoped to the KEDA queue scaler only;
-- the managed identity has only the mode-appropriate data roles; and
+- account-key mode has zero Blob/Queue/ACR ARM role assignments and the
+  managed identity retains only the required Cosmos roles;
+- no source, recovery, or publication connection-string secret is injected
+  while the finalizer is disabled; and
 - there are zero finalizer replicas and, while
   `blob_finalizer_eventgrid_enabled=false`, no Event Grid delivery.
 
@@ -193,8 +208,11 @@ known live `govinboundmchmr/inbound` source is unconditionally rejected in
 shadow. Keep:
 
 ```hcl
+blob_finalizer_storage_auth_mode       = "account_key"
+blob_finalizer_grant_acr_pull          = false
 blob_finalizer_mode                    = "shadow"
 blob_finalizer_cutover_approved        = false
+blob_finalizer_shadow_account_source_alias = "aws-backfill"
 blob_finalizer_delete_landing_enabled  = false
 blob_finalizer_archive_recovery_enabled = false
 blob_finalizer_reconcile_enabled        = true
@@ -206,6 +224,16 @@ blob_finalizer_archive_post_cutover_window_seconds = 900    # when applicable
 archiver_blob_source_skip_enabled      = false
 archiver_blob_source_allowlist         = []
 ```
+
+The selected `aws-backfill` alias must be allowlisted, marked
+`shadow_copy=true`, and point at the isolated `awsbackfillmchmr` account. The
+finalizer receives that account's key for both source reads and `audio-shadow`
+publication, plus separate queue and recovery keys. Confirm the Container App
+revision has secret references for all four required connection-string
+variables but does not reveal their values. The production archive key must be
+absent. Keep `blob_finalizer_shadow_account_source_alias` configured after
+cutover so Terraform never tries to remove the additive `prevent_destroy`
+container.
 
 The example partition values are the reviewed AWS/OWA history: hourly before
 `2026-08-07T10:00:00Z`, then 15-minute. That cutover applies only to trusted OWA
@@ -309,8 +337,12 @@ Every active source must also use a reviewed `versioning` or `write_once`
 generation-protection contract. `unverified` fails the Terraform plan; do not
 waive this because the Queue job contains an ETag.
 
-The active identity must now have canonical audio, `audio_catalog`, and SOH
-write roles. Before expanding, prove for every canary source:
+In account-key mode, active publication switches the publication connection
+string from the isolated shadow account to the production archive account; the
+identity continues to provide `audio_catalog` and SOH access through Cosmos
+roles. Keep `blob_finalizer_delete_landing_enabled=false` and
+`gov_source_delete_enabled=false` for this deployment. Before expanding, prove
+for every canary source:
 
 - the current stable manifest/revision checksum is valid;
 - the authoritative `audio_catalog` row matches its transaction and revision;

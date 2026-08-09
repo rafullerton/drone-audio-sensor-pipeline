@@ -18,10 +18,11 @@ Deploys into an **existing** resource group (RG-scoped access to
   explicitly enabled durable outboxes, and separately enforced prefixes.
 - Optional **Blob Finalizer** plane (repository default: fully disabled):
   existing landing accounts/containers are data-only references and source
-  lifecycle adoption is explicit; a dedicated managed identity writes archives,
-  a no-TTL Cosmos source ledger, private recovery/quarantine containers, and a
-  queue in an otherwise queue-only storage account. Neither raw container has
-  an age-delete lifecycle rule.
+  lifecycle adoption is explicit; an explicit auth mode selects managed
+  identity or account-key Blob/Queue access, while a dedicated identity owns
+  Cosmos access. The plane includes a no-TTL Cosmos source ledger, private
+  recovery/quarantine containers, and a queue in an otherwise queue-only
+  storage account. Neither raw container has an age-delete lifecycle rule.
 - `azurerm_container_registry` + `azurerm_user_assigned_identity` (+ AcrPull).
 - `azurerm_log_analytics_workspace` — backs the Container Apps environment.
 - `azurerm_storage_account` / `_container` — Standard v2, LRS, TLS1.2, private.
@@ -117,30 +118,41 @@ The Blob/drop redesign is represented by `blob_sources.tf` and
 
 ```hcl
 blob_finalizer_infrastructure_enabled = false
-blob_finalizer_mode                           = "disabled"
-blob_finalizer_source_allowlist                = []
-blob_finalizer_managed_source_policy_aliases   = []
+blob_finalizer_mode                   = "disabled"
+blob_finalizer_storage_auth_mode      = "managed_identity"
+blob_finalizer_source_allowlist       = []
+blob_finalizer_managed_source_policy_aliases = []
 blob_finalizer_external_source_deleters_disabled = false
-blob_finalizer_reconcile_enabled                  = true
-blob_finalizer_eventgrid_enabled                  = false
-archiver_blob_source_skip_enabled              = false
-archiver_blob_source_allowlist                 = []
-gov_worker_management_enabled                  = false
-gov_blob_consumption_paused                    = false
-gov_source_delete_enabled                      = false
+blob_finalizer_reconcile_enabled      = true
+blob_finalizer_eventgrid_enabled      = false
+archiver_blob_source_skip_enabled     = false
+archiver_blob_source_allowlist        = []
+gov_worker_management_enabled         = false
+gov_blob_consumption_paused           = false
+gov_source_delete_enabled             = false
 ```
 
 `blob_finalizer_sources` names existing landing accounts and containers. They
 are `data` references, so Terraform never owns or destroys those raw accounts
-or containers. Enabling infrastructure creates a separate keyless recovery
-account with private `raw-recovery` and `quarantine` containers, a queue-only
-account, a protected `audio-shadow` container, a Cosmos ledger partitioned by
-`/source_key`, a dedicated identity/RBAC set, and a Container App sized by
-default at 2 vCPU / 4 GiB with a 120-second termination grace period.
+or containers. Enabling infrastructure creates a separate recovery account
+with private `raw-recovery` and `quarantine` containers, a queue-only account,
+the existing protected archive-account `audio-shadow` container, a Cosmos
+ledger partitioned by `/source_key`, a dedicated Cosmos identity, and a
+Container App sized by default at 2 vCPU / 4 GiB with a 120-second termination
+grace period.
 `FINALIZER_RAW_DELETE_ENABLED` is hard-coded `false`; there is no age-delete
-action on pending, quarantined, recovery, or shadow data. The queue scaler's
-connection string is limited to the queue-only account; all data access uses
-the finalizer identity.
+action on pending, quarantined, recovery, or shadow data.
+
+`blob_finalizer_storage_auth_mode` is explicit. The backward-compatible
+`managed_identity` value creates the mode-specific Blob/Queue/AcrPull role
+assignments. The current limited-privilege deployment sets `account_key`:
+Terraform creates none of those ARM role assignments, uses ACR admin credentials,
+and injects the allowlisted source, queue, recovery, and publication connection
+strings only through Container App secrets. Cosmos continues to use the
+dedicated managed identity and Cosmos SQL role assignments. Terraform state and
+saved plans contain secret values even though normal CLI rendering redacts them;
+keep state access-controlled and encrypted, create saved plans only in a
+mode-`0700` temporary directory with files mode `0600`, and never commit them.
 
 An ETag is a fence, not a backup: if an unversioned source is overwritten or
 deleted before download, the queued generation is unrecoverable. Every active
@@ -176,8 +188,12 @@ deployment. The intended staged configuration is:
 3. configure a Terraform-owned immutable `blob_finalizer_image`
    (`@sha256:...`) and shadow only an isolated copy under an alias explicitly
    marked `shadow_copy=true`. The live `govinboundmchmr/inbound` source is
-   rejected in shadow. Keep landing deletion, recovery tiering, and archiver
-   skip false; shadow writes only to `audio-shadow`, reads `audio_catalog` to
+   rejected in shadow. In `account_key` mode set
+   `blob_finalizer_shadow_account_source_alias` to that allowlisted alias; an
+   additive `audio-shadow` container is created in the isolated source account,
+   and the production archive key is not injected into the shadow revision.
+   Keep landing deletion, recovery tiering, and archiver skip false; shadow
+   writes only to that isolated `audio-shadow`, reads `audio_catalog` to
    preserve the authoritative historical partition family, and has no
    production catalog/SOH or canonical-write role. Configure an explicit
    `blob_finalizer_archive_hole_window_seconds` and an independent
@@ -291,6 +307,11 @@ terraform import -var-file="$FINALIZER_TFVARS" \
 terraform import -var-file="$FINALIZER_TFVARS" \
   'azurerm_storage_container.blob_finalizer_shadow[0]' \
   '/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.Storage/storageAccounts/<archive-account>/blobServices/default/containers/audio-shadow'
+# account_key shadow adds a second protected container without moving the
+# already-managed archive-account container above:
+terraform import -var-file="$FINALIZER_TFVARS" \
+  'azurerm_storage_container.blob_finalizer_account_key_shadow[0]' \
+  '/subscriptions/<sub>/resourceGroups/<source-rg>/providers/Microsoft.Storage/storageAccounts/<isolated-shadow-account>/blobServices/default/containers/audio-shadow'
 terraform import -var-file="$FINALIZER_TFVARS" \
   'azurerm_storage_account.blob_finalizer_queue[0]' "$QUEUE_ACCOUNT_ID"
 terraform import -var-file="$FINALIZER_TFVARS" \
@@ -301,14 +322,15 @@ terraform import -var-file="$FINALIZER_TFVARS" \
 ```
 
 Import the identity and Container App too if operators created them manually;
-do not let a plan propose duplicates. Role assignments require authorization to
-create role assignments. An RG Contributor whose permissions
-exclude `Microsoft.Authorization/*/Write` cannot bootstrap this identity; a
-User Access Administrator (or equivalent) must apply/create and then import the
-assignments. Do not bypass the RBAC resources or substitute account keys for
-audio/Cosmos access. After imports, save and inspect a full plan. It must show
-only the explicitly adopted retention-only source policies, no stateful destroy
-or replacement, no raw age-delete rule, `FINALIZER_MODE=disabled`, and
+do not let a plan propose duplicates. `managed_identity` Blob/Queue/ACR mode
+requires a User Access Administrator (or equivalent) to create/import its ARM
+role assignments. `account_key` mode is the approved fallback for an RG
+Contributor that can list account keys but cannot write role assignments: its
+plan must create zero `azurerm_role_assignment.blob_finalizer_*` instances and
+must retain the Cosmos identity/SQL roles. Never put literal credentials in a
+var file. After imports, save and inspect a full plan. It must show only the
+explicitly adopted retention-only source policies, no stateful destroy or
+replacement, no raw age-delete rule, `FINALIZER_MODE=disabled`, and
 `ARCHIVER_BLOB_SOURCE_SKIP_ENABLED=false` on both archivers.
 
 Event Grid is not required when the bounded reconciliation scanner is enabled.

@@ -72,6 +72,17 @@ locals {
       generation_protection = var.blob_finalizer_sources[alias].generation_protection
     }
   }
+  # Limit account-key exposure to the aliases the enabled worker is permitted
+  # to process. sensitive() prevents this JSON from appearing in normal plan or
+  # output rendering; as with every Terraform-managed secret, remote state must
+  # still be access-controlled and encrypted.
+  blob_finalizer_source_connection_strings_json = sensitive(jsonencode({
+    for alias, account in data.azurerm_storage_account.blob_finalizer_source :
+    alias => account.primary_connection_string
+    if local.blob_finalizer_account_key_auth &&
+    local.blob_finalizer_mode_enabled &&
+    contains(var.blob_finalizer_source_allowlist, alias)
+  }))
 
   blob_finalizer_unknown_sources = setsubtract(
     var.blob_finalizer_source_allowlist,

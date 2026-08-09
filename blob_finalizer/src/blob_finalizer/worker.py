@@ -17,9 +17,10 @@ import socket
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, Callable, Mapping
 from urllib.parse import unquote, urlsplit
 
@@ -78,6 +79,22 @@ _COMMITTED_BLOB_APIS = frozenset({
 
 class RuntimeConfigurationError(ValueError):
     """The worker cannot satisfy its safety contract from current settings."""
+
+
+@dataclass(frozen=True)
+class _StorageAuth:
+    """Validated, unambiguous Storage auth with secrets redacted from repr."""
+
+    mode: str
+    queue_connection_string: str = field(repr=False, default="")
+    source_connection_strings: Mapping[str, str] = field(
+        repr=False, default_factory=dict
+    )
+    recovery_connection_string: str = field(repr=False, default="")
+    archive_connection_string: str = field(repr=False, default="")
+    queue_account_url: str = field(repr=False, default="")
+    recovery_account_url: str = field(repr=False, default="")
+    archive_account_url: str = field(repr=False, default="")
 
 
 class WorkerOutcome(str, Enum):
@@ -810,6 +827,148 @@ def _json_array(name: str, default: str = "[]") -> list[Any]:
     return value
 
 
+def _account_key_connection_string(
+    name: str, value: Any, *, expected_account: str = ""
+) -> str:
+    """Validate a shared-key Storage connection string without exposing it.
+
+    The SDK also accepts SAS connection strings.  Account-key mode must not
+    silently broaden into that credential type, so both ``AccountName`` and
+    ``AccountKey`` are required and SAS/development-storage shortcuts are
+    rejected before any client is constructed.
+    """
+
+    message = f"{name} must be an Azure Storage account-key connection string"
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeConfigurationError(message)
+
+    result = value.strip()
+    components: dict[str, str] = {}
+    for raw_component in result.split(";"):
+        raw_component = raw_component.strip()
+        if not raw_component:
+            continue
+        key, separator, component_value = raw_component.partition("=")
+        normalized_key = key.strip().lower()
+        if (
+            not separator
+            or not normalized_key
+            or not component_value.strip()
+            or normalized_key in components
+        ):
+            raise RuntimeConfigurationError(message)
+        components[normalized_key] = component_value.strip()
+
+    if (
+        not components.get("accountname")
+        or not components.get("accountkey")
+        or "sharedaccesssignature" in components
+        or "usedevelopmentstorage" in components
+    ):
+        raise RuntimeConfigurationError(message)
+    if (
+        expected_account
+        and components["accountname"].lower() != expected_account.lower()
+    ):
+        raise RuntimeConfigurationError(
+            f"{name} AccountName does not match its configured source account"
+        )
+
+    for endpoint in ("blobendpoint", "queueendpoint"):
+        endpoint_value = components.get(endpoint)
+        if endpoint_value:
+            _service_url(f"{name} {endpoint}", endpoint_value)
+    return result
+
+
+def _storage_auth(config: FinalizerConfig) -> _StorageAuth:
+    """Load one explicit Blob/Queue auth mode before client creation."""
+
+    mode_name = "FINALIZER_STORAGE_AUTH_MODE"
+    mode = os.environ.get(mode_name, "").strip().lower()
+    if mode not in {"account_key", "managed_identity"}:
+        raise RuntimeConfigurationError(
+            f"{mode_name} must be account_key or managed_identity for an "
+            "enabled worker"
+        )
+
+    aliases = set(config.source_allowlist)
+    if not aliases:
+        raise RuntimeConfigurationError(
+            "enabled storage authentication requires a non-empty source allowlist"
+        )
+    raw_sources = _json_object("FINALIZER_SOURCE_CONNECTION_STRINGS_JSON")
+    if mode == "managed_identity":
+        forbidden = [
+            name
+            for name in (
+                "FINALIZER_QUEUE_CONNECTION_STRING",
+                "FINALIZER_RECOVERY_CONNECTION_STRING",
+                "ARCHIVER_BLOB_CONNECTION_STRING",
+            )
+            if os.environ.get(name, "").strip()
+        ]
+        if raw_sources:
+            forbidden.append("FINALIZER_SOURCE_CONNECTION_STRINGS_JSON")
+        if forbidden:
+            raise RuntimeConfigurationError(
+                "managed_identity storage mode forbids account-key settings: "
+                + ", ".join(sorted(forbidden))
+            )
+        return _StorageAuth(
+            mode=mode,
+            queue_account_url=_service_url(
+                "FINALIZER_QUEUE_ACCOUNT_URL",
+                _required_env("FINALIZER_QUEUE_ACCOUNT_URL"),
+            ),
+            recovery_account_url=_service_url(
+                "FINALIZER_RECOVERY_ACCOUNT_URL",
+                _required_env("FINALIZER_RECOVERY_ACCOUNT_URL"),
+            ),
+            archive_account_url=_service_url(
+                "ARCHIVER_BLOB_ACCOUNT_URL",
+                _required_env("ARCHIVER_BLOB_ACCOUNT_URL"),
+            ),
+        )
+
+    missing = aliases - set(raw_sources)
+    unknown = set(raw_sources) - aliases
+    if missing:
+        raise RuntimeConfigurationError(
+            "source connection strings are missing allowlisted aliases: "
+            + ", ".join(sorted(missing))
+        )
+    if unknown:
+        raise RuntimeConfigurationError(
+            "source connection strings name non-allowlisted aliases: "
+            + ", ".join(sorted(unknown))
+        )
+    source_connections = {
+        alias: _account_key_connection_string(
+            f"FINALIZER_SOURCE_CONNECTION_STRINGS_JSON[{alias}]",
+            raw_sources[alias],
+        )
+        for alias in sorted(aliases)
+    }
+
+    return _StorageAuth(
+        mode=mode,
+        queue_connection_string=_account_key_connection_string(
+            "FINALIZER_QUEUE_CONNECTION_STRING",
+            os.environ.get("FINALIZER_QUEUE_CONNECTION_STRING", ""),
+        ),
+        source_connection_strings=MappingProxyType(source_connections),
+        recovery_connection_string=_account_key_connection_string(
+            "FINALIZER_RECOVERY_CONNECTION_STRING",
+            os.environ.get("FINALIZER_RECOVERY_CONNECTION_STRING", ""),
+        ),
+        archive_connection_string=_account_key_connection_string(
+            "ARCHIVER_BLOB_CONNECTION_STRING",
+            os.environ.get("ARCHIVER_BLOB_CONNECTION_STRING", ""),
+        ),
+    )
+
+
 def _consumer_headroom_rules() -> tuple[ConsumerGroupHeadroomRule, ...]:
     """Parse the explicit active-mode consumer topology.
 
@@ -878,7 +1037,9 @@ def _service_url(name: str, value: str) -> str:
     return value
 
 
-def _credential():
+def _identity_credential():
+    """Build the credential used by Cosmos and explicit identity Storage mode."""
+
     from azure.identity import DefaultAzureCredential
 
     client_id = os.environ.get("AZURE_CLIENT_ID", "").strip()
@@ -886,50 +1047,47 @@ def _credential():
     return DefaultAzureCredential(**kwargs)
 
 
-def _queue_client(credential: Any):
+def _queue_client(storage: _StorageAuth, credential: Any):
     from azure.storage.queue import QueueClient
 
     queue_name = _required_env("FINALIZER_QUEUE_NAME")
-    connection_string = os.environ.get(
-        "FINALIZER_QUEUE_CONNECTION_STRING", ""
-    ).strip()
-    if connection_string:
+    if storage.mode == "account_key":
         return QueueClient.from_connection_string(
-            connection_string, queue_name=queue_name
+            storage.queue_connection_string, queue_name=queue_name
+        )
+    if credential is None:
+        raise RuntimeConfigurationError(
+            "managed_identity storage mode requires an identity credential"
         )
     return QueueClient(
-        account_url=_service_url(
-            "FINALIZER_QUEUE_ACCOUNT_URL",
-            _required_env("FINALIZER_QUEUE_ACCOUNT_URL"),
-        ),
+        account_url=storage.queue_account_url,
         queue_name=queue_name,
         credential=credential,
     )
 
 
 def _blob_service(
-    *, account_url: str, connection_string: str, credential: Any
+    storage: _StorageAuth,
+    *,
+    connection_string: str = "",
+    account_url: str = "",
+    credential: Any,
 ):
     from azure.storage.blob import BlobServiceClient
 
-    if connection_string:
+    if storage.mode == "account_key":
         return BlobServiceClient.from_connection_string(connection_string)
+    if credential is None:
+        raise RuntimeConfigurationError(
+            "managed_identity storage mode requires an identity credential"
+        )
     return BlobServiceClient(account_url=account_url, credential=credential)
 
 
 def _source_bindings(
-    config: FinalizerConfig, credential: Any
+    config: FinalizerConfig, storage: _StorageAuth, credential: Any
 ) -> dict[str, SourceBinding]:
     values = _json_object("FINALIZER_SOURCE_CONFIG_JSON")
-    local_connections = _json_object(
-        "FINALIZER_SOURCE_CONNECTION_STRINGS_JSON"
-    )
-    unknown_connections = set(local_connections) - set(values)
-    if unknown_connections:
-        raise RuntimeConfigurationError(
-            "source connection strings name unknown aliases: "
-            + ", ".join(sorted(unknown_connections))
-        )
 
     bindings: dict[str, SourceBinding] = {}
     for alias in config.source_allowlist:
@@ -947,10 +1105,17 @@ def _source_bindings(
                 raw.get("generation_protection") or "unverified"
             ),
         )
-        connection_string = str(local_connections.get(alias) or "")
+        connection_string = storage.source_connection_strings.get(alias, "")
+        if connection_string:
+            connection_string = _account_key_connection_string(
+                f"FINALIZER_SOURCE_CONNECTION_STRINGS_JSON[{alias}]",
+                connection_string,
+                expected_account=route.account,
+            )
         service = _blob_service(
-            account_url=route.account_url,
+            storage,
             connection_string=connection_string,
+            account_url=route.account_url,
             credential=credential,
         )
         bindings[alias] = SourceBinding(
@@ -978,25 +1143,11 @@ def _cosmos(credential: Any):
     return client, database
 
 
-def _recovery_store(credential: Any) -> RecoveryStore:
-    account_url = os.environ.get(
-        "FINALIZER_RECOVERY_ACCOUNT_URL", ""
-    ).strip()
-    connection_string = os.environ.get(
-        "FINALIZER_RECOVERY_CONNECTION_STRING", ""
-    ).strip()
-    if not account_url and not connection_string:
-        raise RuntimeConfigurationError(
-            "FINALIZER_RECOVERY_ACCOUNT_URL or "
-            "FINALIZER_RECOVERY_CONNECTION_STRING is required"
-        )
+def _recovery_store(storage: _StorageAuth, credential: Any) -> RecoveryStore:
     service = _blob_service(
-        account_url=(
-            _service_url("FINALIZER_RECOVERY_ACCOUNT_URL", account_url)
-            if account_url
-            else ""
-        ),
-        connection_string=connection_string,
+        storage,
+        connection_string=storage.recovery_connection_string,
+        account_url=storage.recovery_account_url,
         credential=credential,
     )
     recovery_name = _required_env("FINALIZER_RECOVERY_CONTAINER")
@@ -1010,9 +1161,19 @@ def _recovery_store(credential: Any) -> RecoveryStore:
 
 
 def _publisher(
-    mode: FinalizerMode, source_config: SourceConfig
+    mode: FinalizerMode,
+    source_config: SourceConfig,
+    storage: _StorageAuth,
 ) -> tuple[ArchivePublisher, AudioCatalog]:
     config = ArchiverConfig()
+    # Override both fields from the validated mode. There is no environment-
+    # driven credential precedence left for BlobStore to resolve.
+    if storage.mode == "account_key":
+        config.blob.connection_string = storage.archive_connection_string
+        config.blob.account_url = ""
+    else:
+        config.blob.connection_string = ""
+        config.blob.account_url = storage.archive_account_url
     soh_container = os.environ.get("FINALIZER_SOH_CONTAINER", "").strip()
     if soh_container:
         config.catalog.soh_history_container = soh_container
@@ -1068,9 +1229,13 @@ def build_worker_from_env():
     if config.mode is FinalizerMode.DISABLED:
         return _DisabledWorker(config, worker_config, source_config)
 
-    credential = _credential()
-    queue = _queue_client(credential)
-    sources = _source_bindings(config, credential)
+    storage = _storage_auth(config)
+    credential = _identity_credential()
+    storage_credential = (
+        credential if storage.mode == "managed_identity" else None
+    )
+    queue = _queue_client(storage, storage_credential)
+    sources = _source_bindings(config, storage, storage_credential)
     _cosmos_client, database = _cosmos(credential)
     ledger = SourceLedger(
         CosmosDocumentStore(
@@ -1079,8 +1244,8 @@ def build_worker_from_env():
             )
         )
     )
-    recovery = _recovery_store(credential)
-    publisher, catalog = _publisher(config.mode, source_config)
+    recovery = _recovery_store(storage, storage_credential)
+    publisher, catalog = _publisher(config.mode, source_config, storage)
 
     if config.mode is FinalizerMode.ACTIVE:
         # The same AudioCatalog session writes SOH and reads it back while
