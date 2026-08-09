@@ -72,11 +72,19 @@ voice/skip policy) may remove it. Failed outbox writes and post-write ACKs are
 retried every second with intake backpressure; the short
 outbox-mode reclaim sweep never ACKs a trimmed PEL reference unless a readable
 matching outbox object proves the audio is already durable. The proof scan
-filters listing metadata first and downloads only matches. While a failed write
-is held in memory, flush/reconciliation are suspended so a related Blob outage
-cannot crash away the only full payload; startup likewise reclaims Redis PEL
-bodies before scanning a potentially large outbox. A normal SIGTERM is fail-stop:
-shutdown waits and keeps retrying until those payloads reach Blob and are ACKed.
+filters listing metadata first and downloads only matches. One supervised
+background worker serializes canonical flush, recovery, reclaim, and
+reconciliation while Redis persist-before-ACK intake continues. Deadline-based
+maintenance still runs under a permanent queue backlog, no second flush task or
+unbounded flush queue is created, and scans never overlap a detached flush
+snapshot. Each Redis read is capped at 64, strictly below the production
+100-pending safety ceiling. A failed outbox write still stops new reads and
+background housekeeping until its in-memory payload is durable; an
+already-running finite operation completes before that boundary is observed.
+Startup likewise reclaims Redis PEL bodies before scanning a potentially large
+outbox. A normal SIGTERM waits for the worker's current snapshot, drains arrivals
+accumulated during it, and keeps retrying failed outbox payloads until they reach
+Blob and are ACKed.
 
 ### Blob-source routing (implemented, not deployed)
 

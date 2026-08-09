@@ -76,11 +76,24 @@ class RedisConfig:
     group: str = field(default_factory=lambda: _env("REDIS_GROUP", "archiver"))
     consumer: str = field(default_factory=lambda: _env("REDIS_CONSUMER", "archiver-1"))
     block_ms: int = field(default_factory=lambda: _env_int("REDIS_BLOCK_MS", 5000))
-    batch_count: int = field(default_factory=lambda: _env_int("REDIS_BATCH_COUNT", 100))
+    # Keep one XREADGROUP delivery strictly below the production archiver
+    # headroom ceiling (100). A count equal to the ceiling makes the gate fail
+    # during the unavoidable persist-before-ACK interval even when intake is
+    # healthy and continuously progressing.
+    batch_count: int = field(default_factory=lambda: _env_int("REDIS_BATCH_COUNT", 64))
     # Voice-verdict side-channel. voice_filter (a parallel audio_bursts consumer)
     # writes ``<verdict_prefix><msg_id>`` = "<0|1>:<score>" per burst; the archiver
     # joins it by stream entry id at flush. Must match voice_filter's AST_VERDICT_PREFIX.
     verdict_prefix: str = field(default_factory=lambda: _env("VERDICT_PREFIX", "voice:"))
+
+    def __post_init__(self) -> None:
+        if self.batch_count <= 0:
+            raise ValueError("ARCHIVER_REDIS_BATCH_COUNT must be positive")
+        if self.batch_count >= 100:
+            raise ValueError(
+                "ARCHIVER_REDIS_BATCH_COUNT must stay below the production "
+                "100-pending headroom ceiling"
+            )
 
 
 @dataclass

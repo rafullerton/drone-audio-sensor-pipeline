@@ -270,10 +270,484 @@ def test_run_keeps_failed_payload_and_skips_blob_housekeeping(monkeypatch):
         assert not task.done()                         # fail-stop during Blob outage
         blob.fail_seq.clear()                          # persistence recovers during drain
         await task
+        await a._stop_archive_worker()
         a._flush.assert_not_awaited()
         a._reconcile_outbox.assert_not_awaited()
         assert a._outbox_retry == {}
         assert con.acked == [b"1-0"]
+
+    asyncio.run(scenario())
+
+
+def test_run_continues_intake_and_ack_while_due_flush_is_blocked():
+    async def scenario():
+        flush_entered = asyncio.Event()
+        release_flush = asyncio.Event()
+        second_acked = asyncio.Event()
+        stop = asyncio.Event()
+
+        class ScriptedConsumer(FakeConsumer):
+            async def read(self):
+                self.read_calls += 1
+                if self.read_calls == 1:
+                    return [(b"1-0", _semantic_burst(1))]
+                if self.read_calls == 2:
+                    await asyncio.wait_for(flush_entered.wait(), timeout=1)
+                    return [(b"2-0", _semantic_burst(2))]
+                await stop.wait()
+                return []
+
+            async def ack(self, ids, stream_key=""):
+                await super().ack(ids, stream_key)
+                if b"2-0" in ids:
+                    second_acked.set()
+
+        blob = FakeBlob()
+        consumer = ScriptedConsumer()
+        archiver = _archiver(blob, consumer)
+        archiver._cfg.batch.flush_check_seconds = 0.001
+        archiver._recover_outbox = AsyncMock()
+        archiver._reclaim = AsyncMock()
+        archiver._reconcile_outbox = AsyncMock()
+
+        async def blocked_flush(buckets):
+            assert [burst.seq for bucket in buckets for burst in bucket.bursts] == [1]
+            flush_entered.set()
+            await release_flush.wait()
+
+        archiver._flush = AsyncMock(side_effect=blocked_flush)
+        run_task = asyncio.create_task(archiver.run(stop))
+
+        await asyncio.wait_for(flush_entered.wait(), timeout=1)
+        await asyncio.wait_for(second_acked.wait(), timeout=1)
+        assert not release_flush.is_set()
+        assert not run_task.done()
+        assert set(consumer.acked) == {b"1-0", b"2-0"}
+        assert len(consumer.receipts) == 2
+        assert len(blob.outbox) == 2
+
+        stop.set()
+        release_flush.set()
+        await asyncio.wait_for(run_task, timeout=1)
+        await archiver._stop_archive_worker()
+        assert archiver._reclaim.await_count == 1  # startup safety pass only
+        assert archiver._recover_outbox.await_count == 1
+        archiver._reconcile_outbox.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
+def test_due_flush_is_single_flight_and_keeps_later_due_bucket_attached():
+    async def scenario():
+        blob = FakeBlob()
+        consumer = FakeConsumer()
+        archiver = _archiver(blob, consumer)
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        second_done = asyncio.Event()
+        calls = []
+        active = 0
+        peak = 0
+
+        async def flush(buckets):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            calls.append(tuple(
+                burst.seq for bucket in buckets for burst in bucket.bursts
+            ))
+            try:
+                if len(calls) == 1:
+                    entered.set()
+                    await release.wait()
+                elif len(calls) == 2:
+                    second_done.set()
+            finally:
+                active -= 1
+
+        archiver._flush = AsyncMock(side_effect=flush)
+        archiver._cfg.batch.flush_check_seconds = 0.001
+        archiver._startup_recovery_pending = False
+        await archiver._intake(
+            [(b"1-0", _semantic_burst(1))], archiver._cfg.skip_origins
+        )
+        archiver._work_task = asyncio.create_task(
+            archiver._archive_work_loop(
+                archiver._cfg.skip_origins, 60_000, 1_000.0
+            )
+        )
+        await asyncio.wait_for(entered.wait(), timeout=1)
+
+        await archiver._intake(
+            [(b"2-0", _semantic_burst(2))], archiver._cfg.skip_origins
+        )
+        assert calls == [(1,)]
+        assert len(archiver._batcher._buckets) == 1
+
+        release.set()
+        await asyncio.wait_for(second_done.wait(), timeout=1)
+        await archiver._stop_archive_worker()
+
+        assert calls == [(1,), (2,)]
+        assert peak == 1
+
+    asyncio.run(scenario())
+
+
+def test_same_partition_late_arrival_keeps_its_outbox_until_second_flush():
+    class Publisher:
+        def __init__(self):
+            self.calls = []
+
+        @staticmethod
+        def resolve_partition_window(**kwargs):
+            return kwargs["proposed_window"]
+
+        def publish_hour(self, bucket):
+            self.calls.append(tuple(burst.seq for burst in bucket.bursts))
+            return type("Commit", (), {
+                "flac": b"ok", "manifest": {"sensor_info": {}},
+            })()
+
+    async def scenario():
+        blob = FakeBlob()
+        archiver = _archiver(blob, FakeConsumer())
+        publisher = Publisher()
+        archiver._publisher = publisher
+        first = _semantic_burst(1)
+        second = _semantic_burst(2)
+        first.bypass_voice = second.bypass_voice = True
+
+        await archiver._intake(
+            [(b"1-0", first)], archiver._cfg.skip_origins
+        )
+        first_snapshot = archiver._batcher.pop_all()
+        await archiver._intake(
+            [(b"2-0", second)], archiver._cfg.skip_origins
+        )
+
+        await archiver._flush(first_snapshot)
+        assert len(blob.outbox) == 1
+        assert next(iter(blob.outbox.values()))["seq"] == "2"
+
+        await archiver._flush(archiver._batcher.pop_all())
+        assert blob.outbox == {}
+        assert publisher.calls == [(1,), (2,)]
+
+    asyncio.run(scenario())
+
+
+def test_close_joins_active_flush_before_draining_arrivals():
+    async def scenario():
+        blob = FakeBlob()
+        consumer = FakeConsumer()
+        archiver = _archiver(blob, consumer)
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        events = []
+
+        async def flush(buckets):
+            seqs = tuple(
+                burst.seq for bucket in buckets for burst in bucket.bursts
+            )
+            events.append(("flush_start", seqs))
+            if seqs == (1,):
+                entered.set()
+                await release.wait()
+            events.append(("flush_end", seqs))
+
+        async def close_consumer():
+            events.append(("close", "redis"))
+
+        archiver._flush = AsyncMock(side_effect=flush)
+        archiver._cfg.batch.flush_check_seconds = 0.001
+        archiver._startup_recovery_pending = False
+        consumer.close = AsyncMock(side_effect=close_consumer)
+        blob.close = Mock(side_effect=lambda: events.append(("close", "blob")))
+        archiver._catalog.close = Mock(
+            side_effect=lambda: events.append(("close", "catalog"))
+        )
+
+        await archiver._intake(
+            [(b"1-0", _semantic_burst(1))], archiver._cfg.skip_origins
+        )
+        archiver._work_task = asyncio.create_task(
+            archiver._archive_work_loop(
+                archiver._cfg.skip_origins, 60_000, 1_000.0
+            )
+        )
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        await archiver._intake(
+            [(b"2-0", _semantic_burst(2))], archiver._cfg.skip_origins
+        )
+
+        close_task = asyncio.create_task(archiver.close())
+        await asyncio.sleep(0)
+        assert not close_task.done()
+        assert events == [("flush_start", (1,))]
+
+        release.set()
+        await asyncio.wait_for(close_task, timeout=1)
+        assert events == [
+            ("flush_start", (1,)),
+            ("flush_end", (1,)),
+            ("flush_start", (2,)),
+            ("flush_end", (2,)),
+            ("close", "redis"),
+            ("close", "blob"),
+            ("close", "catalog"),
+        ]
+
+    asyncio.run(scenario())
+
+
+def test_legacy_mode_keeps_synchronous_flush_backpressure():
+    async def scenario():
+        cfg = _cfg()
+        cfg.outbox_enabled = False
+        cfg.batch.flush_check_seconds = 0
+        consumer = FakeConsumer()
+        stop = asyncio.Event()
+
+        async def read():
+            consumer.read_calls += 1
+            return [(b"1-0", _burst(1))]
+
+        consumer.read = read
+        archiver = Archiver(cfg)
+        archiver._consumer = consumer
+        archiver._outbox = False
+        archiver._reclaim = AsyncMock()
+
+        async def flush(_buckets):
+            stop.set()
+
+        archiver._flush = AsyncMock(side_effect=flush)
+        await archiver.run(stop)
+
+        archiver._flush.assert_awaited_once()
+        assert archiver._work_task is None
+
+    asyncio.run(scenario())
+
+
+def test_background_flush_exception_retains_recoverable_outbox(caplog):
+    async def scenario():
+        class WinnerPublisher:
+            @staticmethod
+            def resolve_partition_window(**kwargs):
+                return kwargs["proposed_window"]
+
+        blob = FakeBlob()
+        archiver = _archiver(blob, FakeConsumer())
+        archiver._publisher = WinnerPublisher()
+        await archiver._intake(
+            [(b"1-0", _semantic_burst(1))], archiver._cfg.skip_origins
+        )
+        archiver._flush = AsyncMock(side_effect=RuntimeError("unexpected flush crash"))
+        archiver._cfg.batch.flush_check_seconds = 1.0
+        archiver._startup_recovery_pending = False
+
+        archiver._work_task = asyncio.create_task(
+            archiver._archive_work_loop(
+                archiver._cfg.skip_origins, 60_000, 1_000.0
+            )
+        )
+        while archiver._flush.await_count == 0:
+            await asyncio.sleep(0)
+        await archiver._stop_archive_worker()
+        assert archiver._work_task is None
+        assert len(blob.outbox) == 1
+
+        await archiver._recover_outbox()
+        recovered = archiver._batcher.pop_all()
+        assert [burst.seq for bucket in recovered for burst in bucket.bursts] == [1]
+
+    with caplog.at_level("ERROR", logger="archiver"):
+        asyncio.run(scenario())
+    assert "background archive flush failed; durable input retained" in caplog.text
+
+
+def test_reconcile_deadline_runs_between_flushes_without_stalling_intake():
+    async def scenario():
+        archiver = _archiver(FakeBlob(), FakeConsumer())
+        archiver._cfg.batch.flush_check_seconds = 0.001
+        archiver._reconcile_interval = 0.01
+        archiver._startup_recovery_pending = False
+        flush_entered = asyncio.Event()
+        release_flush = asyncio.Event()
+        reconciled = asyncio.Event()
+        release_reconcile = asyncio.Event()
+
+        async def blocked_flush(_buckets):
+            flush_entered.set()
+            await release_flush.wait()
+
+        async def reconcile():
+            reconciled.set()
+            await release_reconcile.wait()
+
+        archiver._flush = AsyncMock(side_effect=blocked_flush)
+        archiver._reconcile_outbox = AsyncMock(side_effect=reconcile)
+        await archiver._intake(
+            [(b"1-0", _semantic_burst(1))], archiver._cfg.skip_origins
+        )
+        archiver._work_task = asyncio.create_task(
+            archiver._archive_work_loop(
+                archiver._cfg.skip_origins, 60_000, 1_000.0
+            )
+        )
+        await asyncio.wait_for(flush_entered.wait(), timeout=1)
+
+        # Simulate a permanently busy reader waking the worker while the first
+        # finite flush owns its detached outbox snapshot.
+        for seq in range(2, 10):
+            await archiver._intake(
+                [(f"{seq}-0".encode(), _semantic_burst(seq))],
+                archiver._cfg.skip_origins,
+            )
+            archiver._work_wake.set()
+        await asyncio.sleep(0.02)
+        archiver._reconcile_outbox.assert_not_awaited()
+
+        release_flush.set()
+        await asyncio.wait_for(reconciled.wait(), timeout=1)
+        archiver._work_stop.set()
+        release_reconcile.set()
+        await archiver._stop_archive_worker()
+        assert archiver._flush.await_count == 1
+        archiver._reconcile_outbox.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
+def test_blocked_periodic_reclaim_does_not_block_live_outbox_and_ack():
+    async def scenario():
+        reclaim_entered = asyncio.Event()
+        release_reclaim = asyncio.Event()
+
+        class ConcurrentConsumer(FakeConsumer):
+            async def reclaim_orphans(
+                self, min_idle_ms, max_total, stream_key=None, bypass=False,
+                *, start_cursor="-", return_cursor=False,
+            ):
+                assert min_idle_ms == 60_000
+                assert max_total == 64
+                assert stream_key is None
+                assert bypass is False
+                assert start_cursor == "-"
+                assert return_cursor is True
+                reclaim_entered.set()
+                await release_reclaim.wait()
+                return [], 0, [], "-", True
+
+            async def read(self):
+                self.read_calls += 1
+                return [(b"live-1", _semantic_burst(1))]
+
+        blob = FakeBlob()
+        consumer = ConcurrentConsumer()
+        archiver = _archiver(blob, consumer)
+        archiver._startup_recovery_pending = False
+        archiver._work_task = asyncio.create_task(
+            archiver._archive_work_loop(
+                archiver._cfg.skip_origins, 60_000, 0.0
+            )
+        )
+        await asyncio.wait_for(reclaim_entered.wait(), timeout=1)
+
+        assert await asyncio.wait_for(
+            archiver._read_or_retry(archiver._cfg.skip_origins), timeout=1
+        ) is True
+        assert consumer.acked == [b"live-1"]
+        assert len(blob.outbox) == 1
+
+        archiver._work_stop.set()
+        release_reclaim.set()
+        await archiver._stop_archive_worker()
+
+    asyncio.run(scenario())
+
+
+def test_saturated_reclaim_pages_advance_and_cannot_starve_flush_or_reconcile():
+    async def scenario():
+        second_page = asyncio.Event()
+
+        class TombstoneConsumer(FakeConsumer):
+            def __init__(self):
+                super().__init__()
+                self.cursors = []
+
+            async def reclaim_orphans(
+                self, min_idle_ms, max_total, stream_key=None, bypass=False,
+                *, start_cursor="-", return_cursor=False,
+            ):
+                del min_idle_ms, stream_key, bypass
+                assert max_total == 64
+                assert return_cursor is True
+                self.cursors.append(start_cursor)
+                if len(self.cursors) == 1:
+                    ids = [f"{i}-0".encode() for i in range(1, 65)]
+                    return [], 64, ids, b"64-0", False
+                ids = [f"{i}-0".encode() for i in range(65, 129)]
+                second_page.set()
+                return [], 64, ids, b"128-0", False
+
+        archiver = _archiver(FakeBlob(), TombstoneConsumer())
+        archiver._startup_recovery_pending = False
+        archiver._cfg.batch.flush_check_seconds = 0
+        archiver._reconcile_interval = 0
+        archiver._batcher.pop_due = Mock(
+            return_value=[Mock(bursts=[Mock()])]
+        )
+        archiver._flush = AsyncMock()
+        archiver._reconcile_outbox = AsyncMock()
+        archiver._work_task = asyncio.create_task(
+            archiver._archive_work_loop(
+                archiver._cfg.skip_origins, 60_000, 0.0
+            )
+        )
+
+        await asyncio.wait_for(second_page.wait(), timeout=1)
+        archiver._work_stop.set()
+        await archiver._stop_archive_worker()
+
+        assert archiver._consumer.cursors[:2] == ["-", b"64-0"]
+        assert archiver._flush.await_count >= 2
+        assert archiver._reconcile_outbox.await_count >= 2
+
+    asyncio.run(scenario())
+
+
+def test_reclaim_stops_after_first_failed_page_before_later_ring():
+    class MultiRingConsumer(FakeConsumer):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
+
+        @property
+        def _bypass_streams(self):
+            return ["audio_segments"]
+
+        async def reclaim_orphans(
+            self, min_idle_ms, max_total, stream_key=None, bypass=False
+        ):
+            self.calls.append((stream_key, max_total, bypass))
+            return [(b"1-0", _burst(1))], 1, []
+
+    async def scenario():
+        consumer = MultiRingConsumer()
+        archiver = _archiver(FakeBlob(fail_seq={1}), consumer)
+
+        await archiver._reclaim(
+            archiver._cfg.skip_origins,
+            60_000,
+            max_total=64,
+            one_ring=False,
+        )
+
+        assert consumer.calls == [(None, 64, False)]
+        assert list(archiver._outbox_retry) == [("audio_bursts", b"1-0")]
 
     asyncio.run(scenario())
 
@@ -321,6 +795,7 @@ def test_mixed_retry_survives_ack_failure_during_shutdown(monkeypatch):
         stop.set()
         blob.fail_seq.clear()
         await task
+        await a._stop_archive_worker()
 
         assert a._outbox_retry == {}
         assert b"2-0" in con.acked
@@ -349,6 +824,7 @@ def test_startup_outbox_listing_failure_retries_without_crash_loop():
         a._reconcile_outbox = AsyncMock()
 
         await a.run(stop)
+        await a._stop_archive_worker()
 
         assert attempts == 2
 
@@ -647,6 +1123,39 @@ def test_publication_failure_isolated_without_starving_other_hours():
     assert publisher.calls == ["CONFLICT", "HEALTHY"]
     assert a._finalize.await_count == 1
     assert a._finalize.await_args.args[0].device_id == "HEALTHY"
+
+
+def test_finalize_failure_isolated_without_aborting_detached_flush_batch():
+    class Publisher:
+        @staticmethod
+        def resolve_partition_window(**kwargs):
+            return kwargs["proposed_window"]
+
+        @staticmethod
+        def publish_hour(_bucket):
+            return type("Commit", (), {
+                "flac": b"ok", "manifest": {"sensor_info": {}},
+            })()
+
+    blob = FakeBlob()
+    a = _archiver(blob, FakeConsumer())
+    a._publisher = Publisher()
+    first = _semantic_burst(1)
+    first.device_id = "FIRST"
+    first.bypass_voice = True
+    second = _semantic_burst(2)
+    second.device_id = "SECOND"
+    second.bypass_voice = True
+    asyncio.run(a._intake(
+        [(b"1-0", first), (b"2-0", second)], a._cfg.skip_origins
+    ))
+    buckets = a._batcher.pop_all()
+    a._finalize = AsyncMock(side_effect=[RuntimeError("delete failed"), None])
+
+    asyncio.run(a._flush(buckets))
+
+    assert a._finalize.await_count == 2
+    assert len(blob.outbox) == 2
 
 
 def test_intake_and_recovery_use_shared_partition_winner():

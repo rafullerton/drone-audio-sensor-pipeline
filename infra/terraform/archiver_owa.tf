@@ -80,6 +80,10 @@ resource "azurerm_container_app" "archiver_owa" {
         name  = "ARCHIVER_REDIS_STREAM"
         value = "audio_bursts_owa"
       }
+      env {
+        name  = "ARCHIVER_REDIS_BATCH_COUNT"
+        value = tostring(var.archiver_redis_batch_count)
+      }
       # OWA is a pre-vetted ring and has no matching audio_bursts voice verdict.
       # Stream ids are local, so never join it to a same-shaped voice:<id> key.
       env {
@@ -194,6 +198,10 @@ resource "azurerm_container_app" "archiver_owa" {
     precondition {
       condition     = local.blob_finalizer_queue_lease_valid
       error_message = "Blob Finalizer queue renewal cadence must be shorter than half its visibility lease."
+    }
+    precondition {
+      condition     = local.archiver_redis_batch_headroom_safe
+      error_message = "Archiver Redis batch count must remain strictly below every archiver Finalizer max_pending ceiling."
     }
 
     # Image rollout remains operational/out-of-band. Env is Terraform-owned so

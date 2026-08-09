@@ -1,5 +1,7 @@
 """Safety-sensitive configuration defaults."""
 
+from pathlib import Path
+
 import pytest
 
 from archiver.config import Config
@@ -34,6 +36,32 @@ def test_main_voice_bypass_is_explicit_and_strict(monkeypatch):
     monkeypatch.setenv("ARCHIVER_MAIN_BYPASS_VOICE", "maybe")
     with pytest.raises(ValueError, match="ARCHIVER_MAIN_BYPASS_VOICE"):
         Config()
+
+
+def test_redis_batch_stays_below_production_headroom_boundary(monkeypatch):
+    monkeypatch.delenv("ARCHIVER_REDIS_BATCH_COUNT", raising=False)
+    assert Config().redis.batch_count == 64
+    assert Config().redis.batch_count < 100
+
+    for unsafe in ("0", "100"):
+        monkeypatch.setenv("ARCHIVER_REDIS_BATCH_COUNT", unsafe)
+        with pytest.raises(ValueError, match="ARCHIVER_REDIS_BATCH_COUNT"):
+            Config()
+
+
+def test_both_terraform_archivers_pin_the_safe_redis_batch_contract():
+    terraform = Path(__file__).resolve().parents[2] / "infra" / "terraform"
+    variables = (terraform / "variables.tf").read_text()
+    assert 'variable "archiver_redis_batch_count"' in variables
+    assert "default     = 64" in variables
+
+    expected = 'name  = "ARCHIVER_REDIS_BATCH_COUNT"\n        value = tostring(var.archiver_redis_batch_count)'
+    for name in ("archiver.tf", "archiver_owa.tf"):
+        deployment = (terraform / name).read_text()
+        assert deployment.count(expected) == 1
+        assert deployment.count(
+            "condition     = local.archiver_redis_batch_headroom_safe"
+        ) == 1
 
 
 def test_blob_source_skip_defaults_fail_closed(monkeypatch):

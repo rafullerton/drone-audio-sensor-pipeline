@@ -82,10 +82,11 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 # ]
 # Required only for active mode. These names match the Redis consumer topology
 # verified on 2026-08-09; review the ceilings against shadow lag measurements
-# before approval. The OWA archiver needs 60 seconds and a ceiling above its
-# 100-entry read batch because its durable flush sweep pauses intake for about
-# 50 seconds; detection-path gates remain tighter. Remove the two Specter rules
-# only when enable_specter=false.
+# before approval. Outbox-enabled archivers keep Redis intake running during
+# canonical flushes, and archiver_redis_batch_count defaults to 64 so one
+# persist-before-ACK batch remains strictly below the 100-pending gates. A normal
+# flush must not require looser headroom gates.
+# Remove the two Specter rules only when enable_specter=false.
 # blob_finalizer_redis_headroom_rules = [
 #   { admission_stream = "audio_bursts", stream = "audio_bursts", group = "detector", max_pending = 100, max_lag_ms = 30000 },
 #   { admission_stream = "audio_bursts", stream = "audio_bursts", group = "ast", max_pending = 100, max_lag_ms = 30000 },
@@ -93,7 +94,7 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 #   { admission_stream = "audio_bursts", stream = "detections", group = "tak-publisher", max_pending = 100, max_lag_ms = 30000 },
 #   { admission_stream = "audio_bursts", stream = "audio_bursts", group = "detector-16k", max_pending = 100, max_lag_ms = 30000 },
 #   { admission_stream = "audio_bursts", stream = "detection_candidates_16k", group = "validator-specter", max_pending = 64, max_lag_ms = 30000 },
-#   { admission_stream = "audio_bursts_owa", stream = "audio_bursts_owa", group = "archiver", max_pending = 101, max_lag_ms = 60000 },
+#   { admission_stream = "audio_bursts_owa", stream = "audio_bursts_owa", group = "archiver", max_pending = 100, max_lag_ms = 30000 },
 #   { admission_stream = "audio_bursts_owa", stream = "audio_bursts_owa", group = "navi-assembler", max_pending = 100, max_lag_ms = 30000 },
 #   { admission_stream = "audio_bursts_owa", stream = "navi_windows", group = "navi", max_pending = 32, max_lag_ms = 30000 },
 #   { admission_stream = "audio_bursts_owa", stream = "detections", group = "tak-publisher", max_pending = 100, max_lag_ms = 30000 },

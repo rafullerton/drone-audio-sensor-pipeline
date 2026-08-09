@@ -3,7 +3,7 @@
 Loop:
   1. read a batch of bursts from the Redis consumer group
   2. persist each kept burst to the durable outbox, ACK it, and bucket it
-  3. periodically flush buckets whose window has elapsed:
+  3. keep reading while one background flush drains elapsed buckets:
        package -> transactional hourly commit -> delete committed outbox copies
   4. on shutdown, flush everything still open
 
@@ -63,6 +63,19 @@ class Archiver:
         # until both steps finish; this retries promptly and bounds memory to the
         # batch already read from Redis.
         self._outbox_retry: dict[tuple[str, bytes], tuple[bytes, Burst]] = {}
+        # Slow archive-plane work is single-flight but never inline with normal
+        # Redis intake. Flush, recovery, reclaim, and reconciliation share one
+        # long-lived worker, so a stale outbox scan can never re-add inputs owned
+        # by a detached flush. New Redis arrivals continue through
+        # persist-before-ACK while the worker is occupied.
+        self._work_task: asyncio.Task[None] | None = None
+        self._work_wake = asyncio.Event()
+        self._work_stop = asyncio.Event()
+        self._reclaim_ring_cursor = 0
+        self._reclaim_cycle_saturated = False
+        self._reclaim_pel_cursors: dict[str, bytes | str] = {}
+        self._work_turn = 0
+        self._startup_recovery_pending = self._outbox
 
     def _archive_route(self, burst: Burst, discard_origins) -> ArchiveRoute:
         # Preserve the long-standing explicit origin discard (currently sim).
@@ -182,69 +195,239 @@ class Archiver:
 
     async def _flush(self, buckets: list[HourBucket]) -> None:
         for bucket in buckets:
-            if not bucket.bursts:
-                continue
-            # Pre-vetted segment buckets (edge-detection event audio) skip ALL
-            # voice logic — it is already-detected drone audio, never a PII
-            # candidate, so it's archived verbatim and acked to the segments ring.
-            stripped = 0
-            if not bucket.bypass_voice:
-                if not await self._apply_voice_verdicts(bucket):
-                    # The bucket has already been removed from the in-memory due
-                    # set, but every burst remains in the durable outbox (or Redis
-                    # PEL in legacy mode). Periodic reconciliation re-buckets it.
-                    # Never turn an expired/missing side-channel key into permission
-                    # to delete the only retained audio copy.
-                    continue
-                stripped = await asyncio.to_thread(self._strip_voice, bucket)
-            if not bucket.bursts:
-                # Whole bucket was voice with no detection — nothing to archive, but
-                # still finalize (ack / drop outbox) so the entries don't redeliver.
-                await self._finalize(bucket)
-                log.info("flushed %s %s: 0 kept, %d voice stripped (acked %d)",
-                         bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
-                         stripped, len(bucket.msg_ids))
-                continue
-            # Both Redis and durable-Blob adapters call this exact publication
-            # boundary. It owns packaging, schema-v2 lease/CAS commit, SoH shape,
-            # catalog fencing, and enrollment; adapter cleanup stays below.
             try:
-                commit = await asyncio.to_thread(self._publisher.publish_hour, bucket)
-            except SemanticBurstIdentityError as exc:
-                # Preserve every durable outbox object for operator/finalizer
-                # reconciliation, but do not let one ambiguous overlap prevent
-                # unrelated device-hours from flushing.  The periodic outbox
-                # sweep will rediscover this bucket; no source audio is deleted.
-                log.critical(
-                    "archive semantic conflict for %s %s: %s; outbox retained",
-                    bucket.origin, f"{bucket.device_id}/{bucket.hour_key}", exc,
-                )
-                continue
+                await self._flush_bucket(bucket)
             except Exception as exc:  # noqa: BLE001 -- isolate durable device-hours
-                # Catalog, partition-fence, Blob lease/CAS, and rehydration
-                # failures are retryable from the retained outbox/PEL. One bad
-                # historical hour must not crash-loop the process and starve
-                # unrelated devices whose buckets are already due.
+                # Voice lookup, finalization, or another outer collaborator may
+                # fail outside the publication boundary below. Preserve its
+                # outbox/PEL input and continue every unrelated device-hour.
                 log.error(
-                    "archive publication failed for %s %s: %s; durable input retained",
+                    "archive flush failed for %s %s: %s; durable input retained",
                     bucket.origin,
                     f"{bucket.device_id}/{bucket.hour_key}",
                     exc,
                     exc_info=True,
                 )
-                continue
-            flac, manifest = commit.flac, commit.manifest
+
+    async def _flush_bucket(self, bucket: HourBucket) -> None:
+        if not bucket.bursts:
+            return
+        # Pre-vetted segment buckets (edge-detection event audio) skip ALL
+        # voice logic — it is already-detected drone audio, never a PII
+        # candidate, so it's archived verbatim and acked to the segments ring.
+        stripped = 0
+        if not bucket.bypass_voice:
+            if not await self._apply_voice_verdicts(bucket):
+                # The bucket has already been removed from the in-memory due set,
+                # but every burst remains in the durable outbox (or Redis PEL in
+                # legacy mode). Periodic reconciliation re-buckets it.
+                return
+            stripped = await asyncio.to_thread(self._strip_voice, bucket)
+        if not bucket.bursts:
+            # Whole bucket was voice with no detection — nothing to archive, but
+            # still finalize (ack / drop outbox) so entries do not redeliver.
             await self._finalize(bucket)
             log.info(
-                "flushed %s %s: %d bursts (%d voice stripped) -> %d B, %d SoH (acked %d)",
+                "flushed %s %s: 0 kept, %d voice stripped (acked %d)",
                 bucket.origin,
                 f"{bucket.device_id}/{bucket.hour_key}",
-                len(bucket.bursts),
                 stripped,
-                len(flac),
-                (manifest.get("sensor_info") or {}).get("soh_record_count", 0),
                 len(bucket.msg_ids),
             )
+            return
+        # Both Redis and durable-Blob adapters call this exact publication
+        # boundary. It owns packaging, schema-v2 lease/CAS commit, SoH shape,
+        # catalog fencing, and enrollment; adapter cleanup stays below.
+        try:
+            commit = await asyncio.to_thread(self._publisher.publish_hour, bucket)
+        except SemanticBurstIdentityError as exc:
+            log.critical(
+                "archive semantic conflict for %s %s: %s; outbox retained",
+                bucket.origin,
+                f"{bucket.device_id}/{bucket.hour_key}",
+                exc,
+            )
+            return
+        except Exception as exc:  # noqa: BLE001 -- isolate durable device-hours
+            log.error(
+                "archive publication failed for %s %s: %s; durable input retained",
+                bucket.origin,
+                f"{bucket.device_id}/{bucket.hour_key}",
+                exc,
+                exc_info=True,
+            )
+            return
+        flac, manifest = commit.flac, commit.manifest
+        await self._finalize(bucket)
+        log.info(
+            "flushed %s %s: %d bursts (%d voice stripped) -> %d B, %d SoH (acked %d)",
+            bucket.origin,
+            f"{bucket.device_id}/{bucket.hour_key}",
+            len(bucket.bursts),
+            stripped,
+            len(flac),
+            (manifest.get("sensor_info") or {}).get("soh_record_count", 0),
+            len(bucket.msg_ids),
+        )
+
+    async def _archive_work_loop(
+        self, skip, periodic_idle_ms: int, reclaim_interval: float
+    ) -> None:
+        """Serialize slow archive work while foreground Redis intake continues.
+
+        Deadline checks, rather than empty Redis polls, guarantee maintenance
+        liveness under a permanent backlog. Recovery/reconciliation and flushes
+        cannot overlap, so a scan never re-buckets a flush's detached outbox
+        inputs. The Event only coalesces prompt checks; it is not a work queue.
+        """
+
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        next_flush = now
+        next_reclaim = now + reclaim_interval
+        next_reconcile = now + self._reconcile_interval
+        next_recovery = now
+
+        while not self._work_stop.is_set():
+            if self._outbox_retry:
+                # The retry map can be the only full payload after Redis trim.
+                # Do not begin another Blob operation until foreground durability
+                # recovery has finished; an already-running finite operation is
+                # allowed to complete before this boundary is observed.
+                self._work_wake.clear()
+                try:
+                    await asyncio.wait_for(
+                        self._work_wake.wait(), timeout=_OUTBOX_RETRY_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            now = loop.time()
+            if self._startup_recovery_pending and now >= next_recovery:
+                try:
+                    await self._recover_outbox()
+                except Exception as exc:
+                    log.warning("startup outbox recovery retry failed: %s", exc)
+                    next_recovery = loop.time() + _OUTBOX_RETRY_SECONDS
+                else:
+                    self._startup_recovery_pending = False
+                    next_reconcile = loop.time() + self._reconcile_interval
+                continue
+
+            due = {
+                "flush": now >= next_flush,
+                "reconcile": (
+                    self._outbox
+                    and not self._startup_recovery_pending
+                    and now >= next_reconcile
+                ),
+                "reclaim": now >= next_reclaim,
+            }
+            work_order = ("flush", "reconcile", "reclaim")
+            selected = None
+            for offset in range(len(work_order)):
+                index = (self._work_turn + offset) % len(work_order)
+                if due[work_order[index]]:
+                    selected = work_order[index]
+                    self._work_turn = (index + 1) % len(work_order)
+                    break
+
+            if selected == "reclaim":
+                try:
+                    saturated = await self._reclaim(
+                        skip,
+                        periodic_idle_ms,
+                        max_total=self._cfg.redis.batch_count,
+                        one_ring=True,
+                    )
+                except Exception as exc:
+                    log.warning("periodic pending reclaim failed (continuing): %s", exc)
+                    saturated = False
+                # Inspect one ring per quantum but finish the ring cycle promptly.
+                # If any page hit the cap, immediately run another fair cycle;
+                # otherwise return to the normal periodic cadence.
+                self._reclaim_cycle_saturated = (
+                    self._reclaim_cycle_saturated or saturated
+                )
+                cycle_complete = self._reclaim_ring_cursor == 0
+                if cycle_complete:
+                    drain_again = self._reclaim_cycle_saturated
+                    self._reclaim_cycle_saturated = False
+                    next_reclaim = (
+                        loop.time()
+                        if drain_again
+                        else loop.time() + reclaim_interval
+                    )
+                else:
+                    next_reclaim = loop.time()
+                continue
+
+            if selected == "reconcile":
+                try:
+                    await self._reconcile_outbox()
+                except Exception as exc:
+                    log.warning("outbox reconcile failed (continuing): %s", exc)
+                next_reconcile = loop.time() + self._reconcile_interval
+                continue
+
+            if selected == "flush":
+                check_started = now
+                buckets = self._batcher.pop_due()
+                if buckets:
+                    burst_count = sum(len(bucket.bursts) for bucket in buckets)
+                    log.info(
+                        "background archive flush started: buckets=%d bursts=%d",
+                        len(buckets),
+                        burst_count,
+                    )
+                    try:
+                        await self._flush(buckets)
+                    except Exception:  # noqa: BLE001 -- outbox retains every input
+                        log.exception(
+                            "background archive flush failed; durable input retained"
+                        )
+                    else:
+                        log.info(
+                            "background archive flush completed: buckets=%d "
+                            "bursts=%d elapsed_s=%.3f",
+                            len(buckets),
+                            burst_count,
+                            loop.time() - check_started,
+                        )
+                # If a flush itself took longer than the check interval, this
+                # deadline remains overdue and the next snapshot starts promptly.
+                next_flush = check_started + self._cfg.batch.flush_check_seconds
+                continue
+
+            deadlines = [next_flush, next_reclaim]
+            if self._startup_recovery_pending:
+                deadlines.append(next_recovery)
+            elif self._outbox:
+                deadlines.append(next_reconcile)
+            timeout = max(0.0, min(deadlines) - loop.time())
+            self._work_wake.clear()
+            if self._work_stop.is_set():
+                break
+            try:
+                await asyncio.wait_for(self._work_wake.wait(), timeout=timeout)
+            except asyncio.TimeoutError:
+                pass
+
+    async def _stop_archive_worker(self) -> None:
+        task = self._work_task
+        if task is None:
+            return
+        self._work_stop.set()
+        self._work_wake.set()
+        try:
+            await task
+        except Exception:  # noqa: BLE001 -- close still drains retained input
+            log.exception(
+                "archive background worker stopped unexpectedly; durable input retained"
+            )
+        finally:
+            if self._work_task is task:
+                self._work_task = None
 
     async def _intake(self, pairs, skip) -> list:
         """Route (msg_id, burst) pairs.
@@ -350,20 +533,23 @@ class Archiver:
                 self._outbox_retry.pop(retry_key, None)
         return []
 
-    async def _read_or_retry(self, skip) -> None:
-        """Retry the bounded failed-write set, or read one new Redis batch.
+    async def _read_or_retry(self, skip) -> bool:
+        """Retry or read one batch; report whether queue payload work was handled.
 
         The branches are deliberately exclusive: while Blob is unavailable we
         retain at most the already-read batch instead of consuming an unbounded
         amount of stream data into RAM. Successful retries are read from Redis only
-        on the following loop iteration.
+        on the following loop iteration. The return value lets legacy/no-outbox
+        mode defer its synchronous maintenance until a Redis poll is empty.
         """
         if self._outbox_retry:
             await self._intake(list(self._outbox_retry.values()), skip)
-            return
-        skipped = await self._intake(await self._consumer.read(), skip)
+            return True
+        pairs = await self._consumer.read()
+        skipped = await self._intake(pairs, skip)
         if skipped:
             await self._consumer.ack(skipped)
+        return bool(pairs)
 
     async def _ack_trimmed_with_durable_outbox(
         self, msg_ids: list[bytes], stream_key: str | None,
@@ -546,12 +732,22 @@ class Archiver:
         else:
             await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
 
-    async def _reclaim(self, skip, min_idle_ms: int) -> None:
+    async def _reclaim(
+        self,
+        skip,
+        min_idle_ms: int,
+        *,
+        max_total: int | None = None,
+        one_ring: bool = False,
+    ) -> bool:
         """Reclaim orphaned pending entries (the leak) and route them through the
         same skip/batch path. In legacy mode ``min_idle_ms`` must exceed how long
         a bucket legitimately holds an unacked burst. Outbox mode ACKs at intake,
         so any minute-old PEL row is already an orphan/failed persist and is safe
-        to reclaim promptly.
+        to reclaim promptly. Periodic calls use one bounded ring page so this
+        safety sweep cannot monopolize live intake. Returns whether the page hit
+        its limit and another quantum should run promptly.
+
         Best-effort: a reclaim error must never take the archiver down."""
         # Sweep the main burst ring, and the segments ring too when enabled — a
         # segment-bucket crash would otherwise leak the segments group's PEL
@@ -560,16 +756,56 @@ class Archiver:
         rings = [(None, bool(getattr(self._cfg.redis, "main_bypass_voice", False)))] + [
             (s, True) for s in bypass
         ]
+        if one_ring:
+            index = self._reclaim_ring_cursor % len(rings)
+            self._reclaim_ring_cursor = (index + 1) % len(rings)
+            rings = [rings[index]]
+        saturated = False
         for stream_key, is_bypass in rings:
+            if self._outbox_retry:
+                log.warning(
+                    "reclaim stopped: %d outbox writes require foreground retry",
+                    len(self._outbox_retry),
+                )
+                return saturated
+            reclaim_kwargs = {
+                "min_idle_ms": min_idle_ms,
+                "stream_key": stream_key,
+                "bypass": is_bypass,
+            }
+            if max_total is not None:
+                reclaim_kwargs["max_total"] = max_total
+            cursor_key = stream_key or self._cfg.redis.stream_key
+            if one_ring:
+                reclaim_kwargs["start_cursor"] = self._reclaim_pel_cursors.get(
+                    cursor_key, "-"
+                )
+                reclaim_kwargs["return_cursor"] = True
             try:
-                pairs, scanned, trimmed_ids = await self._consumer.reclaim_orphans(
-                    min_idle_ms=min_idle_ms, stream_key=stream_key, bypass=is_bypass)
+                result = await self._consumer.reclaim_orphans(**reclaim_kwargs)
             except Exception as e:  # pragma: no cover
                 log.warning("reclaim failed on %s (continuing): %s", stream_key or "main", e)
                 continue
+            if one_ring:
+                pairs, scanned, trimmed_ids, next_cursor, exhausted = result
+                self._reclaim_pel_cursors[cursor_key] = next_cursor
+                saturated = saturated or not exhausted
+            else:
+                pairs, scanned, trimmed_ids = result
+                saturated = saturated or (
+                    max_total is not None and scanned >= max_total
+                )
             if not scanned:
                 continue
             skipped = await self._intake(pairs, skip)
+            if self._outbox_retry:
+                log.warning(
+                    "reclaim stopped after %s: %d outbox writes require "
+                    "foreground retry",
+                    stream_key or "main",
+                    len(self._outbox_retry),
+                )
+                return saturated
             if skipped:
                 await self._consumer.ack(skipped, stream_key=stream_key)
             durable_trimmed = await self._ack_trimmed_with_durable_outbox(
@@ -578,18 +814,17 @@ class Archiver:
                      "dropped=%d trimmed_durable=%d trimmed_unresolved=%d",
                      stream_key or "main", scanned, len(pairs) - len(skipped), len(skipped),
                      durable_trimmed, len(trimmed_ids) - durable_trimmed)
+        return saturated
 
     async def run(self, stop: asyncio.Event) -> None:
         last_flush_check = 0.0
         last_reclaim = 0.0
-        last_reconcile = 0.0
         loop = asyncio.get_running_loop()
         skip = self._cfg.skip_origins
         # Legacy mode holds entries pending through the hourly flush, so reclaim
         # must wait past that horizon. Outbox mode ACKs successful writes at intake;
         # its only pending entries are failed writes/orphans and use a short sweep.
         periodic_idle_ms, reclaim_interval = self._periodic_reclaim_policy()
-        startup_recovery_pending = self._outbox
         shutdown_deferred_logged = False
         try:
             # Drain the prior-run PEL before a potentially large outbox listing.
@@ -605,13 +840,18 @@ class Archiver:
             except Exception as exc:  # retry in-process instead of crash-looping
                 log.error("startup outbox recovery failed; retrying in-process: %s", exc)
             else:
-                startup_recovery_pending = False
+                self._startup_recovery_pending = False
+        if self._outbox:
+            self._work_task = asyncio.create_task(
+                self._archive_work_loop(skip, periodic_idle_ms, reclaim_interval),
+                name="archiver-background-work",
+            )
         # A normal SIGTERM is not allowed to discard the retry map: after Redis
         # trims the stream body it can be the only full payload. Keep retrying
         # (fail-stop) until Blob accepts it, then finish the clean shutdown.
         while not stop.is_set() or self._outbox_retry:
             try:
-                await self._read_or_retry(skip)
+                handled_queue_work = await self._read_or_retry(skip)
             except Exception as exc:
                 if not self._outbox_retry:
                     raise
@@ -627,6 +867,7 @@ class Archiver:
                     shutdown_deferred_logged = True
                 await asyncio.sleep(_OUTBOX_RETRY_SECONDS)
                 continue
+            self._work_wake.set()
             if self._outbox_retry:
                 # The retry map may be the only remaining full payload once Redis
                 # trims the stream body. Do not run any other Blob-dependent work
@@ -643,34 +884,34 @@ class Archiver:
             if stop.is_set():
                 break  # retry drain is complete; close() performs the final flush
 
-            if startup_recovery_pending:
-                try:
-                    await self._recover_outbox()
-                except Exception as exc:
-                    log.warning("startup outbox recovery retry failed: %s", exc)
-                else:
-                    startup_recovery_pending = False
+            if self._outbox:
+                # The single background worker owns every flush and maintenance
+                # deadline. Foreground work immediately returns to XREADGROUP.
+                # Yield once so even a zero-block/mock reader cannot starve it.
+                await asyncio.sleep(0)
+                continue
+
             now = loop.time()
             if now - last_flush_check >= self._cfg.batch.flush_check_seconds:
+                # Legacy mode still owns its only durable copy through the Redis
+                # PEL until canonical publication, so preserve synchronous
+                # backpressure rather than claiming outbox safety.
                 await self._flush(self._batcher.pop_due())
                 last_flush_check = now
+            if handled_queue_work:
+                continue
             if now - last_reclaim >= reclaim_interval:
-                # Periodic: catch orphans from crashes/restarts. Outbox mode uses
-                # the short policy because it has no legitimate hour-long PEL rows.
                 try:
                     await self._reclaim(skip, periodic_idle_ms)
                 except Exception as exc:
                     log.warning("periodic pending reclaim failed (continuing): %s", exc)
                 last_reclaim = now
-            if self._outbox and now - last_reconcile >= self._reconcile_interval:
-                # periodic: reap outbox blobs a handoff/hard-crash left un-compacted
-                try:
-                    await self._reconcile_outbox()
-                except Exception as exc:
-                    log.warning("outbox reconcile failed (continuing): %s", exc)
-                last_reconcile = now
 
     async def close(self) -> None:
+        # Stop after the worker's current finite snapshot. It serializes flush
+        # with recovery/reconciliation, so no detached owner remains when the
+        # final pop_all() drain begins.
+        await self._stop_archive_worker()
         # Defensive fail-stop for exceptions outside run()'s guarded intake. A
         # graceful close must never discard a retry payload that Redis may already
         # have trimmed. Successfully persisted-but-unacked items are safe in Blob.

@@ -100,6 +100,11 @@ locals {
     length(local.blob_finalizer_missing_admission_headroom) == 0 &&
     length(local.blob_finalizer_missing_headroom_identities) == 0
   )
+  archiver_redis_batch_headroom_safe = alltrue([
+    for rule in var.blob_finalizer_redis_headroom_rules :
+    var.archiver_redis_batch_count < rule.max_pending
+    if rule.group == "archiver"
+  ])
 
   archiver_blob_source_allowlist_json = jsonencode(sort(tolist(var.archiver_blob_source_allowlist)))
   archiver_blob_source_allowlist_not_finalized = setsubtract(
