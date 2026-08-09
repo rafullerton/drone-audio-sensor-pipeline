@@ -67,6 +67,17 @@ variable "archiver_segments_stream" {
   default     = "audio_segments"
 }
 
+variable "archiver_redis_batch_count" {
+  description = "Maximum Redis entries delivered to either archiver per read. Must remain strictly below every archiver Finalizer headroom pending ceiling."
+  type        = number
+  default     = 64
+
+  validation {
+    condition     = var.archiver_redis_batch_count > 0 && floor(var.archiver_redis_batch_count) == var.archiver_redis_batch_count
+    error_message = "archiver_redis_batch_count must be a positive integer."
+  }
+}
+
 variable "archiver_owa_image" {
   description = "OWA archiver image. Empty uses archiver_image, then the placeholder; image rollouts remain out-of-band."
   type        = string

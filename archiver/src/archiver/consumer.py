@@ -188,8 +188,16 @@ class StreamConsumer:
             if key:
                 await self._client.xack(key, self._cfg.group, *msg_ids)
 
-    async def reclaim_orphans(self, min_idle_ms: int, max_total: int = 1_000_000,
-                              stream_key: str | None = None, bypass: bool = False):
+    async def reclaim_orphans(
+        self,
+        min_idle_ms: int,
+        max_total: int = 1_000_000,
+        stream_key: str | None = None,
+        bypass: bool = False,
+        *,
+        start_cursor: bytes | str = "-",
+        return_cursor: bool = False,
+    ):
         """Drain stuck pending entries — delivered to a (now-dead) consumer in a
         prior run and never acked. With ``>`` reads they're never revisited, so
         the group PEL grew to ~423k and pinned that much Redis metadata.
@@ -199,9 +207,12 @@ class StreamConsumer:
         exist for archival, and reports missing ids separately. Missing ids MUST NOT
         be ACKed here: the caller first proves that a durable outbox copy exists.
 
-        Returns ``(claimed_bursts, scanned, trimmed_ids)``. ``stream_key`` selects
-        the ring (defaults to the main burst stream); ``bypass`` tags reclaimed
-        bursts as segment audio.
+        Returns ``(claimed_bursts, scanned, trimmed_ids)``. With
+        ``return_cursor=True`` it also returns ``(next_cursor, exhausted)`` so a
+        bounded caller can advance past unresolved trimmed tombstones instead of
+        rescanning the oldest PEL page forever. ``stream_key`` selects the ring
+        (defaults to the main burst stream); ``bypass`` tags reclaimed bursts as
+        segment audio.
         """
         assert self._client is not None, "connect() first"
         sk = stream_key or self._cfg.stream_key
@@ -209,7 +220,8 @@ class StreamConsumer:
         trimmed_ids: list[bytes] = []
         scanned = 0
         examined = 0
-        cursor: bytes | str = "-"
+        cursor: bytes | str = start_cursor
+        exhausted = False
         while examined < max_total:
             # Redis 6.0 has no XPENDING ... IDLE filter — fetch oldest-first and
             # filter on time_since_delivered client-side. XCLAIM's min-idle IS
@@ -227,6 +239,7 @@ class StreamConsumer:
                 pend = [p for p in raw if p["message_id"] != cursor]
             pend = pend[:page_size]
             if not pend:
+                exhausted = True
                 break
             examined += len(pend)
             cursor = pend[-1]["message_id"]
@@ -251,7 +264,10 @@ class StreamConsumer:
                         await self._client.xack(sk, self._cfg.group, msg_id)
                 trimmed_ids.extend(i for i in ids if i not in existing)
             if len(raw) < request_count:
+                exhausted = True
                 break
+        if return_cursor:
+            return out, scanned, trimmed_ids, ("-" if exhausted else cursor), exhausted
         return out, scanned, trimmed_ids
 
     async def close(self) -> None:

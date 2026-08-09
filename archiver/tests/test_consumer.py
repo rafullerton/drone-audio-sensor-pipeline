@@ -47,6 +47,25 @@ class FakeReadRedis:
         })])]
 
 
+class FakePagedTrimRedis:
+    def __init__(self, count=130):
+        self.ids = [f"{i}-0".encode() for i in range(1, count + 1)]
+
+    async def xpending_range(self, _stream, _group, min, max, count):
+        del max
+        start = 0 if min == "-" else self.ids.index(min)
+        return [
+            {"message_id": msg_id, "time_since_delivered": 120_000}
+            for msg_id in self.ids[start:start + count]
+        ]
+
+    async def xclaim(self, _stream, _group, _consumer, _min_idle_ms, ids):
+        return [(msg_id, {}) for msg_id in ids]
+
+    async def xack(self, *_args):
+        raise AssertionError("unproven trimmed references must not be ACKed")
+
+
 class FakeReceiptPipeline:
     def __init__(self):
         self.calls = []
@@ -83,6 +102,33 @@ def test_reclaim_reports_trimmed_reference_without_acking_it():
     assert scanned == 1
     assert trimmed == [b"1-0"]
     assert redis.acked == []                         # caller must prove durable copy first
+
+
+def test_bounded_reclaim_cursor_advances_past_unresolved_tombstones():
+    consumer = StreamConsumer(Config())
+    consumer._client = FakePagedTrimRedis()
+
+    first = asyncio.run(consumer.reclaim_orphans(
+        min_idle_ms=60_000,
+        max_total=64,
+        return_cursor=True,
+    ))
+    second = asyncio.run(consumer.reclaim_orphans(
+        min_idle_ms=60_000,
+        max_total=64,
+        start_cursor=first[3],
+        return_cursor=True,
+    ))
+    third = asyncio.run(consumer.reclaim_orphans(
+        min_idle_ms=60_000,
+        max_total=64,
+        start_cursor=second[3],
+        return_cursor=True,
+    ))
+
+    assert first[1:] == (64, consumer._client.ids[:64], b"64-0", False)
+    assert second[1:] == (64, consumer._client.ids[64:128], b"128-0", False)
+    assert third[1:] == (2, consumer._client.ids[128:], "-", True)
 
 
 def test_main_stream_can_explicitly_bypass_stream_local_voice_verdicts():

@@ -82,6 +82,10 @@ resource "azurerm_container_app" "archiver" {
         value = "audio_bursts"
       }
       env {
+        name  = "ARCHIVER_REDIS_BATCH_COUNT"
+        value = tostring(var.archiver_redis_batch_count)
+      }
+      env {
         name  = "ARCHIVER_MAIN_BYPASS_VOICE"
         value = "false"
       }
@@ -187,6 +191,10 @@ resource "azurerm_container_app" "archiver" {
     precondition {
       condition     = local.blob_finalizer_queue_lease_valid
       error_message = "Blob Finalizer queue renewal cadence must be shorter than half its visibility lease."
+    }
+    precondition {
+      condition     = local.archiver_redis_batch_headroom_safe
+      error_message = "Archiver Redis batch count must remain strictly below every archiver Finalizer max_pending ceiling."
     }
 
     # Image rollout remains operational/out-of-band. Environment is intentionally
