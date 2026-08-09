@@ -514,10 +514,23 @@ class RecoveryStore:
                 "canonical publication and ledger completion are not proven"
             )
 
+        # Azure rejects an If-Match conditional together with versionId on the
+        # current generation: 409 OperationNotAllowedOnRootBlob. You may either
+        # conditionally delete the base blob, or delete one specific version —
+        # never both. Sending both blocked every cleanup attempt.
+        #
+        # These are therefore mutually exclusive, matching the identity rule in
+        # models.generation (canonical_etag(etag) or version_id): the ETag owns
+        # the generation identity, and versionId is the fallback addressing mode
+        # only when no ETag exists. Fencing is preserved either way —
+        #   etag path      : If-Match deletes only if the name still resolves to
+        #                    exactly this generation; a replacement yields 412,
+        #                    which the caller already maps to generation_changed.
+        #   version_id path: names one immutable generation outright.
         kwargs: dict[str, Any] = {}
         if source.etag:
             kwargs.update(etag=source.etag, match_condition=_if_not_modified())
-        if source.version_id:
+        elif source.version_id:
             kwargs["version_id"] = source.version_id
         try:
             landing_container.delete_blob(source.name, **kwargs)

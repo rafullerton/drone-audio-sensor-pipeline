@@ -344,8 +344,10 @@ def test_landing_delete_requires_matching_reverified_proof_and_completion():
     name, kwargs = landing.delete_calls[-1]
     assert name == downloaded.ref.name
     assert kwargs["etag"] == downloaded.ref.etag
-    assert kwargs["version_id"] == downloaded.ref.version_id
     assert "match_condition" in kwargs
+    # versionId must NOT accompany the conditional: Azure answers that pairing
+    # with 409 OperationNotAllowedOnRootBlob and no cleanup can proceed.
+    assert "version_id" not in kwargs
 
 
 def test_landing_delete_requires_and_reverifies_persisted_delete_hold_proof():
@@ -393,8 +395,10 @@ def test_landing_delete_requires_and_reverifies_persisted_delete_hold_proof():
     name, kwargs = landing.delete_calls[-1]
     assert name == downloaded.ref.name
     assert kwargs["etag"] == downloaded.ref.etag
-    assert kwargs["version_id"] == downloaded.ref.version_id
     assert "match_condition" in kwargs
+    # versionId must NOT accompany the conditional: Azure answers that pairing
+    # with 409 OperationNotAllowedOnRootBlob and no cleanup can proceed.
+    assert "version_id" not in kwargs
 
 
 def test_tampered_or_wrong_generation_delete_hold_proof_blocks_deletion():
@@ -483,3 +487,53 @@ def test_landing_delete_is_idempotent_and_never_deletes_a_replacement(status, fi
 
     assert not result.deleted
     assert getattr(result, field)
+
+
+def test_conditional_delete_never_pairs_etag_with_version_id():
+    """Regression: 409 OperationNotAllowedOnRootBlob.
+
+    Sending If-Match together with versionId is rejected by Azure on the current
+    generation, which blocked landing cleanup entirely. The ETag owns generation
+    identity (models.generation), so it wins and versionId is omitted; fencing
+    still holds because a replacement yields 412 -> generation_changed.
+    """
+    store, _recovery, _ = stores()
+    landing = FakeContainer("landing")
+    downloaded = source()
+    proof = store.preserve(downloaded)
+    result = store.delete_landing(
+        landing,
+        downloaded.ref,
+        source_sha256=downloaded.sha256,
+        source_size_bytes=downloaded.size_bytes,
+        recovery_proof=proof,
+        completion_allowed=lambda: True,
+    )
+    assert result.deleted
+    _name, kwargs = landing.delete_calls[-1]
+    assert kwargs["etag"] == downloaded.ref.etag
+    assert "match_condition" in kwargs
+    assert "version_id" not in kwargs, (
+        "If-Match + versionId is the 409 OperationNotAllowedOnRootBlob pairing"
+    )
+
+
+def test_version_id_is_used_when_no_etag_is_available():
+    """The fallback addressing mode still fences on one exact generation."""
+    store, _recovery, _ = stores()
+    landing = FakeContainer("landing")
+    downloaded = source()
+    proof = store.preserve(downloaded)
+    object.__setattr__(downloaded.ref, "etag", "")
+    result = store.delete_landing(
+        landing,
+        downloaded.ref,
+        source_sha256=downloaded.sha256,
+        source_size_bytes=downloaded.size_bytes,
+        recovery_proof=proof,
+        completion_allowed=lambda: True,
+    )
+    assert result.deleted
+    _name, kwargs = landing.delete_calls[-1]
+    assert kwargs["version_id"] == downloaded.ref.version_id
+    assert "etag" not in kwargs and "match_condition" not in kwargs
