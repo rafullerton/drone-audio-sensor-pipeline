@@ -78,19 +78,27 @@ TIER_COLOR = {
 _EMPTY = "#161c23"
 
 
-def _cell_css(tiers: dict[str, int]) -> str:
-    """A hard-stop linear-gradient: each tier gets a slice proportional to its
-    seconds, and the remainder of the hour stays the empty colour. Emitted as an
-    inline style so no stylesheet rule can out-specify it."""
-    total = 3600.0
+def _cell_css(windows: list[dict]) -> str:
+    """A hard-stop linear-gradient that is a true 60-minute TIMELINE of the hour.
+
+    Each window is drawn at its real position — a window at :30 starts at 50%
+    across, not packed against the left edge — and the gaps between them stay the
+    empty colour. That distinction matters once an hour holds 3 or 4 blocks:
+    packing left would render ":00 + :45 present" identically to ":00 + :15
+    present", which is a different outage. Emitted inline so no stylesheet rule
+    can out-specify it.
+    """
     stops, pos = [], 0.0
-    for tier in ("Hot", "Cool", "Cold", "Archive"):
-        sec = tiers.get(tier, 0)
-        if sec <= 0:
+    for w in sorted(windows, key=lambda w: w["mm"]):
+        start = 100.0 * w["mm"] / 60.0
+        end = min(100.0, start + 100.0 * w["sec"] / 3600.0)
+        if end <= pos:                       # fully overlapped by an earlier block
             continue
-        color = TIER_COLOR.get(tier, TIER_COLOR["Archive"])
-        end = min(100.0, pos + 100.0 * sec / total)
-        stops.append(f"{color} {pos:.4g}% {end:.4g}%")
+        start = max(start, pos)
+        if start > pos:
+            stops.append(f"{_EMPTY} {pos:.4g}% {start:.4g}%")
+        color = TIER_COLOR.get(w["tier"], TIER_COLOR["Archive"])
+        stops.append(f"{color} {start:.4g}% {end:.4g}%")
         pos = end
     if not stops:
         return _EMPTY
@@ -122,11 +130,25 @@ def _cell_tip(date: str, hh: int, cell: dict) -> str:
             continue
         extra = ""
         if w["raw"] > w["sec"]:
-            # The blob really holds more audio than its slot — a re-flush merged
-            # re-bucketed bursts in. Say so rather than silently showing the cap.
-            extra = f"  (blob holds {w['raw'] // 60}m — re-flush merged)"
+            # `duration_s` exceeds the slot. Two distinct causes, and the wall
+            # span tells them apart — report the observation, then the reading:
+            #   content > elapsed  -> the same minutes are stored more than once
+            #   span    > slot     -> the blob carries bursts from outside its slot
+            # State both numbers so the diagnosis is checkable, not asserted.
+            over = f"{w['raw'] // 60}m of audio in a {w['sec'] // 60}m slot"
+            if w["span"] and w["raw"] > w["span"] + 60:
+                extra = (f"  ⚠ {over}, wall span only {w['span'] // 60}m "
+                         f"— content repeats (~{w['raw'] / max(1, w['span']):.1f}x)")
+            elif w["span"] > w["slot"]:
+                extra = (f"  ⚠ {over}, wall span {w['span'] // 60}m "
+                         f"— carries bursts from outside this slot")
+            else:
+                extra = f"  ⚠ {over}"
+        span = ""
+        if w.get("first") and w.get("last"):
+            span = f"  [{w['first']}→{w['last']}]"
         lines.append(f"{label}  {w['sec'] // 60}m  {w['tier']}  "
-                     f"{w['bytes'] / 1e6:.1f} MB{extra}")
+                     f"{w['bytes'] / 1e6:.1f} MB{span}{extra}")
     return "\n".join(lines)
 
 
@@ -241,7 +263,8 @@ class CatalogRepo:
         # fields 100%. NOTE `burst_count` is only ~43% populated on legacy docs,
         # which is why coverage is computed from `duration_s` and never bursts.
         query = ("SELECT c.hour, c.duration_s, c.tier, c.written_at_ms, c.site, "
-                 "c.size_bytes, c.last_captured_ms FROM c WHERE c.device_id=@d "
+                 "c.size_bytes, c.first_captured_ms, c.last_captured_ms "
+                 "FROM c WHERE c.device_id=@d "
                  "AND c.last_captured_ms >= @lo AND c.last_captured_ms <= @hi")
         params = [{"name": "@d", "value": device_id},
                   {"name": "@lo", "value": lo}, {"name": "@hi", "value": hi}]
@@ -263,8 +286,20 @@ class CatalogRepo:
                 hh, {"sec": 0, "tier": tier, "tiers": {}, "windows": []})
             cell["sec"] += sec
             cell["tiers"][tier] = cell["tiers"].get(tier, 0) + sec
+            # The observed capture range. There is NO explicit end field, and
+            # last_captured_ms means different things per generation: on 15-min
+            # windows it is the LAST BURST'S START (03:14:55 for a window ending
+            # 03:15:00), on legacy hourly rows it is the window END (11:00:00).
+            # Show the raw values rather than deriving a false end.
+            def _hms(ms):
+                return (datetime.datetime.fromtimestamp(
+                    ms / 1000, datetime.timezone.utc).strftime("%H:%M:%S") if ms else "")
+            f_ms, l_ms = d.get("first_captured_ms"), d.get("last_captured_ms")
+            span = int((l_ms - f_ms) / 1000) if (f_ms and l_ms) else 0
             cell["windows"].append({"mm": mm, "sec": sec, "raw": raw, "tier": tier,
-                                    "bytes": int(d.get("size_bytes") or 0)})
+                                    "bytes": int(d.get("size_bytes") or 0),
+                                    "slot": slot, "span": span,
+                                    "first": _hms(f_ms), "last": _hms(l_ms)})
             if _TIER_RANK.get(tier, 9) > _TIER_RANK.get(cell["tier"], 9):
                 cell["tier"] = tier            # coldest window wins
             latest_ms = max(latest_ms, int(d.get("last_captured_ms") or 0))
@@ -280,7 +315,7 @@ class CatalogRepo:
                 cell["sec"] = min(cell["sec"], 3600)      # an hour holds 60 min
                 cell["windows"].sort(key=lambda w: w["mm"])
                 total_sec += cell["sec"]
-                cell["css"] = _cell_css(cell["tiers"])
+                cell["css"] = _cell_css(cell["windows"])
         for date, hours in cells.items():
             for hh, cell in hours.items():
                 cell["tip"] = _cell_tip(date, hh, cell)
