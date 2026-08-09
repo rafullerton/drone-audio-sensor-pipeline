@@ -61,8 +61,9 @@ locals {
   blob_finalizer_configured_admission_streams = toset([
     for rule in var.blob_finalizer_redis_headroom_rules : rule.admission_stream
   ])
-  # These identities mirror the deployed live topology (including the OWA
-  # service's out-of-band `owa`/`poe` groups and `navi_windows` consumer).
+  # These identities mirror the deployed live topology. OWA's retired
+  # `owa`/`poe` prototype groups are deliberately excluded: the production
+  # path is raw archiving + Navi assembler -> Navi windows -> detections.
   # Keeping the set executable prevents a superficially valid rule per ring
   # from omitting the actual detector/voice/candidate/validator dependency.
   blob_finalizer_required_headroom_identities = toset(concat([
@@ -70,8 +71,8 @@ locals {
     jsonencode(["audio_bursts", "audio_bursts", "ast"]),
     jsonencode(["audio_bursts", "detection_candidates", "validator"]),
     jsonencode(["audio_bursts", "detections", "tak-publisher"]),
-    jsonencode(["audio_bursts_owa", "audio_bursts_owa", "owa"]),
-    jsonencode(["audio_bursts_owa", "audio_bursts_owa", "poe"]),
+    jsonencode(["audio_bursts_owa", "audio_bursts_owa", "archiver"]),
+    jsonencode(["audio_bursts_owa", "audio_bursts_owa", "navi-assembler"]),
     jsonencode(["audio_bursts_owa", "navi_windows", "navi"]),
     jsonencode(["audio_bursts_owa", "detections", "tak-publisher"]),
     jsonencode(["audio_bursts_hold", "audio_bursts_hold", "archiver"]),
@@ -387,6 +388,17 @@ variable "blob_finalizer_queue_name" {
   }
 }
 
+variable "blob_finalizer_live_queue_name" {
+  description = "Dedicated priority queue populated by the live Blob change-feed dispatcher."
+  type        = string
+  default     = "blob-finalizer-live-jobs"
+
+  validation {
+    condition     = can(regex("^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$", var.blob_finalizer_live_queue_name)) && !strcontains(var.blob_finalizer_live_queue_name, "--") && var.blob_finalizer_live_queue_name != var.blob_finalizer_queue_name
+    error_message = "blob_finalizer_live_queue_name must be a valid, distinct 3-63 character Azure queue name."
+  }
+}
+
 variable "blob_finalizer_ledger_container_name" {
   description = "Cosmos source-processing ledger container, partitioned by /source_key and retained indefinitely."
   type        = string
@@ -423,8 +435,52 @@ variable "blob_finalizer_max_replicas" {
   default     = 1
 
   validation {
-    condition     = var.blob_finalizer_max_replicas >= 1 && var.blob_finalizer_max_replicas <= 8 && floor(var.blob_finalizer_max_replicas) == var.blob_finalizer_max_replicas
-    error_message = "blob_finalizer_max_replicas must be between 1 and 8."
+    condition     = var.blob_finalizer_max_replicas >= 1 && var.blob_finalizer_max_replicas <= 24 && floor(var.blob_finalizer_max_replicas) == var.blob_finalizer_max_replicas
+    error_message = "blob_finalizer_max_replicas must be between 1 and 24."
+  }
+}
+
+variable "blob_finalizer_min_replicas" {
+  description = "Warm finalizer replica floor during sustained live ingestion and backlog recovery."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.blob_finalizer_min_replicas >= 1 && var.blob_finalizer_min_replicas <= 24 && floor(var.blob_finalizer_min_replicas) == var.blob_finalizer_min_replicas
+    error_message = "blob_finalizer_min_replicas must be between 1 and 24."
+  }
+}
+
+variable "blob_finalizer_redis_rate_per_second" {
+  description = "Global Blob-derived live-event admission rate shared by all finalizer replicas."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.blob_finalizer_redis_rate_per_second > 0 && var.blob_finalizer_redis_rate_per_second <= 100
+    error_message = "blob_finalizer_redis_rate_per_second must be greater than zero and at most 100."
+  }
+}
+
+variable "blob_finalizer_redis_batch_size" {
+  description = "Live-admission token capacity and bounded publication batch size."
+  type        = number
+  default     = 8
+
+  validation {
+    condition     = var.blob_finalizer_redis_batch_size >= 1 && var.blob_finalizer_redis_batch_size <= 100 && floor(var.blob_finalizer_redis_batch_size) == var.blob_finalizer_redis_batch_size
+    error_message = "blob_finalizer_redis_batch_size must be an integer from 1 through 100."
+  }
+}
+
+variable "blob_finalizer_redis_max_inflight" {
+  description = "Per-replica ceiling for concurrent live-admission waiters."
+  type        = number
+  default     = 8
+
+  validation {
+    condition     = var.blob_finalizer_redis_max_inflight >= 1 && var.blob_finalizer_redis_max_inflight <= 100 && floor(var.blob_finalizer_redis_max_inflight) == var.blob_finalizer_redis_max_inflight
+    error_message = "blob_finalizer_redis_max_inflight must be an integer from 1 through 100."
   }
 }
 
@@ -710,6 +766,17 @@ resource "azurerm_storage_queue" "blob_finalizer_jobs" {
   }
 }
 
+resource "azurerm_storage_queue" "blob_finalizer_live_jobs" {
+  count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
+
+  name               = var.blob_finalizer_live_queue_name
+  storage_account_id = azurerm_storage_account.blob_finalizer_queue[0].id
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "azurerm_cosmosdb_sql_container" "blob_source_ledger" {
   count = var.blob_finalizer_infrastructure_enabled ? 1 : 0
 
@@ -953,7 +1020,7 @@ resource "azurerm_container_app" "blob_finalizer" {
   }
 
   template {
-    min_replicas                     = local.blob_finalizer_mode_enabled ? 1 : 0
+    min_replicas                     = local.blob_finalizer_mode_enabled ? var.blob_finalizer_min_replicas : 0
     max_replicas                     = var.blob_finalizer_max_replicas
     polling_interval_in_seconds      = 10
     cooldown_period_in_seconds       = 300
@@ -1002,6 +1069,10 @@ resource "azurerm_container_app" "blob_finalizer" {
       env {
         name  = "FINALIZER_QUEUE_NAME"
         value = azurerm_storage_queue.blob_finalizer_jobs[0].name
+      }
+      env {
+        name  = "FINALIZER_LIVE_QUEUE_NAME"
+        value = azurerm_storage_queue.blob_finalizer_live_jobs[0].name
       }
       env {
         name  = "FINALIZER_QUEUE_VISIBILITY_S"
@@ -1108,15 +1179,15 @@ resource "azurerm_container_app" "blob_finalizer" {
       }
       env {
         name  = "FINALIZER_REDIS_RATE_PER_SECOND"
-        value = "2"
+        value = tostring(var.blob_finalizer_redis_rate_per_second)
       }
       env {
         name  = "FINALIZER_REDIS_BATCH_SIZE"
-        value = "8"
+        value = tostring(var.blob_finalizer_redis_batch_size)
       }
       env {
         name  = "FINALIZER_REDIS_MAX_INFLIGHT"
-        value = "8"
+        value = tostring(var.blob_finalizer_redis_max_inflight)
       }
       env {
         name  = "FINALIZER_REDIS_HEADROOM_RULES_JSON"
@@ -1279,6 +1350,20 @@ resource "azurerm_container_app" "blob_finalizer" {
         }
       }
     }
+
+    dynamic "azure_queue_scale_rule" {
+      for_each = local.blob_finalizer_mode_enabled ? [1] : []
+      content {
+        name         = "blob-finalizer-live-queue"
+        queue_name   = azurerm_storage_queue.blob_finalizer_live_jobs[0].name
+        queue_length = 1
+
+        authentication {
+          secret_name       = "queue-scaler-connection"
+          trigger_parameter = "connection"
+        }
+      }
+    }
   }
 
   # The Blob/Queue/ACR role collections below have zero instances in
@@ -1389,7 +1474,7 @@ resource "azurerm_container_app" "blob_finalizer" {
         length(local.blob_finalizer_missing_admission_headroom) == 0 &&
         length(local.blob_finalizer_missing_headroom_identities) == 0
       )
-      error_message = "Active mode requires explicit Redis headroom rules for every current Quad, OWA, hold, voice, candidate, validator, Navi/POE, and detection-sink consumer dependency."
+      error_message = "Active mode requires explicit Redis headroom rules for every current Quad, OWA archive, Navi assembler/window, hold, voice, candidate, validator, and detection-sink consumer dependency."
     }
     precondition {
       condition     = !var.blob_finalizer_delete_landing_enabled || (local.blob_finalizer_mode_active && var.blob_finalizer_cutover_approved)
@@ -1402,6 +1487,10 @@ resource "azurerm_container_app" "blob_finalizer" {
     precondition {
       condition     = local.blob_finalizer_queue_lease_valid
       error_message = "Blob Finalizer queue renewal cadence must be shorter than half its visibility lease."
+    }
+    precondition {
+      condition     = var.blob_finalizer_min_replicas <= var.blob_finalizer_max_replicas
+      error_message = "blob_finalizer_min_replicas cannot exceed blob_finalizer_max_replicas."
     }
 
     # Unlike legacy apps, the new finalizer image and all safety/routing

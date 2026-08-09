@@ -125,6 +125,8 @@ blob_finalizer_managed_source_policy_aliases = []
 blob_finalizer_external_source_deleters_disabled = false
 blob_finalizer_reconcile_enabled      = true
 blob_finalizer_eventgrid_enabled      = false
+blob_finalizer_changefeed_enabled     = false
+blob_finalizer_changefeed_source_alias = ""
 archiver_blob_source_skip_enabled     = false
 archiver_blob_source_allowlist        = []
 gov_worker_management_enabled         = false
@@ -175,6 +177,13 @@ envelope is only an optional duplicate trigger. Both paths resolve through
 trusted `FINALIZER_SOURCE_CONFIG_JSON` and can never supply arbitrary account
 URLs or aliases.
 
+Where Event Grid cannot be registered, the singular account-key Change Feed
+dispatcher is the live trigger. It checkpoints its cursor only after a complete
+page has reached the dedicated `blob-finalizer-live-jobs` queue. Workers always
+poll that queue before the historical reconciliation queue, so a retained-source
+backlog cannot age fresh detections out of the live window. Replayed or duplicate
+events remain safe because every job carries the immutable ETag/version identity.
+
 Do not apply this plane until the redesign's tests, shadow parity, cost evidence,
 and rollback plan have been reviewed and the user explicitly authorizes a
 deployment. The intended staged configuration is:
@@ -208,7 +217,7 @@ deployment. The intended staged configuration is:
    poll/dispatch, removes the worker scaler, and forces its replica floor to
    zero. Verify old revisions and queue leases have drained;
 5. configure `blob_finalizer_redis_headroom_rules` for every current Quad, OWA,
-   hold, voice, candidate, validator, Navi/POE, and detection-sink consumer
+   hold, voice, candidate, validator, OWA archive/Navi, and detection-sink consumer
    group (the reviewed topology is shown in `terraform.tfvars.example`), then
    only after approval set `blob_finalizer_mode="active"` and
    `blob_finalizer_cutover_approved=true`; and
@@ -333,8 +342,9 @@ explicitly adopted retention-only source policies, no stateful destroy or
 replacement, no raw age-delete rule, `FINALIZER_MODE=disabled`, and
 `ARCHIVER_BLOB_SOURCE_SKIP_ENABLED=false` on both archivers.
 
-Event Grid is not required when the bounded reconciliation scanner is enabled.
-Keep `blob_finalizer_eventgrid_enabled=false` in the current subscription. Only
+Event Grid is not required. Keep `blob_finalizer_eventgrid_enabled=false` in the
+current subscription and use the account-key Change Feed dispatcher for live
+priority plus bounded reconciliation for historical gap repair. Only
 if a later reviewed plan enables the optional duplicate trigger, verify provider
 registration first; a non-`Registered` result then blocks that optional plan and
 is not authorization to register it:
