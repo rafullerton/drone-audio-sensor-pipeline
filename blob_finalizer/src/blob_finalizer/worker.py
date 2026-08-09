@@ -1739,6 +1739,48 @@ class _DisabledWorker:
         log.info("Blob Finalizer disabled; queue will not be consumed")
 
 
+def _worker_lanes() -> int:
+    """How many independent worker loops this process runs.
+
+    Each lane is a SEPARATE Worker instance, not a thread inside one Worker.
+    That matters: ``self.owner`` is the ledger lease identity, so sharing one
+    Worker across threads would let two concurrent jobs hold the same owner and
+    weaken per-source lease fencing if a duplicate generation is ever delivered
+    twice. Separate instances keep every existing invariant — one in-flight job
+    per Worker, one owner per Worker, unchanged visibility and claim handling.
+
+    Defaults to 1, i.e. exactly today's behaviour, so enabling concurrency is a
+    deliberate configuration step rather than a side effect of deploying.
+    """
+    raw = os.environ.get("FINALIZER_WORKER_CONCURRENCY", "1").strip() or "1"
+    try:
+        lanes = int(raw)
+    except ValueError:
+        raise RuntimeConfigurationError(
+            "FINALIZER_WORKER_CONCURRENCY must be an integer"
+        ) from None
+    if not 1 <= lanes <= 32:
+        raise RuntimeConfigurationError(
+            "FINALIZER_WORKER_CONCURRENCY must be between 1 and 32"
+        )
+    return lanes
+
+
+def _run_lane(worker: Any, index: int, stop: threading.Event,
+              idle_seconds: float) -> None:
+    """Run one lane, and stop the whole process if it dies.
+
+    A lane that raised and vanished would silently reduce throughput while the
+    container still reported healthy. Failing the process instead lets the
+    platform restart it and surfaces the fault.
+    """
+    try:
+        worker.run_forever(stop=stop, idle_seconds=idle_seconds)
+    except BaseException:  # noqa: BLE001 - deliberately broad; we re-raise via stop
+        log.exception("worker lane %d terminated; stopping process", index)
+        stop.set()
+
+
 def main() -> None:
     logging.basicConfig(
         level=os.environ.get("FINALIZER_LOG_LEVEL", "INFO").upper(),
@@ -1748,7 +1790,8 @@ def main() -> None:
     # operation at INFO. Keep application telemetry readable and ensure a root
     # INFO setting never turns the SDK wire trace back on.
     logging.getLogger("azure").setLevel(logging.WARNING)
-    worker = build_worker_from_env()
+    lanes = _worker_lanes()
+    idle_seconds = float(os.environ.get("FINALIZER_IDLE_POLL_S", "2"))
     stop = threading.Event()
 
     def request_stop(_signum: int, _frame: Any) -> None:
@@ -1756,10 +1799,38 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
-    worker.run_forever(
-        stop=stop,
-        idle_seconds=float(os.environ.get("FINALIZER_IDLE_POLL_S", "2")),
-    )
+
+    if lanes == 1:
+        build_worker_from_env().run_forever(stop=stop, idle_seconds=idle_seconds)
+        return
+
+    workers = [build_worker_from_env() for _ in range(lanes)]
+    # Only lane 0 reconciles. The reconcile cursor is process-local and restarts
+    # at the lexicographic beginning, so N reconcilers would re-scan the same
+    # early prefix N times and never reach later devices any faster — pure
+    # duplicated listing load on the landing container.
+    for extra in workers[1:]:
+        if hasattr(extra, "reconciler"):
+            extra.reconciler = None
+    log.info("Blob Finalizer starting %d worker lanes (lane 0 reconciles)", lanes)
+    threads = [
+        threading.Thread(
+            target=_run_lane, args=(worker, i, stop, idle_seconds),
+            name=f"finalizer-lane-{i}", daemon=False,
+        )
+        for i, worker in enumerate(workers)
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        while any(t.is_alive() for t in threads):
+            stop.wait(1.0)
+            if stop.is_set():
+                break
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(timeout=120)
 
 
 if __name__ == "__main__":

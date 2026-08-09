@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -1631,3 +1632,90 @@ def test_worker_rate_limits_reconciliation_failure_and_keeps_queue_polling():
     assert worker.run_once() is WorkerOutcome.IDLE
     assert queue.receive_calls == 2
     assert reconciler.calls == 1
+
+
+# --- worker lane concurrency ------------------------------------------------
+# Throughput was capped by one serial job per replica: receive_messages(
+# messages_per_page=1) then the full download/decode/encode/verify pipeline,
+# ~4.8s wall each at ~9% CPU. Scaling replicas cost 1.5 vCPU apiece to sit idle.
+# Lanes run several independent Workers per process instead.
+
+def test_worker_lanes_defaults_to_one(monkeypatch):
+    monkeypatch.delenv("FINALIZER_WORKER_CONCURRENCY", raising=False)
+    assert worker_module._worker_lanes() == 1
+
+
+def test_worker_lanes_reads_env(monkeypatch):
+    monkeypatch.setenv("FINALIZER_WORKER_CONCURRENCY", "8")
+    assert worker_module._worker_lanes() == 8
+
+
+@pytest.mark.parametrize("bad", ["0", "33", "-1", "eight", "1.5"])
+def test_worker_lanes_rejects_out_of_range_or_garbage(monkeypatch, bad):
+    monkeypatch.setenv("FINALIZER_WORKER_CONCURRENCY", bad)
+    with pytest.raises(RuntimeConfigurationError):
+        worker_module._worker_lanes()
+
+
+def test_lane_failure_stops_the_whole_process():
+    """A dead lane must not leave the container healthy but degraded."""
+    stop = threading.Event()
+
+    class Boom:
+        def run_forever(self, **_kw):
+            raise RuntimeError("lane died")
+
+    worker_module._run_lane(Boom(), 3, stop, 0.01)
+    assert stop.is_set()
+
+
+def test_only_lane_zero_keeps_a_reconciler(monkeypatch):
+    """N reconcilers would re-scan the same lexicographic prefix N times."""
+    built = []
+
+    class FakeWorker:
+        def __init__(self):
+            self.reconciler = object()
+            self.ran = False
+
+        def run_forever(self, *, stop=None, idle_seconds=None):
+            self.ran = True
+            if stop is not None:
+                stop.set()
+
+    def build():
+        w = FakeWorker()
+        built.append(w)
+        return w
+
+    monkeypatch.setenv("FINALIZER_WORKER_CONCURRENCY", "4")
+    monkeypatch.setenv("FINALIZER_IDLE_POLL_S", "0.01")
+    monkeypatch.setattr(worker_module, "build_worker_from_env", build)
+    monkeypatch.setattr(worker_module.signal, "signal", lambda *_a, **_k: None)
+    worker_module.main()
+
+    assert len(built) == 4
+    assert built[0].reconciler is not None
+    assert all(w.reconciler is None for w in built[1:])
+    assert all(w.ran for w in built)
+
+
+def test_single_lane_path_does_not_spawn_threads(monkeypatch):
+    """lanes=1 must be byte-for-byte today's behaviour."""
+    calls = {"built": 0}
+
+    class FakeWorker:
+        def run_forever(self, *, stop=None, idle_seconds=None):
+            calls["threads"] = threading.active_count()
+
+    def build():
+        calls["built"] += 1
+        return FakeWorker()
+
+    monkeypatch.setenv("FINALIZER_WORKER_CONCURRENCY", "1")
+    monkeypatch.setattr(worker_module, "build_worker_from_env", build)
+    monkeypatch.setattr(worker_module.signal, "signal", lambda *_a, **_k: None)
+    before = threading.active_count()
+    worker_module.main()
+    assert calls["built"] == 1
+    assert calls["threads"] == before
