@@ -14,7 +14,7 @@ or Redis. Sync tests drive the coroutines with asyncio.run so no pytest-asyncio.
 import asyncio
 import datetime as dt
 import hashlib
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -93,6 +93,7 @@ class FakeConsumer:
         self.acked = []
         self.read_calls = 0
         self.receipts = []
+        self.voice_verdicts = {}
 
     @property
     def _bypass_streams(self):
@@ -108,6 +109,13 @@ class FakeConsumer:
     async def read(self):
         self.read_calls += 1
         return []
+
+    async def fetch_voice_verdicts(self, msg_ids):
+        return {
+            msg_id: self.voice_verdicts[msg_id]
+            for msg_id in msg_ids
+            if msg_id in self.voice_verdicts
+        }
 
     async def record_durability_receipt(
         self, source_id, burst_id, *, prefix, ttl_seconds,
@@ -560,6 +568,54 @@ def test_failed_hour_commit_keeps_outbox_copy():
     asyncio.run(a._flush([bucket]))
 
     assert len(blob.outbox) == 1                     # still the durable recovery copy
+
+
+def test_missing_voice_verdict_keeps_durable_outbox_and_skips_publication(caplog):
+    """An expired side-channel key is missing proof, not proof of voice.
+
+    The live failure held a conflicted hour until its verdict TTL elapsed, then
+    classified every unknown burst as voice and deleted the durable outbox. A
+    fail-closed flush must instead leave the outbox intact for reconciliation.
+    """
+    blob = FakeBlob()
+    consumer = FakeConsumer()                       # no verdict for b"1-0"
+    archiver = _archiver(blob, consumer)
+    archiver._publisher.publish_hour = Mock(
+        side_effect=AssertionError("unknown verdict reached publication")
+    )
+    archiver._finalize = AsyncMock()
+    asyncio.run(archiver._intake(
+        [(b"1-0", _burst(1))], archiver._cfg.skip_origins,
+    ))
+    (bucket,) = archiver._batcher.pop_all()
+
+    asyncio.run(archiver._flush([bucket]))
+
+    assert len(blob.outbox) == 1
+    archiver._publisher.publish_hour.assert_not_called()
+    archiver._finalize.assert_not_awaited()
+    assert "durable input retained for retry" in caplog.text
+
+
+def test_explicit_voice_fail_open_still_archives_missing_verdict():
+    blob = FakeBlob()
+    consumer = FakeConsumer()
+    cfg = _cfg()
+    cfg.batch.voice_fail_closed = False
+    archiver = _archiver(blob, consumer, cfg)
+    archiver._publisher.publish_hour = Mock(return_value=type("Commit", (), {
+        "flac": b"kept", "manifest": {"sensor_info": {}},
+    })())
+    archiver._finalize = AsyncMock()
+    asyncio.run(archiver._intake(
+        [(b"1-0", _burst(1))], archiver._cfg.skip_origins,
+    ))
+    (bucket,) = archiver._batcher.pop_all()
+
+    asyncio.run(archiver._flush([bucket]))
+
+    archiver._publisher.publish_hour.assert_called_once()
+    archiver._finalize.assert_awaited_once()
 
 
 def test_publication_failure_isolated_without_starving_other_hours():

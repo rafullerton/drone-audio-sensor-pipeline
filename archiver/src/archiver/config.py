@@ -180,12 +180,10 @@ class BatchConfig:
     # by this much so a just-after detection has time to land before we decide.
     suppression_seconds: int = field(default_factory=lambda: _env_int("VOICE_SUPPRESSION_SECONDS", 60))
     # Fail-closed: a burst with NO voice verdict at flush (gate down, TTL expired,
-    # or never scored) is treated as voice (PII-safe — kept only if a confirmed
-    # detection covers it). Set false to fail-open (treat un-scored as non-voice
-    # and always keep) if a voice_filter outage's archive-coverage loss is worse
-    # than the speech-leak risk. In healthy operation verdicts are always present
-    # at flush (scored in ms, held for the hourly window), so this only bites
-    # during a gate outage.
+    # or never scored) remains in the durable outbox and is retried; missing proof
+    # can never authorize an irreversible privacy discard. Set false to fail-open
+    # (treat un-scored as non-voice and archive it) only when preserving immediate
+    # coverage outweighs the speech-leak risk.
     voice_fail_closed: bool = field(
         default_factory=lambda: _env("VOICE_FAIL_CLOSED", "true").lower() in {"1", "true", "yes"})
 
