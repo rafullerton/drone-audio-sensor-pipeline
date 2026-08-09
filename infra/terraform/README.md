@@ -127,6 +127,7 @@ archiver_blob_source_skip_enabled              = false
 archiver_blob_source_allowlist                 = []
 gov_worker_management_enabled                  = false
 gov_blob_consumption_paused                    = false
+gov_source_delete_enabled                      = false
 ```
 
 `blob_finalizer_sources` names existing landing accounts and containers. They
@@ -249,6 +250,7 @@ GOV_WORKER_ID='/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.App/
 #   blob_finalizer_mode          = "disabled"
 #   gov_worker_management_enabled = true
 #   gov_blob_consumption_paused  = false
+#   gov_source_delete_enabled    = false
 terraform import -var-file="$FINALIZER_TFVARS" \
   'azurerm_container_app.gov_worker[0]' "$GOV_WORKER_ID"
 terraform plan -var-file="$FINALIZER_TFVARS" -out=gov-worker-adoption.tfplan

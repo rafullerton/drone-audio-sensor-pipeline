@@ -15,6 +15,7 @@ archiver_blob_source_skip_enabled     = false
 archiver_blob_source_allowlist        = []
 gov_worker_management_enabled         = false
 gov_blob_consumption_paused           = false
+gov_source_delete_enabled             = false
 ```
 
 Do not build, apply, enable a trigger, change a live archiver skip setting, or
@@ -271,7 +272,8 @@ the dispatcher poller or only source deletion is unsafe.
      'azurerm_container_app.gov_worker[0]' "$GOV_WORKER_ID"
    ```
 
-2. With `gov_blob_consumption_paused=false`, set `gov_receiver_image` to the
+2. With `gov_blob_consumption_paused=false` and
+   `gov_source_delete_enabled=false`, set `gov_receiver_image` to the
    reviewed `@sha256` reference and include the exact same reference in
    `gov_receiver_blob_consume_gate_approved_images`. Apply only the saved plan
    that rolls both dispatcher and worker to this Terraform-owned image. Verify
@@ -388,9 +390,11 @@ live landing source back to the legacy consumer without overlap:
    retention-only lifecycle in place. Verify its replicas and scanner are
    stopped before changing the legacy gate.
 4. In a separate reviewed plan, keep the imported worker and approved pinned
-   image, set `gov_blob_consumption_paused=false`, and verify the dispatcher and
-   worker resume with exactly that image. Never resume them while a finalizer
-   revision can still claim the same source.
+   image, set `gov_blob_consumption_paused=false`, retain
+   `gov_source_delete_enabled=false`, and verify the dispatcher and worker
+   resume with exactly that image. Never resume them while a finalizer revision
+   can still claim the same source. Re-enable legacy source deletion only as a
+   separate explicit decision after canonical and recovery durability is proven.
 5. Reconcile every in-flight source. A current canonical manifest plus matching
    `audio_catalog` row may be reused; otherwise let the universal archiver or a
    repaired finalizer publish it. Do not create competing unconditional writers.

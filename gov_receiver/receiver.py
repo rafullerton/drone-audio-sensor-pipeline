@@ -135,7 +135,12 @@ def _strict_env_bool(name: str, default: bool) -> bool:
 BLOB_CONSUME_ENABLED = _strict_env_bool("RECV_BLOB_CONSUME_ENABLED", True)
 # Source deletion is a second, independent defense. Cutover sets both gates
 # false before the finalizer is allowed to consume the live landing source.
-SOURCE_DELETE_ENABLED = _strict_env_bool("RECV_SOURCE_DELETE_ENABLED", True)
+# It is fail-closed by default: a repository/image rebuild may publish a packet
+# to Redis, but it cannot destroy the only raw copy without an explicit opt-in.
+DEFAULT_SOURCE_DELETE_ENABLED = False
+SOURCE_DELETE_ENABLED = _strict_env_bool(
+    "RECV_SOURCE_DELETE_ENABLED", DEFAULT_SOURCE_DELETE_ENABLED
+)
 # Ring choice is GEOGRAPHIC (2026-07-04): US stations (50 states + DC) → the
 # QUAD ring (Angels Envy/GANON cascade); OCONUS (foreign, territories, open
 # water) → the OWA ring (Thrifty → detections direct). Unknown location → OWA

@@ -83,8 +83,10 @@ locals {
   # This pause is a separate staged switch: first deploy the compatible image,
   # import/manage the legacy worker, and stop both consumers; only after their
   # revisions drain may active finalization use the live government source.
-  gov_receiver_blob_consume_enabled  = !var.gov_blob_consumption_paused
-  gov_receiver_source_delete_enabled = !var.gov_blob_consumption_paused
+  gov_receiver_blob_consume_enabled = !var.gov_blob_consumption_paused
+  gov_receiver_source_delete_enabled = (
+    var.gov_source_delete_enabled && !var.gov_blob_consumption_paused
+  )
   gov_receiver_image_pinned = can(regex(
     "@sha256:[0-9a-f]{64}$",
     var.gov_receiver_image,

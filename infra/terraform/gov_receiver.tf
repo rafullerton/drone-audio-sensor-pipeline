@@ -354,6 +354,12 @@ variable "gov_blob_consumption_paused" {
   default     = false
 }
 
+variable "gov_source_delete_enabled" {
+  description = "Explicit opt-in for the legacy gov Blob consumers to delete an exact source generation after Redis publication. Default false so a repository rebuild retains the only raw copy; active finalizer cutover forces the runtime gate false regardless."
+  type        = bool
+  default     = false
+}
+
 variable "gov_worker_management_enabled" {
   description = "Adopt the existing drone-audio-gov-worker into Terraform. Default false; enable in disabled mode and import the app before planning any cutover."
   type        = bool

@@ -47,6 +47,10 @@ class DownloadContainer(Container):
         return SimpleNamespace(readall=lambda: b"zip")
 
 
+def test_source_deletion_defaults_fail_closed():
+    assert receiver.DEFAULT_SOURCE_DELETE_ENABLED is False
+
+
 def test_migration_gate_retains_landing_source(monkeypatch):
     container = Container()
     monkeypatch.setattr(receiver, "SOURCE_DELETE_ENABLED", False)

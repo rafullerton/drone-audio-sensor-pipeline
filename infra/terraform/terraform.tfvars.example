@@ -64,6 +64,7 @@ acr_name   = "droneaudioacr"            # globally unique, alphanumeric
 # worker is imported in disabled mode. Terraform then owns both app images.
 # gov_worker_management_enabled = false
 # gov_blob_consumption_paused    = false
+# gov_source_delete_enabled      = false # explicit legacy-only opt-in; retain raw by default
 # gov_receiver_image = "droneaudioacr.azurecr.us/gov-receiver@sha256:<gate-compatible-digest>"
 # gov_receiver_blob_consume_gate_approved_images = [
 #   "droneaudioacr.azurecr.us/gov-receiver@sha256:<gate-compatible-digest>",
