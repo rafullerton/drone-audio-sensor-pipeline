@@ -41,31 +41,51 @@ def test_split_window_handles_every_metadata_generation():
 
 # --- the fill encodes BOTH tier mix and share-of-hour ------------------------
 
+def _w(mm, sec, tier="Hot", raw=None):
+    return {"mm": mm, "sec": sec, "tier": tier, "raw": raw if raw is not None else sec,
+            "bytes": 1_000_000, "first": "", "last": ""}
+
+
 def test_full_hour_single_tier_fills_the_cell():
-    css = _cell_css({"Hot": 3600})
-    assert TIER_COLOR["Hot"] in css and "0% 100%" in css
-    assert "#161c23" not in css, "a full hour should leave no empty remainder"
+    css = _cell_css([_w(0, 900), _w(15, 900), _w(30, 900), _w(45, 900)])
+    assert TIER_COLOR["Hot"] in css and "#161c23" not in css
 
 
-def test_partial_hour_leaves_an_empty_remainder():
-    css = _cell_css({"Hot": 900})           # 15 of 60 minutes
-    assert "25%" in css and "#161c23 25% 100%" in css
+def test_blocks_are_positioned_in_TIME_not_packed_left():
+    """3-4 blocks per hour: a window at :45 must start 75% across. Packing left
+    would render ':00 + :45 present' identically to ':00 + :15' — a different
+    outage."""
+    css = _cell_css([_w(0, 900), _w(45, 900)])
+    assert f"{TIER_COLOR['Hot']} 0% 25%" in css
+    assert "#161c23 25% 75%" in css, "the :15-:45 gap must render in place"
+    assert f"{TIER_COLOR['Hot']} 75% 100%" in css
 
 
-def test_mixed_tiers_split_the_bar_proportionally():
-    css = _cell_css({"Hot": 1800, "Cool": 900})   # 30m hot + 15m cool = 45m
-    assert f"{TIER_COLOR['Hot']} 0% 50%" in css
+def test_two_different_gap_shapes_do_not_look_identical():
+    early = _cell_css([_w(0, 900), _w(15, 900)])
+    split = _cell_css([_w(0, 900), _w(45, 900)])
+    assert early != split, "same total coverage, different hours — must differ"
+
+
+def test_mixed_tiers_keep_their_time_slots():
+    css = _cell_css([_w(0, 900, "Hot"), _w(30, 900, "Cool")])
+    assert f"{TIER_COLOR['Hot']} 0% 25%" in css
     assert f"{TIER_COLOR['Cool']} 50% 75%" in css
-    assert "#161c23 75% 100%" in css
+    assert "#161c23 25% 50%" in css and "#161c23 75% 100%" in css
+
+
+def test_legacy_hourly_window_fills_the_whole_cell():
+    css = _cell_css([_w(0, 3600)])
+    assert f"{TIER_COLOR['Hot']} 0% 100%" in css and "#161c23" not in css
 
 
 def test_archive_is_a_distinct_colour_not_just_an_outline():
-    assert TIER_COLOR["Archive"] in _cell_css({"Archive": 3600})
+    assert TIER_COLOR["Archive"] in _cell_css([_w(0, 3600, "Archive")])
     assert len({*TIER_COLOR.values()}) == 4, "each tier needs its own hue"
 
 
 def test_empty_hour_paints_as_empty():
-    assert _cell_css({}) == "#161c23"
+    assert _cell_css([]) == "#161c23"
 
 
 # --- the tooltip must say exactly what is present AND what is missing --------
@@ -90,10 +110,21 @@ def test_tooltip_lists_present_and_missing_quarter_hours():
     assert "03:45–04:00  MISSING" in tip
 
 
-def test_tooltip_flags_a_blob_holding_more_than_its_slot():
-    """duration_s legitimately exceeds the slot after a re-flush merge (2685s
-    inside a 900s window was observed live). Coverage caps, the tooltip explains."""
-    cell = _cell([{"mm": 45, "sec": 900, "raw": 2685, "tier": "Hot", "bytes": 3_000_000}])
-    tip = _cell_tip("2026-08-07", 6, cell)
-    assert "re-flush merged" in tip and "44m" in tip
+def test_tooltip_distinguishes_repeated_content_from_out_of_slot_bursts():
+    """duration_s can exceed its slot two different ways, and the wall span tells
+    them apart. Both were observed live on MV12A 2026-08-07."""
+    # 45m of content inside a 15m wall span -> the minutes repeat (~3x)
+    repeated = _cell([{"mm": 0, "sec": 900, "raw": 2700, "tier": "Hot",
+                       "bytes": 3_000_000, "slot": 900, "span": 897,
+                       "first": "07:00:01", "last": "07:14:58"}])
+    tip = _cell_tip("2026-08-07", 7, repeated)
+    assert "content repeats" in tip and "45m of audio in a 15m slot" in tip
+    assert "3.0x" in tip
     assert "Coverage: 15m of 60m" in tip, "the hour must not report >100%"
+
+    # content fits the elapsed time, but that time runs past the slot
+    outside = _cell([{"mm": 0, "sec": 900, "raw": 1800, "tier": "Hot",
+                      "bytes": 3_000_000, "slot": 900, "span": 1907,
+                      "first": "00:05:50", "last": "00:37:37"}])
+    tip2 = _cell_tip("2026-08-07", 0, outside)
+    assert "outside this slot" in tip2 and "content repeats" not in tip2
