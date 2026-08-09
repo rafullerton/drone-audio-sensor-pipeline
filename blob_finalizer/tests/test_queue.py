@@ -71,6 +71,15 @@ def test_queue_job_round_trip_contains_full_immutable_identity_and_size():
     )
 
 
+def test_archive_only_job_round_trip_is_explicit_and_typed():
+    expected = QueueJob(**{**immutable_job().__dict__, "archive_only": True})
+    assert parse_queue_job(expected.to_json()) == expected
+    with pytest.raises(QueueJobError, match="archive_only"):
+        parse_queue_job(
+            expected.to_json().replace('"archive_only":true', '"archive_only":"true"')
+        )
+
+
 @pytest.mark.parametrize(
     "content,match",
     [

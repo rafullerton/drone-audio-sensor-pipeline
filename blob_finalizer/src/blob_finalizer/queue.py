@@ -53,6 +53,7 @@ class QueueJob:
     etag: str = ""
     version_id: str = ""
     uploaded_ms: int = 0
+    archive_only: bool = False
 
     def __post_init__(self) -> None:
         for field_name in ("account", "container", "name", "source_alias"):
@@ -64,6 +65,8 @@ class QueueJob:
                 raise ValueError(f"source {field_name} must be a string")
         if isinstance(self.uploaded_ms, bool) or not isinstance(self.uploaded_ms, int):
             raise ValueError("source uploaded_ms must be an integer")
+        if not isinstance(self.archive_only, bool):
+            raise ValueError("source archive_only must be a boolean")
         # SourceRef owns the immutable identity validation.
         SourceRef(
             account=self.account,
@@ -105,6 +108,7 @@ class QueueJob:
                 "etag": self.etag,
                 "version_id": self.version_id,
                 "uploaded_ms": self.uploaded_ms,
+                "archive_only": self.archive_only,
             },
             separators=(",", ":"),
             sort_keys=True,
@@ -145,6 +149,8 @@ def parse_queue_job(content: str | bytes) -> QueueJob:
     for field_name in ("etag", "version_id"):
         if field_name in value and not isinstance(value[field_name], str):
             raise QueueJobError(f"queue job {field_name} must be a string")
+    if "archive_only" in value and not isinstance(value["archive_only"], bool):
+        raise QueueJobError("queue job archive_only must be a boolean")
     if not (
         str(value.get("etag") or "").strip()
         or str(value.get("version_id") or "").strip()
@@ -161,6 +167,7 @@ def parse_queue_job(content: str | bytes) -> QueueJob:
             etag=value.get("etag") or "",
             version_id=value.get("version_id") or "",
             uploaded_ms=value.get("uploaded_ms", 0),
+            archive_only=value.get("archive_only", False),
         )
     except (TypeError, ValueError) as exc:
         raise QueueJobError(str(exc)) from exc

@@ -495,6 +495,30 @@ def test_all_historical_multi_hour_source_publishes_canonical_and_zero_redis():
     assert ledger.reconciliation(result.source_key)["event_documents"] == 0
 
 
+def test_explicit_archive_only_suppresses_recent_redis_but_commits_archive():
+    now = _utc_ms(2026, 8, 8, 12)
+    clock = Clock(now)
+    publisher = FakePublisher()
+    admission = FakeAdmission()
+    finalizer, ledger = _build(
+        clock, publisher=publisher, admission=admission
+    )
+
+    result = finalizer.process(
+        _source(captured_ms=now - 60_000),
+        owner="outage-backfill",
+        source_alias="gov",
+        allow_live=False,
+    )
+
+    assert result.state == "raw_archived"
+    assert admission.events == []
+    assert len(publisher.calls) == 1
+    summary = ledger.require(result.source_key)
+    assert summary["expected_recent_events"] == 0
+    assert summary["settled_recent_events"] == 0
+
+
 def test_mixed_age_source_only_admits_intervals_eligible_at_acceptance():
     now = _utc_ms(2026, 8, 8, 12)
     start = now - 31 * 60_000

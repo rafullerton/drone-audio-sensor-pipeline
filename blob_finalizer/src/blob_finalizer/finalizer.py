@@ -582,10 +582,14 @@ class BlobFinalizer:
         *,
         owner: str,
         source_alias: str = "",
+        allow_live: bool = True,
     ) -> FinalizationResult:
         if self.config.mode is FinalizerMode.DISABLED:
             raise FinalizerDisabled("Blob Finalizer is disabled")
+        if not isinstance(allow_live, bool):
+            raise ValueError("allow_live must be a boolean")
         authoritative = self.config.mode is FinalizerMode.ACTIVE
+        live_delivery = authoritative and allow_live
         if authoritative and not self.config.source_allowed(
             source.source_id, source.ref.name, source_alias
         ):
@@ -641,7 +645,7 @@ class BlobFinalizer:
                 accepted_ms=accepted_ms,
                 live_window_ms=self.config.live_window_ms,
                 max_future_skew_ms=self.config.max_future_skew_ms,
-                include_live=authoritative,
+                include_live=live_delivery,
             )
             partition_plan = self.partitions.plan(descriptor)
             plan = plan_source(
@@ -649,7 +653,7 @@ class BlobFinalizer:
                 accepted_ms=accepted_ms,
                 live_window_ms=self.config.live_window_ms,
                 max_future_skew_ms=self.config.max_future_skew_ms,
-                include_live=authoritative,
+                include_live=live_delivery,
                 archive_partitions=partition_plan,
             )
             if (
@@ -713,7 +717,7 @@ class BlobFinalizer:
 
                 # Live delivery is independent of canonical voice omission.
                 flac: bytes | None = None
-                if authoritative and interval.event_id not in completed_events:
+                if live_delivery and interval.event_id not in completed_events:
                     eligible = interval.eligible_until_ms
                     if eligible is not None and accepted_ms <= eligible:
                         flac = _flac(interval.pcm, interval.sample_rate)
@@ -813,7 +817,7 @@ class BlobFinalizer:
                 self.ledger.transition(lease, "recent_detection_pending")
             self.ledger.transition(lease, "complete")
 
-            if authoritative and self.latest_state is not None:
+            if live_delivery and self.latest_state is not None:
                 self._update_latest(descriptor, latest_intervals)
 
         if not authoritative:

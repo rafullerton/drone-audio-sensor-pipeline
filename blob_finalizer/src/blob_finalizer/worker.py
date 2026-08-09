@@ -970,8 +970,14 @@ class BlobFinalizerWorker:
                 )
                 return WorkerOutcome.RETRY
             try:
+                process_kwargs = (
+                    {"allow_live": False} if job.archive_only else {}
+                )
                 result = self.finalizer.process(
-                    source, owner=self.owner, source_alias=job.source_alias
+                    source,
+                    owner=self.owner,
+                    source_alias=job.source_alias,
+                    **process_kwargs,
                 )
                 visibility.raise_if_failed()
                 self._delete_landing_if_enabled(

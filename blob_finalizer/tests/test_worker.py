@@ -859,8 +859,8 @@ class FakeFinalizer:
         self.hour_disposition = hour_disposition
         self.calls = []
 
-    def process(self, source, *, owner, source_alias):
-        self.calls.append((source.ref, owner, source_alias))
+    def process(self, source, *, owner, source_alias, allow_live=True):
+        self.calls.append((source.ref, owner, source_alias, allow_live))
         if self.failure:
             raise self.failure
         key = "source-key"
@@ -1112,6 +1112,26 @@ def test_active_success_conditionally_downloads_deletes_then_acks():
     assert ledger.summaries["source-key"]["state"] == "raw_deleted"
     assert len(ledger.cleanup_calls) == 1
     assert len(ledger.hold_calls) == 1
+    assert queue.deleted == [("message-1", "receipt-1")]
+
+
+def test_archive_only_queue_job_disables_live_delivery_at_worker_boundary():
+    job = QueueJob(
+        account="govaccount",
+        container="landing",
+        name="folder/packet.zip",
+        source_alias="gov-primary",
+        size_bytes=7,
+        etag='"etag-7"',
+        uploaded_ms=1_786_192_496_123,
+        archive_only=True,
+    )
+    worker, queue, _ledger, _recovery, finalizer, _seen = build_worker(
+        queue_content=job.to_json()
+    )
+
+    assert worker.run_once() is WorkerOutcome.ACKED
+    assert finalizer.calls[0][3] is False
     assert queue.deleted == [("message-1", "receipt-1")]
 
 
