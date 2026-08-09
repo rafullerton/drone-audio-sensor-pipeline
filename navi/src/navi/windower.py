@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import datetime, timezone
+import time
 
 import numpy as np
 
@@ -61,7 +62,11 @@ class Windower:
         samples = np.asarray(signal, dtype=np.float32)
         s.segs.append((start_epoch, samples))
         latest_end = start_epoch + len(samples) / fs
-        s.last_seen = latest_end
+        # Idle eviction is based on process wall time, not capture time.  Live
+        # sources can legitimately arrive late (for example while a durable
+        # upstream queue drains); comparing their capture timestamp with
+        # ``time.time()`` would evict a healthy station on the first empty poll.
+        s.last_seen = time.time()
 
         cutoff = latest_end - self.window_s     # trim segments fully older than the window
         while s.segs and (s.segs[0][0] + len(s.segs[0][1]) / fs) <= cutoff:
