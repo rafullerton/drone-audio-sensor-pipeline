@@ -546,6 +546,69 @@ class PipelineStatus:
             out["status"], out["level"] = "no receiver stats yet (pre-stats image?)", "hint"
         return out
 
+    async def finalizer_feed(self) -> dict | None:
+        """Blob Finalizer landing backlog, from the `pipeline:finalizer` hash.
+
+        The gov panel's `backlog` comes from `gov:stats.inbound_backlog`, written
+        by the gov_receiver dispatcher. Once the finalizer took over the landing
+        container and `RECV_BLOB_CONSUME_ENABLED` went false, that field froze —
+        it read 11,147 while the container held 347,862 (31x low, 13.7 h stale).
+        The admin cannot reach `govinboundmchmr` or the job queues, so
+        scripts/finalizer_reflector.py measures it off-box and writes here.
+
+        Returns None when the reflector has never run, so the page can say
+        "not reflected" rather than render a confident zero.
+        """
+        r = await self._redis()
+        try:
+            h = await r.hgetall("pipeline:finalizer")
+        except Exception:
+            return None
+        if not h:
+            return None
+
+        def _i(key):
+            try:
+                return int(h.get(key) or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        now_ms = time.time() * 1000
+        at = _i("at")
+        age_s = round((now_ms - at) / 1000, 1) if at else None
+        landing = _i("landing_blobs")
+        queued = _i("queue_jobs") + _i("queue_live")
+        out = {
+            "landing": landing,
+            "landing_age_s": (round((now_ms - _i("landing_at")) / 1000, 1)
+                              if _i("landing_at") else None),
+            "queue_jobs": _i("queue_jobs"),
+            "queue_live": _i("queue_live"),
+            "queued": queued,
+            "recovery": _i("recovery_blobs"),
+            "quarantine": _i("quarantine"),
+            "age_s": age_s,
+            # Sources landed but never finalized. raw-recovery holds one verified
+            # copy per finalized source, so the gap is the true unprocessed depth
+            # — far larger than the queue, which is only what has been enqueued.
+            "unfinalized": max(0, landing - _i("recovery_blobs")),
+        }
+        # A reflection older than 30 min is presented as unknown rather than as
+        # a current reading — the exact failure this panel exists to prevent.
+        if age_s is not None and age_s > 1800:
+            out["status"], out["level"] = (
+                f"REFLECTION STALE — measured {int(age_s // 60)} min ago", "warn")
+        elif out["unfinalized"] >= 100_000:
+            out["status"], out["level"] = (
+                f"LANDING BACKLOG {landing:,} zips — {out['unfinalized']:,} not finalized", "bad")
+        elif out["unfinalized"] >= 20_000:
+            out["status"], out["level"] = (
+                f"landing backlog building — {out['unfinalized']:,} not finalized", "warn")
+        else:
+            out["status"], out["level"] = (
+                f"landing {landing:,} zips, {out['unfinalized']:,} not finalized", "good")
+        return out
+
     async def reports(self, n: int = 3) -> list[dict]:
         r = await self._redis()
         try:
