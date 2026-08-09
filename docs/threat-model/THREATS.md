@@ -2,6 +2,12 @@
 
 _Generated from `drone-audio-threat-model.json` (`python3 report.py`). This is the threat list that lives behind the diagram — in Threat Dragon you see it per-element in the side panel; here it is flattened._
 
+> The not-yet-deployed Blob Finalizer redesign adds landing, recovery,
+> source-ledger, catalog-currentness, and `archive_mode` trust boundaries. Its
+> pre-cutover STRIDE review is maintained in
+> [`BLOB_FINALIZER_ADDENDUM.md`](BLOB_FINALIZER_ADDENDUM.md). It is intentionally
+> separate until an approved rollout updates the deployed-system diagram.
+
 **36 threats across 20 elements.** Coverage matrix (● = threat of that STRIDE type on the element):
 
 | Element | S | T | R | I | D | E |

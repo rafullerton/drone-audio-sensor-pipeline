@@ -1,0 +1,13 @@
+# Blob Finalizer: immutable Azure Blob ZIP -> canonical archive publisher.
+redis>=5.0,<6
+numpy>=1.26,<3
+soundfile>=0.12,<1
+azure-core>=1.30,<2
+azure-identity>=1.15,<2
+azure-storage-blob>=12.19,<13
+azure-storage-queue>=12.12,<13
+azure-cosmos>=4.16.1,<5
+onnxruntime>=1.17,<2
+reverse_geocoder>=1.5,<2
+scipy>=1.11,<2
+av>=12,<16

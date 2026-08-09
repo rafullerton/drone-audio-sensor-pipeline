@@ -13,13 +13,14 @@ or Redis. Sync tests drive the coroutines with asyncio.run so no pytest-asyncio.
 """
 import asyncio
 import datetime as dt
+import hashlib
 from unittest.mock import AsyncMock
 
 import pytest
 
 from archiver.config import Config
 from archiver.main import Archiver
-from archiver.packager import Burst
+from archiver.packager import Burst, package
 
 _EPOCH = dt.datetime(2026, 8, 8, 12, 0, 0, tzinfo=dt.timezone.utc)
 
@@ -33,7 +34,9 @@ class FakeBlob:
         self.now = _EPOCH         # write-time stamp; tests move it to age blobs
 
     def write_outbox(self, *, origin, device_id, seq, captured_ms, msg_id, flac,
-                     sample_rate, site, codec, bypass_voice, src_stream):
+                     sample_rate, site, codec, bypass_voice, src_stream,
+                     source_id="", interval_key="", pcm_sha256="", burst_id="",
+                     epoch_start_sample=None, timebase_hz=None):
         if seq in self.fail_seq:
             raise RuntimeError(f"blob down (seq {seq})")
         prefix = "sim" if origin == "sim" else "prod"
@@ -44,10 +47,15 @@ class FakeBlob:
             captured_ms=str(captured_ms), sample_rate=str(sample_rate),
             site=site, codec=codec, bypass_voice="1" if bypass_voice else "0",
             src_stream=src_stream, msg_id=msg_id or "", flac=flac,
+            source_id=source_id, interval_key=interval_key,
+            source_ids=source_id,
+            pcm_sha256=pcm_sha256, burst_id=burst_id,
+            epoch_start_sample=epoch_start_sample, timebase_hz=timebase_hz,
             last_modified=self.now)          # stamp write time for the age filter
         return name
 
-    def delete_outbox(self, names):
+    def delete_outbox(self, names, expected_sources_by_name=None):
+        del expected_sources_by_name
         for n in names or []:
             self.outbox.pop(n, None)
 
@@ -62,7 +70,13 @@ class FakeBlob:
                 captured_ms=int(md["captured_ms"]), sample_rate=int(md["sample_rate"]),
                 site=md["site"], codec=md["codec"],
                 bypass_voice=md["bypass_voice"] == "1", src_stream=md["src_stream"],
-                msg_id=(md["msg_id"] or None), last_modified=lm)
+                msg_id=(md["msg_id"] or None), source_id=md.get("source_id", ""),
+                source_ids=[s for s in md.get("source_ids", "").split(",") if s],
+                interval_key=md.get("interval_key", ""),
+                pcm_sha256=md.get("pcm_sha256", ""), burst_id=md.get("burst_id", ""),
+                epoch_start_sample=md.get("epoch_start_sample"),
+                timebase_hz=md.get("timebase_hz"),
+                last_modified=lm)
 
     def durable_outbox_msg_ids(self, *, stream_key, msg_ids, default_stream):
         wanted = {m.decode() if isinstance(m, bytes) else str(m) for m in msg_ids}
@@ -78,6 +92,7 @@ class FakeConsumer:
     def __init__(self):
         self.acked = []
         self.read_calls = 0
+        self.receipts = []
 
     @property
     def _bypass_streams(self):
@@ -94,6 +109,11 @@ class FakeConsumer:
         self.read_calls += 1
         return []
 
+    async def record_durability_receipt(
+        self, source_id, burst_id, *, prefix, ttl_seconds,
+    ):
+        self.receipts.append((source_id, burst_id, prefix, ttl_seconds))
+
 
 def _cfg():
     c = Config()
@@ -108,6 +128,9 @@ def _cfg():
 def _archiver(blob, consumer, cfg=None):
     a = Archiver(cfg or _cfg())
     a._blob = blob
+    # ArchivePublisher owns the canonical commit boundary in current builds.
+    if hasattr(a, "_publisher"):
+        a._publisher._blob = blob
     a._consumer = consumer
     a._outbox = True
     return a
@@ -117,6 +140,64 @@ def _burst(seq, origin="prod", src_stream=""):
     return Burst(device_id="DEV", origin=origin, seq=seq,
                  captured_ms=1000 + seq * 5000, sample_rate=8000, site="S",
                  flac=b"flac" + bytes([seq % 256]), src_stream=src_stream)
+
+
+def _semantic_burst(seq, *, source="source-a"):
+    burst = _burst(seq, src_stream="audio_bursts_owa")
+    burst.source_id = hashlib.sha256(source.encode()).hexdigest()
+    burst.interval_key = hashlib.sha256(f"interval-{seq}".encode()).hexdigest()
+    burst.pcm_sha256 = hashlib.sha256(burst.flac).hexdigest()
+    burst.burst_id = hashlib.sha256(
+        f"{burst.interval_key}|{burst.pcm_sha256}".encode()
+    ).hexdigest()
+    return burst
+
+
+def test_semantic_intake_records_receipt_before_ack():
+    blob = FakeBlob()
+    con = FakeConsumer()
+    burst = _semantic_burst(1)
+    a = _archiver(blob, con)
+
+    asyncio.run(a._intake([(b"1-0", burst)], a._cfg.skip_origins))
+
+    assert con.receipts == [(
+        burst.source_id, burst.burst_id, "archive:durable:", 7200,
+    )]
+    assert con.acked == [b"1-0"]
+
+
+def test_partial_outbox_failure_has_no_receipt_or_ack_for_failed_burst():
+    blob = FakeBlob(fail_seq={2})
+    con = FakeConsumer()
+    first, failed = _semantic_burst(1), _semantic_burst(2)
+    a = _archiver(blob, con)
+
+    asyncio.run(a._intake(
+        [(b"1-0", first), (b"2-0", failed)], a._cfg.skip_origins,
+    ))
+
+    assert [receipt[1] for receipt in con.receipts] == [first.burst_id]
+    assert con.acked == [b"1-0"]
+    assert ("audio_bursts_owa", b"2-0") in a._outbox_retry
+
+
+def test_receipt_redis_error_leaves_durable_burst_pending_and_unacked():
+    class ReceiptFailConsumer(FakeConsumer):
+        async def record_durability_receipt(self, *_args, **_kwargs):
+            raise RuntimeError("redis receipt unavailable")
+
+    blob = FakeBlob()
+    con = ReceiptFailConsumer()
+    burst = _semantic_burst(1)
+    a = _archiver(blob, con)
+
+    asyncio.run(a._intake([(b"1-0", burst)], a._cfg.skip_origins))
+
+    assert len(blob.outbox) == 1
+    assert con.acked == []
+    assert a._batcher.pop_all() == []
+    assert ("audio_bursts_owa", b"1-0") in a._outbox_retry
 
 
 def test_intake_persists_before_ack_and_failed_write_stays_pending():
@@ -344,6 +425,58 @@ def test_recover_rebuckets_uncompacted_outbox_after_crash():
     assert sum(len(b.outbox_names) for b in rb) == 3
 
 
+def test_intake_and_recovery_preserve_exact_sample_timeline():
+    blob = FakeBlob()
+    burst = _burst(1)
+    burst.epoch_start_sample = burst.captured_ms * 8
+    burst.timebase_hz = 8_000
+    a = _archiver(blob, FakeConsumer())
+
+    asyncio.run(a._intake([(b"1-0", burst)], a._cfg.skip_origins))
+
+    (record,) = blob.outbox.values()
+    assert record["epoch_start_sample"] == burst.epoch_start_sample
+    assert record["timebase_hz"] == burst.timebase_hz
+    a._batcher.pop_all()
+    asyncio.run(a._recover_outbox())
+    (bucket,) = a._batcher.pop_all()
+    assert bucket.bursts[0].epoch_start_sample == burst.epoch_start_sample
+    assert bucket.bursts[0].timebase_hz == burst.timebase_hz
+
+
+def test_recovered_semantic_outbox_keeps_sources_operational_only():
+    blob = FakeBlob()
+    source_a = hashlib.sha256(b"source-a").hexdigest()
+    source_b = hashlib.sha256(b"source-b").hexdigest()
+    interval_key = hashlib.sha256(b"interval").hexdigest()
+    pcm = b"\x01\x00" * 8
+    digest = hashlib.sha256(pcm).hexdigest()
+    burst_id = hashlib.sha256(f"{interval_key}|{digest}".encode()).hexdigest()
+    name = blob.write_outbox(
+        origin="prod", device_id="DEV", seq=1, captured_ms=1_000,
+        msg_id="1-0", flac=pcm, sample_rate=8_000, site="S",
+        codec="pcm16", bypass_voice=True, src_stream="audio_bursts_owa",
+        source_id=source_a, interval_key=interval_key,
+        pcm_sha256=digest, burst_id=burst_id,
+        epoch_start_sample=8_000, timebase_hz=8_000,
+    )
+    blob.outbox[name]["source_ids"] = f"{source_a},{source_b}"
+    a = _archiver(blob, FakeConsumer())
+
+    asyncio.run(a._recover_outbox())
+    (bucket,) = a._batcher.pop_all()
+    assert set(bucket.bursts[0].source_ids) == {source_a, source_b}
+    assert bucket.bursts[0].epoch_start_sample == 8_000
+    assert bucket.bursts[0].timebase_hz == 8_000
+    _flac, manifest = package(bucket)
+
+    assert set(manifest["bursts"][0]) == {
+        "seq", "captured_ms", "samples", "flac_bytes",
+    }
+    assert "source_id" not in manifest
+    assert "source_ids" not in manifest
+
+
 def test_recover_forces_bypass_for_legacy_owa_outbox_metadata():
     cfg = _cfg()
     cfg.redis.stream_key = "audio_bursts_owa"
@@ -424,10 +557,94 @@ def test_failed_hour_commit_keeps_outbox_copy():
     asyncio.run(a._intake([(b"1-0", burst)], a._cfg.skip_origins))
     (bucket,) = a._batcher.pop_all()
 
-    with pytest.raises(RuntimeError, match="hour commit failed"):
-        asyncio.run(a._flush([bucket]))
+    asyncio.run(a._flush([bucket]))
 
     assert len(blob.outbox) == 1                     # still the durable recovery copy
+
+
+def test_publication_failure_isolated_without_starving_other_hours():
+    class Publisher:
+        def __init__(self):
+            self.calls = []
+
+        def publish_hour(self, bucket):
+            self.calls.append(bucket.device_id)
+            if bucket.device_id == "CONFLICT":
+                raise RuntimeError("catalog unavailable")
+            return type("Commit", (), {
+                "flac": b"ok", "manifest": {"sensor_info": {}},
+            })()
+
+    a = _archiver(FakeBlob(), FakeConsumer())
+    publisher = Publisher()
+    a._publisher = publisher
+    a._finalize = AsyncMock()
+    for device in ("CONFLICT", "HEALTHY"):
+        burst = _burst(1, src_stream="audio_bursts_owa")
+        burst.device_id = device
+        burst.bypass_voice = True
+        a._batcher.add(burst, f"{device}-0".encode())
+    buckets = a._batcher.pop_all()
+
+    asyncio.run(a._flush(buckets))
+
+    assert publisher.calls == ["CONFLICT", "HEALTHY"]
+    assert a._finalize.await_count == 1
+    assert a._finalize.await_args.args[0].device_id == "HEALTHY"
+
+
+def test_intake_and_recovery_use_shared_partition_winner():
+    class WinnerPublisher:
+        def __init__(self):
+            self.calls = []
+
+        def resolve_partition_window(self, **kwargs):
+            self.calls.append(kwargs)
+            return 3600
+
+    blob = FakeBlob()
+    first = _archiver(blob, FakeConsumer())
+    first._publisher = WinnerPublisher()
+    burst = _burst(1, src_stream="audio_bursts_owa")
+
+    asyncio.run(first._intake([(b"1-0", burst)], first._cfg.skip_origins))
+    (intake_bucket,) = first._batcher.pop_all()
+    assert intake_bucket.hour_key == "1970/01/01/00"
+    assert first._publisher.calls[0]["proposed_window"] == 900
+
+    restarted = _archiver(blob, FakeConsumer())
+    restarted._publisher = WinnerPublisher()
+    asyncio.run(restarted._recover_outbox())
+    (recovered_bucket,) = restarted._batcher.pop_all()
+    assert recovered_bucket.hour_key == "1970/01/01/00"
+    assert restarted._publisher.calls[0]["proposed_window"] == 900
+
+
+def test_mixed_layout_intake_defers_only_that_durable_outbox_burst():
+    class MixedAwarePublisher:
+        def resolve_partition_window(self, *, device_id, proposed_window, **_kwargs):
+            if device_id == "MIXED":
+                raise RuntimeError("mixed hourly and 15-minute catalog rows")
+            return proposed_window
+
+    blob = FakeBlob()
+    consumer = FakeConsumer()
+    archiver = _archiver(blob, consumer)
+    archiver._publisher = MixedAwarePublisher()
+    mixed = _burst(1, src_stream="audio_bursts_owa")
+    mixed.device_id = "MIXED"
+    healthy = _burst(2, src_stream="audio_bursts_owa")
+    healthy.device_id = "HEALTHY"
+
+    asyncio.run(archiver._intake(
+        [(b"1-0", mixed), (b"2-0", healthy)], archiver._cfg.skip_origins
+    ))
+
+    assert set(consumer.acked) == {b"1-0", b"2-0"}
+    assert archiver._outbox_retry == {}
+    assert len(blob.outbox) == 2
+    buckets = archiver._batcher.pop_all()
+    assert [bucket.device_id for bucket in buckets] == ["HEALTHY"]
 
 
 def test_reconcile_rebuckets_only_stale_blobs():

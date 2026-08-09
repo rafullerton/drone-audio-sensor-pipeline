@@ -65,10 +65,13 @@ resource "azurerm_container_app" "archiver" {
     max_replicas = 1
 
     container {
-      name   = "archiver"
-      image  = local.archiver_image
-      cpu    = 0.5
-      memory = "1Gi"
+      name  = "archiver"
+      image = local.archiver_image
+      # Hour merges can simultaneously retain existing/incoming FLAC plus
+      # bounded decoded and re-encoded PCM. Match the 256-MiB publisher budget
+      # with the same 4-GiB memory envelope used by OWA/finalizer.
+      cpu    = 2
+      memory = "4Gi"
 
       env {
         name        = "ARCHIVER_REDIS_URL"
@@ -97,6 +100,10 @@ resource "azurerm_container_app" "archiver" {
       env {
         name  = "ARCHIVER_BLOB_CONTAINER"
         value = azurerm_storage_container.audio.name
+      }
+      env {
+        name  = "ARCHIVER_MAX_ARCHIVE_PCM_BYTES"
+        value = tostring(256 * 1024 * 1024)
       }
       env {
         name  = "ARCHIVER_SIM_PREFIX"
@@ -128,6 +135,16 @@ resource "azurerm_container_app" "archiver" {
         name  = "ARCHIVER_OUTBOX_PREFIX"
         value = var.archiver_outbox_prefix
       }
+      # Blob-source skip is a migration interlock, never inferred from origin or
+      # stream. Missing/unknown modes still take the universal stream/outbox path.
+      env {
+        name  = "ARCHIVER_BLOB_SOURCE_SKIP_ENABLED"
+        value = tostring(var.archiver_blob_source_skip_enabled)
+      }
+      env {
+        name  = "ARCHIVER_BLOB_SOURCE_ALLOWLIST_JSON"
+        value = local.archiver_blob_source_allowlist_json
+      }
       # Cosmos audio catalog (passwordless via the shared managed identity).
       env {
         name  = "ARCHIVER_CATALOG_ENABLED"
@@ -158,6 +175,18 @@ resource "azurerm_container_app" "archiver" {
     precondition {
       condition     = local.archiver_outbox_prefixes_valid
       error_message = "outbox_prefix and archiver_outbox_prefix must be non-empty and distinct; Redis message ids are stream-local."
+    }
+    precondition {
+      condition     = local.blob_finalizer_mode_configuration_valid
+      error_message = "Blob Finalizer mode is unsafe: require a trigger, immutable image, retention-only policy, and valid allowlist; shadow accepts only isolated copies, while active also requires generation protection and any live-gov consumers paused on an approved pinned image."
+    }
+    precondition {
+      condition     = local.archiver_blob_source_skip_safe
+      error_message = "Blob-source ACK/skip requires approved active finalization and a non-empty archiver allowlist fully contained in the finalizer allowlist."
+    }
+    precondition {
+      condition     = local.blob_finalizer_queue_lease_valid
+      error_message = "Blob Finalizer queue renewal cadence must be shorter than half its visibility lease."
     }
 
     # Image rollout remains operational/out-of-band. Environment is intentionally

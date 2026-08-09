@@ -8,10 +8,20 @@ detections and fan out to TAK, Cosmos, the Bloodhound tracker, the admin dashboa
 the co‑tenant QST web app. A Stillhouse on‑device edge plane posts signed decisions that
 bypass the cloud cascade.
 
+The repository also contains a **not-yet-deployed** Blob Finalizer redesign.
+Its additional landing/recovery/ledger/catalog/routing threats and deployment
+gates are documented in
+[`BLOB_FINALIZER_ADDENDUM.md`](BLOB_FINALIZER_ADDENDUM.md). They remain separate
+from the generated deployed-system register until rollout is explicitly
+approved and the Threat Dragon diagram is regenerated.
+
 ## Files
 - **`drone-audio-threat-model.json`** — the Threat Dragon model. Open it in the
   [Threat Dragon desktop app](https://github.com/OWASP/threat-dragon/releases) or the
   web app via **Open an existing threat model → From file**.
+- **`BLOB_FINALIZER_ADDENDUM.md`** — pre-cutover STRIDE review for the
+  not-yet-deployed durable Blob/drop adapter, raw recovery, source ledger,
+  catalog fencing, and archiver routing interlock.
 - **`generate.py`** — regenerates the model (`python3 generate.py drone-audio-threat-model.json`).
   Edit the elements/threats there rather than hand‑editing the JSON, so the DFD stays
   reproducible. Validated against `threat-dragon-v2.schema.json` (the only schema flags

@@ -77,6 +77,37 @@ variable "archiver_owa_window_seconds" {
   description = "OWA device-hour bucket window (mirrors the live 15-minute setting)."
   type        = number
   default     = 900
+
+  validation {
+    condition     = contains([900, 3600], var.archiver_owa_window_seconds)
+    error_message = "archiver_owa_window_seconds must be 900 or 3600 seconds."
+  }
+}
+
+variable "archiver_owa_pre_cutover_window_seconds" {
+  description = "Historical OWA partition width before the UTC cutover; 3600 preserves the existing hourly key family."
+  type        = number
+  default     = 3600
+
+  validation {
+    condition     = contains([0, 900, 3600], var.archiver_owa_pre_cutover_window_seconds)
+    error_message = "archiver_owa_pre_cutover_window_seconds must be 0, 900, or 3600 seconds."
+  }
+}
+
+variable "archiver_owa_partition_cutover_ms" {
+  description = "UTC-hour-aligned epoch-millisecond boundary between historical and current OWA partition layouts."
+  type        = number
+  default     = 1786096800000
+
+  validation {
+    condition = (
+      var.archiver_owa_partition_cutover_ms >= 0 &&
+      floor(var.archiver_owa_partition_cutover_ms) == var.archiver_owa_partition_cutover_ms &&
+      var.archiver_owa_partition_cutover_ms % 3600000 == 0
+    )
+    error_message = "archiver_owa_partition_cutover_ms must be zero or a non-negative UTC-hour-aligned epoch millisecond value."
+  }
 }
 
 variable "archiver_owa_max_open_seconds" {

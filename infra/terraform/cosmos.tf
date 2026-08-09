@@ -32,12 +32,20 @@ resource "azurerm_cosmosdb_account" "detections" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "azurerm_cosmosdb_sql_database" "main" {
   name                = "drone"
   resource_group_name = data.azurerm_resource_group.rg.name
   account_name        = azurerm_cosmosdb_account.detections.name
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "azurerm_cosmosdb_sql_container" "detections" {
@@ -86,6 +94,10 @@ resource "azurerm_cosmosdb_sql_container" "audio_catalog" {
   # pointing at blobs the sim lifecycle rule deleted back in June). Applying
   # this purges those within seconds.
   default_ttl = -1
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # Admin auth — the users store (credential vault + email->sites authorization
@@ -145,6 +157,10 @@ resource "azurerm_cosmosdb_sql_container" "soh_history" {
     indexing_mode = "consistent"
     included_path { path = "/captured_ms/?" } # range + ORDER BY predicate
     excluded_path { path = "/*" }             # don't index the schema-less SoH payload (id auto-indexed)
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 

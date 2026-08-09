@@ -86,6 +86,48 @@ gov_receiver ──GEO ROUTER──▶ US stations (incl. HI) → audio_bursts (
                              geolocated US state/country/water from lat/lon)
 ```
 
+### Blob/drop archive redesign — implemented in source, not deployed
+
+Repository code now separates the durability adapter from the canonical archive
+contract. True streaming bursts continue through Redis and the stream
+archiver's durable outbox. A durable Blob/drop ZIP is handled by
+`blob_finalizer/`, which bounded-stream-decodes it, sends each retained hour
+through the **same** `archiver.publisher.ArchivePublisher`, and admits only
+intervals still inside the 30-minute live window to the existing Quad/OWA Redis
+rings. Historical audio is archive-only, never a bulk Redis lane. Full-fidelity
+ZIP recovery is checksum-verified in a restricted container and retained by
+default.
+
+Reader-facing storage does not change: canonical hourly FLAC, immutable
+revisions, stable ETag-CAS manifest pointer, manifest/SOH schema, paths, voice
+gap semantics, and the existing Cosmos `audio_catalog` document identity and
+fields remain exact. Internal source identity, checksum, hour/event progress,
+and recovery proof live in a separate `/source_key` Cosmos ledger that normal
+readers never consume.
+
+**Cosmos DB `audio_catalog` remains the authoritative way to find audio.** The
+source ledger is not a second catalog. In active mode an hour is not complete
+until the shared publisher has committed the manifest/revision and the fenced
+stable catalog row for that current revision. A catalog failure or stale
+revision prevents finalizer completion and queue ACK, so the recoverable source
+is retained for retry. This keeps Admin, QST, replay, tier-sync, and other
+readers on one current discovery contract.
+
+The runtime is fail-closed across `disabled`, `shadow`, and `active` modes.
+Shadow writes only to the protected `audio-shadow` container, has no production
+canonical/catalog/SOH write permissions, and **never updates production
+Cosmos**. The stream archiver's `blob_source` ACK/skip gate defaults off and
+requires an active-finalizer allowlist match plus immutable source identity and
+SHA-256; missing/invalid/unknown routing falls back to the universal stream
+outbox path.
+
+**Deployment hold:** none of the Blob Finalizer redesign is live. Terraform
+defaults are disabled/empty, and the current source explicitly requires shadow
+parity, memory/transaction/cost evidence, rollback review, and a separate user
+authorization before any deployment. `Microsoft.EventGrid` registration and
+role-assignment authority are currently external blockers. Operations and
+rollback are in [`BLOB_FINALIZER_RUNBOOK.md`](BLOB_FINALIZER_RUNBOOK.md).
+
 **Voice/PII gate (Silero VAD) — SIDECAR, not in series; strip at archive:**
 producers (ingest, simulator, bridges) write straight to `audio_bursts`. The
 **`ast_filter`** service (a Redis consumer group `ast`, may run N replicas) is
@@ -555,9 +597,11 @@ exclude a blob by suffix, so a sibling `prod/.../HH.manifest.json` would tier to
 Archive with the FLAC and need rehydration to read. Keeping manifests on their
 own prefix keeps per-hour metadata permanently online (they're ~1 KB each).
 
-**Three lookup mechanisms** (content stays the blob's job; these are the index):
+**Three lookup mechanisms** (content stays the blob's job; only Cosmos is the
+normal authoritative discovery index):
 
-1. **Cosmos `audio_catalog`** (primary) — the archiver upserts one small doc per
+1. **Cosmos `audio_catalog`** (**authoritative discovery**) — the archiver
+   upserts one small doc per
    device-hour: stable logical `id = <container>/<prefix>/<device>/<hour>.flac`,
    partition `/device_id`, with `hour_key` (`YYYYMMDDHH`), `blob_path`, `size_bytes`,
    `duration_s`, `burst_count`, `first/last_captured_ms`, `site`,
@@ -569,7 +613,8 @@ own prefix keeps per-hour metadata permanently online (they're ~1 KB each).
    `default_ttl`; sim docs carry a per-doc `ttl` so they
    expire with their ~48h blobs. Writer reuses the shared identity's
    account-scoped Cosmos Data Contributor role.
-2. **Blob index tags** (native discovery fallback) — schema-v2 revisions are
+2. **Blob index tags** (physical-recovery diagnostic, not a catalog
+   replacement) — schema-v2 revisions are
    tagged `origin / device / day / site / archive_sha`. `Find Blobs by Tags`
    discovers physical revisions across **any tier incl. Archive** with **no
    rehydration**. Failed and superseded immutable candidates are retained, so

@@ -10,9 +10,11 @@ availability checks never walk the blob store or rehydrate Archive:
     call at all. Age derivation from `written_at_ms` broke in Aug 2026: the
     lifecycle's Cool->Archive leg is now 60d after last ACCESS, not blob age.
 
-The blob store stays the source of truth for the AUDIO; this is the index for
-metadata. Best-effort: a Cosmos hiccup must never drop the archive write, so
-upsert failures are logged and swallowed.
+The blob store stays the source of truth for the AUDIO; Cosmos remains the
+authoritative discovery index.  Stream callers may still opt into legacy
+best-effort behavior explicitly, but schema-v2 publication and the active Blob
+Finalizer use ``strict=True``: a Cosmos failure propagates, leaves the durable
+source/outbox recoverable, and prevents source completion, cleanup, and ACK.
 
 Passwordless: the archiver's managed identity (DefaultAzureCredential +
 AZURE_CLIENT_ID) holds account-scoped Cosmos Data Contributor. The SDK is sync
@@ -27,6 +29,10 @@ import time
 from typing import Callable
 
 log = logging.getLogger("archiver.catalog")
+
+
+class CatalogCommitError(RuntimeError):
+    """The canonical archive's required Cosmos index did not commit."""
 
 
 class AudioCatalog:
@@ -63,14 +69,19 @@ class AudioCatalog:
             ",".join(sorted(self._cfg.enroll_origins)) or "off",
         )
 
-    def read_soh_window(self, device_id: str, first_ms, last_ms) -> list[dict]:
+    def read_soh_window(
+        self, device_id: str, first_ms, last_ms, *, strict: bool = False
+    ) -> list[dict]:
         """Every SoH heartbeat for ``device_id`` in ``[first_ms, last_ms]`` (inclusive),
         for embedding into the hour's manifest. Single-partition range query
         (partition key = device_id), chronological, with Cosmos system fields
         (``_rid``/``_ts``/…) stripped. Best-effort: any failure returns ``[]`` — the
         SoH embed must never block the archive write."""
-        if (not self._active or self._soh_history is None or not device_id
-                or first_ms is None or last_ms is None):
+        if not device_id or first_ms is None or last_ms is None:
+            return []
+        if not self._active or self._soh_history is None:
+            if strict:
+                raise CatalogCommitError("SOH history catalog is not connected")
             return []
         try:
             items = self._soh_history.query_items(
@@ -91,7 +102,11 @@ class AudioCatalog:
                                 cap, device_id, first_ms, last_ms)
                     break
             return out
-        except Exception as exc:  # noqa: BLE001 — best-effort enrichment
+        except Exception as exc:  # noqa: BLE001 — best-effort unless strict
+            if strict:
+                raise CatalogCommitError(
+                    f"soh window read failed for {device_id}: {exc}"
+                ) from exc
             log.warning("soh window read failed for %s: %s", device_id, exc)
             return []
 
@@ -145,10 +160,69 @@ class AudioCatalog:
             log.warning("detections lookup failed for %s: %s", device_id, e)
             return []
 
+    def partition_keys_for_hour(
+        self,
+        device_id: str,
+        clock_hour_key: str,
+        *,
+        origin: str,
+        strict: bool = False,
+    ) -> tuple[str, ...]:
+        """Return current canonical keys for one device and UTC clock hour.
+
+        Historical OWA data straddles an hourly-to-15-minute layout change.  The
+        stable ``audio_catalog`` rows are the authoritative discovery contract,
+        so migration/backfill code asks the catalog which key family already
+        exists instead of probing Blob names or assuming today's window.  An
+        empty tuple means a true catalog hole; callers may apply only an
+        explicitly configured fallback in that case.
+        """
+        if not device_id or not clock_hour_key or not origin:
+            if strict:
+                raise CatalogCommitError(
+                    "partition lookup requires origin, device, and hour"
+                )
+            return ()
+        if not self._active or self._container is None:
+            if strict:
+                raise CatalogCommitError("audio catalog is not connected")
+            return ()
+        query = (
+            "SELECT VALUE c.hour FROM c WHERE c.origin=@origin AND "
+            "(c.hour=@hour OR STARTSWITH(c.hour, @quarter_prefix))"
+        )
+        parameters = [
+            {"name": "@origin", "value": origin},
+            {"name": "@hour", "value": clock_hour_key},
+            {"name": "@quarter_prefix", "value": f"{clock_hour_key}-"},
+        ]
+        try:
+            values = self._container.query_items(
+                query=query,
+                parameters=parameters,
+                partition_key=device_id,
+            )
+            return tuple(sorted({str(value) for value in values if value}))
+        except Exception as exc:  # noqa: BLE001 -- strict at finalizer boundary
+            if strict:
+                raise CatalogCommitError(
+                    f"archive partition lookup failed for "
+                    f"{origin}/{device_id}/{clock_hour_key}: {exc}"
+                ) from exc
+            log.warning(
+                "archive partition lookup failed for %s/%s/%s: %s",
+                origin,
+                device_id,
+                clock_hour_key,
+                exc,
+            )
+            return ()
+
     def upsert(self, manifest: dict, *, blob_path: str, origin: str,
                flac_tier: str, size_bytes: int,
                catalog_id_path: str | None = None,
-               is_current: Callable[[], bool] | None = None) -> None:
+               is_current: Callable[[], bool] | None = None,
+               strict: bool = False) -> bool:
         """Index one committed hourly generation.
 
         ``blob_path`` is the immutable revision to download. ``catalog_id_path``
@@ -157,10 +231,12 @@ class AudioCatalog:
         ``is_current`` is the manifest-pointer fence used by the live archiver.
         With it, the read/check/conditional-replace loop prevents a callback that
         lost its Blob lease from regressing a newer catalog row. Legacy callers
-        may omit both, retaining the prior best-effort unconditional upsert.
+        may omit both only when they intentionally accept best-effort indexing.
         """
         if not self._active:
-            return
+            if strict:
+                raise CatalogCommitError("audio catalog is not connected")
+            return False
         now_ms = int(time.time() * 1000)
         # hour = "YYYY/MM/DD/HH" -> a sortable hour key for range queries.
         hour = manifest.get("hour", "")
@@ -200,7 +276,7 @@ class AudioCatalog:
         try:
             if is_current is None:
                 self._container.upsert_item(doc)
-                return
+                return True
 
             from azure.core import MatchConditions
             from azure.cosmos.exceptions import (
@@ -222,7 +298,11 @@ class AudioCatalog:
                 # write, our conditional create/replace fails and the loop rechecks.
                 if not is_current():
                     log.info("skipping superseded catalog generation %s", blob_path)
-                    return
+                    if strict:
+                        raise CatalogCommitError(
+                            f"manifest generation was superseded before catalog commit: {blob_path}"
+                        )
+                    return False
                 try:
                     if previous is None:
                         self._container.create_item(doc)
@@ -236,12 +316,54 @@ class AudioCatalog:
                             etag=previous_etag,
                             match_condition=MatchConditions.IfNotModified,
                         )
-                    return
+                    return True
                 except (CosmosResourceExistsError, CosmosAccessConditionFailedError):
                     continue
-            log.warning("catalog CAS remained contended for %s", blob_path)
-        except Exception as e:  # pragma: no cover - best effort
+            message = f"catalog CAS remained contended for {blob_path}"
+            if strict:
+                raise CatalogCommitError(message)
+            log.warning(message)
+            return False
+        except CatalogCommitError:
+            raise
+        except Exception as e:  # pragma: no cover - best effort unless strict
+            if strict:
+                raise CatalogCommitError(
+                    f"catalog upsert failed for {blob_path}: {e}"
+                ) from e
             log.warning("catalog upsert failed for %s: %s", blob_path, e)
+            return False
+
+    def write_soh_history(
+        self, device_id: str, soh: dict, *, strict: bool = False
+    ) -> str | None:
+        """Idempotently persist the exact SoH record embedded in a manifest.
+
+        The document identity/partition contract matches ``ingest.SohHistoryWriter``.
+        Stream ingestion remains best-effort; the Blob Finalizer uses ``strict``
+        because a queue job cannot be complete while its durable SoH is missing.
+        """
+        captured_ms = soh.get("captured_ms") if isinstance(soh, dict) else None
+        if not device_id or not isinstance(captured_ms, int):
+            if strict:
+                raise CatalogCommitError("SOH history requires device_id and captured_ms")
+            return None
+        if not self._active or self._soh_history is None:
+            if strict:
+                raise CatalogCommitError("SOH history catalog is not connected")
+            return None
+        document_id = f"{device_id}:{captured_ms}"
+        doc = {**soh, "id": document_id, "device_id": device_id}
+        try:
+            self._soh_history.upsert_item(doc)
+            return document_id
+        except Exception as exc:  # pragma: no cover - SDK boundary
+            if strict:
+                raise CatalogCommitError(
+                    f"SOH history write failed for {device_id}: {exc}"
+                ) from exc
+            log.warning("soh history write failed for %s: %s", device_id, exc)
+            return None
 
     def close(self) -> None:
         if self._client is not None:
@@ -249,5 +371,6 @@ class AudioCatalog:
                 self._client.close()
             except Exception:
                 pass
-        self._client = self._container = self._detections = self._credential = None
+        self._client = self._container = self._detections = self._slots = None
+        self._soh_history = self._credential = None
         self._active = False
