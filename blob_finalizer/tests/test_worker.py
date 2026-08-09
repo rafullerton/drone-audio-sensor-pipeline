@@ -1700,6 +1700,85 @@ def test_only_lane_zero_keeps_a_reconciler(monkeypatch):
     assert all(w.ran for w in built)
 
 
+def test_live_lanes_defaults_to_one(monkeypatch):
+    """One live lane per replica is the pre-concurrency footprint."""
+    monkeypatch.delenv("FINALIZER_LIVE_LANES", raising=False)
+    assert worker_module._live_lanes(8) == 1
+
+
+def test_live_lanes_reads_env(monkeypatch):
+    monkeypatch.setenv("FINALIZER_LIVE_LANES", "3")
+    assert worker_module._live_lanes(8) == 3
+
+
+@pytest.mark.parametrize("bad", ["-1", "9", "many", ""])
+def test_live_lanes_rejects_out_of_range_or_garbage(monkeypatch, bad):
+    """More live lanes than lanes would silently mean 'all of them'."""
+    monkeypatch.setenv("FINALIZER_LIVE_LANES", bad or " ")
+    if bad == "":
+        assert worker_module._live_lanes(8) == 1   # blank falls back to default
+        return
+    with pytest.raises(worker_module.RuntimeConfigurationError):
+        worker_module._live_lanes(8)
+
+
+def test_lanes_past_the_live_cutoff_are_archive_only(monkeypatch):
+    """Live publication is globally rate limited; extra lanes must not park on it.
+
+    Every lane holding a live queue client prefers live work (run_once polls it
+    first), so without this only a handful can pass the global token bucket and
+    the rest sleep instead of draining the backlog.
+    """
+    built = []
+
+    class FakeWorker:
+        def __init__(self):
+            self.reconciler = object()
+            self.live_queue = object()
+
+        def run_forever(self, *, stop=None, idle_seconds=None):
+            if stop is not None:
+                stop.set()
+
+    def build():
+        w = FakeWorker()
+        built.append(w)
+        return w
+
+    monkeypatch.setenv("FINALIZER_WORKER_CONCURRENCY", "6")
+    monkeypatch.setenv("FINALIZER_LIVE_LANES", "2")
+    monkeypatch.setenv("FINALIZER_IDLE_POLL_S", "0.01")
+    monkeypatch.setattr(worker_module, "build_worker_from_env", build)
+    monkeypatch.setattr(worker_module.signal, "signal", lambda *_a, **_k: None)
+    worker_module.main()
+
+    assert len(built) == 6
+    assert all(w.live_queue is not None for w in built[:2])
+    assert all(w.live_queue is None for w in built[2:])
+
+
+def test_archive_only_lane_never_polls_the_live_queue():
+    """The starvation fix itself: no live client means no live receive at all."""
+    polled = []
+
+    def receive(queue, lane):
+        polled.append(lane)
+        return None
+
+    stub = SimpleNamespace(
+        config=SimpleNamespace(mode=FinalizerMode.ACTIVE),
+        live_queue=None,
+        queue=object(),
+        _receive_one=receive,
+        _reconcile_if_due=lambda: False,
+    )
+    outcome = worker_module.BlobFinalizerWorker.run_once(stub)
+
+    assert "live" not in polled          # would have parked on the token bucket
+    assert polled == ["reconciliation"]
+    assert outcome is worker_module.WorkerOutcome.IDLE
+
+
 def test_single_lane_path_does_not_spawn_threads(monkeypatch):
     """lanes=1 must be byte-for-byte today's behaviour."""
     calls = {"built": 0}

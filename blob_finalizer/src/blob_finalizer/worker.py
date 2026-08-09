@@ -1766,6 +1766,35 @@ def _worker_lanes() -> int:
     return lanes
 
 
+def _live_lanes(lanes: int) -> int:
+    """How many lanes poll the priority (live) queue; the rest are archive-only.
+
+    ``run_once`` polls the live queue first by design, so *every* lane that
+    holds a live queue client will prefer live work. That is correct at one
+    lane per process, but live publication is capped by a single global Redis
+    token bucket (``FINALIZER_REDIS_RATE_PER_SECOND``): a lane waiting on that
+    bucket is asleep, not working. With N lanes on M replicas, N*M lanes queue
+    up behind a limit only a handful can pass, and archive-only work — which
+    bypasses Redis entirely and has no such ceiling — is starved.
+
+    Keeping live on a bounded subset preserves the exact single-lane live
+    behaviour while letting the remaining lanes scale the backlog freely.
+    Defaults to 1, matching the pre-concurrency live footprint per replica.
+    """
+    raw = os.environ.get("FINALIZER_LIVE_LANES", "1").strip() or "1"
+    try:
+        live = int(raw)
+    except ValueError:
+        raise RuntimeConfigurationError(
+            "FINALIZER_LIVE_LANES must be an integer"
+        ) from None
+    if not 0 <= live <= lanes:
+        raise RuntimeConfigurationError(
+            "FINALIZER_LIVE_LANES must be between 0 and FINALIZER_WORKER_CONCURRENCY"
+        )
+    return live
+
+
 def _run_lane(worker: Any, index: int, stop: threading.Event,
               idle_seconds: float) -> None:
     """Run one lane, and stop the whole process if it dies.
@@ -1804,6 +1833,7 @@ def main() -> None:
         build_worker_from_env().run_forever(stop=stop, idle_seconds=idle_seconds)
         return
 
+    live_lanes = _live_lanes(lanes)
     workers = [build_worker_from_env() for _ in range(lanes)]
     # Only lane 0 reconciles. The reconcile cursor is process-local and restarts
     # at the lexicographic beginning, so N reconcilers would re-scan the same
@@ -1812,7 +1842,15 @@ def main() -> None:
     for extra in workers[1:]:
         if hasattr(extra, "reconciler"):
             extra.reconciler = None
-    log.info("Blob Finalizer starting %d worker lanes (lane 0 reconciles)", lanes)
+    # Lanes at or past the live cutoff never see the priority queue, so they
+    # cannot park on the global publication rate limit. See _live_lanes.
+    for archival in workers[live_lanes:]:
+        archival.live_queue = None
+    log.info(
+        "Blob Finalizer starting %d worker lanes "
+        "(lane 0 reconciles; %d live, %d archive-only)",
+        lanes, live_lanes, lanes - live_lanes,
+    )
     threads = [
         threading.Thread(
             target=_run_lane, args=(worker, i, stop, idle_seconds),
