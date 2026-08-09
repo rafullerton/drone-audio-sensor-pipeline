@@ -1154,10 +1154,84 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "points": _tak_map_points(events),
         })
 
+    async def _sensor_heartbeat(dev: str) -> dict:
+        """Live position / sample-rate for one sensor from the `sensors:audio`
+        heartbeat, for the sensor grid's header. Best-effort — the grid renders
+        from the catalog alone if Redis is unreachable."""
+        import json as _json
+
+        import redis.asyncio as aioredis
+        r = None
+        try:
+            r = aioredis.from_url(cfg.redis_url, decode_responses=True)
+            raw = await r.hget(cfg.heartbeat_hash, dev)
+            return _json.loads(raw) if raw else {}
+        except Exception as e:  # noqa: BLE001
+            log.warning("heartbeat read failed for %s: %s", dev, e)
+            return {}
+        finally:
+            if r is not None:
+                await r.aclose()
+
     @app.get("/availability", response_class=HTMLResponse)
     async def availability_page(request: Request):
         p = await require(request)
+        q = request.query_params
+        mode = (q.get("mode") or "site").lower()
+        if mode not in ("site", "sensor"):
+            mode = "site"
+        sel_site = q.get("site") or ""
+        sel_sensor = q.get("sensor") or ""
+        try:
+            days = max(1, min(int(q.get("days") or 30), 365))
+        except ValueError:
+            days = 30
+        end = q.get("end") or ""
+
+        # Selector options, RBAC-filtered to what this principal may see.
+        try:
+            all_sensors = await catalog.sensors()
+        except Exception as e:  # noqa: BLE001
+            log.warning("sensor list failed: %s", e)
+            all_sensors = []
+        options, sites = [], set()
+        for s in all_sensors:
+            ns = normalize_site(s.get("site"), s["device_id"], None)
+            if not _can_view_site(p, ns):
+                continue
+            options.append({"device_id": s["device_id"], "site": ns})
+            sites.add(ns)
+
+        grid = heartbeat = None
+        site_rows: list[dict] = []
+        if mode == "sensor" and sel_sensor:
+            if not any(o["device_id"] == sel_sensor for o in options):
+                raise HTTPException(status_code=404, detail="unknown sensor")
+            grid = await catalog.hourly_coverage(sel_sensor, days=days, end=end)
+            heartbeat = await _sensor_heartbeat(sel_sensor)
+
         cov = await catalog.coverage()  # {tier: {dev: {hours,bytes,first,last,site}}}
+        if mode == "site":
+            # One row per sensor in the chosen site, summed across every tier.
+            agg: dict[str, dict] = {}
+            for tier, devs in cov.items():
+                for dev, d in devs.items():
+                    ns = normalize_site(d.get("site"), dev, None)
+                    if not _can_view_site(p, ns) or (sel_site and ns != sel_site):
+                        continue
+                    a = agg.setdefault(dev, {"device_id": dev, "site": ns, "hours": 0.0,
+                                             "windows": 0, "bytes": 0, "first": "",
+                                             "last": "", "tiers": {}})
+                    a["hours"] += d.get("hours", 0.0)
+                    a["windows"] += d.get("windows", 0)
+                    a["bytes"] += d.get("bytes", 0)
+                    a["tiers"][tier] = a["tiers"].get(tier, 0) + d.get("windows", 0)
+                    for k in ("first", "last"):
+                        v = d.get(k) or ""
+                        if v:
+                            a[k] = min(a[k] or v, v) if k == "first" else max(a[k] or v, v)
+            site_rows = sorted(agg.values(), key=lambda x: x["device_id"])
+
         try:
             live = await live_coverage(cfg)
         except Exception as e:  # noqa: BLE001
@@ -1188,6 +1262,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return templates.TemplateResponse(
             request, "availability.html",
             {"cfg": cfg, "principal": p, "tiers": rows, "catalog_ok": catalog.configured,
+             "mode": mode, "sites": sorted(sites), "sensors": options,
+             "sel_site": sel_site, "sel_sensor": sel_sensor, "days": days,
+             "end": end, "grid": grid, "heartbeat": heartbeat, "site_rows": site_rows,
              "detections_source": detections.source, "devices_source": devices.source},
         )
 
