@@ -46,6 +46,90 @@ def split_hour(hour: str) -> tuple[str, int] | None:
     return f"{y}-{m}-{d}", hh
 
 
+def split_window(hour: str) -> tuple[str, int, int] | None:
+    """Like :func:`split_hour` but also returns the window's MINUTE offset within
+    the hour: ``"2026/08/09/03-4500"`` -> ``("2026-08-09", 3, 45)``, and a legacy
+    hourly ``"2026/08/09/03"`` -> ``("2026-08-09", 3, 0)``. Needed to say *which
+    part* of an hour is present, not merely how much of it."""
+    base = split_hour(hour)
+    if base is None:
+        return None
+    stem = hour.split("/")[3]
+    mm = 0
+    if "-" in stem:
+        tail = stem.split("-", 1)[1]
+        if not tail[:2].isdigit():
+            return None
+        mm = int(tail[:2])
+        if not 0 <= mm <= 59:
+            return None
+    return base[0], base[1], mm
+
+
+# Tier -> (hue for the coverage bar, human label). An hour is painted as a
+# left-to-right bar whose WIDTH is the fraction of the hour present and whose
+# SEGMENTS are the per-tier split, so one cell carries both dimensions at once.
+TIER_COLOR = {
+    "Hot":     "#f9a825",
+    "Cool":    "#4fa3d1",
+    "Cold":    "#3b6ea8",
+    "Archive": "#9aa0a6",
+}
+_EMPTY = "#161c23"
+
+
+def _cell_css(tiers: dict[str, int]) -> str:
+    """A hard-stop linear-gradient: each tier gets a slice proportional to its
+    seconds, and the remainder of the hour stays the empty colour. Emitted as an
+    inline style so no stylesheet rule can out-specify it."""
+    total = 3600.0
+    stops, pos = [], 0.0
+    for tier in ("Hot", "Cool", "Cold", "Archive"):
+        sec = tiers.get(tier, 0)
+        if sec <= 0:
+            continue
+        color = TIER_COLOR.get(tier, TIER_COLOR["Archive"])
+        end = min(100.0, pos + 100.0 * sec / total)
+        stops.append(f"{color} {pos:.4g}% {end:.4g}%")
+        pos = end
+    if not stops:
+        return _EMPTY
+    if pos < 100.0:
+        stops.append(f"{_EMPTY} {pos:.4g}% 100%")
+    return f"linear-gradient(90deg,{','.join(stops)})"
+
+
+def _cell_tip(date: str, hh: int, cell: dict) -> str:
+    """Exactly what is available in this hour, and what is not: total, per-tier
+    split, then one line per 15-minute slot with its size and tier (or MISSING)."""
+    sec = cell["sec"]
+    lines = [f"{date} {hh:02d}:00–{(hh + 1) % 24:02d}:00 UTC",
+             f"Coverage: {sec // 60}m of 60m ({100 * sec / 3600:.0f}%)"]
+    split = " · ".join(f"{t} {s // 60}m" for t, s in sorted(cell["tiers"].items())
+                       if s > 0)
+    lines.append(f"Tier: {split or '—'}")
+    got = {w["mm"]: w for w in cell["windows"]}
+    slots = sorted(got) if any(mm % 15 for mm in got) else [0, 15, 30, 45]
+    if len(got) == 1 and 0 in got and got[0]["sec"] > 900:
+        slots = [0]                                   # legacy whole-hour window
+    lines.append(f"Windows present: {len(got)} of {len(slots)}")
+    for mm in slots:
+        w = got.get(mm)
+        end = mm + (60 if len(slots) == 1 else 15)
+        label = f"  {hh:02d}:{mm:02d}–{(hh + end // 60) % 24:02d}:{end % 60:02d}"
+        if not w:
+            lines.append(f"{label}  MISSING")
+            continue
+        extra = ""
+        if w["raw"] > w["sec"]:
+            # The blob really holds more audio than its slot — a re-flush merged
+            # re-bucketed bursts in. Say so rather than silently showing the cap.
+            extra = f"  (blob holds {w['raw'] // 60}m — re-flush merged)"
+        lines.append(f"{label}  {w['sec'] // 60}m  {w['tier']}  "
+                     f"{w['bytes'] / 1e6:.1f} MB{extra}")
+    return "\n".join(lines)
+
+
 class CatalogRepo:
     def __init__(self, cfg) -> None:
         self._cfg = cfg
@@ -149,28 +233,40 @@ class CatalogRepo:
             end_d, datetime.time.max, datetime.timezone.utc).timestamp() * 1000)
 
         cells: dict[str, dict[int, dict]] = {}
-        total_sec = 0
         latest_ms = 0
         site = ""
         first = last = ""
+        # Reads EVERY metadata generation: legacy hourly (`HH`), 15-min flat
+        # (`HH-MMSS`), and schema-v2 (`.revisions/<sha>`). All three carry these
+        # fields 100%. NOTE `burst_count` is only ~43% populated on legacy docs,
+        # which is why coverage is computed from `duration_s` and never bursts.
         query = ("SELECT c.hour, c.duration_s, c.tier, c.written_at_ms, c.site, "
-                 "c.last_captured_ms FROM c WHERE c.device_id=@d "
+                 "c.size_bytes, c.last_captured_ms FROM c WHERE c.device_id=@d "
                  "AND c.last_captured_ms >= @lo AND c.last_captured_ms <= @hi")
         params = [{"name": "@d", "value": device_id},
                   {"name": "@lo", "value": lo}, {"name": "@hi", "value": hi}]
         async for d in self._container.query_items(
                 query=query, parameters=params, partition_key=device_id):
-            bucket = split_hour(d.get("hour") or "")
+            bucket = split_window(d.get("hour") or "")
             if not bucket:
                 continue
-            date, hh = bucket
-            sec = int(float(d.get("duration_s") or 0))
+            date, hh, mm = bucket
+            raw = int(float(d.get("duration_s") or 0))
+            # A window contributes at most its own slot. `duration_s` can EXCEED
+            # the slot (re-flush merges re-bucketed bursts into an existing blob —
+            # seen at 2685s inside a 900s window), and uncapped that renders an
+            # hour as >100% covered. The surplus audio belongs to other hours.
+            slot = 900 if "-" in d["hour"].split("/")[3] else 3600
+            sec = min(raw, slot)
             tier = d.get("tier") or self.derive_tier(int(d.get("written_at_ms") or 0))
-            cell = cells.setdefault(date, {}).setdefault(hh, {"sec": 0, "tier": tier})
+            cell = cells.setdefault(date, {}).setdefault(
+                hh, {"sec": 0, "tier": tier, "tiers": {}, "windows": []})
             cell["sec"] += sec
+            cell["tiers"][tier] = cell["tiers"].get(tier, 0) + sec
+            cell["windows"].append({"mm": mm, "sec": sec, "raw": raw, "tier": tier,
+                                    "bytes": int(d.get("size_bytes") or 0)})
             if _TIER_RANK.get(tier, 9) > _TIER_RANK.get(cell["tier"], 9):
                 cell["tier"] = tier            # coldest window wins
-            total_sec += sec
             latest_ms = max(latest_ms, int(d.get("last_captured_ms") or 0))
             site = site or (d.get("site") or "")
             stamp = (d.get("hour") or "").replace("/", "-")
@@ -178,15 +274,25 @@ class CatalogRepo:
                 first = min(first or stamp, stamp)
                 last = max(last or stamp, stamp)
 
-        # An hour never holds more than 3600s of audio; clamp so a re-flush that
-        # double-counts can't render >100%.
+        total_sec = 0
         for hours in cells.values():
             for cell in hours.values():
-                cell["sec"] = min(cell["sec"], 3600)
+                cell["sec"] = min(cell["sec"], 3600)      # an hour holds 60 min
+                cell["windows"].sort(key=lambda w: w["mm"])
+                total_sec += cell["sec"]
+                cell["css"] = _cell_css(cell["tiers"])
+        for date, hours in cells.items():
+            for hh, cell in hours.items():
+                cell["tip"] = _cell_tip(date, hh, cell)
         dates = [(end_d - datetime.timedelta(days=i)).isoformat() for i in range(days)]
         span_sec = days * 86400
+        tier_totals: dict[str, int] = {}
+        for hours in cells.values():
+            for cell in hours.values():
+                for t, s in cell["tiers"].items():
+                    tier_totals[t] = tier_totals.get(t, 0) + s
         return {"cells": cells, "dates": dates, "total_sec": total_sec,
-                "span_sec": span_sec,
+                "span_sec": span_sec, "tier_totals": tier_totals,
                 "covered_pct": round(100.0 * total_sec / span_sec, 1) if span_sec else 0.0,
                 "latest_ms": latest_ms, "site": site, "first": first, "last": last,
                 "start": start_d.isoformat(), "end": end_d.isoformat()}

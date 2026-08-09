@@ -1,68 +1,99 @@
-"""Regression: the coverage grid rendered complete markup but painted every cell
-as "no audio", because the base cell rule outranked the coverage-step rules.
+"""The coverage grid's cell paint, and the tooltip inventory behind it.
 
-    table.cov td      { background:#161c23 }   specificity (0,1,2)  <- won
-    td.c1 .. td.c5    { background:#2b3743 }   specificity (0,1,1)  <- lost
-
-Counting `class="hit c5"` occurrences in rendered HTML cannot catch this — the
-markup was always right. Assert the cascade instead: every rule that paints a
-coverage step must outrank the base rule that paints the empty cell.
+History: the fill used to be class-based (`td.c1`..`td.c5`) and rendered BLANK,
+because the base `table.cov td` rule is specificity (0,1,2) and a bare `td.cN` is
+only (0,1,1). Counting `class="hit c5"` in rendered HTML passed the whole time —
+the markup was never wrong. The fill is now an inline gradient, which outranks
+every selector, and these tests assert the paint and the tooltip contents rather
+than the markup.
 """
 
 import re
 from pathlib import Path
 
+from admin.repos.catalog import TIER_COLOR, _cell_css, _cell_tip, split_window
+
 TEMPLATE = (Path(__file__).resolve().parents[1]
             / "src" / "admin" / "templates" / "availability.html")
 
 
-def _style_block() -> str:
-    m = re.search(r"<style>(.*?)</style>", TEMPLATE.read_text(), re.S)
-    assert m, "availability.html should carry an inline <style> block"
-    # Strip comments first — the rule regex grabs everything back to the previous
-    # '}', so a /* ... */ would be parsed as part of the next selector.
-    return re.sub(r"/\*.*?\*/", " ", m.group(1), flags=re.S)
+# --- the fill must stay inline, or the specificity trap can recur -------------
+
+def test_cells_are_painted_inline_not_by_class():
+    html = TEMPLATE.read_text()
+    assert 'style="background:{{ cell.css }}"' in html, (
+        "coverage cells must be painted with an inline style; a class-based fill "
+        "is out-specified by `table.cov td` and renders blank")
+    assert not re.search(r"td\.c[1-5]\b", html), "dead class-based fill rules remain"
 
 
-def _specificity(selector: str) -> tuple[int, int, int]:
-    """(ids, classes, elements) for the simple selectors used in this sheet."""
-    ids = len(re.findall(r"#[\w-]+", selector))
-    classes = len(re.findall(r"[.\[:][\w-]+", selector))
-    elements = len(re.findall(r"(?:^|[\s>+~])([a-zA-Z][\w-]*)", selector))
-    return ids, classes, elements
+# --- window bucketing across all three metadata generations ------------------
+
+def test_split_window_handles_every_metadata_generation():
+    assert split_window("2026/07/17/08") == ("2026-07-17", 8, 0)        # legacy hourly
+    assert split_window("2026/08/09/03-0000") == ("2026-08-09", 3, 0)   # 15-min
+    assert split_window("2026/08/09/03-1500") == ("2026-08-09", 3, 15)
+    assert split_window("2026/08/09/03-3000") == ("2026-08-09", 3, 30)
+    assert split_window("2026/08/09/03-4500") == ("2026-08-09", 3, 45)
+    for bad in ("", "garbage", "2026/08/09/xx", "2026/08/09/03-xx00", None):
+        assert split_window(bad) is None
 
 
-def _rules_setting_background(css: str) -> dict[str, tuple[int, int, int]]:
-    out = {}
-    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-        if "background" not in body:
-            continue
-        for one in sel.split(","):
-            one = " ".join(one.split())
-            if one and "td" in one:
-                out[one] = _specificity(one)
-    return out
+# --- the fill encodes BOTH tier mix and share-of-hour ------------------------
+
+def test_full_hour_single_tier_fills_the_cell():
+    css = _cell_css({"Hot": 3600})
+    assert TIER_COLOR["Hot"] in css and "0% 100%" in css
+    assert "#161c23" not in css, "a full hour should leave no empty remainder"
 
 
-def test_base_cell_rule_exists():
-    rules = _rules_setting_background(_style_block())
-    assert "table.cov td" in rules, "base coverage-cell background rule went missing"
+def test_partial_hour_leaves_an_empty_remainder():
+    css = _cell_css({"Hot": 900})           # 15 of 60 minutes
+    assert "25%" in css and "#161c23 25% 100%" in css
 
 
-def test_every_coverage_step_outranks_the_base_cell_rule():
-    rules = _rules_setting_background(_style_block())
-    base = rules["table.cov td"]
-    steps = {s: spec for s, spec in rules.items() if re.search(r"\.c[1-5]\b", s)}
-    assert len(steps) == 5, f"expected 5 coverage-step rules, found {sorted(steps)}"
-    for sel, spec in steps.items():
-        assert spec > base, (
-            f"{sel!r} has specificity {spec}, which does NOT beat "
-            f"'table.cov td' {base} — the cell will paint as empty"
-        )
+def test_mixed_tiers_split_the_bar_proportionally():
+    css = _cell_css({"Hot": 1800, "Cool": 900})   # 30m hot + 15m cool = 45m
+    assert f"{TIER_COLOR['Hot']} 0% 50%" in css
+    assert f"{TIER_COLOR['Cool']} 50% 75%" in css
+    assert "#161c23 75% 100%" in css
 
 
-def test_steps_are_scoped_to_the_grid_table():
-    """Bare `td.cN` would also leak onto every other table in the admin."""
-    for sel in _rules_setting_background(_style_block()):
-        if re.search(r"\.c[1-5]\b", sel):
-            assert sel.startswith("table.cov "), f"{sel!r} must be scoped to table.cov"
+def test_archive_is_a_distinct_colour_not_just_an_outline():
+    assert TIER_COLOR["Archive"] in _cell_css({"Archive": 3600})
+    assert len({*TIER_COLOR.values()}) == 4, "each tier needs its own hue"
+
+
+def test_empty_hour_paints_as_empty():
+    assert _cell_css({}) == "#161c23"
+
+
+# --- the tooltip must say exactly what is present AND what is missing --------
+
+def _cell(windows):
+    tiers = {}
+    for w in windows:
+        tiers[w["tier"]] = tiers.get(w["tier"], 0) + w["sec"]
+    return {"sec": sum(w["sec"] for w in windows), "tiers": tiers, "windows": windows}
+
+
+def test_tooltip_lists_present_and_missing_quarter_hours():
+    cell = _cell([{"mm": 0, "sec": 900, "raw": 900, "tier": "Hot", "bytes": 1_200_000},
+                  {"mm": 30, "sec": 900, "raw": 900, "tier": "Cool", "bytes": 1_000_000}])
+    tip = _cell_tip("2026-08-09", 3, cell)
+    assert "2026-08-09 03:00–04:00 UTC" in tip
+    assert "Coverage: 30m of 60m (50%)" in tip
+    assert "Cool 15m" in tip and "Hot 15m" in tip
+    assert "Windows present: 2 of 4" in tip
+    assert "03:00–03:15  15m  Hot  1.2 MB" in tip
+    assert "03:15–03:30  MISSING" in tip
+    assert "03:45–04:00  MISSING" in tip
+
+
+def test_tooltip_flags_a_blob_holding_more_than_its_slot():
+    """duration_s legitimately exceeds the slot after a re-flush merge (2685s
+    inside a 900s window was observed live). Coverage caps, the tooltip explains."""
+    cell = _cell([{"mm": 45, "sec": 900, "raw": 2685, "tier": "Hot", "bytes": 3_000_000}])
+    tip = _cell_tip("2026-08-07", 6, cell)
+    assert "re-flush merged" in tip and "44m" in tip
+    assert "Coverage: 15m of 60m" in tip, "the hour must not report >100%"
