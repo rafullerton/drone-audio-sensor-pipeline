@@ -147,13 +147,13 @@ class Archiver:
         bucket.bursts = kept
         return stripped
 
-    async def _apply_voice_verdicts(self, bucket: HourBucket) -> None:
+    async def _apply_voice_verdicts(self, bucket: HourBucket) -> bool:
         """Populate each burst's is_voice/voice_score from the voice gate's
         side-channel (keyed by audio_bursts msg_id) just before the strip decision.
         voice_filter scores in ms while a bucket is held for the hourly window +
-        grace, so the verdict is effectively always present here. A missing verdict
-        means the gate was unavailable for this burst's whole lifetime: fail-closed
-        marks it voice (stripped unless a detection covers it); fail-open keeps it."""
+        grace. A missing verdict must never authorize an irreversible privacy
+        discard: fail-closed retains the durable input for retry, while the explicit
+        fail-open setting preserves its historical behavior and keeps the burst."""
         verdicts = await self._consumer.fetch_voice_verdicts(
             [b.msg_id for b in bucket.bursts])
         fail_closed = self._cfg.batch.voice_fail_closed
@@ -164,13 +164,21 @@ class Archiver:
                 b.is_voice, b.voice_score = v
             else:
                 missing += 1
-                b.is_voice = fail_closed  # unknown -> voice (PII-safe) when fail-closed
+                if not fail_closed:
+                    b.is_voice = False
         if missing:
-            log.warning(
-                "%s %s: %d/%d bursts had no voice verdict at flush (fail_closed=%s)",
+            log.error(
+                "%s %s: %d/%d bursts had no voice verdict at flush "
+                "(fail_closed=%s); %s",
                 bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
                 missing, len(bucket.bursts), fail_closed,
+                (
+                    "durable input retained for retry"
+                    if fail_closed
+                    else "explicit fail-open keeps unscored audio"
+                ),
             )
+        return not (missing and fail_closed)
 
     async def _flush(self, buckets: list[HourBucket]) -> None:
         for bucket in buckets:
@@ -181,7 +189,13 @@ class Archiver:
             # candidate, so it's archived verbatim and acked to the segments ring.
             stripped = 0
             if not bucket.bypass_voice:
-                await self._apply_voice_verdicts(bucket)
+                if not await self._apply_voice_verdicts(bucket):
+                    # The bucket has already been removed from the in-memory due
+                    # set, but every burst remains in the durable outbox (or Redis
+                    # PEL in legacy mode). Periodic reconciliation re-buckets it.
+                    # Never turn an expired/missing side-channel key into permission
+                    # to delete the only retained audio copy.
+                    continue
                 stripped = await asyncio.to_thread(self._strip_voice, bucket)
             if not bucket.bursts:
                 # Whole bucket was voice with no detection — nothing to archive, but
