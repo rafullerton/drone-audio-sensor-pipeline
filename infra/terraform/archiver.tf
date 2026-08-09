@@ -1,13 +1,14 @@
 # Hourly audio archiver — long-running Container App (no ingress).
 #
-# Consumes the (post-voice-filter) audio_bursts stream and batches an hour of
+# Consumes audio_bursts in parallel with the voice scorer and batches an hour of
 # FLAC per device into the audio Blob container under sim/ or prod/ by origin —
 # the prefixes the storage lifecycle rules (storage.tf) key off: sim -> Cold ->
-# delete ~48h, prod -> Hot -> Cool(1d) -> Archive(30d).
+# delete ~48h, prod -> Hot -> Cool(1d) -> Archive after 60d since last read.
 #
-# Single replica (min=max=1): the hourly batcher must own the stream so it
-# produces one file per device-hour. Auth to Blob uses the account-key
-# connection string (a secret), sidestepping the role-assignment wall.
+# Single steady-state replica (min=max=1). Container Apps may still overlap old
+# and new revisions during rollout; the first schema-v2 rollout must explicitly
+# stop/drain the pre-v2 replica before starting the new image (README). Auth to
+# Blob uses the account-key connection string (a secret).
 
 locals {
   archiver_image = var.archiver_image != "" ? var.archiver_image : var.worker_placeholder_image
@@ -78,6 +79,18 @@ resource "azurerm_container_app" "archiver" {
         value = "audio_bursts"
       }
       env {
+        name  = "ARCHIVER_MAIN_BYPASS_VOICE"
+        value = "false"
+      }
+      env {
+        name  = "ARCHIVER_EXTRA_STREAMS"
+        value = var.archiver_extra_streams
+      }
+      env {
+        name  = "ARCHIVER_SEGMENTS_STREAM"
+        value = var.archiver_segments_stream
+      }
+      env {
         name        = "ARCHIVER_BLOB_CONNECTION_STRING"
         secret_name = "blob-connection-string"
       }
@@ -104,6 +117,16 @@ resource "azurerm_container_app" "archiver" {
       env {
         name  = "ARCHIVER_MANIFEST_PREFIX"
         value = var.manifest_prefix
+      }
+      # Durable pre-ACK staging is a safety invariant, not an out-of-band rollout
+      # toggle. Archiver env is Terraform-owned so plans also surface live drift.
+      env {
+        name  = "ARCHIVER_OUTBOX_ENABLED"
+        value = "true"
+      }
+      env {
+        name  = "ARCHIVER_OUTBOX_PREFIX"
+        value = var.archiver_outbox_prefix
       }
       # Cosmos audio catalog (passwordless via the shared managed identity).
       env {
@@ -132,7 +155,15 @@ resource "azurerm_container_app" "archiver" {
 
   depends_on = [azurerm_role_assignment.ingest_acr_pull]
   lifecycle {
-    ignore_changes = [template[0].container[0].image, template[0].container[0].env]
+    precondition {
+      condition     = local.archiver_outbox_prefixes_valid
+      error_message = "outbox_prefix and archiver_outbox_prefix must be non-empty and distinct; Redis message ids are stream-local."
+    }
+
+    # Image rollout remains operational/out-of-band. Environment is intentionally
+    # NOT ignored: Terraform must detect/reconcile any drift that disables the
+    # durable outbox or drops a declared source stream.
+    ignore_changes = [template[0].container[0].image]
   }
 }
 

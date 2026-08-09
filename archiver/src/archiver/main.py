@@ -2,20 +2,19 @@
 
 Loop:
   1. read a batch of bursts from the Redis consumer group
-  2. add them to per-device hour buckets
+  2. persist each kept burst to the durable outbox, ACK it, and bucket it
   3. periodically flush buckets whose window has elapsed:
-       package -> upload (FLAC + manifest) -> ACK the bucket's stream ids
+       package -> transactional hourly commit -> delete committed outbox copies
   4. on shutdown, flush everything still open
 
-ACK happens only after a durable upload, so a crash redelivers unflushed
-bursts instead of dropping them.
+ACK happens only after a durable outbox write. A crash before the hourly commit
+recovers from Blob rather than depending on the MAXLEN-trimmed Redis body.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import logging
 import signal
 
@@ -24,10 +23,15 @@ from .blobstore import BlobStore
 from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
-from .packager import Burst, HourBucket, merge_hourly, package
+from .packager import Burst, HourBucket, package
 from .soh import attach_soh
 
 log = logging.getLogger("archiver")
+
+_OUTBOX_RETRY_SECONDS = 1.0
+_OUTBOX_RECLAIM_IDLE_MS = 60_000
+_OUTBOX_RECLAIM_INTERVAL_SECONDS = 60.0
+_LEGACY_RECLAIM_INTERVAL_SECONDS = 300.0
 
 
 class Archiver:
@@ -47,6 +51,11 @@ class Archiver:
         # first await inside run(). See _intake.
         self._persist_sem = asyncio.Semaphore(cfg.outbox_write_concurrency)
         self._reconcile_interval = cfg.outbox_reconcile_seconds
+        # A failed outbox write or post-write Redis ACK must not wait for the
+        # hourly PEL sweep. Retain the complete burst and stop reading new batches
+        # until both steps finish; this retries promptly and bounds memory to the
+        # batch already read from Redis.
+        self._outbox_retry: dict[tuple[str, bytes], tuple[bytes, Burst]] = {}
 
     async def start(self) -> None:
         await self._consumer.connect()
@@ -144,47 +153,50 @@ class Archiver:
                          stripped, len(bucket.msg_ids))
                 continue
             flac, manifest = await asyncio.to_thread(package, bucket)
-            # MERGE-not-overwrite: if this (device, hour) was already archived (late
-            # bursts after the window closed, a device backfilling, or a restart
-            # reopening the hour), fold the new bursts into the EXISTING FLAC instead
-            # of clobbering it with overwrite=True — the flush-overwrite data-loss bug.
-            existing = await asyncio.to_thread(
-                self._blob.read_hour, origin=bucket.origin,
-                device_id=bucket.device_id, hour_key=bucket.hour_key,
-            )
-            if existing is not None:
-                ex_flac, ex_manifest = existing
-                flac, manifest = await asyncio.to_thread(
-                    merge_hourly, ex_flac, ex_manifest, flac, manifest, bucket.sample_rate,
+            # The blob store holds a renewable per-hour lease across read + merge +
+            # SoH enrichment + publication.  Its immutable FLAC revision is made
+            # visible by one conditional manifest-pointer write, so overlapping
+            # Container App revisions cannot last-writer-wins an hour and a retry
+            # after a partial write cannot concatenate the same burst twice.
+            def _index_committed(commit) -> None:
+                # This observer runs inside BlobStore's per-hour lease. If two
+                # replicas overlap, their stable Cosmos row therefore advances in
+                # the same order as the manifest pointer instead of an older,
+                # slower completion overwriting the newer union revision.
+                transaction_id = (
+                    (commit.manifest.get("_archive_commit") or {}).get("transaction_id")
                 )
-                log.info("merged re-flush %s %s -> flush #%s, %s bursts total",
-                         bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
-                         manifest.get("flush_count"), manifest.get("burst_count"))
-            # Embed the sensor's SoH for this hour so the archived manifest is
-            # self-describing (portable cross-cloud; survives the soh_history Cosmos
-            # TTL independent of the audio). Re-queries the [first,last] window on a
-            # re-flush, so a reopened hour gets the complete set. Best-effort.
-            manifest = await asyncio.to_thread(self._enrich_soh, manifest)
-            manifest_bytes = json.dumps(manifest, indent=2).encode()
-            blob_path = await asyncio.to_thread(
-                self._blob.write_hour,
+
+                def _still_current() -> bool:
+                    return bool(transaction_id) and self._blob.is_current_commit(
+                        origin=bucket.origin,
+                        device_id=bucket.device_id,
+                        hour_key=bucket.hour_key,
+                        transaction_id=transaction_id,
+                    )
+
+                self._catalog.upsert(
+                    commit.manifest,
+                    blob_path=commit.blob_path,
+                    catalog_id_path=commit.catalog_id_path,
+                    origin=bucket.origin,
+                    flac_tier=self._blob.upload_tier_for(bucket.origin),
+                    size_bytes=len(commit.flac),
+                    is_current=_still_current,
+                )
+
+            commit = await asyncio.to_thread(
+                self._blob.commit_hour,
                 origin=bucket.origin,
                 device_id=bucket.device_id,
                 hour_key=bucket.hour_key,
                 flac=flac,
-                manifest=manifest_bytes,
+                manifest=manifest,
                 site=bucket.site,
+                enrich=self._enrich_soh,
+                on_committed=_index_committed,
             )
-            # Index the hour in the Cosmos catalog (best-effort; the audio is
-            # already durably written + about to be acked regardless).
-            await asyncio.to_thread(
-                self._catalog.upsert,
-                manifest,
-                blob_path=blob_path,
-                origin=bucket.origin,
-                flac_tier=self._blob.upload_tier_for(bucket.origin),
-                size_bytes=len(flac),
-            )
+            flac, manifest = commit.flac, commit.manifest
             # Auto-enroll token feeders (gov blob) as known devices on first sight.
             await asyncio.to_thread(
                 self._catalog.enroll_token_device,
@@ -210,8 +222,10 @@ class Archiver:
 
         Outbox on: skip-origins and each kept burst — AFTER the burst is durably
         persisted to the blob outbox — are acked HERE (grouped by source stream). A
-        failed outbox write leaves that burst PENDING (unacked) so it is retried, never
-        dropped. Returns [] (all acking done here)."""
+        failed outbox write or ACK leaves that burst PENDING and stores the full
+        Burst in the bounded retry set. The run loop retries that set before reading
+        another batch, so it never waits for the hourly orphan sweep or depends on
+        the ring retaining the payload. Returns [] (all acking done here)."""
         if not self._outbox:
             skipped = []
             for msg_id, burst in pairs:
@@ -239,26 +253,122 @@ class Archiver:
                     bypass_voice=burst.bypass_voice, src_stream=burst.src_stream)
             return msg_id, burst
 
-        for r in await asyncio.gather(*[_persist(m, b) for m, b in keep],
-                                      return_exceptions=True):
+        results = await asyncio.gather(*[_persist(m, b) for m, b in keep],
+                                       return_exceptions=True)
+        persisted_keys_by_stream: dict[str, list[tuple[str, bytes]]] = {}
+        for (pending_msg_id, pending_burst), r in zip(keep, results):
+            retry_mid = (pending_msg_id if isinstance(pending_msg_id, bytes)
+                         else str(pending_msg_id).encode())
+            retry_stream = pending_burst.src_stream or self._cfg.redis.stream_key
+            retry_key = (retry_stream, retry_mid)
             if isinstance(r, Exception):
-                log.warning("outbox write failed — burst left pending, will retry: %s", r)
+                self._outbox_retry[retry_key] = (pending_msg_id, pending_burst)
+                log.warning("outbox write failed — burst left pending; retrying in %.1fs: %s",
+                            _OUTBOX_RETRY_SECONDS, r)
                 continue  # NOT acked -> stays in PEL -> redelivered/retried
             msg_id, burst = r
+            # Keep even a successfully persisted entry in the retry set until its
+            # Redis ACK succeeds. Otherwise an ACK failure followed by close()
+            # could commit/delete the outbox while its PEL body is later trimmed,
+            # leaving a tombstone that can no longer be tied to durable audio.
+            self._outbox_retry[retry_key] = (pending_msg_id, pending_burst)
             self._batcher.add(burst, msg_id)
             ack_by_stream.setdefault(burst.src_stream, []).append(msg_id)
+            persisted_keys_by_stream.setdefault(burst.src_stream, []).append(retry_key)
 
         for stream_key, ids in ack_by_stream.items():
             await self._consumer.ack(ids, stream_key=stream_key)
+            for retry_key in persisted_keys_by_stream.get(stream_key, []):
+                self._outbox_retry.pop(retry_key, None)
         return []
 
-    @staticmethod
-    def _burst_from_rec(rec) -> Burst:
+    async def _read_or_retry(self, skip) -> None:
+        """Retry the bounded failed-write set, or read one new Redis batch.
+
+        The branches are deliberately exclusive: while Blob is unavailable we
+        retain at most the already-read batch instead of consuming an unbounded
+        amount of stream data into RAM. Successful retries are read from Redis only
+        on the following loop iteration.
+        """
+        if self._outbox_retry:
+            await self._intake(list(self._outbox_retry.values()), skip)
+            return
+        skipped = await self._intake(await self._consumer.read(), skip)
+        if skipped:
+            await self._consumer.ack(skipped)
+
+    async def _ack_trimmed_with_durable_outbox(
+        self, msg_ids: list[bytes], stream_key: str | None,
+    ) -> int:
+        """ACK trimmed PEL tombstones only when their audio exists in Blob.
+
+        Redis can retain a PEL reference after MAXLEN removes the stream entry. At
+        that point XCLAIM cannot return the fields, so an ACK would erase the only
+        evidence of loss. A matching, readable outbox object (same stream + msg id)
+        is sufficient durable proof; unresolved tombstones intentionally stay in
+        the PEL and are logged at CRITICAL severity.
+        """
+        if not msg_ids:
+            return 0
+        sk = stream_key or self._cfg.redis.stream_key
+        wanted = {
+            (m.decode() if isinstance(m, bytes) else str(m)): m
+            for m in msg_ids
+        }
+
+        def _find_durable() -> set[str]:
+            return self._blob.durable_outbox_msg_ids(
+                stream_key=sk,
+                msg_ids=wanted,
+                default_stream=self._cfg.redis.stream_key,
+            )
+
+        durable: set[str] = set()
+        if self._outbox:
+            try:
+                durable = await asyncio.to_thread(_find_durable)
+            except Exception as e:  # fail closed: inability to prove durability => no ACK
+                log.error("outbox proof lookup failed for trimmed PEL refs on %s: %s", sk, e)
+        safe_ids = [wanted[mid] for mid in durable]
+        if safe_ids:
+            await self._consumer.ack(safe_ids, stream_key=sk)
+        unresolved = [m for mid, m in wanted.items() if mid not in durable]
+        if unresolved:
+            log.critical(
+                "DATA LOSS RISK: %d trimmed pending refs on %s have no durable outbox "
+                "copy; leaving them unacked (ids=%s)",
+                len(unresolved), sk,
+                [m.decode(errors="replace") if isinstance(m, bytes) else str(m)
+                 for m in unresolved[:20]],
+            )
+        return len(safe_ids)
+
+    def _periodic_reclaim_policy(self) -> tuple[int, float]:
+        """Return (minimum idle ms, sweep interval seconds) for the ACK mode."""
+        if self._outbox:
+            # Successful outbox writes ACK at intake, so a one-minute-old pending
+            # entry is a failed persist/orphan, never a legitimate open-hour burst.
+            return _OUTBOX_RECLAIM_IDLE_MS, _OUTBOX_RECLAIM_INTERVAL_SECONDS
+        bc = self._cfg.batch
+        idle_ms = (max(bc.window_seconds + bc.suppression_seconds,
+                       bc.max_open_seconds) + 600) * 1000
+        return idle_ms, _LEGACY_RECLAIM_INTERVAL_SECONDS
+
+    def _burst_from_rec(self, rec) -> Burst:
+        src_stream = rec["src_stream"] or self._cfg.redis.stream_key
+        # Old OWA outbox objects predate ARCHIVER_MAIN_BYPASS_VOICE and carry
+        # bypass_voice=0. Deployment routing is authoritative on recovery: Redis
+        # ids are stream-local, so those objects must never join an unrelated
+        # audio_bursts voice:<id> verdict during the first v2 startup.
+        bypass_voice = rec["bypass_voice"] or (
+            bool(getattr(self._cfg.redis, "main_bypass_voice", False))
+            and src_stream == self._cfg.redis.stream_key
+        )
         return Burst(
             device_id=rec["device_id"], origin=rec["origin"], seq=rec["seq"],
             captured_ms=rec["captured_ms"], sample_rate=rec["sample_rate"],
             site=rec["site"], flac=rec["flac"], codec=rec["codec"],
-            bypass_voice=rec["bypass_voice"], src_stream=rec["src_stream"],
+            bypass_voice=bypass_voice, src_stream=rec["src_stream"],
             msg_id=(rec["msg_id"].encode() if rec["msg_id"] else None),
             outbox_name=rec["name"],
         )
@@ -306,18 +416,21 @@ class Archiver:
 
     async def _reclaim(self, skip, min_idle_ms: int) -> None:
         """Reclaim orphaned pending entries (the leak) and route them through the
-        same skip/batch path. On the periodic sweep ``min_idle_ms`` must exceed
-        how long a bucket can legitimately hold a burst (window + grace), or it
-        re-delivers a live bucket's own still-pending bursts and re-archives them.
+        same skip/batch path. In legacy mode ``min_idle_ms`` must exceed how long
+        a bucket legitimately holds an unacked burst. Outbox mode ACKs at intake,
+        so any minute-old PEL row is already an orphan/failed persist and is safe
+        to reclaim promptly.
         Best-effort: a reclaim error must never take the archiver down."""
         # Sweep the main burst ring, and the segments ring too when enabled — a
         # segment-bucket crash would otherwise leak the segments group's PEL
         # (the exact failure that once grew to ~423k on audio_bursts).
         bypass = self._consumer._bypass_streams
-        rings = [(None, False)] + [(s, True) for s in bypass]
+        rings = [(None, bool(getattr(self._cfg.redis, "main_bypass_voice", False)))] + [
+            (s, True) for s in bypass
+        ]
         for stream_key, is_bypass in rings:
             try:
-                pairs, scanned = await self._consumer.reclaim_orphans(
+                pairs, scanned, trimmed_ids = await self._consumer.reclaim_orphans(
                     min_idle_ms=min_idle_ms, stream_key=stream_key, bypass=is_bypass)
             except Exception as e:  # pragma: no cover
                 log.warning("reclaim failed on %s (continuing): %s", stream_key or "main", e)
@@ -327,8 +440,12 @@ class Archiver:
             skipped = await self._intake(pairs, skip)
             if skipped:
                 await self._consumer.ack(skipped, stream_key=stream_key)
-            log.info("reclaimed orphaned pending (%s): scanned=%d archived=%d dropped=%d",
-                     stream_key or "main", scanned, len(pairs) - len(skipped), len(skipped))
+            durable_trimmed = await self._ack_trimmed_with_durable_outbox(
+                trimmed_ids, stream_key)
+            log.info("reclaimed orphaned pending (%s): scanned=%d archived=%d "
+                     "dropped=%d trimmed_durable=%d trimmed_unresolved=%d",
+                     stream_key or "main", scanned, len(pairs) - len(skipped), len(skipped),
+                     durable_trimmed, len(trimmed_ids) - durable_trimmed)
 
     async def run(self, stop: asyncio.Event) -> None:
         last_flush_check = 0.0
@@ -336,33 +453,108 @@ class Archiver:
         last_reconcile = 0.0
         loop = asyncio.get_running_loop()
         skip = self._cfg.skip_origins
-        # A burst stays pending until its hour bucket flushes (window + grace, or
-        # the max-open cap). The periodic reclaim must only touch entries idle
-        # longer than that, or it re-delivers a live bucket's own bursts. Startup
-        # has no open buckets, so it can drain the prior-run PEL leak aggressively.
-        bc = self._cfg.batch
-        periodic_idle_ms = (max(bc.window_seconds + bc.suppression_seconds,
-                                bc.max_open_seconds) + 600) * 1000
-        if self._outbox:
-            await self._recover_outbox()   # re-bucket audio a crash left un-compacted
-        await self._reclaim(skip, 60_000)  # one-time drain of the prior-run PEL leak on startup
-        while not stop.is_set():
-            skipped = await self._intake(await self._consumer.read(), skip)
-            if skipped:
-                await self._consumer.ack(skipped)
+        # Legacy mode holds entries pending through the hourly flush, so reclaim
+        # must wait past that horizon. Outbox mode ACKs successful writes at intake;
+        # its only pending entries are failed writes/orphans and use a short sweep.
+        periodic_idle_ms, reclaim_interval = self._periodic_reclaim_policy()
+        startup_recovery_pending = self._outbox
+        shutdown_deferred_logged = False
+        try:
+            # Drain the prior-run PEL before a potentially large outbox listing.
+            # This preserves failed-write payloads while Redis still has their
+            # bodies. If Blob is unavailable, _intake keeps each claimed Burst in
+            # _outbox_retry and the process remains alive until persistence works.
+            await self._reclaim(skip, 60_000)
+        except Exception as exc:  # best-effort; the periodic sweep retries it
+            log.warning("startup pending reclaim failed (continuing): %s", exc)
+        if self._outbox and not self._outbox_retry:
+            try:
+                await self._recover_outbox()  # re-bucket acked, un-compacted audio
+            except Exception as exc:  # retry in-process instead of crash-looping
+                log.error("startup outbox recovery failed; retrying in-process: %s", exc)
+            else:
+                startup_recovery_pending = False
+        # A normal SIGTERM is not allowed to discard the retry map: after Redis
+        # trims the stream body it can be the only full payload. Keep retrying
+        # (fail-stop) until Blob accepts it, then finish the clean shutdown.
+        while not stop.is_set() or self._outbox_retry:
+            try:
+                await self._read_or_retry(skip)
+            except Exception as exc:
+                if not self._outbox_retry:
+                    raise
+                # A mixed batch can leave some failures in the retry map even if
+                # ACKing a different, successfully persisted item raises. Never
+                # unwind the process while any sole full payload remains here.
+                log.error("intake/ACK failed while outbox retries remain: %s", exc)
+                if stop.is_set() and not shutdown_deferred_logged:
+                    log.critical(
+                        "shutdown deferred: %d failed outbox writes still require "
+                        "durable persistence", len(self._outbox_retry)
+                    )
+                    shutdown_deferred_logged = True
+                await asyncio.sleep(_OUTBOX_RETRY_SECONDS)
+                continue
+            if self._outbox_retry:
+                # The retry map may be the only remaining full payload once Redis
+                # trims the stream body. Do not run any other Blob-dependent work
+                # that could raise and terminate this process while it is nonempty.
+                if stop.is_set() and not shutdown_deferred_logged:
+                    log.critical(
+                        "shutdown deferred: %d failed outbox writes still require "
+                        "durable persistence", len(self._outbox_retry)
+                    )
+                    shutdown_deferred_logged = True
+                await asyncio.sleep(_OUTBOX_RETRY_SECONDS)
+                continue
+
+            if stop.is_set():
+                break  # retry drain is complete; close() performs the final flush
+
+            if startup_recovery_pending:
+                try:
+                    await self._recover_outbox()
+                except Exception as exc:
+                    log.warning("startup outbox recovery retry failed: %s", exc)
+                else:
+                    startup_recovery_pending = False
             now = loop.time()
             if now - last_flush_check >= self._cfg.batch.flush_check_seconds:
                 await self._flush(self._batcher.pop_due())
                 last_flush_check = now
-            if now - last_reclaim >= 300.0:  # periodic: catch orphans from crashes/restarts
-                await self._reclaim(skip, periodic_idle_ms)
+            if now - last_reclaim >= reclaim_interval:
+                # Periodic: catch orphans from crashes/restarts. Outbox mode uses
+                # the short policy because it has no legitimate hour-long PEL rows.
+                try:
+                    await self._reclaim(skip, periodic_idle_ms)
+                except Exception as exc:
+                    log.warning("periodic pending reclaim failed (continuing): %s", exc)
                 last_reclaim = now
             if self._outbox and now - last_reconcile >= self._reconcile_interval:
                 # periodic: reap outbox blobs a handoff/hard-crash left un-compacted
-                await self._reconcile_outbox()
+                try:
+                    await self._reconcile_outbox()
+                except Exception as exc:
+                    log.warning("outbox reconcile failed (continuing): %s", exc)
                 last_reconcile = now
 
     async def close(self) -> None:
+        # Defensive fail-stop for exceptions outside run()'s guarded intake. A
+        # graceful close must never discard a retry payload that Redis may already
+        # have trimmed. Successfully persisted-but-unacked items are safe in Blob.
+        while self._outbox_retry:
+            log.critical(
+                "close deferred: retrying %d failed outbox writes",
+                len(self._outbox_retry),
+            )
+            try:
+                await self._intake(
+                    list(self._outbox_retry.values()), self._cfg.skip_origins
+                )
+            except Exception as exc:
+                log.error("close-time outbox retry/ACK failed: %s", exc)
+            if self._outbox_retry:
+                await asyncio.sleep(_OUTBOX_RETRY_SECONDS)
         log.info("draining open buckets")
         await self._flush(self._batcher.pop_all())
         await self._consumer.close()

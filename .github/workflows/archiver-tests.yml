@@ -1,0 +1,48 @@
+name: archiver-tests
+
+on:
+  pull_request:
+    paths:
+      - "archiver/**"
+      - "scripts/backfill_manifest_soh.py"
+      - "ingest/src/ingest/soh_history.py"
+      - "infra/terraform/**"
+      - ".github/workflows/archiver-tests.yml"
+  push:
+    paths:
+      - "archiver/**"
+      - "scripts/backfill_manifest_soh.py"
+      - "ingest/src/ingest/soh_history.py"
+      - "infra/terraform/**"
+      - ".github/workflows/archiver-tests.yml"
+  workflow_dispatch:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: archiver/requirements.txt
+      - name: Install archiver and test dependencies
+        run: python -m pip install -r archiver/requirements.txt pytest
+      - name: Run archiver regression suite
+        env:
+          PYTHONPATH: archiver/src
+        run: python -m pytest -q archiver/tests
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Check formatting
+        run: terraform fmt -check -recursive
+      - name: Validate configuration
+        run: terraform init -backend=false && terraform validate

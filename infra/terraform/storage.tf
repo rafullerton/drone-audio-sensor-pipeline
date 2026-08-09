@@ -40,10 +40,20 @@ resource "azurerm_storage_account" "audio" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    # The archive is irreplaceable production data. A stale/missing tfvars file
+    # must fail a plan instead of turning a name drift into account destruction.
+    prevent_destroy = true
+  }
 }
 
 resource "azurerm_storage_container" "audio" {
   name                  = var.container_name
   storage_account_id    = azurerm_storage_account.audio.id
   container_access_type = "private"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }

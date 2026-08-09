@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import time
+from typing import Callable
 
 log = logging.getLogger("archiver.catalog")
 
@@ -145,17 +146,28 @@ class AudioCatalog:
             return []
 
     def upsert(self, manifest: dict, *, blob_path: str, origin: str,
-               flac_tier: str, size_bytes: int) -> None:
-        """Index one hourly blob. id = blob_path (stable, unique); partition by
-        device_id so a device's timeline is a single-partition range query."""
+               flac_tier: str, size_bytes: int,
+               catalog_id_path: str | None = None,
+               is_current: Callable[[], bool] | None = None) -> None:
+        """Index one committed hourly generation.
+
+        ``blob_path`` is the immutable revision to download. ``catalog_id_path``
+        is the stable logical ``.../<hour>.flac`` identity, so reopening an hour
+        replaces its one Cosmos row rather than leaking one row per revision.
+        ``is_current`` is the manifest-pointer fence used by the live archiver.
+        With it, the read/check/conditional-replace loop prevents a callback that
+        lost its Blob lease from regressing a newer catalog row. Legacy callers
+        may omit both, retaining the prior best-effort unconditional upsert.
+        """
         if not self._active:
             return
         now_ms = int(time.time() * 1000)
         # hour = "YYYY/MM/DD/HH" -> a sortable hour key for range queries.
         hour = manifest.get("hour", "")
-        # Cosmos doc ids may not contain / \ ? #. blob_path has slashes, so use a
-        # safe, still-unique id (slashes -> '_'); keep the real path as a field.
-        doc_id = blob_path.translate({ord(c): "_" for c in "/\\?#"})
+        # Cosmos doc ids may not contain / \ ? #. Keep the actual immutable path
+        # as a field, but derive the id from the stable logical hour path.
+        identity = catalog_id_path or blob_path
+        doc_id = identity.translate({ord(c): "_" for c in "/\\?#"})
         doc = {
             "id": doc_id,                          # safe id; blob_path kept below
             "device_id": manifest.get("device_id"),  # partition key
@@ -164,6 +176,10 @@ class AudioCatalog:
             "hour": hour,
             "hour_key": hour.replace("/", ""),     # "YYYYMMDDHH" for BETWEEN queries
             "blob_path": blob_path,
+            "catalog_id_path": identity,
+            "archive_transaction_id": (
+                (manifest.get("_archive_commit") or {}).get("transaction_id")
+            ),
             "size_bytes": size_bytes,
             "sample_rate": manifest.get("sample_rate"),
             "duration_s": manifest.get("duration_s"),
@@ -182,7 +198,48 @@ class AudioCatalog:
         if origin == "sim" and self._cfg.sim_ttl_seconds > 0:
             doc["ttl"] = self._cfg.sim_ttl_seconds
         try:
-            self._container.upsert_item(doc)
+            if is_current is None:
+                self._container.upsert_item(doc)
+                return
+
+            from azure.core import MatchConditions
+            from azure.cosmos.exceptions import (
+                CosmosAccessConditionFailedError,
+                CosmosResourceExistsError,
+                CosmosResourceNotFoundError,
+            )
+
+            for _ in range(5):
+                try:
+                    previous = self._container.read_item(
+                        item=doc_id, partition_key=doc["device_id"]
+                    )
+                except CosmosResourceNotFoundError:
+                    previous = None
+
+                # Check the authoritative stable manifest only after capturing the
+                # catalog ETag. If a newer callback wins between this check and the
+                # write, our conditional create/replace fails and the loop rechecks.
+                if not is_current():
+                    log.info("skipping superseded catalog generation %s", blob_path)
+                    return
+                try:
+                    if previous is None:
+                        self._container.create_item(doc)
+                    else:
+                        previous_etag = previous.get("_etag")
+                        if not previous_etag:
+                            raise RuntimeError("catalog read returned no ETag")
+                        self._container.replace_item(
+                            item=previous,
+                            body=doc,
+                            etag=previous_etag,
+                            match_condition=MatchConditions.IfNotModified,
+                        )
+                    return
+                except (CosmosResourceExistsError, CosmosAccessConditionFailedError):
+                    continue
+            log.warning("catalog CAS remained contended for %s", blob_path)
         except Exception as e:  # pragma: no cover - best effort
             log.warning("catalog upsert failed for %s: %s", blob_path, e)
 

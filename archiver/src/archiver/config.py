@@ -18,10 +18,32 @@ def _env_float(name: str, default: float) -> float:
     return float(_env(name, str(default)))
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    """Strict bool parser for safety-sensitive configuration.
+
+    A typo must never silently turn a durability invariant off. Whitespace is
+    harmless; any value outside the explicit true/false sets fails startup.
+    """
+    raw = _env(name, "true" if default else "false").strip().lower()
+    if raw in {"1", "true", "yes"}:
+        return True
+    if raw in {"0", "false", "no"}:
+        return False
+    raise ValueError(
+        f"ARCHIVER_{name} must be one of true/false, 1/0, yes/no; got {raw!r}"
+    )
+
+
 @dataclass
 class RedisConfig:
     url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     stream_key: str = field(default_factory=lambda: _env("REDIS_STREAM", "audio_bursts"))
+    # Some deployments use a pre-vetted ring as their *main* stream rather than
+    # EXTRA_STREAMS. Redis stream ids are local to each stream, so joining those
+    # ids to audio_bursts' ``voice:<id>`` keys can pick up an unrelated verdict.
+    # Declare such a main ring explicitly and archive it verbatim.
+    main_bypass_voice: bool = field(
+        default_factory=lambda: _env_bool("MAIN_BYPASS_VOICE", False))
     # Pre-vetted edge-detection event audio (Stillhouse `/v1/segments`). When set,
     # the archiver ALSO consumes this ring and archives it WITHOUT any voice logic
     # (already-detected drone audio). EMPTY (default) = feature off; the archiver
@@ -66,8 +88,9 @@ class BlobConfig:
     # (Cool) so per-hour metadata is readable without rehydrating the audio.
     manifest_prefix: str = field(default_factory=lambda: _env("MANIFEST_PREFIX", "manifests"))
     manifest_tier: str = field(default_factory=lambda: _env("MANIFEST_TIER", "Cool"))
-    # Durable pre-ACK outbox prefix — separate from prod/ + sim/ so the audio
-    # lifecycle rules never tier these transient blobs (see BlobStore.write_outbox).
+    # Durable pre-ACK outbox prefix — separate from prod/ + sim/ so their audio
+    # lifecycle rules never touch staging. Its own rule may tier to Cool but must
+    # never delete by age (see BlobStore.write_outbox).
     outbox_prefix: str = field(default_factory=lambda: _env("OUTBOX_PREFIX", "outbox"))
 
 
@@ -141,11 +164,11 @@ class Config:
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
     # Durable pre-ACK blob outbox: persist each read burst to blob BEFORE acking it,
     # so a crash before the hourly flush recovers audio from the outbox instead of the
-    # (short-retention, MAXLEN-trimmed) Redis stream. Default OFF — enabling changes
-    # ACK timing (ack-after-outbox, not ack-after-hourly-flush), so roll it on
-    # deliberately per app once the image is deployed. See main.Archiver.
+    # (short-retention, MAXLEN-trimmed) Redis stream. This is the safe default:
+    # disabling it explicitly restores the legacy ack-after-hourly-flush path and
+    # makes recovery depend on Redis retaining the complete stream entry.
     outbox_enabled: bool = field(
-        default_factory=lambda: _env("OUTBOX_ENABLED", "false").lower() in {"1", "true", "yes"})
+        default_factory=lambda: _env_bool("OUTBOX_ENABLED", True))
     # Max concurrent outbox blob writes per intake batch. The persist fans out with
     # asyncio.gather; unbounded it stampedes the blob client's connection pool
     # (default 10 -> "connection pool is full" churn, worst on a big startup reclaim).
@@ -154,8 +177,9 @@ class Config:
         default_factory=lambda: _env_int("OUTBOX_WRITE_CONCURRENCY", 8))
     # How often to re-scan the outbox for stale un-compacted blobs a startup-only
     # recovery would miss (revision-handoff / hard-crash orphans). Only blobs past
-    # the flush horizon are touched (see main._reconcile_outbox); a blob-lifecycle
-    # delete-rule on the outbox prefix is the longer-horizon backstop.
+    # the flush horizon are touched (see main._reconcile_outbox). Outbox lifecycle
+    # may lower the storage tier, but must never delete: only the archiver can
+    # prove an hourly commit or make an intentional privacy-policy discard.
     outbox_reconcile_seconds: int = field(
         default_factory=lambda: _env_int("OUTBOX_RECONCILE_SECONDS", 600))
     # Origins whose audio is NEVER archived (acked + dropped, no blob/catalog).

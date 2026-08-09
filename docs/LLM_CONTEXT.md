@@ -67,7 +67,7 @@ Government**.
                         │  audio source the Shaw bridge pulls from.
 ```
 
-**Two detection pipelines, routed per site at INGEST (NEW, no OWA site yet):** a site
+**Two detection pipelines, routed per site at INGEST:** a site
 is **either Quad or OWA**. Ingest already stamps each burst's server-side `site`
 (`INGEST_DEVICE_MAP`) and routes by it to one of two rings: Quad → `audio_bursts` (the
 existing 8/16-parallel Angels Envy → GANON cascade + the Specter 16k branch); OWA →
@@ -75,7 +75,7 @@ existing 8/16-parallel Angels Envy → GANON cascade + the Specter 16k branch); 
 image, `PRIMARY_MODEL=thrifty`, `SOURCE_STREAM=audio_bursts_owa`) which writes **direct to
 `detections`** — no candidates, no GANON (GANON is a quad validator). Both converge on
 `detections` → TAK + Cosmos. Thrifty = `yamnet_1.4.3.40` ONNX (256-mel log-mel, out
-`[UAS, OWA]`). DEPLOYED 2026-07-04 (owa-geo-v2): gov_receiver routes BY GEOGRAPHY — US → quad ring, OCONUS/water/unknown → `audio_bursts_owa`; Thrifty = `drone-audio-detector-owa` (scale-to-zero + KEDA redis-streams wake). Phone sites all Quad (`INGEST_OWA_SITES` empty). Gov feed idle ⇒ no OWA traffic yet. Not production-calibrated (preprocessing reverse-engineered;
+`[UAS, OWA]`). DEPLOYED 2026-07-04 (owa-geo-v2): gov_receiver routes BY GEOGRAPHY — US → quad ring, OCONUS/water/unknown → `audio_bursts_owa`; Thrifty = `drone-audio-detector-owa`. Phone sites all Quad (`INGEST_OWA_SITES` empty). Read-only verification on 2026-08-08 found detector-owa rev 23 on `drone-audio-detector-navi:v7`, fixed at three replicas, with Thrifty real mode consuming `audio_bursts_owa` and publishing directly to `detections`. Not production-calibrated (preprocessing reverse-engineered;
 OWA threshold untuned).
 
 ```
@@ -226,14 +226,14 @@ attestation verification, and the Easy-Auth-gated admin OTP-issuance API remain.
 | `tools/simulator/` | **stress-test rig**: fleet of fake phones; baked Shaw replay clips; **realistic SoH**; signs like a real phone | — → `audio_bursts` (Redis, signed) + signed `/v1/soh` | Python | ⏹ **DISABLED in cloud 2026-07-02** (app deleted; kept in repo, baked clips now tracked via **Git LFS** under `tools/simulator/data/`; re-enable with `-var=simulator_enabled=true`). Was running 10 sensors (`BLANTONS-001..010 @ Buffalo Trace distillery`, Frankfort KY 38.2009/-84.8731 ~140 m, site `Buffalo Trace`, `origin=sim`). **IoT-FREE post-cutover (2026-06-20):** `SIM_MGMT_MODE=local` (no IoT Hub, no twins) and **`SIM_SIGNED=1`** — the sim signs BOTH bursts AND SoH exactly like a real phone (Barrel Proof), with a **status-learn key model** (learns expiry via `/v1/enrollment/status`; no force-rotate on boot). The fleet is ringed around Buffalo Trace **with altitude** (burst field `alt`). **`origin=sim` is the archive-prevention flag** (archiver `SKIP_ORIGINS` defaults include `sim` ⇒ simulated audio is **never archived**); the sim site is shown (admin no longer collapses sim to R&D). **Per-device clip override:** `SIM_AUDIO_SAMPLE_CLIP_DIR_OVERRIDES` (e.g. `BLANTONS-002 → /app/data/sim_shaw_empty_4h`). **Realistic SoH:** each fake phone runs a stateful `DeviceHealth` model (`device.py`) evolving per heartbeat — battery discharges idle / recharges below ~18 %; temp drifts warmer while charging, back to ambient idle; seeded out of phase. SoH fields (`batteryPercent`/`batteryTemperatureDeciC`/`charging`/`networkType`/`wifiRssiDbm`/`cellularRssiDbm`/`sohReportedAtMs`) post via the signed `/v1/soh` endpoint → `sensors:soh` (the admin reads these). `networkType=wifi`; the sim simulates both wifi + cell RSSI so both render. **Historical (pre-cutover, GONE):** the old narrative — `set_charging` C2D / direct-method, `SIM_MGMT_MODE=iothub` + `SIM_MGMT_CONN_JSON`, registering sim phones in the prod hub for visibility, twin reported-properties SoH — is obsolete (no IoT). The 500-sensor `staggered-v1` image stays in ACR for stress tests (1k runbook `docs/STRESS_TEST_1K.md`) |
 | `shaw_bridge/` | QST live-pull → ingest (Keycloak client-creds) | QST → ingest | Python | ⏹ **DISABLED/removed 2026-07-02** — the upstream **Argos/QST remote (`qst.project-argos.com`) is permanently DOWN** (pulls fail on DNS resolution); app deleted, count-gated off (empty `qst_client_secret`). Archived Shaw audio in blob storage is a separate, healthy path (written by the archiver, not this). History: was ✅ deployed (`shaw-bridge:argos-v1`, live-pull; **RENAMED 2026-06-20: device ids `ARGOS-SHAW-SH###` → `ARGOS-SH###`** — "SHAW" dropped from the data-plane id (a captured device shouldn't name its site); the **site label keeps "Shaw"** and admin `normalize_site` keys Shaw on the label / `ARGOS-` family. Ingest allowlist owner `ARGOS-SHAW-*` → `ARGOS-SH*` (covers old+new for a no-drop cutover); 33 IoT identities renamed `ARGOS-SHAW-*`→`ARGOS-*`; stale `ARGOS-SHAW-*` Redis heartbeats cleaned. `device_id_for` in `locations.py`. **2026-06-15 clean-WAV fix:** `qst.py fetch_audio` now pulls the EXTERNAL **`/api/v1/audio`** (clean RIFF/WAVE; sample rate from the `fmt` chunk), NOT the internal **`/api/stream/audio`** whose FRAMED binary/JSON frame headers leaked into the PCM as full-scale spikes = the **clicks / vertical lines**. Verified live SH006: stream-as-int16 = 56 spikes (header length fields 257/284 as samples) vs `/api/v1/audio` 0 spikes; post-deploy Shaw bursts all clean. Canonical fix in `jwehlen-cell/qst-client` (`qst.py` gitignored here, staged at build). **Archived pre-fix `prod/ARGOS-SHAW-*` FLAC still carry the clicks — re-backfill pending (Status).** Prior: `SHAW_WINDOW_SECONDS=120` > `POLL=15` for catch-up headroom — window==poll drifted live stations hours behind. **2026-06-13 odd-byte fix:** `qst.py fetch_audio` now trims an odd trailing byte before `np.frombuffer(<i2)` and swallows QST 404 as "no audio" — previously every odd-length QST response crashed the pull, was caught as a generic failure, and the cursor skipped the whole window, silently dropping ~half of every active station's audio. **Closer-to-live (same day):** `SHAW_LAG_SECONDS` 45→**20** (freshest burst ~27 s old vs ~55 s); made lossless by a cursor rule that **waits** (doesn't advance) on a partial sub-burst sliver at QST's frontier — cursor only **skips** on a *confirmed-empty* (404/empty) window, holds on a transient error, advances on real bursts. **Paced emission (`shaw-bridge:paced-v1`):** when caught up to the frontier the bridge now spaces each burst's POST ~`burst_seconds` apart (`PACE_EMISSION`/`PACE_MAX_BURSTS`) instead of dumping a poll's worth at once — bursts ARRIVE one-per-5 s like a phone, so the review/QST **Live** spectrogram renders a smooth stream instead of clumps-with-black-gaps; a backlog > `PACE_MAX_BURSTS` still flushes fast so catch-up is never throttled (trailing poll-wait absorbs the pacing time). Costs ~10 s of edge freshness (~40 s vs 27 s) for smoothness) |
 | `tools/webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
-| `gov_receiver/` | **PERMANENT gov blob→Redis ingress** (blob/SAS path chosen 2026-07-02; A/B done) for a government `zip{json,wav}` feed. **SAS/blob path (production):** polls `govinboundmchmr/inbound` for **any `*.zip`** → download → unzip → 5 s FLAC bursts → device `<src>-SAS`, origin `gov` (archived), then **deletes the blob**. **DIRECT path (retained fallback, unused):** `HTTP POST /gov/upload` → `<src>-RDS`, origin `gov-noarchive` (not archived). Sender writes with a **6-month container write-SAS** (create+write, https, expires 2027-01-02, delivered out-of-band encrypted + separate passphrase); the poller lists/reads/deletes with the **account key**, independent of the SAS | blob `inbound` (+ `POST /gov/upload`) → `audio_bursts` | Python | ✅ **deployed + TF-managed** (`drone-audio-gov-receiver`, **imported into state 2026-07-02**, `ignore_changes=[image,env,secret]` so apply can't revert/destroy it — PR #43). Blob backend (account+container) is **out-of-band, preserve**. `GOV-*`/`HNL*` ids token-auth (signature-exempt). **Poller LIVE 2026-07-03** (`RECV_POLL_ENABLED=1`) after the paused-inspection window — payload fixes: use the feed's `start_time` as `captured_ms`, keep `location.{lat,lon,alt}`. Site **Honolulu**, device `HNL01`, `origin=gov` ⇒ archived. **⚠ 2026-07-08 INCIDENT + FIX (`owa-geo-v3`, rev 0000005):** the `owa-geo-v2` image shipped WITHOUT `geo_site.py` (Dockerfile only COPY'd `receiver.py`) and the poll loop deleted blobs in a `finally` — the sender's **first 19 real packets were downloaded, crashed at routing (`No module named 'geo_site'`), and destroyed unprocessed** (sender must re-send; their stray `azure_test.py`/`sas_token.txt` uploads were reviewed + deleted — their dir-watcher uploads every file in its watched dir). Fixes: Dockerfile copies both modules; `geo_site` import is now **module-level** (missing module = startup crash, not per-packet loss); poll loop **quarantines failed zips under `failed/`** (prefix skipped by the poller) and deletes only after success — a processing bug can never destroy a packet again. **Feed went LIVE later that day** (sender re-streamed; HNL01/Honolulu/quad ingesting cleanly). **`owa-geo-v4` (2026-07-08):** publishes ops stats to Redis **`gov:stats`** (poller heartbeat, zip ok/failed counters, last packet/failure — feeds the admin `/pipeline` "Gov feed" panel) + **`RECV_QUAD_MAXLEN=10000`** fix — the receiver had been XADDing the SHARED quad ring with its OWA-sized `maxlen=2000`, silently trimming the fleet's 10000-cap `audio_bursts` to ~1/5 retention (lowest producer wins); OWA ring keeps 2000 |
+| `gov_receiver/` | **PERMANENT gov blob→Redis ingress** (blob/SAS path chosen 2026-07-02; A/B done) for a government `zip{json,wav}` feed. **SAS/blob path (production):** polls `govinboundmchmr/inbound` for **any `*.zip`** → download → unzip → 5 s FLAC bursts → device `<src>-SAS`, origin `gov` (archived), then **deletes the blob**. **DIRECT path (retained fallback, unused):** `HTTP POST /gov/upload` → `<src>-RDS`, origin `gov-noarchive` (not archived). Sender writes with a **6-month container write-SAS** (create+write, https, expires 2027-01-02, delivered out-of-band encrypted + separate passphrase); the poller lists/reads/deletes with the **account key**, independent of the SAS | blob `inbound` (+ `POST /gov/upload`) → `audio_bursts` | Python | ✅ **deployed + TF-managed** (`drone-audio-gov-receiver`, **imported into state 2026-07-02**, `ignore_changes=[image,env,secret]` so apply can't revert/destroy it — PR #43). Blob backend (account+container) is **out-of-band, preserve**. `GOV-*`/`HNL*` ids token-auth (signature-exempt). **Poller LIVE 2026-07-03** (`RECV_POLL_ENABLED=1`) after the paused-inspection window — payload fixes: use the feed's `start_time` as `captured_ms`, keep `location.{lat,lon,alt}`. Site **Honolulu**, device `HNL01`, `origin=gov` ⇒ archived. **⚠ 2026-07-08 INCIDENT + FIX (`owa-geo-v3`, rev 0000005):** the `owa-geo-v2` image shipped WITHOUT `geo_site.py` (Dockerfile only COPY'd `receiver.py`) and the poll loop deleted blobs in a `finally` — the sender's **first 19 real packets were downloaded, crashed at routing (`No module named 'geo_site'`), and destroyed unprocessed** (sender must re-send; their stray `azure_test.py`/`sas_token.txt` uploads were reviewed + deleted — their dir-watcher uploads every file in its watched dir). Fixes: Dockerfile copies both modules; `geo_site` import is now **module-level** (missing module = startup crash, not per-packet loss); poll loop **quarantines failed zips under `failed/`** (prefix skipped by the poller) and deletes only after success — a processing bug can never destroy a packet again. **Feed went LIVE later that day** (sender re-streamed; HNL01/Honolulu/quad ingesting cleanly). **`owa-geo-v4` (2026-07-08):** publishes ops stats to Redis **`gov:stats`** (poller heartbeat, zip ok/failed counters, last packet/failure — feeds the admin `/pipeline` "Gov feed" panel) + **`RECV_QUAD_MAXLEN=10000`** fix — the receiver had been XADDing the SHARED quad ring with its OWA-sized `maxlen=2000`, silently trimming the fleet's 10000-cap `audio_bursts` to ~1/5 retention (lowest producer wins); read-only verification 2026-08-08 found dispatcher OWA `RECV_MAXLEN=20000` but the out-of-band producing workers at `10000`, making 10000 the effective ring cap until those workers are aligned |
 | `phone/` (codeword **Bonded**) | Android app: **IoT-FREE** signed mgmt + HTTPS audio. Signs each burst (`X-Device-JWS`) + SoH; `EnrollmentProvisioner` (Knox OTP auto-accept OR field no-OTP → Pending Phones approval → adopts `<CODEWORD>-NNN`), `KeyRotator` (rotate + deprovision-detect → re-enroll), `SohUploader` → `/v1/soh`, `ConfigPoller` → `/v1/device-config` (capture on/off, OTA, commands) | — → ingest (signed bursts + signed mgmt endpoints) | Kotlin | ✅ **on real S8s** (GRANITE + MESO fleets). **Current build Gen 3.30** (vc30): 48 kHz native capture + Blackman-sinc anti-alias FIR → /3 decimate to 16 k (`AntiAliasDecimator`); no on-screen start/stop; no site stored on-device. **Prebuilt kits:** `phone/kit/` (debug) + `phone/kit_rel/` (R8-obfuscated, debug-signed interim) — `provision.sh` (install→DO→watch; `--wipe` to reload). **ALWAYS bump versionCode/versionName on any phone code change** (OTA + dashboard depend on it). `AppConfig.iotEnabled=false`, `IotHubManager` gated off. **Capture start/stop is cloud-only via signed `/v1/device-config`** |
 | `ingest/` | HTTPS burst receiver + **the management plane** (signed `/v1/enrollment/*`, `/v1/soh`, `/v1/device-config`); **per-device bearer auth** for token feeders + **per-origin signature enforce** for phones; writes one Cosmos `soh_history` doc per verified SoH | HTTPS → `audio_bursts` (+ `sensors:soh`, Cosmos registry, `soh_history`) | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof ENFORCE (per-origin)** — `INGEST_ENFORCE_SIGNED_PREFIXES=GRANITE-,IRONWOOD-,COOPER-,MESO-,BENCH-` (phones MUST sign or 401; signed devices skip the token gate; `ARGOS-SH*`/webcam/`GOV-*` feeders stay token-auth). Verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`; hosts the enroll/rotate/SoH/config endpoints. `INGEST_REDIS_MAXLEN=10000`. `INGEST_AUTH_TOKENS` + signing env are secrets/out-of-band; prefix + TTL defaults are in TF (`dataplane_variables.tf`) |
 | `resampler/` | antialias 16k→8k (soxr) | `audio_bursts` → `audio_bursts_8k` | Python | ✅ **deployed** (`resampler:8kbuf-v1`; **`DEST_MAXLEN` 100→2000** — `audio_bursts_8k` is fleet-wide and the review **Live** tap is its only consumer; at 100 the whole fleet churned the buffer in ~26 s so a single station was usually absent from the Live-tap backfill → blank spectrogram. 2000 holds several minutes fleet-wide (~40 MB 8k FLAC on the C1)) |
-| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; **at flush joins the voice gate's `voice:<msg_id>` verdict by stream id, then strips a voice burst unless a confirmed detection within ±60 s** (reads the `detections` Cosmos container; missing verdict ⇒ fail-closed) | `audio_bursts` (+ `voice:<msg_id>`) → Blob | Python | ✅ **deployed** (`archiver:skipsim-v1`, writing to Blob). **2026-06-20: `SKIP_ORIGINS` defaults to `sim`** — simulated audio is NEVER archived (acked + dropped, no blob/catalog; detection still runs). **Verdict-join LIVE 2026-06-18** with the voice sidecar (`ARCHIVER_VERDICT_PREFIX`/`ARCHIVER_VOICE_FAIL_CLOSED=true`): at flush MGETs `voice:<msg_id>` per burst; a present verdict sets is_voice, a missing one is fail-closed (treated as voice). Also carries the hourly-blob **dedup fix** (`HourBucket.add` dedups by stream id; reclaim idle-threshold raised above the bucket window) — stopped the ~2.5× duplication. **Auto-enroll (2026-07-03, `archiver:autoenroll-v1`):** at flush, token feeders in `AUTO_ENROLL_ORIGINS` (default `gov`) are registered into `device_slots` as **keyless "slot" docs** (`auth=token`, `active_kid=null`, `auto_enrolled`) — create-if-absent, cached per process — so a gov station (e.g. `HNL01`) shows in admin **Registered**. The admin renders keyless token slots as `key_state=token` (not a green "active"). The internet-facing gov_receiver stays unprivileged (no Cosmos) |
+| `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; joins `voice:<msg_id>` for quad audio; segment/hold/OWA inputs bypass that verdict | quad app: `audio_bursts` + `audio_segments` + `audio_bursts_hold`; OWA app: `audio_bursts_owa` → Blob | Python | ✅ **schema-v2 deployed 2026-08-09** at immutable digest `sha256:f6984849cb54229bf90c4449cac7a5cac3358005192df4df8a528e9d0607dbb1`: primary `drone-audio-archiver` rev 31 uses `outbox-quad/`; separate `drone-audio-archiver-owa` rev 10 uses `outbox/`; both have `ARCHIVER_OUTBOX_ENABLED=true`. OWA explicitly has `ARCHIVER_MAIN_BYPASS_VOICE=true`, so stream-local ids cannot join unrelated quad verdicts. Sim and `gov-noarchive` are skipped. |
 | `tools/tier_sync/` | reconcile the `audio_catalog` against real blob state — `tier` + `archive_status` + `last_accessed_ms` from ONE flat listing per pass (v2 2026-08-05; catches rehydration Archive→online, which QST's archive-rehydration feature requires) | Blob listing → Cosmos | Python | 🟡 **built (v2), NOT deployed** — deploying it is a QST-rehydration prerequisite (Event Grid alt still blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
 | `detector/` | **Angels Envy** first pass (YAMNet head, 16 kHz, ~27 ms/burst) + **−50 dBFS RMS loudness floor before scoring** (= **Angels Envy Triple Oak**) + seconds-over gate | `audio_bursts` → `detection_candidates` | Python | ✅ **deployed REAL** (`detector:sidecar-v1`, TF 2.21; YAMNet baked offline; Redis-6.0 PEL reclaim). Kilo Lani selectable via `DETECTOR_PRIMARY_MODEL=kilo` (reads `audio_bursts_8k`). ✅ **Triple Oak (−50 dBFS RMS floor) LIVE** since 2026-06-13 (shipped at code defaults `rms_floor=-50`/`model_version=triple-oak`; verified killing quiet-room FPs) — `detector/loudness.py` + `DETECTOR_RMS_FLOOR_DBFS`; see Status |
-| `detector/` as **Thrifty** (OWA) | 🆕 **separate OWA pipeline (NOT deployed) 2026-07-03**: same detector image run with `PRIMARY_MODEL=thrifty` + `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Site routing is at INGEST (Quad vs OWA ring), not in the detector. `yamnet_1.4.3.40` ONNX (256-mel, out `[UAS, OWA]`) | `audio_bursts_owa` → `detections` | Python | ⏸ **not deployed — no OWA site.** Preprocessing reverse-engineered (no vendor spec) / threshold untuned — review before enrolling an OWA site (`models/thrifty.py`) |
+| `detector/` as **Thrifty** (OWA) | Separate OWA pipeline: `PRIMARY_MODEL=thrifty` + `SOURCE_STREAM=audio_bursts_owa`, publishing **direct to `detections`** (no candidates/GANON). Site routing is at INGEST (Quad vs OWA ring), not in the detector. `yamnet_1.4.3.40` ONNX (256-mel, out `[UAS, OWA]`) | `audio_bursts_owa` → `detections` | Python | ✅ **deployed** — read-only verification 2026-08-08: `drone-audio-detector-owa` rev 23, image `drone-audio-detector-navi:v7`, min=max=3, Thrifty real mode on the OWA ring and direct `detections` publication. Preprocessing remains reverse-engineered (no vendor spec) / threshold untuned (`models/thrifty.py`). |
 | `validator/` | **GANON v6p "Phantom"** validation (v6 science: template match + RF TP/FP gate, HGB cascade selectable-but-unvalidated; confirms AE candidates); writes Cosmos | `detection_candidates` → `detections` + Cosmos | Python | ✅ **deployed REAL** (`validator:v6p-fused-v1`, rolled 2026-06-12 mid-500-sim, confirms verified live; GANON v6 science + re-ported fused chunk worker + STFT pad-trim — single candidates run **in-process, no pool**; byte-identical detections vs two-pool, label **`Phantom`** (site codeword; `VALIDATOR_GANON_V4_NAME=Phantom` set 2026-07-02, was `ganon-v6p`/`ganon-v6p-cascade`); `VALIDATOR_BACKEND=ganon-v4` env name unchanged; sklearn 1.8.0; `BATCH_COUNT=32` + Redis-6.0 PEL reclaim/sweep — see Status). Kilo + mock selectable |
 | **Specter** (`detector-16k` + `validator-specter`) | **parallel 16 kHz detection branch** (deployed 2026-07-02, `infra/terraform/specter.tf`, gated `var.enable_specter` default true): `drone-audio-detector-16k` is a 5th consumer group on `audio_bursts` with **`DETECTOR_MIN_SAMPLE_RATE=16000`** (8 kHz bursts — gov/Shaw — skip it) → `detection_candidates_16k` → `drone-audio-validator-specter` (same GANON cascade config/bank as prod, `VALIDATOR_GANON_V4_NAME=Specter`) → **`detections_specter`** (kept OFF `detections` so tak_publisher never double-fires; admin Detections labels rows Phantom/Specter via `_validator_label`) | `audio_bursts` → `detection_candidates_16k` → `detections_specter` + Cosmos | Python | ✅ **deployed** (`detector:rategate16k-v1` + `validator:reclaim-fast-v1`) |
 | `tak_publisher/` | detections → CoT XML → sink | `detections` → drop/file/tak | Python | ✅ **deployed**, **sink=tak → `tak_receiver`** (2026-06-13) — sends CoT over internal TCP to the test receiver (`TAKPUB_TAK_HOST=drone-audio-tak-receiver`); heartbeat/PEL-redelivery/dedup retained. Set `tak_sink=drop` to log-only |
@@ -243,6 +243,41 @@ attestation verification, and the Easy-Auth-gated admin OTP-issuance API remain.
 | ~~`review/`~~ | **RETIRED 2026-06-13** — QST-analog operator UI was external + **unauthenticated** (open detection data + audio); deleted. Its **Detections + Availability** views moved into the authenticated `admin/`. Live spectrogram / Multi grid / signatures / time-window audio were NOT ported (removed with the app). Code in git history. | — | — | ❌ **deleted** (app, code, `review.tf`, CI matrix, TF state all removed) |
 | `infra/terraform/` | all Azure IaC (one RG/state) | — | Terraform | ✅ **applied** |
 | `.github/workflows/` | CI: build/push images to ACR + py compile | — | Actions | ✅ |
+
+**Archiver durability hardening (DEPLOYED 2026-08-09):** the schema-v2 archiver
+makes the Blob outbox a repository-declared invariant
+(`ARCHIVER_OUTBOX_ENABLED=true` by default and in Terraform). A failed outbox
+write or post-write Redis ACK retains the full bounded intake batch, retries every second, and stops
+reading new Redis entries until persistence recovers; Blob-dependent flush and
+reconciliation are suspended while that only full payload is in memory. Startup
+reclaims Redis PEL bodies before the potentially large outbox scan and retries a
+failed scan in-process rather than crash-looping; normal SIGTERM defers shutdown
+until the failed writes persist. Outbox-mode PEL reclaim runs at
+60 s rather than the legacy ~75-minute bucket horizon; an entry already trimmed
+from Redis is ACKed only when a readable outbox object proves the same
+`(stream,msg_id)` is durable, otherwise its PEL reference remains with a CRITICAL
+alert. Proof scans filter LIST metadata first and download only matching blobs.
+Hour publication is now transactional: a renewable per-device/hour Blob
+lease covers read+merge+publish, audio is an immutable content-addressed FLAC
+revision, and one ETag-conditional stable manifest is the commit pointer. A
+durable pending record rolls a split upload forward exactly; overlapping
+revisions merge under the lease instead of last-writer-wins. The Cosmos catalog
+update runs inside the same lease, keeps its stable logical hour id, and stores
+the committed revision path, so completion inversion cannot regress it. The SoH
+manifest backfill uses If-Match and skips a concurrently changed manifest. Pending
+outbox data is never lifecycle-deleted by age (Cool only); only successful,
+commit-aware cleanup or an intentional voice-policy discard removes it. Regression coverage includes the reproduced
+8,000→16,000-sample split-upload failure and two-replica disjoint updates. This
+is a format boundary: the first rollout must stop/drain every pre-v2 archiver
+before v2 starts, and rollback after the first v2 commit must use a v2-compatible
+image; the old unconditional writer does not honor the lease/manifest pointer.
+The OWA app is now Terraform-imported. The targeted live lifecycle rule retains
+both exact `audio/outbox/` and `audio/outbox-quad/` prefixes, tiers them to Cool
+after one day, and has no Archive or delete action. The first stopped rollout
+used the same immutable digest on both apps with no old/new replica overlap.
+Acceptance verified a schema-v2 manifest and revision SHA, matching stable
+Cosmos catalog transaction/path, commit-aware canary cleanup, and both Redis
+consumer groups caught up with zero pending entries.
 
 **Test-only vs production:** `simulator`, `webcam_bridge`, `gov_receiver` (a
 temporary A/B harness), and `tak_receiver`
@@ -478,7 +513,8 @@ lags by however far behind `ast_filter` is — see the backlog caveat in Status)
   (drone clip 0.85061).
 - **Storage:** audio is memory-only by default. The `archiver` optionally keeps
   hourly FLAC in Blob with a tiered lifecycle — `sim/` → Cold then **delete at
-  ~48h** (cost proof, no spend); `prod/` → Hot→Cool(1d)→Archive(30d). Hourly
+  ~48h** (cost proof, no spend); `prod/` → Hot→Cool(1d)→Archive after **60d
+  since last read**. Hourly
   batching (not per-burst blobs) keeps transaction cost negligible. Lookups are
   served by a Cosmos **audio catalog** + blob index tags, never by walking the
   store or rehydrating Archive — see **Audio archive — storage & lookup** below.
@@ -496,17 +532,23 @@ lags by however far behind `ast_filter` is — see the backlog caveat in Status)
 
 ## Audio archive — storage & lookup
 
-The archiver writes the audio once and indexes it three ways so you can always
-answer "what audio do we have, and is it online?" **without walking the blob
-store or paying Archive rehydration**.
+The archiver publishes one committed audio generation at a time and indexes it
+three ways so you can always answer "what audio do we have, and is it online?"
+**without walking the blob store or paying Archive rehydration**.
 
 **Blob layout** (container `audio`):
 ```
-prod/<device>/<YYYY>/<MM>/<DD>/<HH>.flac           # AUDIO — Hot→Cool(1d)→Archive(30d)
-sim/<device>/<YYYY>/<MM>/<DD>/<HH>.flac            # AUDIO — Cold then delete ~48h
-manifests/<prefix>/<device>/<...>/<HH>.manifest.json   # METADATA — Cool, NEVER archived
+prod/<device>/<YYYY>/<MM>/<DD>/<HH>.flac                 # legacy schema-v1 AUDIO
+sim/<device>/<YYYY>/<MM>/<DD>/<HH>.flac                  # legacy schema-v1 AUDIO
+prod/<device>/<YYYY>/<MM>/<DD>/<HH>.revisions/<sha>.flac # schema-v2 immutable AUDIO
+sim/<device>/<YYYY>/<MM>/<DD>/<HH>.revisions/<sha>.flac  # schema-v2 immutable AUDIO
+manifests/<prefix>/<device>/<...>/<HH>.manifest.json     # stable commit pointer — Cool, NEVER archived
 ```
-The manifest lives under a **separate `manifests/` prefix** with its own
+Schema v2 is live on both archiver apps as of 2026-08-09. Its manifest is the
+atomic commit record: readers resolve the exact immutable FLAC
+named in `_archive_commit.audio_blob`; a missing manifest means a legacy FLAC
+has no commit proof and is never used as merge input. The manifest lives under
+a **separate `manifests/` prefix** with its own
 lifecycle rule (`manifests-cool-keep-online`): tier to Cool at 1 day but **no
 archive, no delete**. This is deliberate — the audio's `prod/` archive rule can't
 exclude a blob by suffix, so a sibling `prod/.../HH.manifest.json` would tier to
@@ -516,18 +558,24 @@ own prefix keeps per-hour metadata permanently online (they're ~1 KB each).
 **Three lookup mechanisms** (content stays the blob's job; these are the index):
 
 1. **Cosmos `audio_catalog`** (primary) — the archiver upserts one small doc per
-   hourly FLAC: `id = <container>/<prefix>/<device>/<hour>.flac`, partition
-   `/device_id`, with `hour_key` (`YYYYMMDDHH`), `blob_path`, `size_bytes`,
+   device-hour: stable logical `id = <container>/<prefix>/<device>/<hour>.flac`,
+   partition `/device_id`, with `hour_key` (`YYYYMMDDHH`), `blob_path`, `size_bytes`,
    `duration_s`, `burst_count`, `first/last_captured_ms`, `site`,
    `tier_at_write`, `tier`, `written_at_ms`. "What do we have for device X in
    window Y" is a single-partition range query on `hour_key` — milliseconds, no
-   blob I/O. No container `default_ttl`; sim docs carry a per-doc `ttl` so they
+   blob I/O. Under schema v2, `blob_path` is the committed immutable revision
+   while `catalog_id_path` preserves that stable logical id, so reopening an
+   hour updates one row instead of creating one row per revision. No container
+   `default_ttl`; sim docs carry a per-doc `ttl` so they
    expire with their ~48h blobs. Writer reuses the shared identity's
    account-scoped Cosmos Data Contributor role.
-2. **Blob index tags** (native fallback) — each FLAC is tagged
-   `origin / device / day / site`. `Find Blobs by Tags` answers "what exists"
-   across **any tier incl. Archive** with **no rehydration**, even if Cosmos is
-   rebuilt or drifts. (Index tags are settable even on already-archived blobs.)
+2. **Blob index tags** (native discovery fallback) — schema-v2 revisions are
+   tagged `origin / device / day / site / archive_sha`. `Find Blobs by Tags`
+   discovers physical revisions across **any tier incl. Archive** with **no
+   rehydration**. Failed and superseded immutable candidates are retained, so
+   the authoritative stable manifest must be checked: its
+   `_archive_commit.audio_sha256` equals the committed revision's
+   `archive_sha`. (Index tags remain readable on already-archived blobs.)
 3. **Sibling manifest JSON** — the auditable per-burst detail (seq/timestamp/
    samples), online via the `manifests/` prefix.
 
@@ -902,7 +950,7 @@ cd infra/terraform && terraform init
 terraform apply -var-file=mchmr.auto.tfvars                  # placeholder images
 ACR=droneaudioacrmchmr
 for s in ingest detector validator tak_publisher admin; do az acr build -r $ACR -t $s:v1 ../../$s; done
-# Roll real images. The apps set lifecycle.ignore_changes on image+env, so
+# Roll real images. Most apps ignore image+env (archiver env is the exception), so
 # update them OUT OF BAND rather than via -var (TF won't push image changes):
 for a in ingest detector validator tak-publisher admin; do
   az containerapp update -g BattleLabAFTAC -n drone-audio-$a --image $ACR.azurecr.us/$a:v1; done
@@ -924,11 +972,13 @@ for a in ingest detector validator tak-publisher admin; do
   `count`-gated on `qst_client_secret` — pass QST creds at apply (see Pointers).
 
 **Terraform apply discipline (read before any apply):**
-- **Option A drift policy (2026-07-02):** every container app has
-  `lifecycle.ignore_changes = [template[0].container[0].image, …env]` — **image
-  AND env are managed out-of-band via `az containerapp update`**; TF owns
-  structure (ingress, scale, secrets wiring, identity). So an apply no longer
-  reverts live env/image — but keep TF **variable defaults equal to production
+- **Option A drift policy (2026-07-02; archiver exception 2026-08-08):** most
+  container apps have `lifecycle.ignore_changes` for **image and env**, both
+  managed out-of-band. Both primary and OWA archivers ignore **image only**;
+  Terraform owns their complete env so outbox/source-stream drift is visible
+  and reconciled. The live OWA app was imported into its new resource on
+  2026-08-09; retain the idempotent import guard for restored/new state.
+  For the remaining apps, keep TF **variable defaults equal to production
   truth** anyway (they seed any recreate; e.g. `validator_backend=ganon-v4`,
   `admin_require_auth=true`, `enable_specter=true`, `gov_poll_enabled=true`).
 - **Still prefer targeted applies** (`terraform apply
@@ -1280,14 +1330,16 @@ Still open:
   change**. **Gov feed panel (2026-07-08):** status pill (RECEIVING / QUIET /
   FAILURES / POLLER STALE) + packet/burst counters + per-station last-audio ages,
   from the receiver's `gov:stats` hash + gov-origin `sensors:audio` heartbeats;
-  the OWA ring (`audio_bursts_owa`, cap 2000) and `detector-owa` (min 0 — reads
-  "idle", not DOWN, when quiet) are in the backlogs/servers tables. Reports POST
+  the OWA ring (`audio_bursts_owa`, effective cap 10000 from the live producing
+  workers) and `detector-owa` are in the backlogs/servers tables. Reports POST
   to `/api/pipeline/report` with `ADMIN_REPORT_TOKEN`
   (set live, NOT in admin.tf); Redis-backed store.
 - **Archiver PEL leak — FIXED.** It read `>` only and Redis 6.0 has no XAUTOCLAIM,
-  so entries delivered to dead consumers orphaned in the group PEL (~423k). Added
-  `reclaim_orphans` (XPENDING idle-filtered → XCLAIM existing / XACK trimmed; note
-  XCLAIM returns `(None,None)` for trimmed) on startup + every 5 min.
+  so entries delivered to dead consumers orphaned in the group PEL (~423k).
+  `reclaim_orphans` XPENDING/XCLAIMs retained bodies; a trimmed reference is now
+  ACKed only after a readable Blob outbox object proves the same `(stream,msg_id)`
+  durable. Outbox mode sweeps at 60 s; unresolved tombstones remain pending with
+  a CRITICAL alert rather than erasing the evidence.
 - **Validator PEL leak + ghost backlog — FIXED (2026-06-11, `validator:b32-reclaim-v1`
   + `admin:v31`).** Same XAUTOCLAIM bug as the archiver: the validator's `_reclaim`
   called XAUTOCLAIM, which doesn't exist on Redis 6.0 — the broad `except` logged it

@@ -9,12 +9,20 @@ storage_account_name = "droneaudioarchive01" # must be globally unique, 3-24 low
 # sim_cold_after_days     = 0   # sim -> Cold on next daily run
 # sim_delete_after_days   = 2   # sim deleted ~48h after write (cost proof)
 # prod_cool_after_days    = 1
-# prod_archive_after_days = 30  # respects Cool's 30-day floor
+# prod_archive_after_days = 60  # Archive after 60d since last read/access
 # prod_delete_after_days  = 0   # 0 = keep indefinitely
+# outbox_cool_after_days  = 1   # Cool after 1d; never time-delete unverified copies
 
 # --- Data-plane runtime (Redis + ingest on Container Apps) ---
 redis_name = "drone-audio-redis"        # globally unique
 acr_name   = "droneaudioacr"            # globally unique, alphanumeric
+# ARCHIVER_OUTBOX_ENABLED is hard-coded true for both production apps.
+# archiver_outbox_prefix  = "outbox-quad" # primary app; OWA uses outbox/
+# archiver_segments_stream = "audio_segments"
+# archiver_extra_streams  = "audio_bursts_hold"
+# archiver_skip_origins   = "sim,gov-noarchive"
+# archiver_owa_window_seconds   = 900
+# archiver_owa_max_open_seconds = 1200
 # ingest_auth_token = "<bearer token the phone presents>"  # empty = auth off (dev)
 # ingest_image      = "droneaudioacr.azurecr.us/ingest:v1" # after `az acr build`
 # grant_acr_pull    = true   # set false if you lack role-assignment rights

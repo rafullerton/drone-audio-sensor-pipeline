@@ -2,8 +2,8 @@
 
 Reads the same ``audio_bursts`` stream the detector reads, but through its own
 consumer group so the two never steal each other's messages. Messages are
-acked only after their hour bucket is durably written (see main), so an
-archiver crash redelivers unflushed bursts rather than losing them.
+acked only after their audio is durable: after a pre-ACK Blob outbox write in
+normal operation, or after the hourly commit when legacy outbox mode is off.
 """
 
 from __future__ import annotations
@@ -26,6 +26,11 @@ class StreamConsumer:
     def _segments_key(self) -> str:
         """The pre-vetted segments ring, or "" when the feature is off."""
         return getattr(self._cfg, "segments_stream_key", "") or ""
+
+    @property
+    def _main_bypass_voice(self) -> bool:
+        """Whether the configured main ring is already vetted/verbatim audio."""
+        return bool(getattr(self._cfg, "main_bypass_voice", False))
 
     @property
     def _bypass_streams(self) -> list[str]:
@@ -118,7 +123,9 @@ class StreamConsumer:
         out: list[tuple[bytes, Burst]] = []
         for stream, entries in resp or []:
             skey = stream.decode() if isinstance(stream, bytes) else stream
-            is_bypass = skey in bypass
+            is_bypass = skey in bypass or (
+                skey == self._cfg.stream_key and self._main_bypass_voice
+            )
             for msg_id, fields in entries:
                 out.append((msg_id, self._to_burst(
                     msg_id, fields, bypass_voice=is_bypass, src_stream=skey)))
@@ -140,51 +147,65 @@ class StreamConsumer:
         prior run and never acked. With ``>`` reads they're never revisited, so
         the group PEL grew to ~423k and pinned that much Redis metadata.
 
-        Redis 6.0 has no XAUTOCLAIM and does NOT auto-purge PEL refs to trimmed
-        entries, so we do it explicitly: XPENDING (idle > threshold) -> XCLAIM the
-        ones that still exist (return them to be archived/dropped) and XACK the
-        ones that were trimmed away (clear the dangling ref). Returns
-        ``(claimed_bursts, scanned)``. ``stream_key`` selects the ring (defaults to
-        the main burst stream); ``bypass`` tags reclaimed bursts as segment audio.
+        Redis 6.0 has no XAUTOCLAIM and can retain PEL refs to entries trimmed from
+        the ring. XPENDING (idle > threshold) -> XCLAIM returns entries that still
+        exist for archival, and reports missing ids separately. Missing ids MUST NOT
+        be ACKed here: the caller first proves that a durable outbox copy exists.
+
+        Returns ``(claimed_bursts, scanned, trimmed_ids)``. ``stream_key`` selects
+        the ring (defaults to the main burst stream); ``bypass`` tags reclaimed
+        bursts as segment audio.
         """
         assert self._client is not None, "connect() first"
         sk = stream_key or self._cfg.stream_key
         out: list[tuple[bytes, Burst]] = []
+        trimmed_ids: list[bytes] = []
         scanned = 0
-        while scanned < max_total:
+        examined = 0
+        cursor: bytes | str = "-"
+        while examined < max_total:
             # Redis 6.0 has no XPENDING ... IDLE filter — fetch oldest-first and
             # filter on time_since_delivered client-side. XCLAIM's min-idle IS
             # supported in 6.0, so it still protects genuinely in-flight entries.
-            pend = await self._client.xpending_range(
-                sk, self._cfg.group, min="-", max="+", count=1000)
+            page_size = min(1000, max_total - examined)
+            # XPENDING's lower bound is inclusive. On later pages request one
+            # extra row and discard the cursor itself. This works on Redis 6.0
+            # without relying on exclusive-range syntax and, critically, lets us
+            # paginate past unresolved trimmed tombstones that remain in the PEL.
+            request_count = page_size if cursor == "-" else min(1001, page_size + 1)
+            raw = await self._client.xpending_range(
+                sk, self._cfg.group, min=cursor, max="+", count=request_count)
+            pend = raw
+            if cursor != "-":
+                pend = [p for p in raw if p["message_id"] != cursor]
+            pend = pend[:page_size]
             if not pend:
                 break
+            examined += len(pend)
+            cursor = pend[-1]["message_id"]
             old = [p for p in pend if int(p.get("time_since_delivered", 0)) >= min_idle_ms]
-            if not old:
-                break  # remaining pending are live/recent — leave them to the normal path
-            ids = [p["message_id"] for p in old]
-            scanned += len(ids)
-            claimed = await self._client.xclaim(
-                sk, self._cfg.group, self._cfg.consumer, min_idle_ms, ids)
-            existing = set()
-            for msg_id, fields in claimed:
-                # XCLAIM returns (None, None) for entries already trimmed from the
-                # stream — those are the orphans; we clear them by their original
-                # id below. Only real entries have data to archive.
-                if msg_id is None or fields is None:
-                    continue
-                existing.add(msg_id)
-                try:
-                    out.append((msg_id, self._to_burst(
-                        msg_id, fields, bypass_voice=bypass, src_stream=sk)))
-                except Exception:  # malformed entry — clear it
-                    await self._client.xack(sk, self._cfg.group, msg_id)
-            trimmed = [i for i in ids if i not in existing]
-            if trimmed:  # dangling refs to trimmed entries — purge from PEL by original id
-                await self._client.xack(sk, self._cfg.group, *trimmed)
-            if len(old) < len(pend):
-                break  # reached the live boundary (older orphans all handled)
-        return out, scanned
+            if old:
+                ids = [p["message_id"] for p in old]
+                scanned += len(ids)
+                claimed = await self._client.xclaim(
+                    sk, self._cfg.group, self._cfg.consumer, min_idle_ms, ids)
+                existing = set()
+                for msg_id, fields in claimed:
+                    # XCLAIM may omit entries already trimmed from the stream (or
+                    # represent them as an empty pair). Only entries with fields can
+                    # be reconstructed and handed back to the archiver.
+                    if msg_id is None or not fields:
+                        continue
+                    existing.add(msg_id)
+                    try:
+                        out.append((msg_id, self._to_burst(
+                            msg_id, fields, bypass_voice=bypass, src_stream=sk)))
+                    except Exception:  # malformed entry — clear it
+                        await self._client.xack(sk, self._cfg.group, msg_id)
+                trimmed_ids.extend(i for i in ids if i not in existing)
+            if len(raw) < request_count:
+                break
+        return out, scanned, trimmed_ids
 
     async def close(self) -> None:
         if self._client is not None:

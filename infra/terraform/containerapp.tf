@@ -7,7 +7,8 @@
 # NOTE: first apply uses the public placeholder image so the environment stands
 # up. Build + push the real image, then redeploy:
 #   az acr build -r <acr> -t ingest:v1 ../../ingest
-#   terraform apply -var="ingest_image=<acr>.azurecr.us/ingest:v1"
+#   az containerapp update -g <rg> -n drone-audio-ingest \
+#     --image <acr>.azurecr.us/ingest@sha256:<digest>
 
 resource "azurerm_container_app_environment" "env" {
   name                       = "drone-audio-env"

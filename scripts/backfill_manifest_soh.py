@@ -21,6 +21,9 @@ SAFE BY DEFAULT — dry run unless --apply. Idempotent/resumable: a manifest tha
 already has `soh_records` is skipped. --since-days bounds work to the recoverable
 window (default 90, matching the TTL). Requires Storage Blob Data Contributor +
 Cosmos Data Reader for the caller's identity (passwordless DefaultAzureCredential).
+Apply writes use the ETag from the exact downloaded manifest; a concurrent live
+hour commit wins with HTTP 412 and is skipped rather than having its audio pointer
+restored to the older generation.
 
 Usage:
   python scripts/backfill_manifest_soh.py                  # dry run, last 90 days
@@ -53,6 +56,36 @@ def _load(path: pathlib.Path, name: str):
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
+
+
+def _download_manifest(blob_client):
+    """Read one manifest and the ETag for exactly those downloaded bytes."""
+    downloader = blob_client.download_blob()
+    doc = json.loads(downloader.readall())
+    props = getattr(downloader, "properties", None)
+    etag = props.get("etag") if isinstance(props, dict) else getattr(props, "etag", None)
+    if etag is None:
+        # A separate HEAD could observe a newer generation than the bytes above,
+        # pairing an old pointer with a new ETag and defeating the If-Match fence.
+        # Fail closed unless the GET response itself supplies its exact ETag.
+        raise RuntimeError("manifest GET did not return an ETag")
+    return doc, etag
+
+
+def _upload_manifest_if_current(
+    blob_client, doc, *, etag, standard_blob_tier, content_settings,
+):
+    """Publish metadata only if the manifest still matches the downloaded pair."""
+    from azure.core import MatchConditions
+
+    blob_client.upload_blob(
+        json.dumps(doc, indent=2).encode(),
+        overwrite=True,
+        etag=etag,
+        match_condition=MatchConditions.IfNotModified,
+        standard_blob_tier=standard_blob_tier,
+        content_settings=content_settings,
+    )
 
 
 def _read_soh_window(soh, device_id, first_ms, last_ms, cap):
@@ -97,6 +130,7 @@ def main() -> int:
     kit_mod = _load(ROOT / "ingest/src/ingest/soh_history.py", "_ing_soh")
     gov_to_monitor = {gov: bench for bench, gov in kit_mod.KNOWN_KIT.items()}  # station -> monitor
 
+    from azure.core.exceptions import ResourceModifiedError
     from azure.cosmos import CosmosClient
     from azure.identity import DefaultAzureCredential
     from azure.storage.blob import BlobServiceClient, ContentSettings, StandardBlobTier
@@ -121,18 +155,18 @@ def main() -> int:
     print(f"[{mode}] backfill SoH into manifests under {args.prefix} "
           f"(hours within {args.since_days}d; TTL-bounded)")
 
-    seen = touched = embedded = already = old = recent = no_soh = 0
+    seen = touched = embedded = already = old = recent = no_soh = conflicts = 0
     # per station: [manifests_in_window, manifests_that_got_soh]
     per_station = defaultdict(lambda: [0, 0])
     for b in blob.list_blobs(name_starts_with=args.prefix):
         if not b.name.endswith(".manifest.json"):
             continue
         seen += 1
-        if args.limit and (touched + already + old + recent + no_soh) >= args.limit:
+        if args.limit and (touched + already + old + recent + no_soh + conflicts) >= args.limit:
             break
         bc = blob.get_blob_client(b.name)
         try:
-            doc = json.loads(bc.download_blob().readall())
+            doc, manifest_etag = _download_manifest(bc)
         except Exception as e:  # noqa: BLE001
             print(f"  read failed {b.name}: {e}")
             continue
@@ -159,20 +193,31 @@ def main() -> int:
         if not recs:
             no_soh += 1
             continue
-        per_station[dev][1] += 1
         attach_soh(doc, recs)
+        if args.apply:
+            try:
+                _upload_manifest_if_current(
+                    bc, doc, etag=manifest_etag,
+                    standard_blob_tier=StandardBlobTier.COOL,
+                    content_settings=_json_ct,
+                )
+            except ResourceModifiedError:
+                # A live late-burst commit won the race. Never restore the older
+                # audio pointer; a later backfill run can enrich the new manifest.
+                conflicts += 1
+                print(f"  changed concurrently; skipped {b.name}")
+                continue
+        per_station[dev][1] += 1
         embedded += len(recs)
         touched += 1
-        if args.apply:
-            bc.upload_blob(json.dumps(doc, indent=2).encode(), overwrite=True,
-                           standard_blob_tier=StandardBlobTier.COOL, content_settings=_json_ct)
         if touched % 200 == 0:
             print(f"  … {touched} manifests backfilled ({embedded} records)")
 
     verb = "backfilled" if args.apply else "would backfill"
     print(f"\nscanned {seen} manifests: {verb} {touched} ({embedded} SoH records), "
           f"already-had {already}, out-of-window(>{args.since_days}d) {old}, "
-          f"skipped-recent {recent}, no-SoH-found {no_soh}")
+          f"skipped-recent {recent}, concurrent-change {conflicts}, "
+          f"no-SoH-found {no_soh}")
 
     # Stations for which metadata was MISSING: had in-window manifests but 0 of them
     # could be given SoH (no self-report and no recoverable monitor SoH).
