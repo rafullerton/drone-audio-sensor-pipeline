@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import blob_finalizer.worker as worker_module
 from archiver.blobstore import ArchivedRevisionRehydrating
 from blob_finalizer.config import SourceConfig
 from blob_finalizer.finalizer import SourceClockInvalid
@@ -23,6 +24,11 @@ from blob_finalizer.worker import (
     SourceBinding,
     SourceRoute,
     WorkerOutcome,
+    _publisher,
+    _queue_client,
+    _recovery_store,
+    _source_bindings,
+    _storage_auth,
     _consumer_headroom_rules,
     parse_worker_job,
 )
@@ -243,6 +249,332 @@ def test_active_consumer_headroom_topology_rejects_duplicate_group(
 
     with pytest.raises(RuntimeConfigurationError, match="duplicate"):
         _consumer_headroom_rules()
+
+
+def _account_key_connection_string(account: str) -> str:
+    return (
+        "DefaultEndpointsProtocol=https;"
+        f"AccountName={account};"
+        "AccountKey=dGVzdC1hY2NvdW50LWtleQ==;"
+        "EndpointSuffix=core.windows.net"
+    )
+
+
+def _account_key_runtime_env(monkeypatch) -> dict[str, str]:
+    connections = {
+        "queue": _account_key_connection_string("queueaccount"),
+        "source": _account_key_connection_string("govaccount"),
+        "recovery": _account_key_connection_string("recoveryaccount"),
+        "archive": _account_key_connection_string("archiveaccount"),
+    }
+    monkeypatch.setenv("FINALIZER_STORAGE_AUTH_MODE", "account_key")
+    monkeypatch.setenv("FINALIZER_QUEUE_CONNECTION_STRING", connections["queue"])
+    monkeypatch.setenv(
+        "FINALIZER_SOURCE_CONNECTION_STRINGS_JSON",
+        json.dumps({"gov-primary": connections["source"]}),
+    )
+    monkeypatch.setenv(
+        "FINALIZER_RECOVERY_CONNECTION_STRING", connections["recovery"]
+    )
+    monkeypatch.setenv("ARCHIVER_BLOB_CONNECTION_STRING", connections["archive"])
+    monkeypatch.setenv("ARCHIVER_BLOB_ACCOUNT_URL", "https://identity.invalid")
+    monkeypatch.setenv("FINALIZER_QUEUE_NAME", "finalizer-jobs")
+    monkeypatch.setenv("FINALIZER_RECOVERY_CONTAINER", "raw-recovery")
+    monkeypatch.setenv("FINALIZER_QUARANTINE_CONTAINER", "raw-quarantine")
+    monkeypatch.setenv(
+        "FINALIZER_SOURCE_CONFIG_JSON",
+        json.dumps(
+            {
+                "gov-primary": {
+                    "account_name": "govaccount",
+                    "account_url": "https://govaccount.blob.core.windows.net/",
+                    "container": "landing",
+                    "generation_protection": "write_once",
+                }
+            }
+        ),
+    )
+    return connections
+
+
+def _managed_identity_runtime_env(monkeypatch) -> None:
+    _account_key_runtime_env(monkeypatch)
+    monkeypatch.setenv("FINALIZER_STORAGE_AUTH_MODE", "managed_identity")
+    monkeypatch.delenv("FINALIZER_QUEUE_CONNECTION_STRING")
+    monkeypatch.setenv("FINALIZER_SOURCE_CONNECTION_STRINGS_JSON", "{}")
+    monkeypatch.delenv("FINALIZER_RECOVERY_CONNECTION_STRING")
+    monkeypatch.delenv("ARCHIVER_BLOB_CONNECTION_STRING")
+    monkeypatch.setenv(
+        "FINALIZER_QUEUE_ACCOUNT_URL",
+        "https://queueaccount.queue.core.windows.net/",
+    )
+    monkeypatch.setenv(
+        "FINALIZER_RECOVERY_ACCOUNT_URL",
+        "https://recoveryaccount.blob.core.windows.net/",
+    )
+    monkeypatch.setenv(
+        "ARCHIVER_BLOB_ACCOUNT_URL",
+        "https://archiveaccount.blob.core.windows.net/",
+    )
+
+
+def _active_config() -> FinalizerConfig:
+    return FinalizerConfig(
+        mode=FinalizerMode.ACTIVE,
+        source_allowlist=("gov-primary",),
+        archive_hole_window_seconds=3600,
+        archive_non_owa_hole_window_seconds=3600,
+    )
+
+
+@pytest.mark.parametrize(
+    "mode", [None, "default_azure_credential", "connection_string"]
+)
+def test_enabled_storage_auth_requires_explicit_supported_mode(monkeypatch, mode):
+    _account_key_runtime_env(monkeypatch)
+    if mode is None:
+        monkeypatch.delenv("FINALIZER_STORAGE_AUTH_MODE")
+    else:
+        monkeypatch.setenv("FINALIZER_STORAGE_AUTH_MODE", mode)
+
+    with pytest.raises(
+        RuntimeConfigurationError, match="account_key or managed_identity"
+    ):
+        _storage_auth(_active_config())
+
+
+def test_account_key_storage_rejects_sas_without_exposing_secret(monkeypatch, caplog):
+    _account_key_runtime_env(monkeypatch)
+    secret = "sv=2026-01-01&sig=DO-NOT-EXPOSE"
+    monkeypatch.setenv(
+        "FINALIZER_QUEUE_CONNECTION_STRING",
+        "DefaultEndpointsProtocol=https;AccountName=queueaccount;"
+        f"SharedAccessSignature={secret}",
+    )
+
+    with pytest.raises(RuntimeConfigurationError) as raised:
+        _storage_auth(_active_config())
+
+    assert secret not in str(raised.value)
+    assert secret not in repr(raised.value)
+    assert secret not in caplog.text
+
+
+def test_account_key_storage_requires_exact_allowlisted_source_credentials(
+    monkeypatch,
+):
+    connections = _account_key_runtime_env(monkeypatch)
+    monkeypatch.setenv(
+        "FINALIZER_SOURCE_CONNECTION_STRINGS_JSON",
+        json.dumps({"unexpected": connections["source"]}),
+    )
+
+    with pytest.raises(RuntimeConfigurationError, match="missing.*gov-primary"):
+        _storage_auth(_active_config())
+
+    monkeypatch.setenv(
+        "FINALIZER_SOURCE_CONNECTION_STRINGS_JSON",
+        json.dumps(
+            {
+                "gov-primary": connections["source"],
+                "unexpected": connections["source"],
+            }
+        ),
+    )
+    with pytest.raises(RuntimeConfigurationError, match="non-allowlisted"):
+        _storage_auth(_active_config())
+
+
+def test_account_key_storage_wires_queue_source_recovery_and_archive(
+    monkeypatch,
+):
+    connections = _account_key_runtime_env(monkeypatch)
+    config = _active_config()
+
+    class FakeQueueClient:
+        calls = []
+
+        @classmethod
+        def from_connection_string(cls, connection_string, *, queue_name):
+            cls.calls.append((connection_string, queue_name))
+            return ("queue", queue_name)
+
+    class FakeBlobServiceClient:
+        calls = []
+
+        def __init__(self, connection_string):
+            self.connection_string = connection_string
+
+        @classmethod
+        def from_connection_string(cls, connection_string):
+            cls.calls.append(connection_string)
+            return cls(connection_string)
+
+        def get_container_client(self, name):
+            return (self.connection_string, name)
+
+    captured = {}
+
+    class FakeBlobStore:
+        def __init__(self, archive_config):
+            captured["archive_connection_string"] = (
+                archive_config.blob.connection_string
+            )
+            captured["archive_account_url"] = archive_config.blob.account_url
+
+        def connect(self):
+            captured["blob_connected"] = True
+
+    class FakeCatalog:
+        def __init__(self, _archive_config):
+            pass
+
+        def connect(self):
+            captured["catalog_connected"] = True
+
+    class FakePublisher:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+    monkeypatch.setattr("azure.storage.queue.QueueClient", FakeQueueClient)
+    monkeypatch.setattr("azure.storage.blob.BlobServiceClient", FakeBlobServiceClient)
+    monkeypatch.setattr(worker_module, "BlobStore", FakeBlobStore)
+    monkeypatch.setattr(worker_module, "AudioCatalog", FakeCatalog)
+    monkeypatch.setattr(worker_module, "ArchivePublisher", FakePublisher)
+
+    storage = _storage_auth(config)
+    queue = _queue_client(storage, None)
+    sources = _source_bindings(config, storage, None)
+    recovery = _recovery_store(storage, None)
+    publisher, catalog = _publisher(config.mode, SourceConfig(), storage)
+
+    assert repr(storage) == "_StorageAuth(mode='account_key')"
+    assert queue == ("queue", "finalizer-jobs")
+    assert FakeQueueClient.calls == [
+        (connections["queue"], "finalizer-jobs")
+    ]
+    assert FakeBlobServiceClient.calls == [
+        connections["source"],
+        connections["recovery"],
+    ]
+    assert sources["gov-primary"].container_client == (
+        connections["source"],
+        "landing",
+    )
+    assert recovery._recovery == (connections["recovery"], "raw-recovery")
+    assert recovery._quarantine == (
+        connections["recovery"],
+        "raw-quarantine",
+    )
+    assert captured == {
+        "archive_connection_string": connections["archive"],
+        "archive_account_url": "",
+        "blob_connected": True,
+        "catalog_connected": True,
+    }
+    assert isinstance(publisher, FakePublisher)
+    assert isinstance(catalog, FakeCatalog)
+
+
+def test_managed_identity_storage_rejects_injected_account_keys_without_leak(
+    monkeypatch, caplog
+):
+    _managed_identity_runtime_env(monkeypatch)
+    secret = _account_key_connection_string("unexpectedkey")
+    monkeypatch.setenv("ARCHIVER_BLOB_CONNECTION_STRING", secret)
+
+    with pytest.raises(RuntimeConfigurationError) as raised:
+        _storage_auth(_active_config())
+
+    assert "forbids account-key settings" in str(raised.value)
+    assert secret not in str(raised.value)
+    assert secret not in repr(raised.value)
+    assert secret not in caplog.text
+
+
+def test_explicit_managed_identity_storage_wires_only_credentialed_urls(
+    monkeypatch,
+):
+    _managed_identity_runtime_env(monkeypatch)
+    config = _active_config()
+    credential = object()
+    captured = {"blob_calls": []}
+
+    class FakeQueueClient:
+        def __init__(self, *, account_url, queue_name, credential):
+            captured["queue"] = (account_url, queue_name, credential)
+
+        @classmethod
+        def from_connection_string(cls, *_args, **_kwargs):
+            raise AssertionError("managed identity must not use a connection string")
+
+    class FakeBlobServiceClient:
+        def __init__(self, *, account_url, credential):
+            captured["blob_calls"].append((account_url, credential))
+            self.account_url = account_url
+
+        @classmethod
+        def from_connection_string(cls, *_args, **_kwargs):
+            raise AssertionError("managed identity must not use a connection string")
+
+        def get_container_client(self, name):
+            return (self.account_url, name)
+
+    class FakeBlobStore:
+        def __init__(self, archive_config):
+            captured["archive"] = (
+                archive_config.blob.connection_string,
+                archive_config.blob.account_url,
+            )
+
+        def connect(self):
+            pass
+
+    class FakeCatalog:
+        def __init__(self, _archive_config):
+            pass
+
+        def connect(self):
+            pass
+
+    class FakePublisher:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+    monkeypatch.setattr("azure.storage.queue.QueueClient", FakeQueueClient)
+    monkeypatch.setattr("azure.storage.blob.BlobServiceClient", FakeBlobServiceClient)
+    monkeypatch.setattr(worker_module, "BlobStore", FakeBlobStore)
+    monkeypatch.setattr(worker_module, "AudioCatalog", FakeCatalog)
+    monkeypatch.setattr(worker_module, "ArchivePublisher", FakePublisher)
+
+    storage = _storage_auth(config)
+    _queue_client(storage, credential)
+    sources = _source_bindings(config, storage, credential)
+    recovery = _recovery_store(storage, credential)
+    _publisher(config.mode, SourceConfig(), storage)
+
+    assert repr(storage) == "_StorageAuth(mode='managed_identity')"
+    assert captured["queue"] == (
+        "https://queueaccount.queue.core.windows.net/",
+        "finalizer-jobs",
+        credential,
+    )
+    assert captured["blob_calls"] == [
+        ("https://govaccount.blob.core.windows.net/", credential),
+        ("https://recoveryaccount.blob.core.windows.net/", credential),
+    ]
+    assert sources["gov-primary"].container_client == (
+        "https://govaccount.blob.core.windows.net/",
+        "landing",
+    )
+    assert recovery._recovery == (
+        "https://recoveryaccount.blob.core.windows.net/",
+        "raw-recovery",
+    )
+    assert captured["archive"] == (
+        "",
+        "https://archiveaccount.blob.core.windows.net/",
+    )
 
 
 def test_worker_config_loads_explicit_source_reconciliation_bounds(monkeypatch):

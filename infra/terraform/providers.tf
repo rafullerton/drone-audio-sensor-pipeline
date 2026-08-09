@@ -18,9 +18,10 @@ terraform {
 provider "azurerm" {
   features {
     storage {
-      # Recovery storage disables Shared Key authorization. All containers in
-      # this root use ARM IDs and no account config uses queue_properties or
-      # static_website, so suppress AzureRM's legacy key-auth data-plane probe.
+      # All containers in this root use ARM IDs and no account config uses
+      # queue_properties or static_website, so suppress AzureRM's legacy
+      # provider-side data-plane probe. Account-key runtime secrets are read
+      # from ARM and injected into Container Apps independently of this switch.
       data_plane_available = false
     }
   }

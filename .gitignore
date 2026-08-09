@@ -8,6 +8,7 @@ __pycache__/
 ground_truth.jsonl
 *.tfstate
 *.tfstate.*
+*.tfplan
 .terraform/
 .terraform.lock.hcl
 terraform.tfvars
