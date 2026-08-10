@@ -1749,10 +1749,11 @@ def _worker_lanes() -> int:
     twice. Separate instances keep every existing invariant — one in-flight job
     per Worker, one owner per Worker, unchanged visibility and claim handling.
 
-    Defaults to 1, i.e. exactly today's behaviour, so enabling concurrency is a
-    deliberate configuration step rather than a side effect of deploying.
+    Defaults to 8, matching the deployed production configuration. Lanes past
+    FINALIZER_LIVE_LANES are archive-only, so the added lanes drain the backlog
+    without queueing behind the global live-admission token bucket.
     """
-    raw = os.environ.get("FINALIZER_WORKER_CONCURRENCY", "1").strip() or "1"
+    raw = os.environ.get("FINALIZER_WORKER_CONCURRENCY", "8").strip() or "8"
     try:
         lanes = int(raw)
     except ValueError:
@@ -1779,9 +1780,10 @@ def _live_lanes(lanes: int) -> int:
 
     Keeping live on a bounded subset preserves the exact single-lane live
     behaviour while letting the remaining lanes scale the backlog freely.
-    Defaults to 1, matching the pre-concurrency live footprint per replica.
+    Defaults to 2, matching the deployed production configuration: two live
+    lanes per replica against FINALIZER_REDIS_RATE_PER_SECOND=25.
     """
-    raw = os.environ.get("FINALIZER_LIVE_LANES", "1").strip() or "1"
+    raw = os.environ.get("FINALIZER_LIVE_LANES", "2").strip() or "2"
     try:
         live = int(raw)
     except ValueError:
