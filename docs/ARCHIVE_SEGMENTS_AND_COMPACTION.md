@@ -1,12 +1,18 @@
 # Archive segments and compaction
 
-Status: **proposed**. Written 2026-08-10 after measuring the gov archive path in
-production. Nothing here is implemented yet.
+Status: **decisions settled 2026-08-10**; compactor implemented, wiring pending.
+Written after measuring the gov archive path in production.
 
 ## Summary
 
 Split the live detection path from durable archival, write archive audio as
-append-only segments, and compact each window once at its boundary.
+append-only segments, and treat compaction as optional cleanup.
+
+**The governing principle: a written segment IS the archive.** Once a segment is
+written the queue message may be acked and the landing ZIP deleted. Compaction
+merges segments into one object per window for read efficiency and storage cost;
+nothing depends on it for correctness, so it can be changed, deferred, or run on
+any cadence.
 
 This removes a hard failure mode — detections silently stop when archiving gets
 expensive — and reduces archive write amplification from a measured **90x**
@@ -76,10 +82,11 @@ keeps filling, so nothing looks broken.
 ## Proposed design
 
 ```
-live path      decode -> admit to Redis -> ack            (~2-3s, no lease)
-archive path   decode -> append segment blob              (~1 small PUT)
-compaction     at window boundary + grace: read segments,
-               merge once, write canonical window, delete segments
+live path      decode -> admit to Redis                   (~2-3s, no lease)
+archive path   decode -> append segment blob -> catalog row
+               -> ACK + landing ZIP deletable             (data is now safe)
+compaction     whenever: merge segments, repoint catalog,
+               delete segments                            (pure cleanup)
 ```
 
 ### Why this is the right shape
@@ -96,50 +103,61 @@ There is precedent in this repo: `archiver/blobstore.py::write_outbox` /
 `delete_outbox` is the same durable-segment pattern, live on both archivers
 since 2026-08-08. The gov path never adopted it.
 
-## Decisions required
+## Decisions (resolved 2026-08-10)
 
-### D1. When may the queue message be acked?
+The governing principle: **a written segment IS the archive.** Compaction is a
+cleanup and read-efficiency step, not part of the durability lifecycle. It can be
+changed, deferred, or run on any cadence without affecting correctness.
 
-Today `_ACKABLE_STATES = {raw_archived, raw_deleted}` — a message is held until
-the audio is archived *and* the raw source is copied to raw-recovery.
+### D1. When may the queue message be acked, and the landing ZIP deleted?
 
-**Proposal:** ack once the segment is durably written, with a new ledger state
-between `decoding` and `archive_committed`. This is safe specifically because
-**the landing blob is retained until `raw_archived`**, so a crash before
-compaction loses nothing: the reconciler re-lists the container and re-enqueues.
+**Resolved: as soon as the segment is written.** Both the ack and the landing
+delete are permitted at that point.
 
-This is a real invariant change and must be deliberate. The alternative — hold
-the message until compaction — is not viable: `FINALIZER_QUEUE_VISIBILITY_S` is
-900, exactly one window, so a worker would race its own redelivery.
+This holds because everything the ZIP carries beyond audio is already durable
+before any archive work begins:
 
-### D2. What do readers see mid-window?
+```
+668  initialize_work           work plan persisted
+673  record_source_metadata    the ZIP's metadata JSON persisted
+676  _write_soh                SoH heartbeats persisted
+696  iter_intervals            audio decoded
+740+ _publish_work             archive commit
+```
 
-`audio_catalog` currently points at one blob per window. Between segment writes
-and compaction a window is N objects.
+So once the audio bytes are a segment blob, the ZIP has nothing left to
+contribute and is disposable. Nothing waits on compaction.
 
-**Proposal:** the catalog row is written at compaction, and the in-progress
-window is served from segments by readers that opt in. Affects QST,
-`/availability`, and `repos/flyby_audio.py`. Simplest correct version: readers
-see a window only once compacted, and the newest window lags by the grace
-period. Needs sign-off because it changes freshness for the admin UI.
+### D2. What do readers see before compaction?
 
-### D3. Late arrivals and re-compaction
+**Resolved: the catalog row is written at segment time, not at compaction.**
 
-The window boundary is not the end of arrivals. SH010 and EJ0B8 hours kept
-growing for hours after their nominal close, which is why the earlier gap
-analysis kept finding "partial" hours that later filled in.
+Discoverability must not depend on an optional step. Compaction later updates the
+row to point at the merged object and deletes the segments. A stalled compactor
+is then purely a cost and read-efficiency problem -- more objects, more storage --
+never a data or visibility problem.
 
-**Proposal:** compact at `window_end + grace`, and make compaction
-**re-runnable** — if segments appear after a compaction, the next pass merges
-them into the existing canonical object. Compaction must therefore be
-idempotent, and it must not assume it is the first to run for a window.
+### D3. Late arrivals
+
+**Dissolved.** Late data is simply more segments. Compaction merges whatever
+exists whenever it runs, and `publish_hour` merges rather than replaces, so a
+segment landing after a compaction is picked up by the next pass. No boundary is
+load-bearing for correctness; the grace period is now only an efficiency knob
+that avoids compacting a window that is still filling.
 
 ### D4. Compactor ownership and failure
 
-**Proposal:** the compactor takes a per-window lease (contention is now once per
-window, not once per burst), and always **compacts then deletes** — never
-delete-then-compact. A crash mid-compaction leaves the segments intact and the
-next pass repeats the work harmlessly.
+**Unchanged.** A per-window lease (contention is once per window now, not once
+per burst), and always **compact then delete** -- never the reverse. A crash
+mid-compaction leaves segments intact and the next pass repeats the work
+harmlessly.
+
+### Raw-recovery
+
+Retained. Reads of raw-recovery within ~8 hours of arrival are rare outside QST,
+so its access pattern is cold and it should be tiered accordingly rather than
+held hot. It is no longer load-bearing for the delete decision -- the segment is
+-- but it remains the copy of the original bytes.
 
 ## What this does not fix
 
