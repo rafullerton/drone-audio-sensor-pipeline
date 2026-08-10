@@ -32,10 +32,53 @@
      `table.cov td` rule above is specificity (0,1,2) and beat a bare `td.cN`
      (0,1,1). Inline styles outrank every selector, so that trap cannot recur. */
   table.cov td.hit { cursor:help; }
+  table.cov td { position:relative; }
+
+  /* NOW. The cell holding the current UTC hour carries a bright hairline at the
+     elapsed fraction, so "the archive stops here" is legible against "the clock
+     stops here". Hours after now are hatched, NOT empty — an hour that has not
+     happened cannot be an outage, and painting it like one trains the eye to
+     ignore the only column that would show a live stall. Page meta-refreshes
+     every REFRESH_SECONDS (30s default), so this tracks without JS. */
+  table.cov td.now::after { content:""; position:absolute; top:-2px; bottom:-2px;
+      left:var(--now, 0%); width:2px; background:#e8eef2; box-shadow:0 0 4px #e8eef2; }
+  table.cov td.now { outline:1px solid #6b7b8a; }
+  table.cov td.future { background:repeating-linear-gradient(135deg,
+      #161c23 0 3px, #1d242c 3px 6px); }
+  table.cov th.now { color:var(--text); font-weight:700; }
+
+  /* Own modifier names: the stylesheet's bare `.ok` is a success BANNER (its own
+     padding, border and background) while `.warn`/`.bad` are colour-only, so
+     reusing the state word would give the healthy case a box the unhealthy ones
+     never get — the opposite of a traffic light. */
+  .lag { text-align:right; padding:8px 12px; border-radius:6px;
+      border:1px solid var(--line); background:var(--panel); }
+  .lag b { font-size:22px; font-weight:700; display:block; }
+  .lag small { font-size:11px; color:var(--muted); letter-spacing:1.2px; display:block; }
+  .lag--ok { border-color:var(--green);
+      background:color-mix(in srgb, var(--green) 14%, var(--panel)); }
+  .lag--ok b { color:#81c784; }
+  .lag--warn { border-color:var(--yellow);
+      background:color-mix(in srgb, var(--yellow) 12%, var(--panel)); }
+  .lag--warn b { color:var(--yellow); }
+  .lag--bad { border-color:var(--red);
+      background:color-mix(in srgb, var(--red) 16%, var(--panel)); }
+  .lag--bad b { color:#ff8a80; }
+
   .cov-legend { display:flex; gap:18px; align-items:center; margin-top:12px;
-      font-size:11px; color:var(--muted); letter-spacing:1px; }
+      font-size:11px; color:var(--muted); letter-spacing:1px; flex-wrap:wrap; }
   .cov-legend i { display:inline-block; width:13px; height:13px; border-radius:3px;
       vertical-align:-2px; margin-right:3px; }
+
+  /* Hover card. Replaces the native `title`, which needs a ~1s dwell and drops
+     the tooltip wherever the OS likes — on a 26px cell that is easy to miss
+     entirely. Same server-rendered text, shown instantly and monospaced so the
+     per-slot inventory lines up. */
+  #covtip { position:fixed; z-index:60; display:none; pointer-events:none;
+      max-width:min(420px, 90vw); background:#0d1218; color:var(--text);
+      border:1px solid var(--line); border-radius:7px; padding:9px 11px;
+      box-shadow:0 6px 22px rgba(0,0,0,.55); font-size:11.5px; line-height:1.55;
+      font-family:ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre; }
 </style>
 {% endblock %}
 {% block content %}
@@ -104,12 +147,24 @@
         {% if grid.site %} · {{ grid.site }}{% endif %}
       </p>
     </div>
-    <div style="text-align:right">
-      <div class="cov-pct"><small>COVERED</small>{{ grid.covered_pct }}%</div>
-      <p class="hint" style="margin:4px 0 0">
-        {{ (grid.total_sec / 3600) | round(1) }} h of {{ (grid.span_sec / 3600) | int }} h
-        {% if grid.last %}<br>latest {{ grid.last }}Z{% endif %}
-      </p>
+    <div style="display:flex; gap:26px; align-items:flex-start">
+      {% if grid.lag_state != 'none' %}
+      <div class="lag lag--{{ grid.lag_state }}">
+        <small>BEHIND NOW</small><b>{{ grid.lag_text }}</b>
+        <p class="hint" style="margin:2px 0 0; text-align:right">
+          latest {{ grid.latest_utc }}Z<br>
+          now {{ grid.now_utc }}Z<br>
+          <span class="muted">{{ grid.window_min }}-min windows · healthy &lt; {{ (grid.lag_ok_sec / 60) | int }}m</span>
+        </p>
+      </div>
+      {% endif %}
+      <div style="text-align:right">
+        <div class="cov-pct"><small>COVERED</small>{{ grid.covered_pct }}%</div>
+        <p class="hint" style="margin:4px 0 0">
+          {{ (grid.total_sec / 3600) | round(1) }} h of {{ (grid.span_sec / 3600) | round(1) }} h elapsed
+          {% if grid.last %}<br>latest window {{ grid.last }}Z{% endif %}
+        </p>
+      </div>
     </div>
   </div>
 
@@ -117,7 +172,7 @@
     <table class="cov">
       <thead>
         <tr><th class="d">UTC Date</th>
-        {% for h in range(24) %}<th>{{ '%02d' % h }}</th>{% endfor %}</tr>
+        {% for h in range(24) %}<th class="{{ 'now' if h == grid.now_hour else '' }}">{{ '%02d' % h }}</th>{% endfor %}</tr>
       </thead>
       <tbody>
         {% for date in grid.dates %}
@@ -126,22 +181,27 @@
           <th class="d">{{ date }}</th>
           {% for h in range(24) %}
             {% set cell = row.get(h) %}
-            {% if cell %}
-              {# Bar WIDTH = fraction of the hour present; SEGMENTS = the per-tier
-                 split. Inline style so no stylesheet rule can out-specify it. #}
-              <td class="hit" style="background:{{ cell.css }}" title="{{ cell.tip }}"></td>
-            {% else %}
-              <td></td>
-            {% endif %}
+            {# Relative to now: the hour in progress gets the marker, anything
+               after it is "not yet" rather than a gap. #}
+            {% set is_now = date == grid.now_date and h == grid.now_hour %}
+            {% set is_future = date > grid.now_date or (date == grid.now_date and h > grid.now_hour) %}
+            {% set klass = ('hit ' if cell else '') ~ ('now' if is_now else ('future' if is_future else '')) %}
+            {# Bar WIDTH = fraction of the hour present; SEGMENTS = the per-tier
+               split. Inline style so no stylesheet rule can out-specify it. #}
+            <td class="{{ klass | trim }}" data-date="{{ date }}" data-h="{{ h }}"
+                {%- if is_now %} style="--now:{{ grid.now_pct }}%{% if cell %};background:{{ cell.css }}{% endif %}"
+                {%- elif cell %} style="background:{{ cell.css }}"{% endif %}
+                {%- if cell %} data-tip="{{ cell.tip }}"{% endif %}></td>
           {% endfor %}
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  <div id="covtip" role="tooltip"></div>
 
   <div class="cov-legend">
-    <span>TIER
+    <span>TEMPERATURE
       <i style="background:#f9a825"></i>Hot
       <i style="background:#4fa3d1"></i>Cool
       <i style="background:#3b6ea8"></i>Cold
@@ -152,13 +212,66 @@
       <i style="background:#f9a825"></i>
       = share of the hour present</span>
     <span><i style="background:#161c23"></i>no audio</span>
+    <span><i style="background:repeating-linear-gradient(135deg,#161c23 0 3px,#1d242c 3px 6px)"></i>not yet</span>
+    <span><i style="background:linear-gradient(90deg,#161c23 0 5px,#e8eef2 5px 7px,#161c23 7px 13px);box-shadow:0 0 0 1px #6b7b8a"></i>now</span>
   </div>
   {% if grid.tier_totals %}
   <p class="hint" style="margin-top:8px">Across this window:
     {% for t, s in grid.tier_totals | dictsort %}<strong>{{ t }}</strong> {{ (s / 3600) | round(1) }} h{{ '' if loop.last else ' · ' }}{% endfor %}
-    — hover any cell for the exact 15-minute windows, their tier, size, and what is missing.</p>
+    — hover any cell for its clock range, temperature, the exact 15-minute windows,
+    their size, and what is missing.</p>
   {% endif %}
 </section>
+
+<script>
+// Hover card for the coverage grid. Cells WITH audio carry a server-rendered
+// `data-tip` (the full per-window inventory); empty cells get a one-liner built
+// here from the cell's own date/hour, so every block in the grid answers "what
+// hour is this, and what is in it?" — building 8,760 empty-cell strings server
+// side for a 365-day range would be pure payload.
+(function () {
+  var tip = document.getElementById('covtip');
+  var wrap = document.querySelector('.cov-wrap');
+  if (!tip || !wrap) return;
+  var pad = 14;
+
+  function hourRange(h) {
+    return ('0' + h).slice(-2) + ':00–' + ('0' + ((h + 1) % 24)).slice(-2) + ':00 UTC';
+  }
+  function text(td) {
+    var t = td.getAttribute('data-tip');
+    if (t) return t;
+    var head = td.getAttribute('data-date') + ' ' + hourRange(+td.getAttribute('data-h'));
+    if (td.classList.contains('future')) return head + '\nNot yet — this hour has not happened.';
+    if (td.classList.contains('now')) return head + '\nHour in progress — nothing archived yet.';
+    return head + '\nNo audio archived for this hour.';
+  }
+  function place(e) {
+    var r = tip.getBoundingClientRect();
+    var x = e.clientX + pad, y = e.clientY + pad;
+    if (x + r.width > window.innerWidth - 8) x = e.clientX - r.width - pad;
+    if (y + r.height > window.innerHeight - 8) y = e.clientY - r.height - pad;
+    tip.style.left = Math.max(8, x) + 'px';
+    tip.style.top = Math.max(8, y) + 'px';
+  }
+  wrap.addEventListener('mouseover', function (e) {
+    var td = e.target.closest('td[data-date]');
+    if (!td) return;
+    tip.textContent = text(td);
+    tip.style.display = 'block';
+    place(e);
+  });
+  wrap.addEventListener('mousemove', function (e) {
+    if (tip.style.display === 'block') place(e);
+  });
+  wrap.addEventListener('mouseout', function (e) {
+    if (!e.relatedTarget || !e.relatedTarget.closest('td[data-date]')) tip.style.display = 'none';
+  });
+  // The page meta-refreshes, but a scroll should not leave a card floating over
+  // an unrelated cell.
+  wrap.addEventListener('scroll', function () { tip.style.display = 'none'; });
+})();
+</script>
 
 {% elif mode == 'sensor' %}
 <section class="panel"><p class="muted">Pick a sensor to see its hourly coverage.</p></section>

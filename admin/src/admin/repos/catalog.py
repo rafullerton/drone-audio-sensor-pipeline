@@ -24,6 +24,15 @@ log = logging.getLogger("admin.catalog")
 # fully online, and the grid must not imply otherwise.
 _TIER_RANK = {"Hot": 0, "Cool": 1, "Cold": 2, "Archive": 3}
 
+# A window is archived only after it closes, and the flush + upload + catalog
+# upsert take a while after that. So the newest audio is ALWAYS at least one
+# window plus this grace old, on a perfectly healthy sensor. It is the floor
+# under both the "pending vs MISSING" call and the lag colour.
+_FLUSH_GRACE_MIN = 15
+
+# "This hour ended long ago" — the default for every cell that is not near now.
+_LONG_PAST = 10 ** 6
+
 
 def split_hour(hour: str) -> tuple[str, int] | None:
     """``"YYYY/MM/DD/HH"`` or ``"YYYY/MM/DD/HH-MMSS"`` -> ``("YYYY-MM-DD", HH)``.
@@ -107,26 +116,85 @@ def _cell_css(windows: list[dict]) -> str:
     return f"linear-gradient(90deg,{','.join(stops)})"
 
 
-def _cell_tip(date: str, hh: int, cell: dict) -> str:
+def _dur(sec: int) -> str:
+    """Compact age for the lag readout: ``45s`` / ``23m`` / ``2h 05m`` / ``3d 4h``."""
+    sec = max(0, int(sec))
+    if sec < 60:
+        return f"{sec}s"
+    if sec < 3600:
+        return f"{sec // 60}m"
+    if sec < 86400:
+        return f"{sec // 3600}h {sec % 3600 // 60:02d}m"
+    return f"{sec // 86400}d {sec % 86400 // 3600}h"
+
+
+def _cell_tip(date: str, hh: int, cell: dict, elapsed_min: int = _LONG_PAST,
+              grace_min: int = _FLUSH_GRACE_MIN) -> str:
     """Exactly what is available in this hour, and what is not: total, per-tier
-    split, then one line per 15-minute slot with its size and tier (or MISSING)."""
+    split, then one line per 15-minute slot with its size and tier.
+
+    ``elapsed_min`` is minutes since this hour STARTED, measured against the real
+    clock and deliberately allowed past 60 — the freshest slots of the hour that
+    just ended are as provisional as the ones in the hour running now, and an
+    hour boundary must not flip them to an outage. It splits an absent slot three
+    ways instead of calling all of them MISSING:
+
+    ``not yet``   the slot has not closed — there is nothing to archive yet.
+    ``pending``   it closed within the last ``grace_min``, so the archiver may
+                  still be flushing it. Not an outage, not yet proof of one.
+    ``MISSING``   it closed, the grace passed, and no window landed.
+
+    Without that split the hour in progress always renders as a fresh 75% gap,
+    and an operator learns to discount the one column where a live stall would
+    actually show up first.
+    """
     sec = cell["sec"]
-    lines = [f"{date} {hh:02d}:00–{(hh + 1) % 24:02d}:00 UTC",
-             f"Coverage: {sec // 60}m of 60m ({100 * sec / 3600:.0f}%)"]
+    in_progress = elapsed_min < 60
+    lines = [f"{date} {hh:02d}:00–{(hh + 1) % 24:02d}:00 UTC"]
     split = " · ".join(f"{t} {s // 60}m" for t, s in sorted(cell["tiers"].items())
                        if s > 0)
-    lines.append(f"Tier: {split or '—'}")
     got = {w["mm"]: w for w in cell["windows"]}
     slots = sorted(got) if any(mm % 15 for mm in got) else [0, 15, 30, 45]
     if len(got) == 1 and 0 in got and got[0]["sec"] > 900:
         slots = [0]                                   # legacy whole-hour window
-    lines.append(f"Windows present: {len(got)} of {len(slots)}")
+    slot_min = 60 if len(slots) == 1 else 15
+
+    def _state(mm: int) -> str:
+        """A slot can only hold audio once it has CLOSED, and only proves an
+        outage once the flush grace after that has also passed."""
+        if mm in got:
+            return "archived"
+        end = mm + slot_min
+        if end > elapsed_min:
+            return "not yet"
+        if end + grace_min > elapsed_min:
+            return "pending"
+        return "MISSING"
+
+    states = {mm: _state(mm) for mm in slots}
+    n = {s: sum(1 for v in states.values() if v == s) for s in
+         ("archived", "MISSING", "pending", "not yet")}
+
+    if not in_progress:
+        lines.append(f"Coverage: {sec // 60}m of 60m ({100 * sec / 3600:.0f}%)")
+        lines.append(f"Windows present: {len(got)} of {len(slots)}")
+    else:
+        # No percentage for the hour in progress: any denominator is a guess
+        # about windows that have not closed yet, and a number that drifts for
+        # benign reasons is worse than no number. Count the states instead.
+        lines.append(f"Coverage so far: {sec // 60}m — hour in progress")
+        tally = [f"{n['archived']} archived"] + [
+            f"{n[s]} {s}" for s in ("MISSING", "pending", "not yet") if n[s]]
+        lines.append("Windows: " + " · ".join(tally))
+    lines.append(f"Temperature: {split or '—'}")
+    if "Archive" in cell["tiers"]:
+        lines.append("  ⚠ Archive tier is offline — needs rehydration to read")
     for mm in slots:
         w = got.get(mm)
-        end = mm + (60 if len(slots) == 1 else 15)
+        end = mm + slot_min
         label = f"  {hh:02d}:{mm:02d}–{(hh + end // 60) % 24:02d}:{end % 60:02d}"
         if not w:
-            lines.append(f"{label}  MISSING")
+            lines.append(f"{label}  {states[mm]}")
             continue
         extra = ""
         if w["raw"] > w["sec"]:
@@ -234,19 +302,29 @@ class CatalogRepo:
         the data behind the hourly grid.
 
         Returns ``{cells: {"YYYY-MM-DD": {hour: {sec, tier}}}, dates, covered_pct,
-        total_sec, span_sec, latest_ms, site, first, last}``. Single-partition
+        total_sec, span_sec, latest_ms, site, first, last}`` plus the "now" block
+        the grid needs to tell a gap apart from an hour that has not happened yet
+        (``now_date``, ``now_hour``, ``now_pct``, ``lag_*``). Single-partition
         (partition key is ``device_id``), so this is a point read regardless of
         how large the catalog grows.
         """
+        # One clock reading for the whole call: the grid, the span and the lag
+        # must all agree on when "now" is, or a cell can be past in one and
+        # future in another across a midnight/hour boundary.
+        now = datetime.datetime.now(datetime.timezone.utc)
         empty = {"cells": {}, "dates": [], "covered_pct": 0.0, "total_sec": 0,
-                 "span_sec": 0, "latest_ms": 0, "site": "", "first": "", "last": ""}
+                 "span_sec": 0, "latest_ms": 0, "site": "", "first": "", "last": "",
+                 "now_date": now.date().isoformat(), "now_hour": now.hour,
+                 "now_pct": round(100.0 * now.minute / 60.0, 2),
+                 "now_utc": now.strftime("%Y-%m-%d %H:%M"),
+                 "latest_utc": "", "lag_sec": 0, "lag_state": "none",
+                 "lag_ok_sec": 0, "lag_text": "", "window_min": 60}
         if self._container is None or not device_id:
             return empty
         try:
-            end_d = (datetime.date.fromisoformat(end) if end
-                     else datetime.datetime.now(datetime.timezone.utc).date())
+            end_d = datetime.date.fromisoformat(end) if end else now.date()
         except ValueError:
-            end_d = datetime.datetime.now(datetime.timezone.utc).date()
+            end_d = now.date()
         days = max(1, min(int(days or 30), 365))
         start_d = end_d - datetime.timedelta(days=days - 1)
         lo = int(datetime.datetime.combine(
@@ -309,28 +387,81 @@ class CatalogRepo:
                 first = min(first or stamp, stamp)
                 last = max(last or stamp, stamp)
 
+        now_date, now_hour = now.date().isoformat(), now.hour
+        dates = [(end_d - datetime.timedelta(days=i)).isoformat() for i in range(days)]
+        in_grid = set(dates)
+
         total_sec = 0
-        for hours in cells.values():
+        for date, hours in cells.items():
             for cell in hours.values():
                 cell["sec"] = min(cell["sec"], 3600)      # an hour holds 60 min
                 cell["windows"].sort(key=lambda w: w["mm"])
-                total_sec += cell["sec"]
+                # Only what the grid actually draws counts toward its percentage.
+                # The query filters on `last_captured_ms`, but cells bucket on the
+                # `hour` STEM, so a legacy 23:00 window whose stamped end is
+                # midnight lands on the day before the range and would otherwise
+                # inflate the total against a span that never included it.
+                if date in in_grid:
+                    total_sec += cell["sec"]
                 cell["css"] = _cell_css(cell["windows"])
+
+        def _since_hour_start(date: str, hh: int) -> int:
+            """Minutes from the top of that hour to now — negative for an hour
+            still ahead of the clock, past 60 for one already over."""
+            start = datetime.datetime.combine(
+                datetime.date.fromisoformat(date), datetime.time(hh),
+                datetime.timezone.utc)
+            return int((now - start).total_seconds() // 60)
+
         for date, hours in cells.items():
             for hh, cell in hours.items():
-                cell["tip"] = _cell_tip(date, hh, cell)
-        dates = [(end_d - datetime.timedelta(days=i)).isoformat() for i in range(days)]
-        span_sec = days * 86400
+                cell["tip"] = _cell_tip(date, hh, cell, _since_hour_start(date, hh))
+        # The span must stop at NOW, not at the end of today. Counting the rest of
+        # today as uncovered silently docks every sensor's percentage by up to a
+        # full day and makes a healthy sensor look like it is losing audio.
+        span_end = min(datetime.datetime.combine(
+            end_d, datetime.time.max, datetime.timezone.utc), now)
+        span_start = datetime.datetime.combine(
+            start_d, datetime.time.min, datetime.timezone.utc)
+        span_sec = max(0, int((span_end - span_start).total_seconds()))
         tier_totals: dict[str, int] = {}
         for hours in cells.values():
             for cell in hours.values():
                 for t, s in cell["tiers"].items():
                     tier_totals[t] = tier_totals.get(t, 0) + s
+
+        # How far behind live the archive is for this sensor. `latest_ms` is the
+        # newest burst START we have archived, and a window only lands after it
+        # closes and flushes, so a HEALTHY sensor still sits one window plus flush
+        # latency behind — see `lag_ok_sec`. Only meaningful when the grid runs up
+        # to now; an older `end` date makes it a property of the range, not health.
+        newest_slot = 3600
+        for hours in cells.values():
+            for cell in hours.values():
+                for w in cell["windows"]:
+                    newest_slot = min(newest_slot, w["slot"])
+        lag_ok_sec = newest_slot + _FLUSH_GRACE_MIN * 60
+        lag_live = end_d >= now.date()
+        lag_sec = max(0, int(now.timestamp() - latest_ms / 1000)) if latest_ms else 0
+        lag_state = "none"
+        if lag_live and latest_ms:
+            lag_state = ("ok" if lag_sec <= lag_ok_sec
+                         else "warn" if lag_sec <= 2 * lag_ok_sec else "bad")
+
         return {"cells": cells, "dates": dates, "total_sec": total_sec,
                 "span_sec": span_sec, "tier_totals": tier_totals,
                 "covered_pct": round(100.0 * total_sec / span_sec, 1) if span_sec else 0.0,
                 "latest_ms": latest_ms, "site": site, "first": first, "last": last,
-                "start": start_d.isoformat(), "end": end_d.isoformat()}
+                "start": start_d.isoformat(), "end": end_d.isoformat(),
+                "now_date": now_date, "now_hour": now_hour,
+                "now_pct": round(100.0 * now.minute / 60.0, 2),
+                "now_utc": now.strftime("%Y-%m-%d %H:%M"),
+                "latest_utc": (datetime.datetime.fromtimestamp(
+                    latest_ms / 1000, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                    if latest_ms else ""),
+                "lag_sec": lag_sec, "lag_state": lag_state,
+                "lag_ok_sec": lag_ok_sec, "lag_text": _dur(lag_sec),
+                "window_min": newest_slot // 60}
 
     async def close(self) -> None:
         if self._client is not None:
