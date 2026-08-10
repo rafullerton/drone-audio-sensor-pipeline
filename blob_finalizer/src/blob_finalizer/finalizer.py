@@ -413,16 +413,33 @@ class BlobFinalizer:
             redis_id=result.redis_id,
         )
 
-    def _publish_work(self, lease: Lease, work: _HourWork) -> Lease:
-        lease = self._maybe_renew(lease, force=True)
+    def _verify_work(self, work: _HourWork) -> HourExpectation:
+        """Prove the decode matches the descriptor before anything is published.
+
+        Split out of _publish_work so a batched publish can verify EVERY source
+        individually and still commit their bursts as one archive object: the
+        proof is per source, the commit is shared.
+        """
         proof = work.proof()
         if proof != work.expectation:
             raise IncompleteSource(
                 "decoded hour does not match descriptor before publication: "
                 f"{proof.identity}"
             )
-        if work.retained_intervals == 0:
-            disposition = HourDisposition(
+        return proof
+
+    def _hour_disposition(
+        self, work: _HourWork, proof: HourExpectation, commit: Any | None
+    ) -> HourDisposition:
+        """Per-source ledger disposition for one archive hour.
+
+        ``commit`` is None when nothing was retained (policy omission). When a
+        batch shares one publish, every contributing source records its own
+        counts against that same commit -- which is accurate, since they really
+        did land in one archive object.
+        """
+        if commit is None:
+            return HourDisposition(
                 device_id=work.bucket.device_id,
                 hour_key=work.bucket.hour_key,
                 expected_intervals=work.expected_intervals,
@@ -433,26 +450,31 @@ class BlobFinalizer:
                 disposition="policy_omitted",
                 interval_identities_sha256=proof.interval_identities_sha256,
             )
+        archive_commit = commit.manifest.get("_archive_commit") or {}
+        return HourDisposition(
+            device_id=work.bucket.device_id,
+            hour_key=work.bucket.hour_key,
+            expected_intervals=work.expected_intervals,
+            retained_intervals=work.retained_intervals,
+            voice_omitted_intervals=work.voice_omitted_intervals,
+            expected_samples=work.expected_samples,
+            retained_samples=work.retained_samples,
+            disposition="committed",
+            interval_identities_sha256=proof.interval_identities_sha256,
+            transaction_id=str(archive_commit.get("transaction_id") or ""),
+            audio_sha256=str(archive_commit.get("audio_sha256") or ""),
+            manifest_path=self.publisher.manifest_path_for(work.bucket),
+            catalog_id_path=commit.catalog_id_path,
+        )
+
+    def _publish_work(self, lease: Lease, work: _HourWork) -> Lease:
+        lease = self._maybe_renew(lease, force=True)
+        proof = self._verify_work(work)
+        if work.retained_intervals == 0:
+            disposition = self._hour_disposition(work, proof, None)
         else:
             commit = self.publisher.publish_hour(work.bucket)
-            archive_commit = commit.manifest.get("_archive_commit") or {}
-            transaction_id = str(archive_commit.get("transaction_id") or "")
-            audio_sha256 = str(archive_commit.get("audio_sha256") or "")
-            disposition = HourDisposition(
-                device_id=work.bucket.device_id,
-                hour_key=work.bucket.hour_key,
-                expected_intervals=work.expected_intervals,
-                retained_intervals=work.retained_intervals,
-                voice_omitted_intervals=work.voice_omitted_intervals,
-                expected_samples=work.expected_samples,
-                retained_samples=work.retained_samples,
-                disposition="committed",
-                interval_identities_sha256=proof.interval_identities_sha256,
-                transaction_id=transaction_id,
-                audio_sha256=audio_sha256,
-                manifest_path=self.publisher.manifest_path_for(work.bucket),
-                catalog_id_path=commit.catalog_id_path,
-            )
+            disposition = self._hour_disposition(work, proof, commit)
         self.ledger.record_hour(lease, disposition)
         return self._maybe_renew(lease)
 
