@@ -165,7 +165,7 @@ class FinalizerConfig:
                 "FINALIZER_LIVE_DEMOTION_ENABLED", False
             ),
             redis_rate_per_second=_floating(
-                "FINALIZER_REDIS_RATE_PER_SECOND", 2.0
+                "FINALIZER_REDIS_RATE_PER_SECOND", 25.0
             ),
             redis_batch_size=_integer("FINALIZER_REDIS_BATCH_SIZE", 8),
             redis_max_inflight=_integer("FINALIZER_REDIS_MAX_INFLIGHT", 8),

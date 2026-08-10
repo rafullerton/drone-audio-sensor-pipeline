@@ -503,11 +503,33 @@ variable "blob_finalizer_min_replicas" {
 variable "blob_finalizer_redis_rate_per_second" {
   description = "Global Blob-derived live-event admission rate shared by all finalizer replicas."
   type        = number
-  default     = 2
+  default     = 25
 
   validation {
     condition     = var.blob_finalizer_redis_rate_per_second > 0 && var.blob_finalizer_redis_rate_per_second <= 100
     error_message = "blob_finalizer_redis_rate_per_second must be greater than zero and at most 100."
+  }
+}
+
+variable "blob_finalizer_worker_concurrency" {
+  description = "Independent worker lanes per replica. Each lane is a separate Worker instance, so the ledger lease owner stays one-per-lane."
+  type        = number
+  default     = 8
+
+  validation {
+    condition     = var.blob_finalizer_worker_concurrency >= 1 && var.blob_finalizer_worker_concurrency <= 32 && floor(var.blob_finalizer_worker_concurrency) == var.blob_finalizer_worker_concurrency
+    error_message = "blob_finalizer_worker_concurrency must be a whole number between 1 and 32."
+  }
+}
+
+variable "blob_finalizer_live_lanes" {
+  description = "Lanes that may poll the priority (live) queue; the rest are archive-only so they never wait on the global admission token bucket."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.blob_finalizer_live_lanes >= 0 && var.blob_finalizer_live_lanes <= var.blob_finalizer_worker_concurrency && floor(var.blob_finalizer_live_lanes) == var.blob_finalizer_live_lanes
+    error_message = "blob_finalizer_live_lanes must be a whole number between 0 and blob_finalizer_worker_concurrency."
   }
 }
 
@@ -1320,6 +1342,16 @@ resource "azurerm_container_app" "blob_finalizer" {
       env {
         name  = "FINALIZER_REDIS_RATE_PER_SECOND"
         value = tostring(var.blob_finalizer_redis_rate_per_second)
+      }
+
+      env {
+        name  = "FINALIZER_WORKER_CONCURRENCY"
+        value = tostring(var.blob_finalizer_worker_concurrency)
+      }
+
+      env {
+        name  = "FINALIZER_LIVE_LANES"
+        value = tostring(var.blob_finalizer_live_lanes)
       }
       env {
         name  = "FINALIZER_REDIS_BATCH_SIZE"

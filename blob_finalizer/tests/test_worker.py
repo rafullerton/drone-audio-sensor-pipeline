@@ -1640,9 +1640,10 @@ def test_worker_rate_limits_reconciliation_failure_and_keeps_queue_polling():
 # ~4.8s wall each at ~9% CPU. Scaling replicas cost 1.5 vCPU apiece to sit idle.
 # Lanes run several independent Workers per process instead.
 
-def test_worker_lanes_defaults_to_one(monkeypatch):
+def test_worker_lanes_defaults_to_production_value(monkeypatch):
+    """The default must track what production actually runs (8)."""
     monkeypatch.delenv("FINALIZER_WORKER_CONCURRENCY", raising=False)
-    assert worker_module._worker_lanes() == 1
+    assert worker_module._worker_lanes() == 8
 
 
 def test_worker_lanes_reads_env(monkeypatch):
@@ -1700,10 +1701,10 @@ def test_only_lane_zero_keeps_a_reconciler(monkeypatch):
     assert all(w.ran for w in built)
 
 
-def test_live_lanes_defaults_to_one(monkeypatch):
-    """One live lane per replica is the pre-concurrency footprint."""
+def test_live_lanes_defaults_to_production_value(monkeypatch):
+    """Two live lanes per replica, matching the deployed configuration."""
     monkeypatch.delenv("FINALIZER_LIVE_LANES", raising=False)
-    assert worker_module._live_lanes(8) == 1
+    assert worker_module._live_lanes(8) == 2
 
 
 def test_live_lanes_reads_env(monkeypatch):
@@ -1716,7 +1717,7 @@ def test_live_lanes_rejects_out_of_range_or_garbage(monkeypatch, bad):
     """More live lanes than lanes would silently mean 'all of them'."""
     monkeypatch.setenv("FINALIZER_LIVE_LANES", bad or " ")
     if bad == "":
-        assert worker_module._live_lanes(8) == 1   # blank falls back to default
+        assert worker_module._live_lanes(8) == 2   # blank falls back to default
         return
     with pytest.raises(worker_module.RuntimeConfigurationError):
         worker_module._live_lanes(8)
