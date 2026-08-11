@@ -56,6 +56,7 @@ import logging
 import os
 import signal
 import threading
+import re
 import time
 import uuid
 import zipfile
@@ -133,6 +134,12 @@ def _strict_env_bool(name: str, default: bool) -> bool:
 # false, this process must not list, enqueue, dequeue, download, or Redis-publish
 # landing Blob work. The direct HTTP endpoint remains independent and available.
 BLOB_CONSUME_ENABLED = _strict_env_bool("RECV_BLOB_CONSUME_ENABLED", True)
+# Re-bin each landing zip into <Y>/<M>/<D>/<H>/<sensor>/ BEFORE processing it, so
+# the flat root only ever holds work that has not been picked up yet. A shallow
+# root listing then stays cheap no matter how much history is retained -- the
+# 2026-08-10 lesson, where 485k flat blobs pushed a full discovery sweep to ~8h
+# against a 30-minute live-eligibility window, so fresh audio expired unseen.
+REBIN_ENABLED = _strict_env_bool("RECV_REBIN_ENABLED", True)
 # Source deletion is a second, independent defense. Cutover sets both gates
 # false before the finalizer is allowed to consume the live landing source.
 # It is fail-closed by default: a repository/image rebuild may publish a packet
@@ -511,11 +518,18 @@ def _process_zip(
     bug couldn't process (the 2026-07-08 lesson: delete-in-finally ate 19 packets)."""
     if not _blob_consumption_allowed("poll source processing"):
         return
+    source = _QueuedSource(name, up_ms, etag, version_id)
+    rebinned = False
+    if REBIN_ENABLED:
+        try:
+            source, rebinned = _rebin(cc, source)
+        except Exception as e:  # noqa: BLE001 — leave it in root and retry next pass
+            log.warning("rebin %s failed: %s — retry next pass", name, e)
+            return
     try:
-        source = _QueuedSource(name, up_ms, etag, version_id)
         data, source = _download_queued_source(cc, source)
     except Exception as e:  # noqa: BLE001 — list/download race; just retry next pass
-        log.warning("download %s failed: %s — retry next pass", name, e)
+        log.warning("download %s failed: %s — retry next pass", source.name, e)
         return
     try:
         handle(data, "SAS", "gov", "gov-sas", up_ms)
@@ -528,7 +542,10 @@ def _process_zip(
         except Exception:  # noqa: BLE001 — even quarantine failed: leave original for retry
             log.error("SAS zip %s failed AND quarantine failed — left in place", name)
             return
-    _delete_queued_source(cc, source)
+    if not rebinned:
+        # Not binned (unparseable name, or re-binning disabled): the root copy is
+        # still the only one, so the original delete contract applies.
+        _delete_queued_source(cc, source)
 
 
 def poll_blob() -> None:
@@ -585,6 +602,55 @@ def _queue_client():
 
 _qcc = None
 _qcc_lock = threading.Lock()
+
+
+_REBIN_RE = re.compile(r"^[A-Za-z]+\.([A-Za-z0-9]+)\.\w+\.(\d{4})(\d{2})(\d{2})_(\d{2})")
+
+
+def _rebin_path(name: str) -> str | None:
+    """<Y>/<M>/<D>/<H>/<sensor>/<name>, or None when the name is unparseable.
+
+    Derived from the blob NAME, so no download is needed to decide where a zip
+    belongs. An unparseable name is left in the root deliberately: guessing a
+    bin would file audio under the wrong sensor or hour.
+    """
+    m = _REBIN_RE.match(name)
+    if not m:
+        return None
+    dev, y, mo, d, h = m.groups()
+    return f"{y}/{mo}/{d}/{h}/{dev}/{name}"
+
+
+def _rebin(cc, source: "_QueuedSource") -> tuple["_QueuedSource", bool]:
+    """Move one zip into its bin. Returns (source, moved).
+
+    Server-side copy inside the account, so no bytes travel through this
+    process. The original is deleted ONLY after the copy reports success and
+    the sizes match, so a failure leaves a duplicate rather than a hole.
+    """
+    dest = _rebin_path(source.name)
+    if dest is None:
+        return source, False
+    src_bc = cc.get_blob_client(source.name)
+    dst_bc = cc.get_blob_client(dest)
+    size = int(src_bc.get_blob_properties().size or 0)
+    dst_bc.start_copy_from_url(src_bc.url)
+    props = None
+    for _ in range(120):
+        props = dst_bc.get_blob_properties()
+        status = (props.copy.status or "success").lower()
+        if status == "success":
+            break
+        if status in ("failed", "aborted"):
+            raise RuntimeError(f"rebin copy {status} for {source.name}")
+        time.sleep(0.5)
+    else:
+        raise RuntimeError(f"rebin copy did not settle for {source.name}")
+    if int(props.size or 0) != size:
+        raise RuntimeError(f"rebin size mismatch for {source.name}")
+    # Proof first, destruction second.
+    _delete_source(cc, source.name, etag=source.etag, version_id=source.version_id)
+    return _QueuedSource(dest, source.up_ms, str(props.etag or "").strip('"'), ""), True
 
 
 def _park_quarantine(name: str, data: bytes) -> None:
