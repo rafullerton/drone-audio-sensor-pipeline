@@ -729,6 +729,19 @@ class Archiver:
             await asyncio.to_thread(
                 self._blob.delete_outbox, bucket.outbox_names, expected_sources,
             )
+            # Signal the landing zips whose audio is now durably archived. The
+            # archiver has no credentials for the landing container, so it
+            # publishes names and gov_receiver (which owns that container) does
+            # the delete. Emitted AFTER the archive commit, so a crash here
+            # leaves an undeleted zip -- wasteful, never lossy.
+            if bucket.source_blobs:
+                try:
+                    await asyncio.to_thread(
+                        self._consumer.signal_archived_sources, bucket.source_blobs
+                    )
+                except Exception:  # noqa: BLE001 - never fail a good flush on cleanup
+                    log.exception("archived-source signal failed for %d source(s)",
+                                  len(bucket.source_blobs))
         else:
             await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
 

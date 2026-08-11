@@ -103,6 +103,7 @@ class StreamConsumer:
             epoch_start_sample=_optional_int_field(fields, b"epoch_start_sample"),
             timebase_hz=_optional_int_field(fields, b"timebase_hz"),
             archive_mode=_text_field(fields, b"archive_mode"),
+            source_blob=_text_field(fields, b"source_blob"),
             source_alias=_text_field(fields, b"source_alias"),
             source_sha256=_text_field(fields, b"source_sha256").lower(),
             msg_id=msg_id,
@@ -177,6 +178,23 @@ class StreamConsumer:
                 out.append((msg_id, self._to_burst(
                     msg_id, fields, bypass_voice=is_bypass, src_stream=skey)))
         return out
+
+    ARCHIVED_SOURCES_KEY = "gov:archived_sources"
+
+    async def signal_archived_sources(self, names: list[str]) -> None:
+        """Publish landing paths whose audio is now durably archived.
+
+        The archiver holds no credentials for the landing container, so it names
+        the zips and gov_receiver (which owns that container) deletes them. A
+        plain list is enough: the consumer is idempotent because deleting an
+        already-deleted blob is a no-op, and an entry lost to a Redis eviction
+        only means the zip waits for the reaper instead.
+        """
+        if not names or self._client is None:
+            return
+        await self._client.rpush(
+            self.ARCHIVED_SOURCES_KEY, *[n.encode() for n in names]
+        )
 
     async def ack(self, msg_ids: list[bytes], stream_key: str | None = None) -> None:
         """Ack to the ring the ids came from — a bucket's ids all belong to ONE

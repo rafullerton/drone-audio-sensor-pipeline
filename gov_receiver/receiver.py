@@ -140,6 +140,19 @@ BLOB_CONSUME_ENABLED = _strict_env_bool("RECV_BLOB_CONSUME_ENABLED", True)
 # 2026-08-10 lesson, where 485k flat blobs pushed a full discovery sweep to ~8h
 # against a 30-minute live-eligibility window, so fresh audio expired unseen.
 REBIN_ENABLED = _strict_env_bool("RECV_REBIN_ENABLED", True)
+
+
+class MultiBurstZip(Exception):
+    """A zip that decodes to more than one burst.
+
+    Every station in this fleet is mono and emits <= BURST_S of audio per zip,
+    so one zip is exactly one burst (measured 2026-08-10 across 305 zips from
+    all 39 devices: 0 multi-burst). The archived-source delete contract relies
+    on that 1:1 identity -- the archiver signals "this source is archived" when
+    a burst flushes, which would delete the zip prematurely if other bursts from
+    it were still pending. Rather than weaken the contract for a case that does
+    not occur, quarantine the zip so a human sees it.
+    """
 # Source deletion is a second, independent defense. Cutover sets both gates
 # false before the finalizer is allowed to consume the live landing source.
 # It is fail-closed by default: a repository/image rebuild may publish a packet
@@ -302,6 +315,7 @@ def _parse_start_ms(s) -> int | None:
 
 
 def _xadd(*, stream, device_id, seq, sr, captured_ms, audio, site, origin, transport,
+          source_blob: str = "",
           duration_ms, lat=None, lon=None, alt=None):
     now_ms = int(time.time() * 1000)
     fields = {
@@ -313,13 +327,18 @@ def _xadd(*, stream, device_id, seq, sr, captured_ms, audio, site, origin, trans
         b"site": site.encode(), b"origin": origin.encode(),
         b"message_id": str(uuid.uuid4()).encode(), b"boot_id": b"gov",
         b"kid": b"", b"signature_verified": b"0", b"transport": transport.encode(),
+        # The binned landing path this burst came from. The archiver echoes it
+        # back on flush so the zip is deleted exactly when its audio is durably
+        # archived -- sound only because one zip is exactly one burst here.
+        b"source_blob": source_blob.encode(),
         b"audio": audio,
     }
     _r.xadd(stream, fields,
             maxlen=(QUAD_MAXLEN if stream == QUAD_STREAM else MAXLEN), approximate=True)
 
 
-def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int) -> bool:
+def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress_ms: int,
+           source_blob: str = "") -> bool:
     """Unzip {json, wav}, slice to 5 s FLAC bursts, XADD as '<src>-<path_tag>'.
 
     No-position uploads (Null Island) are ingested NORMALLY onto the hold ring
@@ -410,6 +429,16 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
     # packet keeps the bare device_id (unchanged behavior). The WAV's real channel
     # count is authoritative; meta.num_channels is a cross-check only.
     n_ch = data.shape[1]
+    # Refuse (do not partially publish) anything that would decode to more than
+    # one burst. Checked BEFORE the emit loop so no burst reaches Redis: a
+    # half-published zip would be worse than a quarantined one.
+    _chunks = sum(1 for i in range(0, data.shape[0], int(sr * BURST_S))
+                  if len(data[i:i + int(sr * BURST_S), 0]) >= int(sr * BURST_S) // 2)
+    if n_ch * max(_chunks, 1) > 1:
+        raise MultiBurstZip(
+            f"{n_ch} channel(s) x {_chunks} chunk(s) = "
+            f"{n_ch * max(_chunks, 1)} bursts; expected exactly 1"
+        )
     _mnch = meta.get("num_channels")
     if _mnch is not None and str(_mnch).isdigit() and int(_mnch) != n_ch:
         log.warning("[%s] %s: num_channels meta=%s != WAV %d channel(s); using WAV",
@@ -424,7 +453,7 @@ def handle(zip_bytes: bytes, path_tag: str, origin: str, transport: str, ingress
             chunk = ch[i:i + step]
             if len(chunk) < step // 2:  # drop a tiny trailing remainder
                 break
-            _xadd(stream=stream, device_id=ch_device, seq=seq, sr=sr,
+            _xadd(stream=stream, device_id=ch_device, seq=seq, sr=sr, source_blob=source_blob,
                   captured_ms=captured_ms + int(i / sr * 1000),  # offset by real samples
                   audio=_flac(chunk, sr), site=site, origin=origin, transport=transport,
                   duration_ms=int(len(chunk) / sr * 1000),       # actual, not assumed 5 s
@@ -532,7 +561,8 @@ def _process_zip(
         log.warning("download %s failed: %s — retry next pass", source.name, e)
         return
     try:
-        handle(data, "SAS", "gov", "gov-sas", up_ms)
+        handle(data, "SAS", "gov", "gov-sas", up_ms,
+               source_blob=source.name if rebinned else "")
     except Exception as e:  # noqa: BLE001 — failure → park bytes under failed/ THEN
         try:                # consume, so data survives + the queue can't wedge on a
             _park_quarantine(name, data)  # poison zip.
@@ -570,6 +600,8 @@ def poll_blob() -> None:
                 # behind" (the head-of-line-blocking signal) without listing the blob
                 # container itself. Cheap: one hset folded into the liveness stat.
                 _stat(mapping={"inbound_backlog": len(blobs)})
+                # Reclaim space from zips the archiver has finished with.
+                _drain_archived_sources(cc)
                 if blobs:
                     futs = []
                     for source in blobs:
@@ -712,6 +744,42 @@ class _ListedSource:
     last_modified: datetime | None
     etag: str
     version_id: str
+
+
+ARCHIVED_SOURCES_KEY = os.environ.get("RECV_ARCHIVED_SOURCES_KEY", "gov:archived_sources")
+ARCHIVED_DRAIN_BATCH = int(os.environ.get("RECV_ARCHIVED_DRAIN_BATCH", "500"))
+
+
+def _drain_archived_sources(cc) -> int:
+    """Delete binned zips the archiver has reported as durably archived.
+
+    The archiver cannot reach the landing container, so it publishes names to a
+    Redis list and this drains them. Order of operations matters: the name is
+    only published AFTER the archive commit, so anything here is already safe to
+    remove. Deleting an already-deleted blob is a no-op, which makes a redelivery
+    harmless.
+
+    Failures are swallowed per name: an undeleted zip is wasteful, never lossy,
+    and reap_archived_bins.py catches whatever this misses.
+    """
+    deleted = 0
+    for _ in range(ARCHIVED_DRAIN_BATCH):
+        try:
+            raw = _r.lpop(ARCHIVED_SOURCES_KEY)
+        except Exception:  # noqa: BLE001 - Redis blip; try again next poll
+            break
+        if not raw:
+            break
+        name = raw.decode() if isinstance(raw, bytes) else str(raw)
+        try:
+            cc.delete_blob(name)
+            deleted += 1
+        except Exception as e:  # noqa: BLE001 - already gone, or a transient fault
+            if "BlobNotFound" not in str(e):
+                log.warning("archived-source delete failed for %s: %s", name, e)
+    if deleted:
+        _stat(incr={"archived_sources_deleted": deleted})
+    return deleted
 
 
 def _list_root_zips(cc) -> list[_ListedSource]:
