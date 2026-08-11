@@ -254,3 +254,60 @@ def test_archived_landing_zips_are_actually_signalled_for_deletion():
     asyncio.run(a._flush(buckets))
 
     assert signalled == [["2026/08/11/05/DEV/GE.DEV.Scell.20260811_050000.zip"]]
+
+
+def _reconcile_archiver(blob, consumer, layout_error):
+    """Archiver whose layout resolution always fails with `layout_error`."""
+    a = _archiver(blob, consumer)
+
+    async def boom(burst):
+        raise layout_error
+
+    a._archive_window = boom
+    return a
+
+
+def _one_outbox_rec(name="outbox/prod/MV12A/x.flac"):
+    return {"name": name, "device_id": "MV12A", "origin": "gov", "seq": 1,
+            "captured_ms": 1000, "sample_rate": 8000, "site": "S", "codec": "flac",
+            "flac": b"f", "bypass_voice": True, "src_stream": "audio_bursts_owa",
+            "msg_id": None, "source_id": "", "source_ids": [], "interval_key": "",
+            "pcm_sha256": "", "burst_id": "", "delivery_class": "",
+            "source_coverages": {}, "source_coverage_error": ""}
+
+
+def test_unresolvable_layout_is_quarantined_not_retried_forever():
+    """A settled layout verdict must leave the retry path.
+
+    The catalog holding BOTH hourly and 15-minute rows for one clock-hour is a
+    verdict, not a hiccup -- re-reading it returns the same answer every time.
+    Retaining the blob made every reconcile pass rediscover the same bursts and
+    starve healthy devices of flush passes.
+    """
+    from archiver.publisher import ArchivePublicationError
+
+    blob = FakeBlob()
+    blob.outbox["outbox/prod/MV12A/x.flac"] = {"device_id": "MV12A"}
+    a = _reconcile_archiver(blob, ClaimingConsumer(), ArchivePublicationError(
+        "audio_catalog contains mixed hourly and 15-minute layouts for "
+        "gov/MV12A/2026/08/07/00"))
+    a._blob.recover_outbox = lambda modified_before=None: iter([_one_outbox_rec()])
+
+    asyncio.run(a._reconcile_outbox())
+
+    assert list(blob.quarantined) == ["outbox/prod/MV12A/x.flac"]
+    assert "outbox/prod/MV12A/x.flac" not in blob.outbox
+
+
+def test_transient_layout_failure_keeps_the_blob_for_retry():
+    """A Cosmos blip must NOT cost us audio -- only settled verdicts quarantine."""
+    blob = FakeBlob()
+    blob.outbox["outbox/prod/MV12A/x.flac"] = {"device_id": "MV12A"}
+    a = _reconcile_archiver(blob, ClaimingConsumer(),
+                            TimeoutError("cosmos request timed out"))
+    a._blob.recover_outbox = lambda modified_before=None: iter([_one_outbox_rec()])
+
+    asyncio.run(a._reconcile_outbox())
+
+    assert blob.quarantined == {}, "transient fault must never quarantine"
+    assert "outbox/prod/MV12A/x.flac" in blob.outbox

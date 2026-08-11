@@ -24,7 +24,7 @@ from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
 from .packager import Burst, HourBucket, SemanticBurstIdentityError
-from .publisher import ArchivePublisher
+from .publisher import ArchivePublicationError, ArchivePublisher
 from .routing import ArchiveRoute, archive_route
 
 log = logging.getLogger("archiver")
@@ -741,7 +741,26 @@ class Archiver:
             burst = self._burst_from_rec(rec)
             try:
                 window = await self._archive_window(burst)
-            except Exception as exc:  # noqa: BLE001 -- isolate mixed/corrupt hours
+            except ArchivePublicationError as exc:
+                # DETERMINISTIC: the catalog's own layout for this clock-hour is
+                # unresolvable (mixed hourly + 15-minute rows), so re-reading it
+                # can never yield a different answer. Retaining the blob made
+                # every reconcile pass rediscover the same bursts forever -- 231
+                # blobs re-failing ~1,282 times per 10 minutes, burning the flush
+                # passes healthy devices need. Move it aside; the bytes survive
+                # and can be replayed once the catalog rows are reconciled.
+                quarantined = await asyncio.to_thread(
+                    self._blob.quarantine_outbox, [rec["name"]],
+                    reason=f"archive layout unresolved: {exc}")
+                log.critical(
+                    "outbox reconcile %s for %s/%s: %s",
+                    "quarantined" if quarantined else "RETAINED (quarantine failed)",
+                    burst.origin, burst.device_id, exc,
+                )
+                continue
+            except Exception as exc:  # noqa: BLE001 -- TRANSIENT: keep retrying
+                # A Cosmos blip or throttle must never cost us audio, so anything
+                # that is not a settled layout verdict stays on the retry path.
                 log.error(
                     "outbox reconcile deferred for %s/%s: %s; blob retained",
                     burst.origin,
