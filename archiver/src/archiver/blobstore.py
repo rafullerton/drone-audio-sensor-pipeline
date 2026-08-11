@@ -1398,6 +1398,7 @@ class BlobStore:
         src_prefix = f"{self._cfg.outbox_prefix}/"
         dst_prefix = f"{self._cfg.outbox_prefix}-quarantine/"
         moved = 0
+        absent = 0
         for n in names:
             try:
                 src = container.get_blob_client(n)
@@ -1413,13 +1414,19 @@ class BlobStore:
                 )
                 moved += 1
             except ResourceNotFoundError:
-                pass  # already gone: nothing left to preserve
+                # Already gone -- a peer replica or an earlier pass moved it. The
+                # POSTCONDITION this function promises (the blob is off the retry
+                # path) holds either way, so this is success, not failure. Counting
+                # it as failure made two replicas racing the same blob log
+                # "quarantine failed" for audio that was in fact safely preserved.
+                absent += 1
             except Exception as e:  # noqa: BLE001 -- quarantine is best-effort cleanup
                 log.warning("outbox quarantine failed for %s: %s", n, e)
-        if moved:
+        if moved or absent:
             log.critical(
-                "quarantined %d outbox blobs under %s: %s", moved, dst_prefix, reason)
-        return moved
+                "quarantined %d outbox blobs under %s (%d already moved by a peer): %s",
+                moved, dst_prefix, absent, reason)
+        return moved + absent
 
     def durable_outbox_msg_ids(
         self, *, stream_key: str, msg_ids, default_stream: str,

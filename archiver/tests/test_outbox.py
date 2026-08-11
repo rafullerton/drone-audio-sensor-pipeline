@@ -62,15 +62,20 @@ class FakeBlob:
 
     def quarantine_outbox(self, names, *, reason):
         """Move, never drop: mirrors BlobStore, so a quarantined burst stays
-        recoverable and the test can assert the bytes still exist."""
-        moved = 0
+        recoverable and the test can assert the bytes still exist.
+
+        A name that is already gone counts as SUCCESS, exactly as the real store
+        does -- with several replicas the loser of a race must not report failure
+        for audio a peer already preserved."""
+        done = 0
         for n in names or []:
             md = self.outbox.pop(n, None)
             if md is None:
+                done += 1          # already moved by a peer / earlier pass
                 continue
             self.quarantined[n] = dict(md, quarantine_reason=reason)
-            moved += 1
-        return moved
+            done += 1
+        return done
 
     def recover_outbox(self, modified_before=None):
         for name, md in list(self.outbox.items()):

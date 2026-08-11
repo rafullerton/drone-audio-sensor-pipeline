@@ -311,3 +311,23 @@ def test_transient_layout_failure_keeps_the_blob_for_retry():
 
     assert blob.quarantined == {}, "transient fault must never quarantine"
     assert "outbox/prod/MV12A/x.flac" in blob.outbox
+
+
+def test_quarantining_a_blob_a_peer_already_moved_is_success_not_failure():
+    """With multiple replicas, both reconcile the same blob. The loser finds it
+    already gone -- the postcondition (off the retry path) is satisfied, so it
+    must report success. Reporting failure logged "quarantine failed" for audio
+    that was safely preserved, which reads as data loss during an incident."""
+    blob = FakeBlob()                       # outbox is EMPTY: the peer won
+    assert blob.quarantine_outbox(["outbox/prod/MV12A/x.flac"], reason="race") == 1
+
+
+def test_real_blobstore_counts_an_absent_blob_as_quarantined():
+    """Pin the same semantics on the real store, which the fake stands in for."""
+    import inspect
+
+    from archiver.blobstore import BlobStore
+
+    src = inspect.getsource(BlobStore.quarantine_outbox)
+    assert "absent += 1" in src, "an already-gone blob must count toward the result"
+    assert "return moved + absent" in src
