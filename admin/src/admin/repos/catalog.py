@@ -116,6 +116,30 @@ def _cell_css(windows: list[dict]) -> str:
     return f"linear-gradient(90deg,{','.join(stops)})"
 
 
+def window_bounds(days: int, end: str, *, today: datetime.date | None = None
+                  ) -> tuple[datetime.date, datetime.date, int, int]:
+    """``(days, end)`` from the query string -> ``(start_d, end_d, lo_ms, hi_ms)``.
+
+    The single definition of "the selected window". The grid and the sensor
+    picker both filter on it, and if they each derived it the picker could offer
+    a sensor whose grid then renders empty — or hide one whose grid has data.
+    An unparseable ``end`` falls back to today rather than erroring, since it
+    arrives from a URL a user can hand-edit.
+    """
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
+    try:
+        end_d = datetime.date.fromisoformat(end) if end else today
+    except ValueError:
+        end_d = today
+    days = max(1, min(int(days or 30), 365))
+    start_d = end_d - datetime.timedelta(days=days - 1)
+    lo = int(datetime.datetime.combine(
+        start_d, datetime.time.min, datetime.timezone.utc).timestamp() * 1000)
+    hi = int(datetime.datetime.combine(
+        end_d, datetime.time.max, datetime.timezone.utc).timestamp() * 1000)
+    return start_d, end_d, lo, hi
+
+
 def _dur(sec: int) -> str:
     """Compact age for the lag readout: ``45s`` / ``23m`` / ``2h 05m`` / ``3d 4h``."""
     sec = max(0, int(sec))
@@ -283,14 +307,28 @@ class CatalogRepo:
                 dv["last"] = max(dv["last"] or hour, hour)
         return tiers
 
-    async def sensors(self) -> list[dict]:
+    async def sensors(self, *, lo_ms: int = 0, hi_ms: int = 0) -> list[dict]:
         """``[{device_id, site}]`` for the Availability selector. DISTINCT is
-        evaluated server-side so this stays cheap next to a full coverage scan."""
+        evaluated server-side so this stays cheap next to a full coverage scan.
+
+        With ``lo_ms``/``hi_ms`` this returns only sensors holding at least one
+        window inside that range — the picker then offers exactly the sensors
+        whose grid would render something. The bound is on ``last_captured_ms``,
+        the same field the grid queries, so the two cannot disagree.
+
+        Deliberately an EXACT membership test rather than a cheaper overlap of
+        each sensor's first/last stamp: a station that recorded either side of
+        the window but nothing inside it is precisely the one worth hiding.
+        """
         if self._container is None:
             return []
         out: list[dict] = []
         query = "SELECT DISTINCT c.device_id, c.site FROM c"
-        async for d in self._container.query_items(query=query):
+        params: list[dict] = []
+        if lo_ms and hi_ms:
+            query += " WHERE c.last_captured_ms >= @lo AND c.last_captured_ms <= @hi"
+            params = [{"name": "@lo", "value": lo_ms}, {"name": "@hi", "value": hi_ms}]
+        async for d in self._container.query_items(query=query, parameters=params or None):
             if d.get("device_id"):
                 out.append({"device_id": d["device_id"], "site": d.get("site") or ""})
         out.sort(key=lambda x: x["device_id"])
@@ -321,16 +359,7 @@ class CatalogRepo:
                  "lag_ok_sec": 0, "lag_text": "", "window_min": 60}
         if self._container is None or not device_id:
             return empty
-        try:
-            end_d = datetime.date.fromisoformat(end) if end else now.date()
-        except ValueError:
-            end_d = now.date()
-        days = max(1, min(int(days or 30), 365))
-        start_d = end_d - datetime.timedelta(days=days - 1)
-        lo = int(datetime.datetime.combine(
-            start_d, datetime.time.min, datetime.timezone.utc).timestamp() * 1000)
-        hi = int(datetime.datetime.combine(
-            end_d, datetime.time.max, datetime.timezone.utc).timestamp() * 1000)
+        start_d, end_d, lo, hi = window_bounds(days, end, today=now.date())
 
         cells: dict[str, dict[int, dict]] = {}
         latest_ms = 0
