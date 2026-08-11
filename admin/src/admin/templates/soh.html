@@ -222,9 +222,22 @@
     const scr=q('.scrb'); scr.textContent='SCREEN '+(d.scr===1?'ON':d.scr===0?'OFF':'n/a');
     if(d.scr===1){scr.style.background='#713f12';scr.style.color='#fef08a';}else{scr.style.background='#222b47';scr.style.color='#8b96b8';}
     const ab=q('.aud');
+    // The badge tracks DELIVERY (recv_ms). Capture lag is a separate condition —
+    // a gov feed can deliver every few seconds while its audio is hours behind
+    // real time — so it rides along instead of being folded into the verdict,
+    // which is what made an actively-delivering station read as dark.
+    const lag = (d.cap_age!=null && d.aud_age!=null && d.cap_age-d.aud_age>900)
+      ? d.cap_age-d.aud_age : null;
     if(d.aud==null){ ab.textContent='AUDIO n/a'; ab.style.background='#222b47'; ab.style.color='#8b96b8'; }
-    else if(d.aud){ ab.textContent='◉ AUDIO LIVE'; ab.style.background='#14532d'; ab.style.color='#86efac'; }
+    else if(d.aud){
+      ab.textContent = lag!=null ? `◉ AUDIO LIVE · ${agefmt(lag)} behind` : '◉ AUDIO LIVE';
+      ab.style.background = lag!=null ? '#713f12' : '#14532d';
+      ab.style.color = lag!=null ? '#fef08a' : '#86efac';
+    }
     else { ab.textContent='○ NO AUDIO'+(d.aud_age!=null?' '+agefmt(d.aud_age):''); ab.style.background='#7f1d1d'; ab.style.color='#fecaca'; }
+    ab.title = d.aud==null ? 'no audio heartbeat for this device'
+      : `delivered ${d.aud_age!=null?agefmt(d.aud_age)+' ago':'—'}`
+        + (d.cap_age!=null?` · captured ${agefmt(d.cap_age)} ago`:'');
     const hr=d.hr; q('.hrv').textContent=hr==null?'–':(hr.toFixed(2)+(hr>=1?' ⚠ THROTTLING':'')); q('.hrv').style.color=hr>=1?'#f87171':(hr>=.85?'#fbbf24':'#8b96b8');
     const hf=q('.hfill'); hf.style.width=Math.min(100,(hr||0)/1.2*100)+'%'; hf.style.background=hr>=1?'#ef4444':(hr>=.85?'#eab308':'#22c55e');
     q('.chg').textContent=d.cur==null?'plugged':(d.cur>25?`⚡ +${d.cur} mA`:d.cur<-25?`▽ ${d.cur} mA`:'⏸ held');

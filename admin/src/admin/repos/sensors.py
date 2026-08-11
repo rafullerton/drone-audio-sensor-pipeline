@@ -36,6 +36,37 @@ def _online(last_ms: int, warn_s: int, off_s: int) -> str:
     return "offline"
 
 
+def audio_ages(raw: str | bytes | None, now: float) -> tuple[int | None, int | None]:
+    """One `sensors:audio` value -> ``(delivery_age_s, capture_age_s)``.
+
+    The hash carries two different clocks and they answer different questions:
+
+    ``recv_ms``  when the burst REACHED us — "is this sensor delivering?"
+    ``last_ms``  when the audio was CAPTURED — "how current is what it sends?"
+
+    A batch/pull feed (gov blob, Shaw) delivers every few seconds while its
+    capture time trails by hours, so liveness must be judged on ``recv_ms``.
+    Judging it on ``last_ms`` reported actively-delivering gov stations as dark
+    — which is exactly how the SOH page and the Sensors page came to disagree
+    about the same hash. Both ages are returned so a caller can show the lag
+    without folding it into the verdict. ``last_ms`` remains the delivery
+    fallback for heartbeats written before ``recv_ms`` existed.
+
+    Returns ``(None, None)`` for a missing, unparseable, or timestamp-less
+    heartbeat — "unknown", which is not the same as "dark".
+    """
+    if not raw:
+        return None, None
+    try:
+        m = json.loads(raw)
+        cap_ms = int(m.get("last_ms") or 0) or None
+        recv_ms = int(m.get("recv_ms") or 0) or cap_ms
+    except Exception:  # noqa: BLE001 — a corrupt heartbeat is unknown, never dark
+        return None, None
+    return (int(now - recv_ms / 1000) if recv_ms else None,
+            int(now - cap_ms / 1000) if cap_ms else None)
+
+
 class SensorsRepo:
     """Audio-delivery liveness, read from the AST gate's Redis heartbeats."""
 
