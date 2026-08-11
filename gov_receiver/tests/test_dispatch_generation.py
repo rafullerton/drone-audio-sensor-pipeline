@@ -82,16 +82,30 @@ def test_listing_preserves_generation_and_has_stable_order():
     ]
 
 
-def test_dispatch_payload_and_marker_are_generation_specific(monkeypatch):
+def test_dispatch_payload_is_generation_specific_and_replayable(monkeypatch):
+    """A previously seen source MUST be enqueueable again.
+
+    The old enqueue-once marker refused any source seen within its 7-day TTL, so
+    a job lost from the queue by any route other than processing (drained,
+    purged, expired) was stranded until the marker aged out. Re-binning makes the
+    marker unnecessary: a processed zip leaves the flat root, so a root listing
+    only returns undone work.
+    """
     redis = _Redis()
     queue = _Queue()
     monkeypatch.setattr(receiver, "_r", redis)
 
     assert receiver._enqueue_source(queue, _source()) is True
-    assert receiver._enqueue_source(queue, _source()) is False
+    assert receiver._enqueue_source(queue, _source()) is True      # replayable
     assert receiver._enqueue_source(queue, _source('"generation-b"')) is True
 
     assert [json.loads(message) for message in queue.messages] == [
+        {
+            "blob": "folder/packet.zip",
+            "up_ms": 1_786_192_496_000,
+            "etag": '"generation-a"',
+            "version_id": "",
+        },
         {
             "blob": "folder/packet.zip",
             "up_ms": 1_786_192_496_000,
@@ -105,14 +119,16 @@ def test_dispatch_payload_and_marker_are_generation_specific(monkeypatch):
             "version_id": "",
         },
     ]
-    assert receiver.ENQ_MARK_TTL_S >= 7 * 24 * 60 * 60
+    # nothing is written to Redis to gate a future enqueue
+    assert redis.values == set()
     parsed = receiver._msg_blob(queue.messages[0])
     assert (parsed.name, parsed.etag, parsed.version_id) == (
         "folder/packet.zip", '"generation-a"', "",
     )
 
 
-def test_failed_send_removes_marker_and_mutable_jobs_are_rejected(monkeypatch):
+def test_failed_send_leaves_no_state_and_mutable_jobs_are_rejected(monkeypatch):
+    """A failed send must leave nothing behind that could block a retry."""
     redis = _Redis()
     monkeypatch.setattr(receiver, "_r", redis)
     source = _source()
@@ -120,8 +136,11 @@ def test_failed_send_removes_marker_and_mutable_jobs_are_rejected(monkeypatch):
     with pytest.raises(RuntimeError, match="queue unavailable"):
         receiver._enqueue_source(_Queue(fail=True), source)
 
-    assert redis.deleted == [receiver._source_marker(source)]
     assert redis.values == set()
+
+    # and the retry genuinely succeeds rather than being refused
+    queue = _Queue()
+    assert receiver._enqueue_source(queue, source) is True
 
     mutable = receiver._ListedSource("packet.zip", None, "", "")
     with pytest.raises(ValueError, match="no ETag or version ID"):
