@@ -30,7 +30,7 @@ from .repos.catalog import CatalogRepo, live_coverage
 from .repos.cot import CotReceivedRepo
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
-from .repos.sensors import SensorsRepo
+from .repos.sensors import SensorsRepo, audio_ages
 from .site import (AZURE_ORG, KNOWN_SITES, SITE_CODEWORDS, filter_by_site,
                    known_orgs, known_sites, normalize_site, org_for)
 from . import authz
@@ -1875,14 +1875,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 scr = d.get("screenOn")
                 net = (d.get("networkType") or "").lower() or None
                 rssi = d.get("wifiRssiDbm") if net == "wifi" else d.get("cellularRssiDbm")
-                a_ms = None
-                am = audio.get(dev)
-                if am:
-                    try:
-                        a_ms = int(json.loads(am).get("last_ms") or 0) or None
-                    except Exception:  # noqa: BLE001
-                        a_ms = None
-                aud_age = int(now - a_ms / 1000) if a_ms else None
+                # Delivery age drives the verdict, capture age rides along — one
+                # shared rule with the Sensors page, see `sensors.audio_ages`.
+                aud_age, cap_age = audio_ages(audio.get(dev), now)
                 # `location` can arrive as a stringified object (some phones send its
                 # Kotlin toString() "{lat=…, lon=…}" instead of JSON) — guard so a
                 # non-dict value never 500s the whole /api/soh/status request.
@@ -1926,8 +1921,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "state": _rd_thermal_state(d.get("thermalState"), hr, bt),
                     "net": net, "rssi": rssi if isinstance(rssi, (int, float)) else None,
                     "age": int(now - int(rep) / 1000) if rep else None,
-                    "aud": (1 if aud_age < 900 else 0) if aud_age is not None else None,
+                    # Same offline threshold as the Sensors page (STALE_OFFLINE_SECONDS)
+                    # rather than a second hardcoded constant that can drift from it.
+                    "aud": ((1 if aud_age < cfg.stale_offline_seconds else 0)
+                            if aud_age is not None else None),
                     "aud_age": aud_age,
+                    "cap_age": cap_age,
                     # Approved in the admin but no SoH heartbeat yet — show as
                     # "provisioned" instead of a dead/offline sensor.
                     "awaiting": bool(s.get("awaiting_soh")),
