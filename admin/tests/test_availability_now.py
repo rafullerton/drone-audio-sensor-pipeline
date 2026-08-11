@@ -173,16 +173,21 @@ def test_a_full_past_day_still_spans_24h():
 
 
 def test_fresh_sensor_is_ok_and_a_stalled_one_is_bad():
+    """Ages are pinned to `now` directly. Snapping the window to the top of its
+    hour made this depend on the wall clock — at :50 the "fresh" doc landed 65
+    min back and the test failed, which it duly did once it ran after lunch. And
+    `days=2`, because `days=1` drops the 6 h-old doc for anyone running this
+    within 6 h of UTC midnight."""
     now = datetime.datetime.now(UTC)
-    fresh = (now - datetime.timedelta(minutes=20)).replace(
-        minute=0, second=0, microsecond=0)
-    grid = _grid([_doc(fresh)], days=1)
-    assert grid["lag_state"] in ("ok", "warn"), "a 15-min window is not late at 20m"
+    # _doc stamps last_captured at start + 895 s, so start = now - 1495 s puts the
+    # newest audio 10 min old: inside the 30 min a 15-min feed is allowed.
+    grid = _grid([_doc(now - datetime.timedelta(seconds=1495))], days=2)
+    assert grid["lag_state"] == "ok", "10 min behind is healthy for a 15-min window"
+    assert 500 < grid["lag_sec"] < 700
     assert grid["window_min"] == 15
     assert grid["lag_ok_sec"] == 1800, "one 15m window + the 15m flush grace"
 
-    old = (now - datetime.timedelta(hours=6)).replace(minute=0, second=0, microsecond=0)
-    stalled = _grid([_doc(old)], days=1)
+    stalled = _grid([_doc(now - datetime.timedelta(hours=6))], days=2)
     assert stalled["lag_state"] == "bad"
     assert stalled["lag_sec"] > 5 * 3600
     assert "h" in stalled["lag_text"]

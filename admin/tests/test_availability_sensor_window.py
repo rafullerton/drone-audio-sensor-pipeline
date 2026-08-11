@@ -139,3 +139,49 @@ def test_narrowing_does_not_mutate_the_allowed_set():
     before = [dict(o) for o in ALLOWED]
     narrow_to_window(ALLOWED, {"A"}, sel="C")
     assert ALLOWED == before
+
+
+# --- one option per sensor ----------------------------------------------------
+# `SELECT DISTINCT c.device_id, c.site` is distinct on the PAIR, so a sensor whose
+# site label changed over its life came back once per label and was listed that
+# many times. Live catalog: 253 rows for 190 sensors, 57 repeated.
+
+from admin.server import _one_row_per_sensor  # noqa: E402
+
+
+def test_a_sensor_with_several_site_labels_is_listed_once():
+    rows = [{"device_id": "MV6A", "site": "Maryland"},
+            {"device_id": "MV6A", "site": "Null Island"},
+            {"device_id": "MV6A", "site": "Florida"},
+            {"device_id": "MV6A", "site": "New York"}]
+    assert [o["device_id"] for o in _one_row_per_sensor(rows)] == ["MV6A"]
+
+
+def test_a_real_site_beats_a_placeholder():
+    for placeholder in ("Null Island", "", "North Atlantic", "Unknown"):
+        out = _one_row_per_sensor([{"device_id": "MV13A", "site": placeholder},
+                                   {"device_id": "MV13A", "site": "Israel"}])
+        assert out[0]["site"] == "Israel", placeholder
+
+
+def test_the_label_does_not_flip_with_result_order():
+    """Two real labels (MV12A is stamped both Kuwait and Iraq). Either is
+    defensible, but the picker must not change between refreshes."""
+    a = _one_row_per_sensor([{"device_id": "MV12A", "site": "Kuwait"},
+                             {"device_id": "MV12A", "site": "Iraq"}])
+    b = _one_row_per_sensor([{"device_id": "MV12A", "site": "Iraq"},
+                             {"device_id": "MV12A", "site": "Kuwait"}])
+    assert a == b == [{"device_id": "MV12A", "site": "Iraq"}]
+
+
+def test_all_placeholders_still_yields_a_row():
+    out = _one_row_per_sensor([{"device_id": "X", "site": "Null Island"},
+                               {"device_id": "X", "site": ""}])
+    assert len(out) == 1, "a sensor we cannot place is still a sensor"
+
+
+def test_narrowing_lists_each_windowed_sensor_once():
+    allowed = [{"device_id": "A", "site": "Shaw"}, {"device_id": "A", "site": "Null Island"},
+               {"device_id": "B", "site": "Jordan"}]
+    out = narrow_to_window(allowed, {"A", "B"})
+    assert out == [{"device_id": "A", "site": "Shaw"}, {"device_id": "B", "site": "Jordan"}]
