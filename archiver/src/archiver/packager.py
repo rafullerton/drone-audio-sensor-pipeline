@@ -21,6 +21,8 @@ import soundfile as sf
 
 log = logging.getLogger("archiver.packager")
 
+log = logging.getLogger("archiver.packager")
+
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _SEMANTIC_FIELDS = ("interval_key", "pcm_sha256", "burst_id")
@@ -532,6 +534,78 @@ def absorb_producer_overlap(segments: list[_Segment], device_id: str) -> int:
     return adjusted
 
 
+def _producer_frame_ms() -> dict[str, int]:
+    """device -> the frame duration its TIMESTAMP GRID assumes, in ms.
+
+    ``ARCHIVER_PRODUCER_FRAME_MS="SH010:4000"``. Empty by default, so no device
+    is trimmed unless named.
+    """
+    out: dict[str, int] = {}
+    for item in os.environ.get("ARCHIVER_PRODUCER_FRAME_MS", "").split(","):
+        if ":" not in item:
+            continue
+        dev, _, ms = item.partition(":")
+        try:
+            out[dev.strip().upper()] = int(ms)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def trim_frames_to_grid(segments: list[_Segment], device_id: str) -> tuple[int, int]:
+    """Truncate each frame to the duration its own timestamp grid allots.
+
+    SH010 delivers 32768 samples -- 4.096s at 8kHz -- but intermittently stamps
+    frames 4.000s apart. The pair then claims the same 96ms, package() fails
+    closed, and the ENTIRE bucket is lost, not just the offending frame.
+
+    Trimming to grid x rate samples (4.000s -> 32000) puts every frame flush on
+    the stamp grid, so an overlap becomes arithmetically impossible. Chosen over
+    re-stamping frames to abut: that keeps every sample but must carry a running
+    offset across a run of mis-stamps, and got exactly that wrong in production
+    (10 frames corrected, bucket still lost). A fixed truncation has no state and
+    no failure mode.
+
+    DELIBERATELY LOSSY: 768 of 32768 samples, 2.34% of this device's audio,
+    roughly 84 seconds per hour. That is the price of an archive that cannot be
+    blocked by producer clock behaviour. The real fix is the producer stamping
+    frames on the cadence it actually emits.
+
+    Trimming invalidates the producer's PCM hash, so the semantic identity is
+    RECOMPUTED over the trimmed audio. The integrity check therefore becomes
+    archive-internal for this device rather than end-to-end from the producer --
+    an accepted, logged consequence, confined to devices explicitly named.
+
+    Only ever trims DOWN: a frame already at or under the grid is untouched, so a
+    device that starts behaving correctly immediately stops losing anything.
+
+    Returns (frames_trimmed, samples_dropped).
+    """
+    grid_ms = _producer_frame_ms().get(device_id.upper())
+    if not grid_ms:
+        return (0, 0)
+    trimmed = dropped = 0
+    for segment in segments:
+        keep = int(grid_ms * segment.sample_rate / 1000)
+        extra = len(segment.pcm) - keep
+        if extra <= 0:
+            continue                       # already on-grid; never pad
+        segment.pcm = segment.pcm[:keep]
+        entry = segment.entry
+        entry["samples"] = keep
+        if entry.get("pcm_sha256"):
+            # Re-derive identity over what we actually kept, so the entry stays
+            # self-consistent; interval_key is the producer's and is preserved.
+            new_hash = pcm_sha256(segment.pcm)
+            entry["pcm_sha256"] = new_hash
+            if entry.get("interval_key"):
+                entry["burst_id"] = hashlib.sha256(
+                    f"{entry['interval_key']}|{new_hash}".encode()).hexdigest()
+        trimmed += 1
+        dropped += extra
+    return (trimmed, dropped)
+
+
 def _dedupe_segments(segments: list[_Segment]) -> list[_Segment]:
     """Reconcile overlaps solely from canonical alignment and decoded PCM.
 
@@ -702,6 +776,15 @@ def package(
             "absorbed producer overlap for %s %s: %d burst(s) re-stamped to abut "
             "their predecessor (no audio discarded)",
             bucket.device_id, bucket.hour_key, shifted,
+        )
+    # Put a known-misbehaving producer onto its own stamp grid BEFORE overlap
+    # adjudication, so one clock quirk cannot cost the whole bucket its archive.
+    trimmed, dropped = trim_frames_to_grid(segments, bucket.device_id)
+    if trimmed:
+        log.warning(
+            "trimmed %s %s to the stamp grid: %d frame(s), %d samples dropped; "
+            "semantic identity recomputed over the retained audio",
+            bucket.device_id, bucket.hour_key, trimmed, dropped,
         )
     ordered = sorted(_dedupe_segments(segments), key=_sort_key)
     pcm_parts = [segment.pcm for segment in ordered]
