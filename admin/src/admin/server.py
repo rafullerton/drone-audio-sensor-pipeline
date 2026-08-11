@@ -384,13 +384,47 @@ def narrow_to_window(allowed: list[dict], have_ids: set[str],
       ``empty``. Dropping it would blank the ``<select>``, which reads as the
       page losing the selection rather than as an answer about the station.
     """
-    out = [o for o in allowed if o["device_id"] in have_ids]
+    out = _one_row_per_sensor(o for o in allowed if o["device_id"] in have_ids)
     if sel and not any(o["device_id"] == sel for o in out):
         keep = next((o for o in allowed if o["device_id"] == sel), None)
         if keep:
             out = sorted([*out, {**keep, "empty": True}],
                          key=lambda o: o["device_id"])
     return out
+
+
+# A site whose only meaning is "we could not place this sensor" — never the label
+# to show when the same sensor also has a real one.
+_PLACEHOLDER_SITES = {"", "Null Island", "North Atlantic", "Unknown"}
+
+
+def _one_row_per_sensor(rows) -> list[dict]:
+    """Collapse ``(device_id, site)`` pairs to one option per sensor.
+
+    The catalog is queried with ``SELECT DISTINCT c.device_id, c.site``, which is
+    distinct on the PAIR — so a sensor whose site label changed over its life
+    comes back once per label and the picker listed it that many times. Live
+    catalog: 253 rows for 190 sensors, 57 of them repeated (MV6A appears four
+    times as Maryland / Null Island / Florida / New York).
+
+    Picking the label by recency would be the honest rule, but a cross-partition
+    `MAX()` per group is rejected by Cosmos ("only supports 'VALUE
+    <AggregateFunc>'"), and a full scan to compute it would cost far more than
+    this control is worth. So: prefer a real site over a placeholder, then take
+    the alphabetically first so the choice is stable across requests rather than
+    flipping with result order. A stale-but-plausible label on a picker entry is
+    a much smaller problem than the same sensor listed four times.
+    """
+    def rank(r: dict) -> tuple[bool, str]:
+        site = r.get("site") or ""
+        return site in _PLACEHOLDER_SITES, site      # real first, then alphabetical
+
+    best: dict[str, dict] = {}
+    for r in rows:
+        dev = r["device_id"]
+        if dev not in best or rank(r) < rank(best[dev]):
+            best[dev] = r
+    return sorted(best.values(), key=lambda o: o["device_id"])
 
 
 def _decimate_soh(series: list[dict], target: int = 400) -> list[dict]:
