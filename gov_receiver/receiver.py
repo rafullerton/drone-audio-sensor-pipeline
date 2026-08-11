@@ -930,6 +930,14 @@ def dispatch_loop() -> None:
                     enq += 1
             if enq:
                 log.info("dispatcher: enqueued %d new blob(s)", enq)
+            # Delete the landing zips the archiver has proven durable. This ran
+            # only in poll_blob(), which production does not use (RECV_MODE is
+            # dispatch/worker) -- so nothing consumed the signal and the binned
+            # prefix grew without bound. The dispatcher is the right owner: it is
+            # the singleton, and a delete is cheap next to its listing pass.
+            deleted = _drain_archived_sources(cc)
+            if deleted:
+                log.info("dispatcher: deleted %d archived landing zip(s)", deleted)
         except Exception as e:  # noqa: BLE001
             log.warning("dispatch error: %s", e)
         _stop_poll.wait(POLL_S)

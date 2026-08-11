@@ -339,3 +339,42 @@ def test_worker_rebins_into_dated_sensor_folder_and_retains_it(monkeypatch):
     assert deleted == [name]                                      # root copy removed
     assert handled.get("source_blob") == dest                     # binned path carried
     assert qc.deleted == [msg]                                    # message acked
+
+
+def test_dispatch_loop_deletes_archived_landing_zips(monkeypatch):
+    """The drain must run in the loop PRODUCTION uses.
+
+    It originally ran only in poll_blob(), but deployments set RECV_MODE to
+    dispatch/worker, so nothing ever consumed the archiver's signal and the
+    binned prefix grew without bound while archiving looked healthy. This drives
+    one real dispatcher iteration and asserts the blob is gone.
+    """
+    archived = ["2026/08/11/05/DEV/GE.DEV.Scell.20260811_050000.zip"]
+
+    class Redis:
+        def lpop(self, key):
+            return archived.pop(0).encode() if archived else None
+
+    container = Container()
+    monkeypatch.setattr(receiver, "BLOB_CONSUME_ENABLED", True)
+    monkeypatch.setattr(receiver, "_r", Redis())
+    monkeypatch.setattr(receiver, "_queue_client", lambda: SimpleNamespace(
+        get_queue_properties=lambda: SimpleNamespace(approximate_message_count=0)))
+    monkeypatch.setattr(receiver, "ContainerClient",
+                        lambda *a, **k: container)
+    monkeypatch.setattr(receiver, "_list_root_zips", lambda cc: [])
+    monkeypatch.setattr(receiver, "_stat", lambda *a, **k: None)
+    # Run exactly one iteration: the loop exits as soon as the stop flag is set.
+    receiver._stop_poll.clear()
+    original_wait = receiver._stop_poll.wait
+    monkeypatch.setattr(receiver._stop_poll, "wait",
+                        lambda *a, **k: receiver._stop_poll.set())
+
+    try:
+        receiver.dispatch_loop()
+    finally:
+        monkeypatch.setattr(receiver._stop_poll, "wait", original_wait)
+        receiver._stop_poll.clear()
+
+    assert [name for name, *_ in container.deleted] == [
+        "2026/08/11/05/DEV/GE.DEV.Scell.20260811_050000.zip"]
