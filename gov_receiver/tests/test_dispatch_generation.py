@@ -12,9 +12,13 @@ import gov_receiver.receiver as receiver
 class _Container:
     def __init__(self, blobs):
         self.blobs = blobs
+        self.page_sizes: list[int | None] = []
 
-    def walk_blobs(self, *, delimiter):
+    def walk_blobs(self, *, delimiter, results_per_page=None):
         assert delimiter == "/"
+        # Recorded so a test can prove the bound reaches the service instead of
+        # being applied client-side after pulling a full page.
+        self.page_sizes.append(results_per_page)
         return iter(self.blobs)
 
 
@@ -104,9 +108,11 @@ def test_bounded_listing_stops_early(monkeypatch):
                              last_modified=datetime(2026, 8, 8, 12, 0, tzinfo=timezone.utc))
              for i in range(50)]
 
-    listed = receiver._list_root_zips(_Container(blobs))
+    container = _Container(blobs)
+    listed = receiver._list_root_zips(container)
 
     assert len(listed) == 2
+    assert container.page_sizes == [2]      # bound pushed to the service
 
 
 def test_dispatch_payload_is_generation_specific_and_replayable(monkeypatch):

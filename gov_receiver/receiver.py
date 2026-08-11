@@ -110,11 +110,13 @@ ACCOUNT_KEY = os.environ.get("RECV_ACCOUNT_KEY", "")
 SAS = os.environ.get("RECV_SAS", "")           # sender's one secret + HTTP bearer
 HTTP_PORT = int(os.environ.get("RECV_HTTP_PORT", "8099"))
 POLL_S = float(os.environ.get("RECV_POLL_S", "3"))
-# Max root blobs a single discovery pass will look at. Bounded so a pass costs
-# the same whether the root holds 100 or 100,000: re-binning moves processed
-# zips out, so whatever is still in the root is unprocessed by definition and
-# any page of it is valid work. 0 = unbounded (old behaviour).
-LIST_LIMIT = int(os.environ.get("RECV_LIST_LIMIT", "2000"))
+# How many root blobs one discovery pass takes. This is a "grab the next N and
+# go" batch, NOT a scan: whichever blobs the service returns first are the ones
+# we take, with no ordering, fairness, or selection logic. Re-binning moves
+# processed zips out of the root, so anything still there is unprocessed by
+# definition -- every candidate is equally valid and there is nothing to choose
+# between them. 0 = unbounded + oldest-first sort (the old behaviour).
+LIST_LIMIT = int(os.environ.get("RECV_LIST_LIMIT", "500"))
 # Process this many zips concurrently per poll pass. The old serial loop couldn't
 # keep up under the 2026-07-11 OCONUS surge (~7x baseline) and — worse — processed
 # blobs in the SDK's lexicographic order, so a burst of GE.* zips starved SH.* at
@@ -797,7 +799,11 @@ def _list_root_zips(cc) -> list[_ListedSource]:
     instead of their contents."""
     from azure.storage.blob import BlobPrefix
     out = []
-    for b in cc.walk_blobs(delimiter="/"):
+    # Ask the service for at most one batch. Without this the SDK pulls pages of
+    # ~5000 and we would throw most of it away -- paying the transfer to ignore it.
+    walk = (cc.walk_blobs(delimiter="/", results_per_page=LIST_LIMIT)
+            if LIST_LIMIT else cc.walk_blobs(delimiter="/"))
+    for b in walk:
         if isinstance(b, BlobPrefix):
             continue                      # held/, failed/ — skipped server-side
         if b.name.lower().endswith(".zip"):
