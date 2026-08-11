@@ -848,9 +848,15 @@ def _enqueue_source(qc, source: _ListedSource) -> bool:
         raise ValueError(
             f"listing for {source.name!r} has no ETag or version ID; refusing mutable job"
         )
-    marker = _source_marker(source)
-    if not _r.set(marker, b"1", nx=True, ex=ENQ_MARK_TTL_S):
-        return False
+    # NO enqueue-once marker. It existed to stop a re-listed blob being enqueued
+    # twice, but it also refused to re-enqueue anything seen in the last
+    # ENQ_MARK_TTL_S (7 days) -- so a job lost from the queue (drained, purged,
+    # expired) could not be recovered until the marker aged out, silently
+    # stranding old data. Re-binning removes the need for it: a processed zip
+    # moves out of the flat root, so a shallow root listing only ever returns
+    # work that has not been done. Duplicate enqueue is now self-limiting, and a
+    # duplicate that does slip through finds the blob already moved and is a
+    # no-op.
     up_ms = (
         int(source.last_modified.timestamp() * 1000)
         if source.last_modified else int(time.time() * 1000)
@@ -863,7 +869,6 @@ def _enqueue_source(qc, source: _ListedSource) -> bool:
             "version_id": source.version_id,
         }))
     except Exception:
-        _r.delete(marker)
         raise
     return True
 
