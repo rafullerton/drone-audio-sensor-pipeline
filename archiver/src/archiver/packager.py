@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
+import os
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
 
 import numpy as np
 import soundfile as sf
+
+log = logging.getLogger("archiver.packager")
 
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -437,6 +441,84 @@ def _validate_contained_pcm(outer: _Segment, inner: _Segment) -> None:
         )
 
 
+def _producer_overlap_devices() -> set[str]:
+    """Devices whose PRODUCER mis-stamps an otherwise contiguous frame.
+
+    Opt-in per device, because absorbing an overlap is a correction to declared
+    time and must never be applied fleet-wide by accident.
+    """
+    raw = os.environ.get("ARCHIVER_PRODUCER_OVERLAP_DEVICES", "")
+    return {d.strip().upper() for d in raw.split(",") if d.strip()}
+
+
+def _producer_overlap_max_ms() -> int:
+    try:
+        return int(os.environ.get("ARCHIVER_PRODUCER_OVERLAP_MAX_MS", "128"))
+    except (TypeError, ValueError):
+        return 128
+
+
+def absorb_producer_overlap(segments: list[_Segment], device_id: str) -> int:
+    """Snap a mis-stamped burst forward so it ABUTS its predecessor.
+
+    SH010 (and its Shaw siblings) capture 4.096 s frames -- 32768 samples at
+    8 kHz, 65536 at 16 kHz -- and the fleet normally stamps them 4.096 s apart,
+    so frames abut exactly. SH010 intermittently stamps one 4.000 s after its
+    predecessor while still carrying 4.096 s of audio, so the pair overlaps by
+    96 ms and package() fails closed. That single burst, and every other burst
+    in its bucket, then never archives.
+
+    The overlap is NOT duplicated audio: across 400 consecutive quarantined
+    pairs, ZERO were byte-identical and correlation stayed near zero even on the
+    loudest segments. Trimming would therefore DESTROY unique audio. What is
+    wrong is the declared start, not the samples -- so this moves the start and
+    keeps every sample.
+
+    Only overlaps within ``ARCHIVER_PRODUCER_OVERLAP_MAX_MS`` are absorbed, and
+    only for devices explicitly listed. Anything larger, or any unlisted device,
+    still fails closed: this is a targeted correction for a known producer
+    defect, not a general licence to reconcile conflicting audio.
+
+    Returns the number of segments adjusted.
+    """
+    if device_id.upper() not in _producer_overlap_devices():
+        return 0
+    max_ms = _producer_overlap_max_ms()
+    adjusted = 0
+    ordered = sorted(segments, key=lambda s: (_sample_range(s) or (Fraction(0), Fraction(0)))[0])
+    prev_end: Fraction | None = None
+    for segment in ordered:
+        rng = _sample_range(segment)
+        if rng is None:
+            continue
+        start, end = rng
+        if prev_end is not None and start < prev_end:
+            overlap_ms = float(prev_end - start) * 1000
+            if overlap_ms > max_ms:
+                prev_end = max(prev_end, end)
+                continue           # too large to be this defect; fail closed later
+            shift = prev_end - start
+            timeline = _timeline_coordinates(segment)
+            if timeline is not None:
+                # Exact timeline: move epoch_start_sample by the shift, keeping
+                # the same timebase so the range stays sample-aligned.
+                epoch, timebase = timeline
+                delta = shift * timebase
+                if delta.denominator != 1:
+                    prev_end = max(prev_end, end)
+                    continue       # not sample-aligned; leave it to fail closed
+                segment.epoch_start_sample = epoch + int(delta)
+                segment.entry["epoch_start_sample"] = segment.epoch_start_sample
+            else:
+                segment.entry["captured_ms"] = int(
+                    round(float(Fraction(int(segment.entry["captured_ms"]), 1)
+                                + shift * 1000)))
+            adjusted += 1
+            end = end + shift
+        prev_end = end if prev_end is None else max(prev_end, end)
+    return adjusted
+
+
 def _dedupe_segments(segments: list[_Segment]) -> list[_Segment]:
     """Reconcile overlaps solely from canonical alignment and decoded PCM.
 
@@ -599,6 +681,15 @@ def package(
             epoch_start_sample=b.epoch_start_sample,
             timebase_hz=b.timebase_hz,
         ))
+    # Correct a KNOWN producer mis-stamp before overlap adjudication, so one
+    # bad timestamp cannot cost the whole bucket its archive. Opt-in per device.
+    shifted = absorb_producer_overlap(segments, bucket.device_id)
+    if shifted:
+        log.warning(
+            "absorbed producer overlap for %s %s: %d burst(s) re-stamped to abut "
+            "their predecessor (no audio discarded)",
+            bucket.device_id, bucket.hour_key, shifted,
+        )
     ordered = sorted(_dedupe_segments(segments), key=_sort_key)
     pcm_parts = [segment.pcm for segment in ordered]
     entries = [segment.entry for segment in ordered]
