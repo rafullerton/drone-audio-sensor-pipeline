@@ -726,9 +726,14 @@ def _delete_source(
         log.info("retaining landing source for Blob Finalizer: %s", name)
         return _DeleteResult(settle=True, marker_releasable=False)
     kwargs = {}
+    # The two fences are ALTERNATIVES, not additive. Sending version_id while
+    # deleting the current version of a blob is rejected outright with
+    # OperationNotAllowedOnRootBlob -- 6,997 failures in five minutes on
+    # 2026-08-11, which silently stopped every landing delete and let the root
+    # grow without bound. Same defect fixed in blob_finalizer/recovery.py (#358).
     if etag:
         kwargs.update(etag=etag, match_condition=MatchConditions.IfNotModified)
-    if version_id:
+    elif version_id:
         kwargs["version_id"] = version_id
     try:
         cc.delete_blob(name, **kwargs)

@@ -161,7 +161,9 @@ def test_successful_delete_then_ack_releases_exact_generation_marker(monkeypatch
     assert container.downloaded[0][1]["etag"] == "etag-a"
     assert container.downloaded[0][1]["version_id"] == "version-7"
     assert container.deleted[0][1]["etag"] == "etag-a"
-    assert container.deleted[0][1]["version_id"] == "version-7"
+    # version_id must NOT accompany the etag: Azure rejects it when deleting the
+    # current version (OperationNotAllowedOnRootBlob). The etag alone fences it.
+    assert "version_id" not in container.deleted[0][1]
 
 
 def test_legacy_name_only_message_fences_delete_to_downloaded_generation(
@@ -206,14 +208,25 @@ def test_legacy_name_only_message_fences_delete_to_downloaded_generation(
 
     assert queue.deleted == [message]
     assert container.current_etag == '"generation-b"'
+    # The downloaded generation still fences the delete, but via the ETag alone:
+    # pairing it with version_id is rejected as OperationNotAllowedOnRootBlob.
     assert container.delete_attempts == [(
         "packet.zip",
         {
             "etag": '"generation-a"',
             "match_condition": receiver.MatchConditions.IfNotModified,
-            "version_id": "version-a",
         },
     )]
+
+
+def test_delete_uses_version_id_only_when_there_is_no_etag(monkeypatch):
+    """version_id is the fallback fence, never a companion to the ETag."""
+    monkeypatch.setattr(receiver, "SOURCE_DELETE_ENABLED", True)
+    container = Container()
+
+    receiver._delete_source(container, "packet.zip", etag="", version_id="version-7")
+
+    assert container.deleted == [("packet.zip", {"version_id": "version-7"})]
 
 
 def test_retained_source_ack_keeps_generation_marker(monkeypatch):
