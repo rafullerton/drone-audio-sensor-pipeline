@@ -29,7 +29,8 @@ class FakeBlob:
     """In-memory stand-in for BlobStore's outbox surface (write/delete/recover)."""
 
     def __init__(self, fail_seq=frozenset()):
-        self.outbox = {}          # name -> metadata dict (carrying the flac)
+        self.outbox = {}
+        self.quarantined = {}     # name -> metadata, moved off the retry path          # name -> metadata dict (carrying the flac)
         self.fail_seq = set(fail_seq)
         self.now = _EPOCH         # write-time stamp; tests move it to age blobs
 
@@ -58,6 +59,18 @@ class FakeBlob:
         del expected_sources_by_name
         for n in names or []:
             self.outbox.pop(n, None)
+
+    def quarantine_outbox(self, names, *, reason):
+        """Move, never drop: mirrors BlobStore, so a quarantined burst stays
+        recoverable and the test can assert the bytes still exist."""
+        moved = 0
+        for n in names or []:
+            md = self.outbox.pop(n, None)
+            if md is None:
+                continue
+            self.quarantined[n] = dict(md, quarantine_reason=reason)
+            moved += 1
+        return moved
 
     def recover_outbox(self, modified_before=None):
         for name, md in list(self.outbox.items()):

@@ -1379,6 +1379,48 @@ class BlobStore:
             except Exception as e:  # noqa: BLE001 — one bad delete must not wedge the flush
                 log.warning("outbox delete failed for %s: %s", n, e)
 
+    def quarantine_outbox(self, names, *, reason: str) -> int:
+        """Move outbox blobs OFF the retry path, preserving every byte.
+
+        A bucket the packager can never publish (e.g. a producer emitting bursts
+        whose sample ranges overlap) otherwise livelocks the archiver: the flush
+        fails, the outbox is retained, stale-outbox reconciliation re-buckets the
+        same bursts, and that loop starves every healthy device of flush passes.
+
+        Quarantining copies each blob under ``<outbox_prefix>-quarantine/`` and
+        only then deletes the original, so a crash mid-move leaves a duplicate,
+        never a hole. The audio stays fully recoverable for reprocessing once the
+        producer defect is fixed -- this is a move, never a delete.
+        """
+        if not names or self._svc is None:
+            return 0
+        container = self._svc.get_container_client(self._cfg.container)
+        src_prefix = f"{self._cfg.outbox_prefix}/"
+        dst_prefix = f"{self._cfg.outbox_prefix}-quarantine/"
+        moved = 0
+        for n in names:
+            try:
+                src = container.get_blob_client(n)
+                props = src.get_blob_properties()
+                rel = n[len(src_prefix):] if n.startswith(src_prefix) else n
+                metadata = dict(getattr(props, "metadata", None) or {})
+                metadata["quarantine_reason"] = reason[:1024]
+                container.get_blob_client(f"{dst_prefix}{rel}").upload_blob(
+                    src.download_blob().readall(), overwrite=True, metadata=metadata)
+                src.delete_blob(
+                    etag=getattr(props, "etag", None),
+                    match_condition=MatchConditions.IfNotModified,
+                )
+                moved += 1
+            except ResourceNotFoundError:
+                pass  # already gone: nothing left to preserve
+            except Exception as e:  # noqa: BLE001 -- quarantine is best-effort cleanup
+                log.warning("outbox quarantine failed for %s: %s", n, e)
+        if moved:
+            log.critical(
+                "quarantined %d outbox blobs under %s: %s", moved, dst_prefix, reason)
+        return moved
+
     def durable_outbox_msg_ids(
         self, *, stream_key: str, msg_ids, default_stream: str,
     ) -> set[str]:

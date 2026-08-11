@@ -1,0 +1,227 @@
+"""Cross-replica coordination: concurrent flush, window ownership, quarantine.
+
+The archiver could only run one replica, and that replica published one
+device-window at a time, so a single station that could never publish held up
+every other station's archive. These pin the three properties that fix it:
+
+  * due buckets publish CONCURRENTLY (bounded, so the blob pool is not stampeded),
+  * a device-window already claimed by a peer replica is skipped, not republished,
+  * a bucket that can NEVER publish is moved to quarantine rather than retried
+    forever -- with its audio preserved, because quarantine is a move.
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from unittest.mock import AsyncMock
+
+from archiver.packager import SemanticBurstConflict
+from test_outbox import FakeBlob, FakeConsumer, _archiver, _burst
+
+
+class ClaimingConsumer(FakeConsumer):
+    """FakeConsumer plus the Redis claim primitives, backed by a plain set."""
+
+    def __init__(self, held: set[str] | None = None):
+        super().__init__()
+        self.held = set(held or ())
+        self.claimed: list[str] = []
+        self.released: list[str] = []
+
+    async def claim_window(self, key, ttl_seconds):
+        if key in self.held:
+            return False
+        self.held.add(key)
+        self.claimed.append(key)
+        return True
+
+    async def release_window(self, key):
+        self.released.append(key)
+        self.held.discard(key)
+
+
+def _ok_commit():
+    return type("Commit", (), {"flac": b"ok", "manifest": {"sensor_info": {}}})()
+
+
+def _queue(archiver, *devices):
+    for device in devices:
+        burst = _burst(1, src_stream="audio_bursts_owa")
+        burst.device_id = device
+        burst.bypass_voice = True
+        archiver._batcher.add(burst, f"{device}-0".encode())
+    return archiver._batcher.pop_all()
+
+
+def test_window_claimed_by_another_replica_is_skipped_not_republished():
+    consumer = ClaimingConsumer()
+    a = _archiver(FakeBlob(), consumer)
+    published: list[str] = []
+
+    class Publisher:
+        def publish_hour(self, bucket):
+            published.append(bucket.device_id)
+            return _ok_commit()
+
+    a._publisher = Publisher()
+    a._finalize = AsyncMock()
+
+    buckets = _queue(a, "OWNED", "FREE")
+    owned = next(b for b in buckets if b.device_id == "OWNED")
+    consumer.held.add(a._claim_key(owned))   # a peer replica is mid-flush on it
+
+    asyncio.run(a._flush(buckets))
+
+    assert published == ["FREE"], "must not duplicate a peer's in-flight window"
+    # We never took OWNED, so we must never free the peer's claim.
+    assert a._claim_key(owned) not in consumer.released
+
+
+def test_claim_is_released_after_publish_so_the_next_pass_can_take_it():
+    consumer = ClaimingConsumer()
+    a = _archiver(FakeBlob(), consumer)
+
+    class Publisher:
+        def publish_hour(self, bucket):
+            return _ok_commit()
+
+    a._publisher = Publisher()
+    a._finalize = AsyncMock()
+
+    buckets = _queue(a, "DEV")
+    key = a._claim_key(buckets[0])
+    asyncio.run(a._flush(buckets))
+
+    assert consumer.claimed == [key]
+    assert consumer.released == [key]
+    assert key not in consumer.held
+
+
+def test_due_buckets_publish_concurrently():
+    """Four buckets must be inside publish_hour AT THE SAME TIME.
+
+    The barrier only releases once all four arrive, so a serial flush can never
+    satisfy it -- it times out and the test fails. A real concurrency proof
+    rather than a completion check.
+    """
+    a = _archiver(FakeBlob(), ClaimingConsumer())
+    a._finalize = AsyncMock()
+    devices = [f"DEV{i}" for i in range(4)]
+    barrier = threading.Barrier(len(devices), timeout=10)
+    order: list[str] = []
+
+    class Publisher:
+        def publish_hour(self, bucket):
+            barrier.wait()      # BrokenBarrierError if the flush is serial
+            order.append(bucket.device_id)
+            return _ok_commit()
+
+    a._publisher = Publisher()
+    a._cfg.batch.flush_concurrency = len(devices)
+
+    asyncio.run(a._flush(_queue(a, *devices)))
+
+    assert sorted(order) == sorted(devices)
+
+
+def test_flush_concurrency_is_bounded():
+    """The cap is honoured, so the blob connection pool cannot be stampeded."""
+    a = _archiver(FakeBlob(), ClaimingConsumer())
+    a._finalize = AsyncMock()
+    a._cfg.batch.flush_concurrency = 2
+    live = peak = 0
+    lock = threading.Lock()
+
+    class Publisher:
+        def publish_hour(self, bucket):
+            nonlocal live, peak
+            with lock:
+                live += 1
+                peak = max(peak, live)
+            time.sleep(0.05)
+            with lock:
+                live -= 1
+            return _ok_commit()
+
+    a._publisher = Publisher()
+
+    asyncio.run(a._flush(_queue(a, *[f"DEV{i}" for i in range(6)])))
+
+    assert peak <= 2, f"exceeded configured flush concurrency (peak={peak})"
+    assert peak > 1, "did not run concurrently at all"
+
+
+def test_unpublishable_bucket_is_quarantined_and_its_audio_preserved():
+    """A semantic conflict can never be retried away -- it must leave the loop.
+
+    Retaining the outbox made the stale-outbox reconciler re-bucket the same
+    bursts every few minutes, and that loop starved every healthy device.
+    """
+    class Publisher:
+        def publish_hour(self, bucket):
+            if bucket.device_id == "CONFLICT":
+                raise SemanticBurstConflict("range overlap")
+            return _ok_commit()
+
+    blob = FakeBlob()
+    consumer = ClaimingConsumer()
+    a = _archiver(blob, consumer)
+    a._publisher = Publisher()
+    a._finalize = AsyncMock()
+
+    buckets = _queue(a, "CONFLICT", "HEALTHY")
+    for bucket in buckets:
+        name = f"outbox/prod/{bucket.device_id}/x.flac"
+        bucket.outbox_names = [name]
+        blob.outbox[name] = {"device_id": bucket.device_id}
+
+    asyncio.run(a._flush(buckets))
+
+    # Moved off the retry path...
+    assert list(blob.quarantined) == ["outbox/prod/CONFLICT/x.flac"]
+    assert "outbox/prod/CONFLICT/x.flac" not in blob.outbox
+    # ...but never deleted: the audio stays recoverable for reprocessing.
+    assert blob.quarantined["outbox/prod/CONFLICT/x.flac"]["device_id"] == "CONFLICT"
+    # The healthy device still archived normally in the same pass.
+    assert a._finalize.await_count == 1
+    assert a._finalize.await_args.args[0].device_id == "HEALTHY"
+
+
+def test_unquarantinable_conflict_retains_input_rather_than_acking_it_away():
+    class Publisher:
+        def publish_hour(self, bucket):
+            raise SemanticBurstConflict("range overlap")
+
+    class BrokenBlob(FakeBlob):
+        def quarantine_outbox(self, names, *, reason):
+            return 0          # e.g. a blob outage: nothing was preserved
+
+    consumer = ClaimingConsumer()
+    a = _archiver(BrokenBlob(), consumer)
+    a._publisher = Publisher()
+
+    buckets = _queue(a, "CONFLICT")
+    buckets[0].outbox_names = ["outbox/prod/CONFLICT/x.flac"]
+
+    asyncio.run(a._flush(buckets))
+
+    assert consumer.acked == [], "must not ack audio that was never preserved"
+
+
+def test_blobstore_exposes_the_exact_quarantine_surface_the_flush_calls():
+    """Guard against the fake drifting from the real store.
+
+    _quarantine falls back to retaining input on ANY exception, so a renamed or
+    re-signatured BlobStore method would not fail loudly -- it would quietly
+    restore the livelock this path exists to prevent.
+    """
+    import inspect
+
+    from archiver.blobstore import BlobStore
+
+    sig = inspect.signature(BlobStore.quarantine_outbox)
+    assert list(sig.parameters) == ["self", "names", "reason"]
+    assert sig.parameters["reason"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert set(inspect.signature(FakeBlob.quarantine_outbox).parameters) == {
+        "self", "names", "reason"}
