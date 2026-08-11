@@ -110,6 +110,11 @@ ACCOUNT_KEY = os.environ.get("RECV_ACCOUNT_KEY", "")
 SAS = os.environ.get("RECV_SAS", "")           # sender's one secret + HTTP bearer
 HTTP_PORT = int(os.environ.get("RECV_HTTP_PORT", "8099"))
 POLL_S = float(os.environ.get("RECV_POLL_S", "3"))
+# Max root blobs a single discovery pass will look at. Bounded so a pass costs
+# the same whether the root holds 100 or 100,000: re-binning moves processed
+# zips out, so whatever is still in the root is unprocessed by definition and
+# any page of it is valid work. 0 = unbounded (old behaviour).
+LIST_LIMIT = int(os.environ.get("RECV_LIST_LIMIT", "2000"))
 # Process this many zips concurrently per poll pass. The old serial loop couldn't
 # keep up under the 2026-07-11 OCONUS surge (~7x baseline) and — worse — processed
 # blobs in the SDK's lexicographic order, so a burst of GE.* zips starved SH.* at
@@ -802,10 +807,20 @@ def _list_root_zips(cc) -> list[_ListedSource]:
                 etag=str(getattr(b, "etag", "") or ""),
                 version_id=str(getattr(b, "version_id", "") or ""),
             ))
-    out.sort(key=lambda source: (
-        source.last_modified or datetime.min.replace(tzinfo=timezone.utc),
-        source.name,
-    ))
+            # STOP EARLY. Draining every page made a pass cost O(root), which is
+            # why discovery collapsed once the root held tens of thousands of
+            # blobs. Re-binning moves processed zips out of the root, so the
+            # remainder is unprocessed by definition and any page of it is valid
+            # work -- there is nothing to be fair about and nothing to sort.
+            if LIST_LIMIT and len(out) >= LIST_LIMIT:
+                return out
+    # Only a complete listing can be ordered by upload time; a bounded one
+    # cannot, and does not need to be.
+    if not LIST_LIMIT:
+        out.sort(key=lambda source: (
+            source.last_modified or datetime.min.replace(tzinfo=timezone.utc),
+            source.name,
+        ))
     return out
 
 

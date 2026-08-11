@@ -76,10 +76,37 @@ def test_listing_preserves_generation_and_has_stable_order():
 
     listed = receiver._list_root_zips(_Container([newer, ignored, older]))
 
-    assert [(item.name, item.etag, item.version_id) for item in listed] == [
+    # Generation identity is preserved and non-zips are skipped, regardless of
+    # ordering. Order itself is only guaranteed when listing is unbounded.
+    assert {(i.name, i.etag, i.version_id) for i in listed} == {
         ("old.zip", '"old"', "version-7"),
         ("new.zip", '"new"', ""),
-    ]
+    }
+
+
+def test_unbounded_listing_is_oldest_first(monkeypatch):
+    """With no limit the pass still orders by upload time, so no station starves."""
+    monkeypatch.setattr(receiver, "LIST_LIMIT", 0)
+    newer = SimpleNamespace(name="new.zip", etag='"new"', version_id=None,
+                            last_modified=datetime(2026, 8, 8, 12, 35, tzinfo=timezone.utc))
+    older = SimpleNamespace(name="old.zip", etag='"old"', version_id="version-7",
+                            last_modified=datetime(2026, 8, 8, 12, 34, tzinfo=timezone.utc))
+
+    listed = receiver._list_root_zips(_Container([newer, older]))
+
+    assert [i.name for i in listed] == ["old.zip", "new.zip"]
+
+
+def test_bounded_listing_stops_early(monkeypatch):
+    """A pass must cost the same whether the root holds 100 or 100,000 blobs."""
+    monkeypatch.setattr(receiver, "LIST_LIMIT", 2)
+    blobs = [SimpleNamespace(name=f"z{i}.zip", etag=f'"e{i}"', version_id=None,
+                             last_modified=datetime(2026, 8, 8, 12, 0, tzinfo=timezone.utc))
+             for i in range(50)]
+
+    listed = receiver._list_root_zips(_Container(blobs))
+
+    assert len(listed) == 2
 
 
 def test_dispatch_payload_is_generation_specific_and_replayable(monkeypatch):
