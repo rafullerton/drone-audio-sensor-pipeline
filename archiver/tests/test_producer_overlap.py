@@ -112,3 +112,22 @@ def test_correctly_stamped_frames_are_untouched(monkeypatch):
     _flac, manifest = package(_bucket(good))
     assert manifest["burst_count"] == 2
     assert manifest["total_samples"] == 2 * FRAME
+
+
+def test_a_long_run_of_mis_stamps_is_fully_absorbed(monkeypatch):
+    """Mis-stamps arrive in RUNS, and each correction moves the timeline forward.
+
+    Capping the CUMULATIVE shift abandons the run after one or two frames and the
+    bucket fails anyway -- observed in production as "10 burst(s) re-stamped"
+    immediately followed by a range-overlap conflict on the same window. The
+    tolerance must bound the PER-FRAME discrepancy instead.
+    """
+    monkeypatch.setenv("ARCHIVER_PRODUCER_OVERLAP_DEVICES", "SH010")
+    monkeypatch.setenv("ARCHIVER_PRODUCER_OVERLAP_MAX_MS", "128")
+    t0 = 1786250466000
+    # 30 consecutive frames, every one stamped 4.000s apart while carrying 4.096s.
+    # By frame 2 the cumulative offset already exceeds the 128ms cap.
+    run = [_burst(i, t0 + 4000 * i) for i in range(30)]
+    _flac, manifest = package(_bucket(run))
+    assert manifest["burst_count"] == 30, "every frame in the run must survive"
+    assert manifest["total_samples"] == 30 * FRAME, "no audio discarded across the run"

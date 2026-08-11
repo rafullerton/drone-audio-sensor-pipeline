@@ -487,32 +487,45 @@ def absorb_producer_overlap(segments: list[_Segment], device_id: str) -> int:
     adjusted = 0
     ordered = sorted(segments, key=lambda s: (_sample_range(s) or (Fraction(0), Fraction(0)))[0])
     prev_end: Fraction | None = None
+    # Mis-stamps come in RUNS, and each correction pushes the timeline forward,
+    # so by the original stamps the next frame looks 2x, then 3x overdue. Capping
+    # the CUMULATIVE shift would therefore abandon a run after one or two frames
+    # and fail the bucket anyway -- which is exactly what happened in production:
+    # "10 burst(s) re-stamped" followed by a range-overlap conflict on the same
+    # window. The tolerance belongs on the PER-FRAME discrepancy, so `carry`
+    # tracks how far the run has already been advanced and is excluded from it.
+    carry = Fraction(0)
     for segment in ordered:
         rng = _sample_range(segment)
         if rng is None:
             continue
         start, end = rng
+        start += carry
+        end += carry
         if prev_end is not None and start < prev_end:
-            overlap_ms = float(prev_end - start) * 1000
-            if overlap_ms > max_ms:
+            step_ms = float(prev_end - start) * 1000
+            if step_ms > max_ms:
                 prev_end = max(prev_end, end)
                 continue           # too large to be this defect; fail closed later
             shift = prev_end - start
+            carry += shift
             timeline = _timeline_coordinates(segment)
             if timeline is not None:
                 # Exact timeline: move epoch_start_sample by the shift, keeping
                 # the same timebase so the range stays sample-aligned.
                 epoch, timebase = timeline
-                delta = shift * timebase
+                # `epoch` is the ORIGINAL stamp, so the correction to apply is the
+                # run's ACCUMULATED offset, not just this frame's step.
+                delta = carry * timebase
                 if delta.denominator != 1:
                     prev_end = max(prev_end, end)
                     continue       # not sample-aligned; leave it to fail closed
-                segment.epoch_start_sample = epoch + int(delta)
+                segment.epoch_start_sample = epoch + int(delta)  # includes run carry
                 segment.entry["epoch_start_sample"] = segment.epoch_start_sample
             else:
                 segment.entry["captured_ms"] = int(
                     round(float(Fraction(int(segment.entry["captured_ms"]), 1)
-                                + shift * 1000)))
+                                + carry * 1000)))
             adjusted += 1
             end = end + shift
         prev_end = end if prev_end is None else max(prev_end, end)
