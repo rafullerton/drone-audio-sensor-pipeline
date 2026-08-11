@@ -784,9 +784,10 @@ class Archiver:
             # leaves an undeleted zip -- wasteful, never lossy.
             if bucket.source_blobs:
                 try:
-                    await asyncio.to_thread(
-                        self._consumer.signal_archived_sources, bucket.source_blobs
-                    )
+                    # Await it directly: signal_archived_sources is a coroutine, so
+                    # asyncio.to_thread only BUILT one and threw it away -- the RPUSH
+                    # never ran and no landing zip was ever signalled for deletion.
+                    await self._consumer.signal_archived_sources(bucket.source_blobs)
                 except Exception:  # noqa: BLE001 - never fail a good flush on cleanup
                     log.exception("archived-source signal failed for %d source(s)",
                                   len(bucket.source_blobs))

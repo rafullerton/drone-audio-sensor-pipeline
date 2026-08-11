@@ -225,3 +225,32 @@ def test_blobstore_exposes_the_exact_quarantine_surface_the_flush_calls():
     assert sig.parameters["reason"].kind is inspect.Parameter.KEYWORD_ONLY
     assert set(inspect.signature(FakeBlob.quarantine_outbox).parameters) == {
         "self", "names", "reason"}
+
+
+def test_archived_landing_zips_are_actually_signalled_for_deletion():
+    """The signal must REACH the consumer, not just be constructed.
+
+    signal_archived_sources is a coroutine; calling it through asyncio.to_thread
+    built a coroutine object and discarded it, so the RPUSH never ran and no
+    landing zip was ever deleted -- silently, because the surrounding guard
+    swallows exceptions and an un-awaited coroutine only warns.
+    """
+    signalled: list[list[str]] = []
+
+    class SignallingConsumer(ClaimingConsumer):
+        async def signal_archived_sources(self, names):
+            signalled.append(list(names))
+
+    class Publisher:
+        def publish_hour(self, bucket):
+            return _ok_commit()
+
+    a = _archiver(FakeBlob(), SignallingConsumer())
+    a._publisher = Publisher()
+
+    buckets = _queue(a, "DEV")
+    buckets[0].source_blobs = ["2026/08/11/05/DEV/GE.DEV.Scell.20260811_050000.zip"]
+
+    asyncio.run(a._flush(buckets))
+
+    assert signalled == [["2026/08/11/05/DEV/GE.DEV.Scell.20260811_050000.zip"]]
