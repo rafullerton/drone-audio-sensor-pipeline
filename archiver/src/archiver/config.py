@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 from dataclasses import dataclass, field
 
 
@@ -74,7 +75,14 @@ class RedisConfig:
     extra_streams: tuple = field(default_factory=lambda: tuple(
         x.strip() for x in _env("EXTRA_STREAMS", "").split(",") if x.strip()))
     group: str = field(default_factory=lambda: _env("REDIS_GROUP", "archiver"))
-    consumer: str = field(default_factory=lambda: _env("REDIS_CONSUMER", "archiver-1"))
+    # Consumer name WITHIN the group. This must be unique per replica: a consumer
+    # group tracks pending entries per consumer name, so two replicas sharing one
+    # name share a PEL — each free to reclaim entries the other is actively
+    # archiving, duplicating work on the same device-window. Default to the
+    # hostname (unique per Container Apps replica) so scaling out is safe by
+    # construction; an explicit REDIS_CONSUMER still wins for test/single pinning.
+    consumer: str = field(
+        default_factory=lambda: _env("REDIS_CONSUMER", "") or f"archiver-{socket.gethostname()}")
     block_ms: int = field(default_factory=lambda: _env_int("REDIS_BLOCK_MS", 5000))
     # Keep one XREADGROUP delivery strictly below the production archiver
     # headroom ceiling (100). A count equal to the ceiling makes the gate fail
@@ -188,6 +196,18 @@ class BatchConfig:
     )
     max_open_seconds: int = field(default_factory=lambda: _env_int("MAX_OPEN_SECONDS", 3900))
     flush_check_seconds: float = field(default_factory=lambda: _env_float("FLUSH_CHECK_SECONDS", 30.0))
+    # Buckets due in one pass are independent objects (distinct device-window
+    # blobs), so they publish concurrently. Serial flushing let one slow or
+    # conflicted device-hour stall every other station's archive. Keep this <= the
+    # blob client connection pool or the fan-out starves it.
+    flush_concurrency: int = field(default_factory=lambda: _env_int("FLUSH_CONCURRENCY", 6))
+    # Advisory cross-replica ownership of one device-window, held in Redis for the
+    # duration of a flush. The blob hour-lease remains the correctness boundary;
+    # this only stops two replicas doing the SAME encode+merge and then queueing on
+    # that lease. A dead replica's claim expires with the TTL.
+    window_claim_seconds: int = field(default_factory=lambda: _env_int("WINDOW_CLAIM_SECONDS", 180))
+    window_claim_enabled: bool = field(
+        default_factory=lambda: _env_bool("WINDOW_CLAIM_ENABLED", True))
     # Voice-suppression window: a voice-tagged burst is kept only if a confirmed
     # detection lands within ±this many seconds (same device). Also delays flush
     # by this much so a just-after detection has time to land before we decide.

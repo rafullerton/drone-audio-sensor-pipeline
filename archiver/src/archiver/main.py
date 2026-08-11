@@ -24,7 +24,7 @@ from .catalog import AudioCatalog
 from .config import Config
 from .consumer import StreamConsumer
 from .packager import Burst, HourBucket, SemanticBurstIdentityError
-from .publisher import ArchivePublisher
+from .publisher import ArchivePublicationError, ArchivePublisher
 from .routing import ArchiveRoute, archive_route
 
 log = logging.getLogger("archiver")
@@ -194,10 +194,24 @@ class Archiver:
         return not (missing and fail_closed)
 
     async def _flush(self, buckets: list[HourBucket]) -> None:
-        for bucket in buckets:
-            try:
+        """Publish every due bucket CONCURRENTLY.
+
+        Buckets are distinct device-window objects, so nothing is shared between
+        them. Flushing them one at a time let a single slow or conflicted
+        device-hour hold up every other station's archive.
+        """
+        pending = [bucket for bucket in buckets if bucket.bursts]
+        if not pending:
+            return
+        sem = asyncio.Semaphore(max(1, int(self._cfg.batch.flush_concurrency)))
+
+        async def run(bucket: HourBucket) -> None:
+            async with sem:
                 await self._flush_bucket(bucket)
-            except Exception as exc:  # noqa: BLE001 -- isolate durable device-hours
+
+        for bucket, outcome in zip(pending, await asyncio.gather(
+                *(run(b) for b in pending), return_exceptions=True)):
+            if isinstance(outcome, Exception):  # noqa: BLE001 -- isolate device-hours
                 # Voice lookup, finalization, or another outer collaborator may
                 # fail outside the publication boundary below. Preserve its
                 # outbox/PEL input and continue every unrelated device-hour.
@@ -205,11 +219,38 @@ class Archiver:
                     "archive flush failed for %s %s: %s; durable input retained",
                     bucket.origin,
                     f"{bucket.device_id}/{bucket.hour_key}",
-                    exc,
-                    exc_info=True,
+                    outcome,
+                    exc_info=outcome,
                 )
 
+    def _claim_key(self, bucket: HourBucket) -> str:
+        return f"{bucket.origin}:{bucket.device_id}:{bucket.hour_key}:{bucket.src_stream}"
+
     async def _flush_bucket(self, bucket: HourBucket) -> None:
+        """Publish one bucket, unless a peer replica already owns that window.
+
+        Publishing anyway would be SAFE -- the blob hour-lease serialises writers
+        and the merge de-duplicates -- but it repeats the whole encode and then
+        queues on that lease. Skipping leaves the bucket to the owner; anything it
+        fails to finish is re-bucketed by outbox reconciliation.
+        """
+        if not bucket.bursts:
+            return
+        claiming = self._cfg.batch.window_claim_enabled and hasattr(
+            self._consumer, "claim_window")
+        if claiming and not await self._consumer.claim_window(
+                self._claim_key(bucket), self._cfg.batch.window_claim_seconds):
+            log.info(
+                "skipped %s %s: device-window owned by another replica",
+                bucket.origin, f"{bucket.device_id}/{bucket.hour_key}")
+            return
+        try:
+            await self._publish_bucket(bucket)
+        finally:
+            if claiming:
+                await self._consumer.release_window(self._claim_key(bucket))
+
+    async def _publish_bucket(self, bucket: HourBucket) -> None:
         if not bucket.bursts:
             return
         # Pre-vetted segment buckets (edge-detection event audio) skip ALL
@@ -241,12 +282,19 @@ class Archiver:
         try:
             commit = await asyncio.to_thread(self._publisher.publish_hour, bucket)
         except SemanticBurstIdentityError as exc:
+            # This bucket can NEVER publish: the producer's own burst identities
+            # conflict, and no retry changes that. Retaining the outbox made the
+            # periodic reconciler re-bucket the same bursts forever, and that loop
+            # starved every healthy device of flush passes. Move the audio to
+            # quarantine (copy-then-delete: nothing is lost, it stays recoverable)
+            # so it leaves the retry path for good.
             log.critical(
-                "archive semantic conflict for %s %s: %s; outbox retained",
+                "archive semantic conflict for %s %s: %s; quarantining outbox",
                 bucket.origin,
                 f"{bucket.device_id}/{bucket.hour_key}",
                 exc,
             )
+            await self._quarantine(bucket, f"semantic conflict: {exc}")
             return
         except Exception as exc:  # noqa: BLE001 -- isolate durable device-hours
             log.error(
@@ -693,7 +741,26 @@ class Archiver:
             burst = self._burst_from_rec(rec)
             try:
                 window = await self._archive_window(burst)
-            except Exception as exc:  # noqa: BLE001 -- isolate mixed/corrupt hours
+            except ArchivePublicationError as exc:
+                # DETERMINISTIC: the catalog's own layout for this clock-hour is
+                # unresolvable (mixed hourly + 15-minute rows), so re-reading it
+                # can never yield a different answer. Retaining the blob made
+                # every reconcile pass rediscover the same bursts forever -- 231
+                # blobs re-failing ~1,282 times per 10 minutes, burning the flush
+                # passes healthy devices need. Move it aside; the bytes survive
+                # and can be replayed once the catalog rows are reconciled.
+                quarantined = await asyncio.to_thread(
+                    self._blob.quarantine_outbox, [rec["name"]],
+                    reason=f"archive layout unresolved: {exc}")
+                log.critical(
+                    "outbox reconcile %s for %s/%s: %s",
+                    "quarantined" if quarantined else "RETAINED (quarantine failed)",
+                    burst.origin, burst.device_id, exc,
+                )
+                continue
+            except Exception as exc:  # noqa: BLE001 -- TRANSIENT: keep retrying
+                # A Cosmos blip or throttle must never cost us audio, so anything
+                # that is not a settled layout verdict stays on the retry path.
                 log.error(
                     "outbox reconcile deferred for %s/%s: %s; blob retained",
                     burst.origin,
@@ -736,14 +803,44 @@ class Archiver:
             # leaves an undeleted zip -- wasteful, never lossy.
             if bucket.source_blobs:
                 try:
-                    await asyncio.to_thread(
-                        self._consumer.signal_archived_sources, bucket.source_blobs
-                    )
+                    # Await it directly: signal_archived_sources is a coroutine, so
+                    # asyncio.to_thread only BUILT one and threw it away -- the RPUSH
+                    # never ran and no landing zip was ever signalled for deletion.
+                    await self._consumer.signal_archived_sources(bucket.source_blobs)
                 except Exception:  # noqa: BLE001 - never fail a good flush on cleanup
                     log.exception("archived-source signal failed for %d source(s)",
                                   len(bucket.source_blobs))
         else:
             await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
+
+    async def _quarantine(self, bucket: HourBucket, reason: str) -> bool:
+        """Take an unpublishable bucket off the retry path without losing audio.
+
+        The outbox blobs are MOVED to a quarantine prefix (copy, then delete) and
+        the stream entries acked, so neither the reconciler nor the consumer group
+        re-offers them. Returns False if nothing could be moved, so the caller
+        leaves the durable input in place rather than dropping it unpreserved.
+        """
+        try:
+            if self._outbox:
+                moved = await asyncio.to_thread(
+                    self._blob.quarantine_outbox, bucket.outbox_names, reason=reason)
+                if bucket.outbox_names and not moved:
+                    log.warning(
+                        "quarantine preserved nothing for %s %s; durable input retained",
+                        bucket.origin, f"{bucket.device_id}/{bucket.hour_key}")
+                    return False
+            await self._consumer.ack(bucket.msg_ids, stream_key=bucket.src_stream)
+        except Exception as exc:  # noqa: BLE001 -- retain input and retry later
+            log.warning(
+                "quarantine failed for %s %s: %s; durable input retained",
+                bucket.origin, f"{bucket.device_id}/{bucket.hour_key}", exc)
+            return False
+        log.critical(
+            "quarantined %s %s: %d bursts off the retry path (%s)",
+            bucket.origin, f"{bucket.device_id}/{bucket.hour_key}",
+            len(bucket.bursts), reason)
+        return True
 
     async def _reclaim(
         self,

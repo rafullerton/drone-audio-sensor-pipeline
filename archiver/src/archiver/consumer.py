@@ -76,7 +76,40 @@ class StreamConsumer:
             except aioredis.ResponseError as e:
                 if "BUSYGROUP" not in str(e):
                     raise
-        log.info("consumer connected: streams=%s group=%s", streams, self._cfg.group)
+        log.info("consumer connected: streams=%s group=%s consumer=%s",
+                 streams, self._cfg.group, self._cfg.consumer)
+
+    # --- advisory cross-replica window ownership -------------------------------
+    # Two replicas can legitimately hold bursts for the same device-window (the
+    # stream round-robins by message, not by device). Both publishing is SAFE --
+    # the blob hour-lease serialises them and the merge de-duplicates -- but it
+    # doubles the encode cost and queues on that lease. A short Redis claim lets
+    # the loser skip instead, so the work happens once. Best-effort by design: if
+    # Redis is unreachable the caller proceeds and the blob lease still holds.
+
+    async def claim_window(self, key: str, ttl_seconds: int) -> bool:
+        """Try to become the archiving replica for ``key``. True if we own it."""
+        if self._client is None:
+            return True
+        try:
+            got = await self._client.set(
+                f"arch:win:{key}", self._cfg.consumer.encode(),
+                nx=True, ex=max(1, int(ttl_seconds)))
+        except Exception:
+            return True  # never let a Redis hiccup stop archiving
+        return bool(got)
+
+    async def release_window(self, key: str) -> None:
+        """Drop our claim, but only if it is still ours (never free someone else's)."""
+        if self._client is None:
+            return
+        name = f"arch:win:{key}"
+        try:
+            current = await self._client.get(name)
+            if current is not None and current.decode() == self._cfg.consumer:
+                await self._client.delete(name)
+        except Exception:
+            pass  # the TTL is the backstop
 
     @staticmethod
     def _to_burst(msg_id: bytes | None, fields: dict, bypass_voice: bool = False,
