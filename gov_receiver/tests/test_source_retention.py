@@ -7,6 +7,18 @@ import pytest
 import gov_receiver.receiver as receiver
 
 
+@pytest.fixture(autouse=True)
+def _no_rebin(monkeypatch):
+    """These tests cover the RETENTION contract: download -> handle -> delete -> ack.
+
+    Re-binning moves the zip out of the flat root instead of deleting it, which
+    is a different contract with its own test below. The fakes here have no
+    blob-client surface for a server-side copy, so leaving re-binning on would
+    make every case fail in _rebin rather than exercising what it is testing.
+    """
+    monkeypatch.setattr(receiver, "REBIN_ENABLED", False)
+
+
 class Container:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
@@ -118,7 +130,7 @@ def test_worker_does_not_ack_when_landing_delete_fails(monkeypatch):
         lambda _name: SimpleNamespace(readall=lambda: b"zip"),
         raising=False,
     )
-    monkeypatch.setattr(receiver, "handle", lambda *_args: False)
+    monkeypatch.setattr(receiver, "handle", lambda *_args, **_kw: False)
 
     receiver._work_one(queue, container, message)
 
@@ -138,7 +150,7 @@ def test_successful_delete_then_ack_releases_exact_generation_marker(monkeypatch
     )
     monkeypatch.setattr(receiver, "BLOB_CONSUME_ENABLED", True)
     monkeypatch.setattr(receiver, "SOURCE_DELETE_ENABLED", True)
-    monkeypatch.setattr(receiver, "handle", lambda *_args: False)
+    monkeypatch.setattr(receiver, "handle", lambda *_args, **_kw: False)
     monkeypatch.setattr(receiver, "_r", redis)
 
     receiver._work_one(queue, container, message)
@@ -185,7 +197,7 @@ def test_legacy_name_only_message_fences_delete_to_downloaded_generation(
     monkeypatch.setattr(receiver, "BLOB_CONSUME_ENABLED", True)
     monkeypatch.setattr(receiver, "SOURCE_DELETE_ENABLED", True)
 
-    def replace_after_handling(*_args):
+    def replace_after_handling(*_args, **_kw):
         container.current_etag = '"generation-b"'
 
     monkeypatch.setattr(receiver, "handle", replace_after_handling)
@@ -214,7 +226,7 @@ def test_retained_source_ack_keeps_generation_marker(monkeypatch):
     )
     monkeypatch.setattr(receiver, "BLOB_CONSUME_ENABLED", True)
     monkeypatch.setattr(receiver, "SOURCE_DELETE_ENABLED", False)
-    monkeypatch.setattr(receiver, "handle", lambda *_args: False)
+    monkeypatch.setattr(receiver, "handle", lambda *_args, **_kw: False)
     monkeypatch.setattr(receiver, "_r", redis)
 
     receiver._work_one(queue, container, message)
@@ -237,7 +249,7 @@ def test_replaced_generation_ack_keeps_marker(monkeypatch):
     )
     monkeypatch.setattr(receiver, "BLOB_CONSUME_ENABLED", True)
     monkeypatch.setattr(receiver, "SOURCE_DELETE_ENABLED", True)
-    monkeypatch.setattr(receiver, "handle", lambda *_args: False)
+    monkeypatch.setattr(receiver, "handle", lambda *_args, **_kw: False)
     monkeypatch.setattr(receiver, "_r", redis)
 
     receiver._work_one(queue, ReplacedContainer(), message)
@@ -258,3 +270,59 @@ def test_ack_failure_keeps_generation_marker(monkeypatch):
         )
 
     assert redis.deleted == []
+
+
+class _RebinBlobClient:
+    def __init__(self, name, size=7, etag='"gen"'):
+        self.name = name
+        self.url = f"https://acct/inbound/{name}"
+        self._props = SimpleNamespace(
+            size=size, etag=etag, copy=SimpleNamespace(status="success"))
+        self.copied_from = None
+
+    def get_blob_properties(self):
+        return self._props
+
+    def start_copy_from_url(self, url):
+        self.copied_from = url
+
+
+class RebinContainer(DownloadContainer):
+    """Container that can serve a server-side copy, like the real one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.clients: dict[str, _RebinBlobClient] = {}
+
+    def get_blob_client(self, name):
+        return self.clients.setdefault(name, _RebinBlobClient(name))
+
+
+def test_worker_rebins_into_dated_sensor_folder_and_retains_it(monkeypatch):
+    """The WORKER path must re-bin. Production runs dispatch/worker, not poll --
+    putting the move only in the poll path made it dead code on 2026-08-11."""
+    monkeypatch.setattr(receiver, "REBIN_ENABLED", True)
+    handled = {}
+    monkeypatch.setattr(receiver, "handle",
+                        lambda *a, **k: handled.update(k) or True)
+    deleted: list[str] = []
+    monkeypatch.setattr(receiver, "_delete_source",
+                        lambda cc, name, **k: deleted.append(name)
+                        or receiver._DeleteResult(settle=True, marker_releasable=False))
+
+    cc = RebinContainer()
+    qc = Queue()
+    name = "GE.EJ0CD.Scell.20260810_193045.zip"
+    msg = SimpleNamespace(
+        content=__import__("json").dumps(
+            {"blob": name, "up_ms": 1, "etag": '"gen"', "version_id": ""}),
+        dequeue_count=1,
+    )
+
+    receiver._work_one(qc, cc, msg)
+
+    dest = "2026/08/10/19/EJ0CD/" + name
+    assert cc.clients[dest].copied_from == cc.clients[name].url   # copied to the bin
+    assert deleted == [name]                                      # root copy removed
+    assert handled.get("source_blob") == dest                     # binned path carried
+    assert qc.deleted == [msg]                                    # message acked

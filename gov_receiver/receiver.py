@@ -1043,6 +1043,16 @@ def _work_one(qc, cc, msg) -> None:
             release_marker=delete_result.marker_releasable,
         )
         return
+    rebinned = False
+    if REBIN_ENABLED:
+        try:
+            source, rebinned = _rebin(cc, source)
+        except (ResourceModifiedError, ResourceNotFoundError):
+            _ack_message(qc, msg, message_source, release_marker=False)
+            return
+        except Exception as e:  # noqa: BLE001 — retry via visibility timeout
+            log.warning("rebin %s failed: %s — retry after visibility", name, e)
+            return
     try:
         data, source = _download_queued_source(cc, source)
     except (ResourceModifiedError, ResourceNotFoundError):
@@ -1051,10 +1061,11 @@ def _work_one(qc, cc, msg) -> None:
         _ack_message(qc, msg, message_source, release_marker=False)
         return
     except Exception as e:  # noqa: BLE001 — transient: retry via visibility timeout
-        log.warning("download %s failed: %s — retry after visibility", name, e)
+        log.warning("download %s failed: %s — retry after visibility", source.name, e)
         return
     try:
-        handle(data, "QUE", "gov", "gov-queue", up_ms)
+        handle(data, "QUE", "gov", "gov-queue", up_ms,
+               source_blob=source.name if rebinned else "")
     except Exception as e:  # noqa: BLE001
         try:
             _park_quarantine(name, data)
@@ -1070,6 +1081,10 @@ def _work_one(qc, cc, msg) -> None:
             )
         except Exception:  # noqa: BLE001 — quarantine failed too: retry via visibility
             log.error("zip %s failed AND quarantine failed — retry after visibility", name)
+        return
+    if rebinned:
+        # Retained in its bin; the archiver signals when it may be deleted.
+        _ack_message(qc, msg, message_source, release_marker=False)
         return
     delete_result = _delete_queued_source(cc, source)
     if delete_result:
