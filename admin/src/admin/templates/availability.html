@@ -110,10 +110,18 @@
     </div>
     {% else %}
     <div>
-      <label for="sensor">Sensor</label>
+      <label for="sensor">Sensor
+        {%- if windowed %}{% set n_win = sensors | rejectattr('empty', 'defined') | list | length %}
+        <span class="muted" style="text-transform:none;letter-spacing:0">
+          — {{ n_win }}{% if n_all_sensors %} of {{ n_all_sensors }}{% endif %} with audio in this window</span>
+        {%- endif %}</label>
       <select id="sensor" name="sensor" onchange="this.form.submit()">
-        <option value="">— select a sensor —</option>
-        {% for o in sensors %}<option value="{{ o.device_id }}" {{ 'selected' if o.device_id == sel_sensor else '' }}>{{ o.device_id }} · {{ o.site }}</option>{% endfor %}
+        {# Only sensors holding audio inside the selected window are listed, so
+           the picker never offers one whose grid renders empty. An explicit
+           selection that falls outside the window is kept but marked — removing
+           it would blank the control and read as a lost selection. #}
+        <option value="">{% if sensors %}— select a sensor —{% else %}— no sensor recorded audio in this window —{% endif %}</option>
+        {% for o in sensors %}<option value="{{ o.device_id }}" {{ 'selected' if o.device_id == sel_sensor else '' }}>{{ o.device_id }} · {{ o.site }}{% if o.empty %} — no audio in this window{% endif %}</option>{% endfor %}
       </select>
     </div>
     <div>

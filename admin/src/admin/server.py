@@ -26,7 +26,7 @@ from .config import Config
 from .pipeline import PipelineStatus, cost_estimate
 from .replay import BACKENDS, ReplayRunner
 from .repos import pairing
-from .repos.catalog import CatalogRepo, live_coverage
+from .repos.catalog import CatalogRepo, live_coverage, window_bounds
 from .repos.cot import CotReceivedRepo
 from .repos.detections import build_detection_repo
 from .repos.devices import build_device_repo
@@ -364,6 +364,33 @@ async def _rd_airwx(r, coords, now):
         except Exception:  # noqa: BLE001
             pass
     return got, live, fetched_ms
+
+
+def narrow_to_window(allowed: list[dict], have_ids: set[str],
+                     sel: str = "") -> list[dict]:
+    """Availability's sensor picker: the sensors worth offering for a window.
+
+    ``allowed`` is the RBAC-filtered full set, ``have_ids`` those holding audio
+    inside the selected window. Offering a sensor whose grid renders empty is
+    the complaint this answers.
+
+    Two rules that are easy to get wrong:
+
+    * The result is for DISPLAY ONLY. Authorization must keep checking
+      ``allowed`` — reusing this narrowed list as the permission test would 404
+      a sensor the user may legitimately see, simply because they moved the
+      window off its data.
+    * An explicit selection is kept even with nothing in the window, flagged
+      ``empty``. Dropping it would blank the ``<select>``, which reads as the
+      page losing the selection rather than as an answer about the station.
+    """
+    out = [o for o in allowed if o["device_id"] in have_ids]
+    if sel and not any(o["device_id"] == sel for o in out):
+        keep = next((o for o in allowed if o["device_id"] == sel), None)
+        if keep:
+            out = sorted([*out, {**keep, "empty": True}],
+                         key=lambda o: o["device_id"])
+    return out
 
 
 def _decimate_soh(series: list[dict], target: int = 400) -> list[dict]:
@@ -1194,18 +1221,30 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:  # noqa: BLE001
             log.warning("sensor list failed: %s", e)
             all_sensors = []
-        options, sites = [], set()
+        allowed, sites = [], set()
         for s in all_sensors:
             ns = normalize_site(s.get("site"), s["device_id"], None)
             if not _can_view_site(p, ns):
                 continue
-            options.append({"device_id": s["device_id"], "site": ns})
+            allowed.append({"device_id": s["device_id"], "site": ns})
             sites.add(ns)
+
+        # In sensor mode the picker lists only sensors holding audio INSIDE the
+        # selected window. Authorization still runs against `allowed` below.
+        options, windowed = allowed, False
+        if mode == "sensor":
+            _, _, lo_ms, hi_ms = window_bounds(days, end)
+            try:
+                have = {s["device_id"]
+                        for s in await catalog.sensors(lo_ms=lo_ms, hi_ms=hi_ms)}
+                options, windowed = narrow_to_window(allowed, have, sel_sensor), True
+            except Exception as e:  # noqa: BLE001 — fall back to the full list
+                log.warning("windowed sensor list failed: %s", e)
 
         grid = heartbeat = None
         site_rows: list[dict] = []
         if mode == "sensor" and sel_sensor:
-            if not any(o["device_id"] == sel_sensor for o in options):
+            if not any(o["device_id"] == sel_sensor for o in allowed):
                 raise HTTPException(status_code=404, detail="unknown sensor")
             grid = await catalog.hourly_coverage(sel_sensor, days=days, end=end)
             heartbeat = await _sensor_heartbeat(sel_sensor)
@@ -1263,6 +1302,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             request, "availability.html",
             {"cfg": cfg, "principal": p, "tiers": rows, "catalog_ok": catalog.configured,
              "mode": mode, "sites": sorted(sites), "sensors": options,
+             "windowed": windowed, "n_all_sensors": len(allowed),
              "sel_site": sel_site, "sel_sensor": sel_sensor, "days": days,
              "end": end, "grid": grid, "heartbeat": heartbeat, "site_rows": site_rows,
              "detections_source": detections.source, "devices_source": devices.source},
