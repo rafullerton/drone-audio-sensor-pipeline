@@ -296,7 +296,10 @@ def _rd_state(hr, bt):
 # Android PowerManager thermal status. The phone reports thermalState as the NAME
 # (e.g. "critical"), not the int — so treat both. shutdown(6) clamps to emergency(5).
 _TS_NAMES = {"none": 0, "light": 1, "moderate": 2, "severe": 3,
-             "critical": 4, "emergency": 5, "shutdown": 5}
+             "critical": 4, "emergency": 5, "shutdown": 5,
+             # the Pi kit's word for "fine" — without this it fell through to the
+             # headroom heuristic, which a Pi never reports
+             "nominal": 0}
 
 
 def _rd_thermal_state(ts, hr, bt):
@@ -311,6 +314,126 @@ def _rd_thermal_state(ts, hr, bt):
         if v is not None:
             return v
     return _rd_state(hr, bt)
+
+
+def device_kind(soh: dict) -> str:
+    """Which telemetry dialect this sensor speaks: ``phone`` | ``pi`` | ``station``.
+
+    The SOH card was written against one device model — an Android phone — and
+    reads battery/screen/thermal-headroom fields directly. A Raspberry Pi kit
+    reports none of those and a rich set of its own instead, so it rendered as an
+    empty, permanently-greyed card despite streaming audio with ~1 s delivery
+    latency. Gov ENSCO stations only escaped that because `gov_receiver`
+    synthesizes `batteryPercent`/`batteryTemperatureDeciC` for them.
+
+    Detected from what the device reports rather than from a registry, so a new
+    kit type shows up as soon as it heartbeats instead of after someone
+    remembers to enrol it somewhere.
+    """
+    dt = str(soh.get("deviceType") or "")
+    av = str(soh.get("appVersion") or "")
+    if "raspberry" in dt.lower() or av.startswith("pi-kit") or soh.get("piModel"):
+        return "pi"
+    if "ensco" in dt.lower():
+        return "station"
+    return "phone"
+
+
+def _pi_stress(d: dict) -> float | None:
+    """A Pi's analogue of the phone's thermal-headroom bar, on the same 0..1.2
+    scale so one gauge serves both.
+
+    The Pi does not report headroom; it reports what the firmware DID — an
+    under-voltage / throttle / soft-temp-limit / frequency-cap flag, each with a
+    "now" and an "ever" form. Active beats historical: a board throttling right
+    now is the same operational fact as a phone at headroom 1.0, while "it
+    happened at some point since boot" is a warning, not a fault.
+    """
+    now = [d.get("underVoltageNow"), d.get("throttledNow"),
+           d.get("softTempLimitNow"), d.get("freqCappedNow")]
+    ever = [d.get("underVoltageEver"), d.get("throttledEver"),
+            d.get("softTempLimitEver"), d.get("freqCappedEver")]
+    if any(v is not None for v in now + ever):
+        if any(bool(v) for v in now):
+            return 1.0
+        if any(bool(v) for v in ever):
+            return 0.75
+        return 0.0
+    return None
+
+
+def soh_slots(d: dict, kind: str) -> dict:
+    """Fill the SOH card's fixed slots with whatever that device class actually
+    measures, so a Pi and a phone stay side-by-side comparable.
+
+    The card keeps ONE layout; only the source of each slot changes. Everything
+    genuinely shared — audio delivery, SoH age, network, GPS, site — is read the
+    same way for every kind and is deliberately not in here.
+
+        slot     phone                     pi
+        temp     battery temperature       CPU temperature
+        pwr      battery %                 core voltage
+        stress   thermal headroom          throttle / under-voltage flags
+        cap      capture mode              capture enabled + mic active
+        health   battery health            power healthy / rootfs read-only
+    """
+    if kind == "pi":
+        cap_on = d.get("captureEnabled")
+        mic = d.get("microphoneActive")
+        vol = d.get("coreVoltageV")
+        spool = d.get("spoolBacklogFiles")
+        if spool is None:
+            spool = d.get("spoolDepth")
+        health = None
+        if d.get("powerHealthy") is not None:
+            health = "power OK" if d.get("powerHealthy") else "POWER FAULT"
+        return {
+            "temp": d.get("cpuTempC"), "temp_label": "CPU",
+            "pwr": round(vol, 2) if isinstance(vol, (int, float)) else None,
+            "pwr_label": "CORE", "pwr_unit": "V",
+            "stress": _pi_stress(d), "stress_label": "THROTTLE",
+            "cap_label": "CAPTURE",
+            "cap": (1 if (cap_on and mic is not False) else 0) if cap_on is not None else None,
+            "health": health,
+            "health_bad": d.get("powerHealthy") is False,
+            # Pi-only facts with no phone equivalent — the upload spool is the one
+            # that says "this box is falling behind" before the audio gap appears.
+            # A self-reported "nominal" must not outrank the firmware saying it is
+            # throttling right now, so the card floors severity on the live flags.
+            # "It happened once since boot" deliberately does NOT floor: that is
+            # near-universal on a Pi and belongs on the gauge, not the status badge.
+            "state_floor": 3 if any(bool(d.get(k)) for k in (
+                "underVoltageNow", "throttledNow", "softTempLimitNow", "freqCappedNow")) else 0,
+            "extra": [x for x in (
+                # exceptions only — a healthy board shows the power row, not a
+                # list of zeros
+                (f"spool {spool}" if isinstance(spool, (int, float)) and spool > 0 else None),
+                (f"drops {d['spoolDropped']}" if d.get("spoolDropped") else None),
+                (f"upload fails {d['uploadFailures']}" if d.get("uploadFailures") else None),
+                ("NTP unsynced" if d.get("ntpSynchronized") is False else None),
+                # Brownout/throttle SINCE BOOT, with nothing active now. Deliberately
+                # text and not gauge colour: on a board whose job is continuous
+                # capture this is worth knowing, but I have one Pi to judge the base
+                # rate from, and a permanently amber gauge across a future fleet
+                # would be pure alarm fatigue. Promote it if it proves rare.
+                ("brownout since boot" if (d.get("underVoltageEver")
+                                           and not d.get("underVoltageNow")) else None),
+                ("throttled since boot" if (d.get("throttledEver")
+                                            and not d.get("throttledNow")
+                                            and not d.get("underVoltageEver")) else None),
+                ("rootfs RW" if d.get("rootfsReadOnly") is False else None),
+            ) if x],
+        }
+    bt = d.get("batteryTemperatureDeciC")
+    return {
+        "temp": round(bt / 10.0, 1) if isinstance(bt, (int, float)) else None,
+        "temp_label": "BATT",
+        "pwr": d.get("batteryPercent"), "pwr_label": "BATT", "pwr_unit": "%",
+        "stress": d.get("thermalHeadroom"), "stress_label": "HEADROOM",
+        "cap_label": "SCREEN",
+        "cap": (1 if d.get("screenOn") else 0) if d.get("screenOn") is not None else None,
+        "health": None, "health_bad": False, "extra": [], "state_floor": 0,
+    }
 
 
 async def _rd_airwx(r, coords, now):
@@ -1983,8 +2106,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 # can verify each edge phone's running config + that a ganon_push
                 # landed (ganonConfigVersion + ganonConfigSource == "pushed").
                 _g = {k: d.get(k) for k in _GANON_KEYS if d.get(k) is not None}
+                # Which telemetry dialect this sensor speaks, and the card's fixed
+                # slots filled from it. One layout, class-appropriate sources —
+                # see `soh_slots`.
+                kind = device_kind(d)
+                slots = soh_slots(d, kind)
                 devices.append({
                     "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
+                    "kind": kind, **slots,
                     "bt": bt, "amb": air,
                     "dt": round(bt - air, 1) if (bt is not None and air is not None) else None,
                     "cpu": d.get("cpuTempC"), "gpu": d.get("gpuTempC"),
@@ -1992,7 +2121,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                     "hr": hr, "bh": d.get("batteryHealth"),
                     "cur": round(cur / 1000) if isinstance(cur, (int, float)) else None,
                     "pct": d.get("batteryPercent"),
-                    "state": _rd_thermal_state(d.get("thermalState"), hr, bt),
+                    # Severity from whatever this class measures: a Pi actively
+                    # throttling is the same operational fact as a phone at
+                    # headroom 1.0, so it must not read as nominal.
+                    "state": max(
+                        _rd_thermal_state(d.get("thermalState"),
+                                          slots.get("stress") if kind == "pi" else hr,
+                                          slots.get("temp") if kind == "pi" else bt),
+                        slots.get("state_floor", 0)),
                     "net": net, "rssi": rssi if isinstance(rssi, (int, float)) else None,
                     "age": int(now - int(rep) / 1000) if rep else None,
                     # Same offline threshold as the Sensors page (STALE_OFFLINE_SECONDS)

@@ -196,10 +196,22 @@
     feedEl.innerHTML=v.map(e=>`<div class="ev ${e.type}"><span class="t">${fmt(e.t)}</span><span class="d" style="color:${palette(e.dev)}">${e.dev}</span> ${e.msg}</div>`).join('') || '<div class="ev" style="color:var(--dim)">no changes yet — watching…</div>'; }
   function render(d,now){
     ensureCard(d); infoData[d.id]=d; const el=cardEls[d.id], q=s=>el.querySelector(s);
-    el.classList.toggle('offline', d.bt==null || (d.age!=null && d.age>900));
-    if(d.bt!=null){ q('.bt').textContent=d.bt.toFixed(1); q('.bt').parentElement.style.color=tempColor(d.bt);
-      const fl=q('.glyph .fill'); fl.style.height=Math.min(100,Math.max(6,(d.bt-15)/43*100))+'%'; fl.style.background=tempColor(d.bt);
-      buf[d.id].push({t:now,bt:d.bt,cpu:d.cpu,hr:d.hr,cur:d.cur,pct:d.pct,amb:d.amb,st:d.state}); const cut=now-WIN; while(buf[d.id].length && buf[d.id][0].t<cut) buf[d.id].shift(); }
+    // Grey a card only when the sensor has genuinely stopped reporting. This used
+    // to key on `d.bt==null` — battery temperature — so ANY device without a
+    // battery (the Raspberry Pi kit) rendered permanently offline while streaming
+    // audio with ~1 s delivery latency. Battery presence is not a liveness signal.
+    // Live if EITHER clock is fresh: SoH heartbeat or audio delivery.
+    const sohDead = d.age==null || d.age>900;
+    const audDead = d.aud==null ? true : !d.aud;
+    el.classList.toggle('offline', sohDead && audDead);
+    // The big temperature is whatever this device class actually measures:
+    // battery temp on a phone, CPU temp on a Pi. Same gauge, same colour scale.
+    const T = d.temp!=null ? d.temp : d.bt;
+    // label only — .btemp also contains the value span, so never set its textContent
+    const tl=q('.btemp small'); if(tl) tl.textContent=' °C '+(d.temp_label||'BATT').toLowerCase();
+    if(T!=null){ q('.bt').textContent=T.toFixed(1); q('.bt').parentElement.style.color=tempColor(T);
+      const fl=q('.glyph .fill'); fl.style.height=Math.min(100,Math.max(6,(T-15)/43*100))+'%'; fl.style.background=tempColor(T);
+      buf[d.id].push({t:now,bt:T,cpu:d.cpu,hr:d.hr,cur:d.cur,pct:d.pct,amb:d.amb,st:d.state}); const cut=now-WIN; while(buf[d.id].length && buf[d.id][0].t<cut) buf[d.id].shift(); }
     q('.dt').textContent=d.dt==null?'–':((d.dt>=0?'+':'')+d.dt.toFixed(1)+'°'); q('.dt').style.color=d.dt>10?'#f87171':(d.dt>5?'#fbbf24':'#4ade80');
     q('.amb').textContent=d.amb==null?'–':d.amb.toFixed(1);
     q('.cpu').textContent=d.cpu==null?'–':Math.round(d.cpu); q('.gpu').textContent=d.gpu==null?'–':Math.round(d.gpu);
@@ -213,14 +225,24 @@
     else if(d.net==='cellular'){ nb.textContent='📱 Cellular'+rs; nb.style.background='#3b2f66'; nb.style.color='#c4b5fd'; }
     else if(d.net==='none'){ nb.textContent='⚠ NO NETWORK'; nb.style.background='#7f1d1d'; nb.style.color='#fecaca'; }
     else { nb.textContent='NET '+(d.net?d.net:'n/a'); nb.style.background='#222b47'; nb.style.color='#8b96b8'; }
-    const bhb=q('.bh'); bhb.textContent=HEALTH[d.bh]||d.bh||'–';
+    const bhb=q('.bh'); bhb.textContent=d.health!=null ? d.health : (HEALTH[d.bh]||d.bh||'–');
+    if(d.health!=null){ if(d.health_bad){bhb.style.background='#7f1d1d';bhb.style.color='#fecaca';}
+                        else {bhb.style.background='#14532d';bhb.style.color='#86efac';} } else
     // GOOD -> green; a real bad state (overheat/dead/over_v/cold) -> red;
     // not reported (–, e.g. gov feeds) -> neutral grey, NOT a fault.
     if(d.bh==null){ bhb.style.background='#222b47'; bhb.style.color='#8b96b8'; }
     else if(d.bh===2){ bhb.style.background='#14532d'; bhb.style.color='#86efac'; }
     else { bhb.style.background='#7f1d1d'; bhb.style.color='#fecaca'; }
-    const scr=q('.scrb'); scr.textContent='SCREEN '+(d.scr===1?'ON':d.scr===0?'OFF':'n/a');
-    if(d.scr===1){scr.style.background='#713f12';scr.style.color='#fef08a';}else{scr.style.background='#222b47';scr.style.color='#8b96b8';}
+    // Phone: SCREEN on/off (a lit screen is a battery problem). Pi: CAPTURE, which
+    // is the equivalent "is this box doing its job" bit — and where ON is GOOD.
+    const scr=q('.scrb'); const capLbl=d.cap_label||'SCREEN';
+    const capV = d.cap!=null ? d.cap : d.scr;
+    scr.textContent=capLbl+' '+(capV===1?'ON':capV===0?'OFF':'n/a');
+    if(capV==null){ scr.style.background='#222b47'; scr.style.color='#8b96b8'; }
+    else if(capLbl==='CAPTURE'){ if(capV===1){scr.style.background='#14532d';scr.style.color='#86efac';}
+                                 else {scr.style.background='#7f1d1d';scr.style.color='#fecaca';} }
+    else if(capV===1){scr.style.background='#713f12';scr.style.color='#fef08a';}
+    else {scr.style.background='#222b47';scr.style.color='#8b96b8';}
     const ab=q('.aud');
     // The badge tracks DELIVERY (recv_ms). Capture lag is a separate condition —
     // a gov feed can deliver every few seconds while its audio is hours behind
@@ -238,10 +260,25 @@
     ab.title = d.aud==null ? 'no audio heartbeat for this device'
       : `delivered ${d.aud_age!=null?agefmt(d.aud_age)+' ago':'—'}`
         + (d.cap_age!=null?` · captured ${agefmt(d.cap_age)} ago`:'');
-    const hr=d.hr; q('.hrv').textContent=hr==null?'–':(hr.toFixed(2)+(hr>=1?' ⚠ THROTTLING':'')); q('.hrv').style.color=hr>=1?'#f87171':(hr>=.85?'#fbbf24':'#8b96b8');
+    // Same gauge, class-appropriate meaning: a phone's thermal headroom, or a Pi's
+    // throttle/under-voltage state mapped onto the same 0..1.2 scale. Both answer
+    // "is the hardware being held back right now".
+    const hr = d.stress!=null ? d.stress : d.hr;
+    const hrLbl = (d.stress_label||'thermal headroom').toLowerCase();
+    const hrEl=q('.hrlabel'); if(hrEl && hrEl.firstElementChild) hrEl.firstElementChild.textContent=hrLbl;
+    const warnTxt = (d.stress_label==='THROTTLE') ? ' ⚠ THROTTLED' : ' ⚠ THROTTLING';
+    q('.hrv').textContent = hr==null?'–':(hr.toFixed(2)+(hr>=1?warnTxt:''));
+    q('.hrv').style.color = hr>=1?'#f87171':(hr>=.85?'#fbbf24':'#8b96b8');
     const hf=q('.hfill'); hf.style.width=Math.min(100,(hr||0)/1.2*100)+'%'; hf.style.background=hr>=1?'#ef4444':(hr>=.85?'#eab308':'#22c55e');
-    q('.chg').textContent=d.cur==null?'plugged':(d.cur>25?`⚡ +${d.cur} mA`:d.cur<-25?`▽ ${d.cur} mA`:'⏸ held');
-    q('.pct').textContent='🔋 '+(d.pct==null?'–':d.pct)+'%';
+    // Power row. Phone: charge current + battery %. Pi: core voltage, and the
+    // upload spool — the thing that says "falling behind" before audio gaps show.
+    if(d.kind==='pi'){
+      q('.chg').textContent = (d.extra&&d.extra.length) ? d.extra.join(' · ') : '⏸ mains';
+      q('.pct').textContent = '⚡ '+(d.pwr==null?'–':d.pwr)+(d.pwr_unit||'V');
+    } else {
+      q('.chg').textContent=d.cur==null?'plugged':(d.cur>25?`⚡ +${d.cur} mA`:d.cur<-25?`▽ ${d.cur} mA`:'⏸ held');
+      q('.pct').textContent='🔋 '+(d.pct==null?'–':d.pct)+'%';
+    }
     // detector backend — where detection runs. Stillhouse edge units report a
     // backend (ganon/specter). Bonded phones report none: Gen 3.x always streams to
     // the cloud cascade, but Bonded 4.x runs on-device in Edge/Both — derive from
