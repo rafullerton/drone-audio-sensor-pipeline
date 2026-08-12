@@ -27,6 +27,16 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "WARNING: working tree is dirty — $APP:$SHA won't correspond to a clean commit." >&2
 fi
 
+# The admin image ships TWO GANON engines for the Replay tab: the v4 package it
+# vendors itself, and Navi's local_white engine, which lives in navi/ganon_pkg.
+# The build context is ./admin, so Navi's package has to be staged inside it
+# first. Both are git-tracked subtrees, so this always has a source to copy.
+if [ "$DIR" = "admin" ] && [ -d navi/ganon_pkg ]; then
+  echo "==> staging navi/ganon_pkg -> admin/navi_ganon_pkg (Replay: Navi backend)"
+  rm -rf admin/navi_ganon_pkg
+  cp -R navi/ganon_pkg admin/navi_ganon_pkg
+fi
+
 LS="$(az acr show -n "$ACR" --query loginServer -o tsv)"
 echo "==> build $APP:$SHA (+ :latest) from ./$DIR"
 az acr build --registry "$ACR" --image "$APP:$SHA" --image "$APP:latest" "./$DIR"

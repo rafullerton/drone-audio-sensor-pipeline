@@ -145,6 +145,8 @@ class Config:
     replay_pkg_root: str = field(default_factory=lambda: _env("REPLAY_PKG_ROOT", "/app/ganon_v4_pkg"))
     replay_python: str = field(default_factory=lambda: _env("REPLAY_PYTHON", "python"))
     replay_catalog_container: str = field(default_factory=lambda: _env("REPLAY_CATALOG_CONTAINER", "audio_catalog"))
+    # Navi runs a different GANON engine (local_white), staged separately.
+    replay_navi_pkg_root: str = field(default_factory=lambda: _env("REPLAY_NAVI_PKG_ROOT", ""))
     # Availability tab: age-derived tier fallback when a catalog doc has no
     # stored `tier` (matches the storage lifecycle: Hot<1d, Cool<30d, else Archive).
     cool_after_days: float = field(default_factory=lambda: float(_env("COOL_AFTER_DAYS", "1")))

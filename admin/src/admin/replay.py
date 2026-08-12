@@ -45,7 +45,54 @@ BACKENDS = {
         "detection_config": "cascade_shaw_drone_8.2WAV_stage10.0_stage20.0.json",
         "template_bank": "templates_shaw_drones_2temps.npz",
     },
+    # Navi is NOT a config of the v4 engine — it is GANON's `local_white` engine,
+    # which ships in its own package (ganon_v4_pkg has no ganon_cli_local_white.py).
+    # `pkg` switches the whole package root for the subprocess. Configs mirror what
+    # the live detector-owa actually runs: navi/src/navi/service.py defaults
+    # NAVI_CONFIG / NAVI_DETECTION_CONFIG / NAVI_TEMPLATE_BANK to exactly these, and
+    # the deployed app overrides none of them.
+    "navi": {
+        "label": "Navi — OWA local_white (production OWA detector)",
+        "pkg": "navi",
+        "main_config": "GE_init_local_white_config.json",
+        "detection_config": "SINGLE_STAT_local_white.json",
+        "template_bank": "template.npz",
+    },
 }
+
+
+def hour_span(start_utc: str, end_utc: str) -> tuple[str, float, str, str]:
+    """A requested time range -> the WHOLE-HOUR window the replay script can
+    actually scan, plus the true range to filter results back to.
+
+    ``ganon_replay.py`` selects blobs with ``lo_h <= hour_key < hi_h`` where both
+    bounds are truncated to ``YYYYMMDDHH``. Any range inside a single hour makes
+    ``lo_h == hi_h`` and selects NOTHING — which is why the tab was hour-only in
+    practice even though it already offered a 0.25 h step. So: floor the start and
+    ceil the end to hour boundaries for the subprocess, then drop detections that
+    fall outside what was actually asked for.
+
+    Returns ``(scan_start_iso, scan_hours, true_start_iso, true_end_iso)``.
+    """
+    import datetime as _dt
+
+    def _parse(s: str) -> _dt.datetime:
+        s = (s or "").strip().replace("Z", "+00:00")
+        d = _dt.datetime.fromisoformat(s)
+        return d.replace(tzinfo=_dt.timezone.utc) if d.tzinfo is None else d.astimezone(
+            _dt.timezone.utc)
+
+    s = _parse(start_utc)
+    e = _parse(end_utc)
+    if e <= s:
+        raise ValueError("end must be after start")
+    floor = s.replace(minute=0, second=0, microsecond=0)
+    ceil = e.replace(minute=0, second=0, microsecond=0)
+    if ceil < e:
+        ceil += _dt.timedelta(hours=1)
+    hours = (ceil - floor).total_seconds() / 3600.0
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    return floor.strftime(fmt), hours, s.strftime(fmt), e.strftime(fmt)
 
 
 @dataclass
@@ -64,6 +111,9 @@ class Job:
     proc_s: float = 0.0          # GANON-reported compute seconds
     error: str = ""
     log_tail: list = field(default_factory=list)
+    end_utc: str = ""             # true range end; scan window is hour-aligned around it
+    scanned_hours: float = 0.0    # whole hours actually fed to GANON (>= requested span)
+    trimmed: int = 0              # fires inside the scanned hours but outside the request
     stage1: float | None = None   # tp_model stage-1 threshold override (None = backend config)
     stage2: float | None = None   # tp_model stage-2 threshold override
     corr: float | None = None     # high/low correlation threshold override
@@ -86,6 +136,8 @@ class Job:
     def public(self) -> dict:
         return {
             "id": self.id, "device": self.device, "start_utc": self.start_utc,
+            "end_utc": self.end_utc, "scanned_hours": self.scanned_hours,
+            "trimmed": self.trimmed,
             "hours": self.hours, "backend": self.backend, "status": self.status,
             "started_ms": self.started_ms, "finished_ms": self.finished_ms,
             "decisions": self.decisions, "blobs": self.blobs, "fires": self.fires,
@@ -93,6 +145,38 @@ class Job:
             "stage1": self.stage1, "stage2": self.stage2, "corr": self.corr,
             "metrics": self.metrics(),
         }
+
+
+def _within(decisions: list, start_iso: str, end_iso: str) -> tuple[list, int]:
+    """Keep only fires inside the REQUESTED range, and say how many were dropped.
+
+    GANON is fed whole hours, so a 02:23-02:47 request scans all of 02:00-03:00.
+    Reporting those extra fires would answer a question the operator did not ask;
+    silently dropping them without a count would hide that the scan was wider.
+    A fire with no parseable timestamp is KEPT — losing a real detection to a
+    formatting quirk is the worse error.
+    """
+    if not end_iso:
+        return decisions, 0
+    import datetime as _dt
+
+    def _t(v):
+        try:
+            return _dt.datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+
+    lo, hi = _t(start_iso), _t(end_iso)
+    if lo is None or hi is None:
+        return decisions, 0
+    kept, dropped = [], 0
+    for d in decisions:
+        ts = _t(d.get("detection_utc"))
+        if ts is None or lo <= ts <= hi:
+            kept.append(d)
+        else:
+            dropped += 1
+    return kept, dropped
 
 
 class ReplayRunner:
@@ -105,6 +189,18 @@ class ReplayRunner:
     @property
     def enabled(self) -> bool:
         return bool(self._cfg.replay_enabled) and os.path.isdir(self._cfg.replay_pkg_root)
+
+    def pkg_root(self, backend: str) -> str:
+        """Package root for a backend. Navi runs a different GANON ENGINE, not a
+        different config, so it needs its own tree on PYTHONPATH and its own cwd."""
+        if BACKENDS.get(backend, {}).get("pkg") == "navi" and self._cfg.replay_navi_pkg_root:
+            return self._cfg.replay_navi_pkg_root
+        return self._cfg.replay_pkg_root
+
+    def available_backends(self) -> dict:
+        """Only backends whose package is actually present in this image — a Navi
+        option that 404s at run time is worse than no Navi option."""
+        return {k: v for k, v in BACKENDS.items() if os.path.isdir(self.pkg_root(k))}
 
     # ---- device dropdown (from the audio catalog) -------------------------
     async def list_devices(self) -> list[dict]:
@@ -144,13 +240,23 @@ class ReplayRunner:
 
     async def start(self, device: str, start_utc: str, hours: float, backend: str,
                     stage1: float | None = None, stage2: float | None = None,
-                    corr: float | None = None) -> Job:
+                    corr: float | None = None, end_utc: str = "") -> Job:
         if backend not in BACKENDS:
             backend = "cascade"
-        hours = max(0.0, min(float(hours), self._cfg.replay_max_hours))
-        job = Job(id=uuid.uuid4().hex[:12], device=device, start_utc=start_utc,
-                  hours=hours, backend=backend, started_ms=int(time.time() * 1000),
-                  stage1=stage1, stage2=stage2, corr=corr)
+        # A time RANGE is the real input now; `hours` stays for callers that still
+        # pass a duration. Either way GANON is fed whole hours, because its window
+        # filter cannot express anything finer — see `hour_span`.
+        true_start, true_end = start_utc, end_utc
+        if end_utc:
+            scan_start, scan_hours, true_start, true_end = hour_span(start_utc, end_utc)
+        else:
+            scan_start, scan_hours, true_start, true_end = start_utc, float(hours), start_utc, ""
+        scan_hours = max(0.0, min(scan_hours, self._cfg.replay_max_hours))
+        job = Job(id=uuid.uuid4().hex[:12], device=device, start_utc=true_start,
+                  hours=scan_hours, backend=backend, started_ms=int(time.time() * 1000),
+                  stage1=stage1, stage2=stage2, corr=corr,
+                  end_utc=true_end, scanned_hours=scan_hours)
+        job._scan_start = scan_start
         self._jobs[job.id] = job
         self._prune()
         asyncio.create_task(self._run(job))
@@ -164,6 +270,7 @@ class ReplayRunner:
 
     def _env_for(self, backend: str) -> dict:
         b = BACKENDS[backend]
+        root = self.pkg_root(backend)
         env = dict(os.environ)
         env.update({
             "CATALOG_COSMOS_ENDPOINT": self._cfg.cosmos_endpoint,
@@ -172,9 +279,9 @@ class ReplayRunner:
             "BLOB_CONTAINER": self._cfg.replay_blob_container,
             "GANON_DETECTION_CONFIG": b["detection_config"],
             "GANON_TEMPLATE_BANK": b["template_bank"],
-            "GANON_CONFIG": self._cfg.replay_ganon_config,
-            "GANON_MODULE_ROOT": self._cfg.replay_pkg_root,
-            "PYTHONPATH": self._cfg.replay_pkg_root + os.pathsep + env.get("PYTHONPATH", ""),
+            "GANON_CONFIG": b.get("main_config") or self._cfg.replay_ganon_config,
+            "GANON_MODULE_ROOT": root,
+            "PYTHONPATH": root + os.pathsep + env.get("PYTHONPATH", ""),
             # Unbuffered so the subprocess's print() output streams to the tab
             # line-by-line (Python block-buffers stdout when it's a pipe).
             "PYTHONUNBUFFERED": "1",
@@ -191,7 +298,7 @@ class ReplayRunner:
         dir and point GANON at it. Keeps GANON code untouched — just a generated JSON."""
         if job.stage1 is None and job.stage2 is None and job.corr is None:
             return
-        base = os.path.join(self._cfg.replay_pkg_root, BACKENDS[job.backend]["detection_config"])
+        base = os.path.join(self.pkg_root(job.backend), BACKENDS[job.backend]["detection_config"])
         try:
             with open(base) as f:
                 dc = json.load(f)
@@ -211,10 +318,12 @@ class ReplayRunner:
     async def _run(self, job: Job) -> None:
         async with self._sema:
             out = tempfile.mkdtemp(prefix=f"replay-{job.id}-")
-            script = os.path.join(self._cfg.replay_pkg_root, "ganon_replay.py")
+            root = self.pkg_root(job.backend)
+            script = os.path.join(root, "ganon_replay.py")
             cmd = [self._cfg.replay_python, script,
-                   "--device", job.device, "--start", job.start_utc,
-                   "--hours", str(job.hours), "--out", out, "--yes"]
+                   "--device", job.device,
+                   "--start", getattr(job, "_scan_start", job.start_utc),
+                   "--hours", str(job.scanned_hours or job.hours), "--out", out, "--yes"]
             env = self._env_for(job.backend)
             self._apply_overrides(job, out, env)   # generate override config if stage1/2/corr set
             log.info("replay job %s: %s", job.id, " ".join(cmd[2:]))
@@ -223,7 +332,7 @@ class ReplayRunner:
                     *cmd, env=env,
                     # GANON resolves its config/bank by RELATIVE path, so run from
                     # the pkg dir (same as wrapper_ganon_cli.bash). --out is absolute.
-                    cwd=self._cfg.replay_pkg_root,
+                    cwd=root,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
                 # Stream stdout live so a multi-minute run shows progress (per-hour
                 # "N fire(s)" + each FIRE line) instead of a dead spinner. detect()
@@ -250,6 +359,8 @@ class ReplayRunner:
                         parsed = []
                     if parsed:
                         job.decisions = parsed[:500]
+                job.decisions, job.trimmed = _within(job.decisions, job.start_utc,
+                                                     job.end_utc)
                 job.fires = len(job.decisions)
                 if proc.returncode == 0:
                     job.status = "done"

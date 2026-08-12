@@ -8,7 +8,10 @@
     {% else %}
     <p class="hint">Pick a station and a window. GANON pulls that station's hourly
       audio from the archive, runs the model, and shows every detection here.
-      Keep windows recent (Hot/Cool) and short — capped at {{ max_hours }} h.
+      Pick any UTC start and end. GANON selects audio at WHOLE-HOUR granularity, so a
+      range inside one hour scans that whole hour and detections outside your range are
+      trimmed — the job reports how many. Keep windows recent (Hot/Cool) and short —
+      capped at {{ max_hours }} h of scanned audio.
       <strong>GANON processes the full hour(s), so a run takes several minutes</strong>
       — progress and detections stream in below as it goes. <strong>Phantom</strong>
       (GANON v6p) is the production gate; the v6 cascade is heavier.</p>
@@ -19,10 +22,10 @@
             </select>
         </label>
         <label>Start (UTC)
-            <input type="datetime-local" name="start_utc" value="{{ default_start }}" required>
+            <input type="datetime-local" name="start_utc" value="{{ default_start }}" step="60" required>
         </label>
-        <label>Hours
-            <input type="number" name="hours" value="1" min="0.25" max="{{ max_hours }}" step="0.25">
+        <label>End (UTC)
+            <input type="datetime-local" name="end_utc" value="{{ default_end }}" step="60" required>
         </label>
         <label>Model
             <select name="backend">
@@ -83,9 +86,17 @@
     var badge = job.status === 'running' ? '<span class="rp-badge run">⏳ Scanning…</span>'
               : job.status === 'done'    ? '<span class="rp-badge ok">✓ Done</span>'
               :                            '<span class="rp-badge bad">✕ Error</span>';
-    var s = badge + esc(job.device) + ' · ' + esc(job.start_utc) + ' +' + job.hours + ' h · ' + esc(job.backend);
+    var span = job.end_utc ? (esc(job.start_utc) + ' → ' + esc(job.end_utc))
+                           : (esc(job.start_utc) + ' +' + job.hours + ' h');
+    var s = badge + esc(job.device) + ' · ' + span + ' · ' + esc(job.backend);
     if (job.status === 'running') s += ' · <strong>' + n + '</strong> detection(s) so far…';
-    else if (job.status === 'done') s += ' · <strong>' + job.fires + '</strong> detection(s) in ' + job.hours + ' h scanned';
+    else if (job.status === 'done') {
+      s += ' · <strong>' + job.fires + '</strong> detection(s)';
+      // Whole hours are always scanned; say so rather than implying the range was
+      // exact, and report anything dropped outside it.
+      if (job.scanned_hours) s += ' · ' + job.scanned_hours + ' h scanned';
+      if (job.trimmed) s += ' · ' + job.trimmed + ' outside range trimmed';
+    }
     if (job.error) s += ' · <span class="bad">' + esc(job.error) + '</span>';
     var m = job.metrics || {};
     if (job.status === 'done' && (m.compute_s != null || m.wall_s != null)) {
@@ -102,7 +113,7 @@
     // ---- detections: primary output, stream in as found ----
     if (n) {
       results.innerHTML = '<div class="rp-dets-h">' + n + ' detection' + (n === 1 ? '' : 's') +
-        (job.status === 'running' ? ' so far' : ' in the ' + job.hours + ' h window') + '</div>' +
+        (job.status === 'running' ? ' so far' : ' in the selected range') + '</div>' +
         job.decisions.map(function (d) {
           var band = d.min_freq_hz != null ? d.min_freq_hz + '–' + d.max_freq_hz + ' Hz' : '—';
           var summary = esc(fmtTime(d)) + ' · corr <b>' + (d.correlation != null ? d.correlation : '—') +
