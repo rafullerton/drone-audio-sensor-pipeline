@@ -19,7 +19,7 @@
 
   <rect x="0" y="0" width="1740" height="1050" fill="#ffffff"/>
   <text x="28" y="30" class="title">Drone Audio Sensor — Azure Government · end-to-end data flow</text>
-  <text x="28" y="50" class="cap">Updated 2026-07-21: TWO quad detectors (AE→GANON · Specter 16k→GANON, admin-only) · OWA detector = Thrifty · Stillhouse EDGE plane (on-device) · Bloodhound track fusion · OCONUS gov on OWA · gov feed = dispatch→queue→gov-worker · archiver split (quad + OWA). Source: LLM_CONTEXT.md.</text>
+  <text x="28" y="50" class="cap">Updated 2026-08-11 from LIVE state (Azure + Redis): OWA detector = NAVI via navi-assembler → navi_windows (Thrifty retired) · no-GPS gov → audio_bursts_hold · blob_finalizer deployed but idle · Kilo/8k + resampler deleted.</text>
 
   <!-- ════════ management plane ════════ -->
   <rect x="24" y="64" width="330" height="52" rx="9" fill="#E8EAF6" stroke="#3949AB" stroke-width="1.5"/>
@@ -30,7 +30,7 @@
 
   <!-- ════════ sources ════════ -->
   <rect x="24" y="150" width="170" height="56" rx="9" fill="#ECEFF1" stroke="#607D8B" stroke-width="1.4"/>
-  <text x="38" y="174" class="t" fill="#37474F">Phones — GRANITE-003/4</text>
+  <text x="38" y="174" class="t" fill="#37474F">Phones — PATRICK-003/4</text>
   <text x="38" y="191" class="s">Android · 16k 5s FLAC · signed</text>
   <rect x="24" y="216" width="170" height="48" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.3" stroke-dasharray="5 4"/>
   <text x="38" y="237" class="t" fill="#1F4E79">Shaw bridge · OFF</text>
@@ -179,11 +179,24 @@
   <!-- workers: KEDA-scaled consumers do the unzip + geo-routing to a ring -->
   <rect x="224" y="692" width="182" height="94" rx="9" fill="#E8F0FE" stroke="#1F4E79" stroke-width="1.6"/>
   <text x="238" y="712" class="t" fill="#1F4E79">gov-worker — GEO ROUTER</text>
-  <text x="238" y="727" class="s">KEDA azure-queue · min1/max8</text>
+  <text x="238" y="727" class="s">KEDA azure-queue · min6/max12</text>
   <text x="238" y="740" class="s">unzip → 5 s FLAC bursts</text>
   <text x="238" y="753" class="s">auto-creates stations (GOV-*)</text>
   <text x="238" y="766" class="s">site: group map, else geolocated</text>
   <text x="238" y="779" class="s">US → Quad · OCONUS → OWA</text>
+
+  <!-- 2026-08-11: blob_finalizer is a SECOND consumer of the same gov landing container —
+       durability-first (archive + catalog written directly), not latency-first like the
+       receiver. Deployed but FINALIZER_MODE=disabled, so it finalizes nothing today. -->
+  <rect x="24" y="692" width="182" height="94" rx="9" fill="#F5F5F5" stroke="#9E9E9E" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="38" y="712" class="t" fill="#616161">blob_finalizer</text>
+  <text x="38" y="727" class="s">2nd path from the SAME</text>
+  <text x="38" y="740" class="s">landing container</text>
+  <text x="38" y="753" class="s">ZIP → ArchivePublisher →</text>
+  <text x="38" y="766" class="s">Blob + audio_catalog</text>
+  <text x="38" y="779" class="s" fill="#C5372C">MODE=disabled — idle</text>
+  <path d="M109,652 L109,692" fill="none" stroke="#9E9E9E" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="114" y="676" class="lbl" fill="#616161">same ZIPs</text>
 
   <path d="M194,616 L224,611" fill="none" stroke="#5F6368" stroke-width="1.5" marker-end="url(#a)"/>
   <path d="M315,638 L315,648" fill="none" stroke="#5F6368" stroke-width="1.4" marker-end="url(#a)"/>
@@ -199,20 +212,35 @@
 
   <!-- ════════ OWA PIPELINE ════════ -->
   <rect x="456" y="602" width="800" height="112" rx="14" fill="#F2F8F3" stroke="#7CA983" stroke-dasharray="3 4"/>
-  <text x="470" y="620" class="band" fill="#1E6B2A">OWA PIPELINE — Shahed/one-way-attack · own ring · NO validator stage · OCONUS gov stations (Thrifty: scale-to-zero, wakes on stream data)</text>
-  <rect x="470" y="632" width="200" height="56" rx="28" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
-  <text x="484" y="655" class="t" fill="#8A5A00">Redis: audio_bursts_owa</text>
-  <text x="484" y="671" class="s">16k · separate ring</text>
-  <path d="M670,660 L710,660" fill="none" stroke="#1E6B2A" stroke-width="1.6" marker-end="url(#ag)"/>
-  <text x="676" y="652" class="grp" fill="#1E6B2A">grp "owa"</text>
-  <rect x="710" y="632" width="230" height="56" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="6 4"/>
-  <rect x="702" y="628" width="246" height="66" rx="10" fill="none" stroke="#1E6B2A" stroke-width="1.8" stroke-dasharray="7 4"/>
-  <text x="957" y="644" class="grp" fill="#1E6B2A" font-style="normal" font-weight="700">◀ OWA DETECTOR</text>
-  <text x="724" y="653" class="t" fill="#1E6B2A">Thrifty — OWA detector</text>
-  <text x="724" y="668" class="s">yamnet_1.4.3.40 ONNX · 256-mel · [UAS, OWA]</text>
-  <text x="724" y="681" class="s">PRIMARY_MODEL=thrifty · PUBLISH=detections</text>
-  <path d="M940,660 L1218,660 L1218,290 L1480,290" fill="none" stroke="#1E6B2A" stroke-width="1.6" stroke-dasharray="7 4" marker-end="url(#ag)"/>
-  <text x="950" y="653" class="lbl" fill="#1E6B2A">gate fires → DIRECT to detections (no candidates · no GANON)</text>
+  <text x="470" y="620" class="band" fill="#1E6B2A">OWA PIPELINE — Shahed/one-way-attack · own ring · NO validator stage · OCONUS gov stations · MIDDLE-TOOL split</text>
+
+  <rect x="470" y="632" width="170" height="56" rx="28" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
+  <text x="482" y="655" class="t" fill="#8A5A00">Redis: audio_bursts_owa</text>
+  <text x="482" y="671" class="s">16k · separate ring</text>
+
+  <path d="M640,660 L666,660" fill="none" stroke="#1E6B2A" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <rect x="668" y="632" width="160" height="56" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.4"/>
+  <text x="680" y="651" class="t" fill="#1E6B2A">navi-assembler</text>
+  <text x="680" y="666" class="s">bursts → 150 s windows</text>
+  <text x="680" y="679" class="s">grp "navi-assembler" · 1 replica</text>
+
+  <path d="M828,660 L854,660" fill="none" stroke="#1E6B2A" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <rect x="856" y="632" width="150" height="56" rx="28" fill="#FEF3D6" stroke="#C98A00" stroke-width="1.5"/>
+  <text x="868" y="655" class="t" fill="#8A5A00">Redis: navi_windows</text>
+  <text x="868" y="671" class="s">150 s assembled windows</text>
+
+  <path d="M1006,660 L1032,660" fill="none" stroke="#1E6B2A" stroke-width="1.6" marker-end="url(#ag)"/>
+
+  <rect x="1034" y="632" width="210" height="56" rx="9" fill="#E6F4EA" stroke="#2E7D32" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <rect x="1026" y="628" width="226" height="66" rx="10" fill="none" stroke="#1E6B2A" stroke-width="1.8" stroke-dasharray="7 4"/>
+  <text x="1046" y="651" class="t" fill="#1E6B2A">Navi — OWA detector</text>
+  <text x="1046" y="666" class="s">GANON-family (replaced Thrifty)</text>
+  <text x="1046" y="679" class="s">grp "navi" · fixed 3 replicas</text>
+
+  <path d="M1244,660 L1300,660 L1300,290 L1480,290" fill="none" stroke="#1E6B2A" stroke-width="1.6" stroke-dasharray="7 4" marker-end="url(#ag)"/>
+  <text x="1034" y="706" class="lbl" fill="#1E6B2A">DIRECT → detections (no candidates · no validator) · Cosmos via admin/mirror.py</text>
 
   <!-- OWA archiver — 2026-07-20 split: audio_bursts_owa drains to its OWN archiver app
        (2 CPU/4 Gi, out-of-band) → same Blob ARCHIVE + audio_catalog as the quad archiver. -->
@@ -279,7 +307,7 @@
   <!-- edge sensor -->
   <rect x="38" y="834" width="216" height="100" rx="9" fill="#EDE7F6" stroke="#5E35B1" stroke-width="1.6"/>
   <text x="52" y="854" class="t" fill="#4527A0">Stillhouse edge sensor</text>
-  <text x="52" y="870" class="s">GRANITE-005 · Android Device Owner</text>
+  <text x="52" y="870" class="s">PATRICK-005 · Android Device Owner</text>
   <text x="52" y="884" class="s">on-device GANON (Chaquopy) / Specter</text>
   <text x="52" y="898" class="s">SH 1.5 · signs decision + event audio</text>
   <text x="52" y="918" class="s">SoH via signed /v1/soh (mgmt plane)</text>
@@ -319,7 +347,7 @@
   <line x1="28" y1="982" x2="1712" y2="982" stroke="#E0E0E0"/>
   <rect x="28" y="994" width="14" height="12" rx="3" fill="#FEF3D6" stroke="#C98A00"/><text x="48" y="1004" class="leg">Redis stream</text>
   <rect x="150" y="994" width="14" height="12" rx="3" fill="#E8F0FE" stroke="#1F4E79"/><text x="170" y="1004" class="leg">Compute</text>
-  <rect x="262" y="994" width="14" height="12" rx="3" fill="#E6F4EA" stroke="#2E7D32"/><text x="282" y="1004" class="leg">Detector (AE / Thrifty)</text>
+  <rect x="262" y="994" width="14" height="12" rx="3" fill="#E6F4EA" stroke="#2E7D32"/><text x="282" y="1004" class="leg">Detector (AE / Navi)</text>
   <rect x="420" y="994" width="14" height="12" rx="3" fill="#F3E8FB" stroke="#7B1FA2"/><text x="440" y="1004" class="leg">Validator (GANON — quad only)</text>
   <rect x="622" y="994" width="14" height="12" rx="3" fill="#ECEFF1" stroke="#546E7A"/><text x="642" y="1004" class="leg">Storage / Blob</text>
   <rect x="748" y="994" width="14" height="12" rx="3" fill="#E0F2F4" stroke="#00838F"/><text x="768" y="1004" class="leg">Cosmos</text>
@@ -329,6 +357,6 @@
   <rect x="1360" y="994" width="14" height="12" rx="3" fill="#FFF4E5" stroke="#E8820C"/><text x="1380" y="1004" class="leg">QST web (co-tenant)</text>
   <rect x="1520" y="994" width="14" height="12" rx="3" fill="#E8EAF6" stroke="#3949AB"/><text x="1540" y="1004" class="leg">signed mgmt plane</text>
 
-  <text x="28" y="1028" class="s">A site is EITHER Quad OR OWA — ingest stamps the server-side site and XADDs each burst to exactly one ring. GANON validates quad candidates only; Thrifty publishes confirmed detections directly. The Stillhouse EDGE plane detects on-device and posts a signed decision + event audio that BYPASS the cascade. All three converge on Redis: detections → TAK + Cosmos. Bloodhound fuses detections into live tracks.</text>
+  <text x="28" y="1028" class="s">A site is EITHER Quad OR OWA — ingest stamps the server-side site and XADDs each burst to exactly one ring. GANON validates quad candidates only; Navi publishes confirmed detections directly (via the assembler's 150 s windows). The Stillhouse EDGE plane detects on-device and posts a signed decision + event audio that BYPASS the cascade. All three converge on Redis: detections → TAK + Cosmos. Bloodhound fuses detections into live tracks.</text>
   <text x="28" y="1042" class="s">Voice gate is a PARALLEL consumer (sidecar), OFF the hot path; PII stripped at the blob, never in transit. audio_bursts / audio_bursts_owa / audio_segments are memory-only. Data plane usgovtexas; Blob usgovvirginia. IoT Hub decommissioned — mgmt plane is signed /v1/*.</text>
 </svg>

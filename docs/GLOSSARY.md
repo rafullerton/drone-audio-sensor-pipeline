@@ -22,10 +22,12 @@ codename is added, renamed, or retired.
 | **Angels Envy** | Stage-1 YAMNet drone detector (16 kHz, high-recall gate) | `detector/` (`MODEL_NAME` default `angels-envy`) | **PROD** — persisted as `model_name` on every detection; in TAK CoT remarks |
 | **Triple Oak** | Angels Envy + the −50 dBFS RMS loudness floor; used as `model_version` | `detector/config.py` (`MODEL_VERSION` default `triple-oak`) | **PROD** — persisted `model_version`; in CoT remarks |
 | **GANON** (v4/v6/v6p/v7) | Stage-2 validator engine (spectrogram template-match + RandomForest gate) | `validator/` (`GANON_V4_NAME` default `ganon-v6p`) | **PROD** — persisted `validator` value; `ganon_correlation` is a permanent schema field |
-| **Phantom** | Human nickname for GANON v6p (the prod validator) | comment/doc only | internal — ⚠ README says `validator="Phantom"` but code writes `ganon-v6p` (drift) |
+| **Phantom** | The prod quad validator (GANON v6p) | `VALIDATOR_GANON_V4_NAME=Phantom`, set live | **PROD** — verified 2026-08-11: `validator=Phantom` is the most common persisted value (6,609 in 30 d). The old "code writes ganon-v6p" drift note is resolved |
 | **Specter** | Parallel 16 kHz-only detector/validator branch (comparison, never feeds TAK) | `detector-16k` / `validator-specter` → `detections_specter` | **PROD (admin-only)** — persisted `validator=Specter` off the main `detections` stream |
-| **Kilo Lani** ("kilo") | Spectrogram-CNN validator backend / 8k comparison detector ("Argos sensor" model) | `validator/kilo_validator.py`, `models/Kilo_Lani_v9_*.keras` | **PROD (conditional)** — persists `validator=kilo` if the kilo backend runs. 8k path is currently PARKED |
-| **Thrifty** | OWA/Shahed detector (ONNX YAMNet), publishes straight to `detections`, no validator | `detector` `PRIMARY_MODEL=thrifty`, `models/thrifty_*.onnx` | **PROD** — persisted `validator=thrifty-direct` provenance marker |
+| **Kilo Lani** ("kilo") | Spectrogram-CNN validator backend / 8k comparison detector ("Argos sensor" model) | `validator/kilo_validator.py`, `models/Kilo_Lani_v9_*.keras` | **PROD (conditional)** — persists `validator=kilo` if the kilo backend runs. 8k path was **DELETED 2026-07-12** (no `detector-8k` app, no `audio_bursts_8k`) |
+| **Navi** | **Current** OWA/Shahed detector (GANON-family), publishes straight to `detections`, no validator stage. Runs as a middle-tool split with `navi-assembler` (150 s windows) | `detector-owa` on `navi_windows`; `navi/` | **PROD** — persisted `validator=navi-direct` / `model_name=navi` (1,858 in the last 30 d) |
+| **Thrifty** | FORMER OWA detector (ONNX YAMNet). **RETIRED 2026-08-07**, replaced by Navi; `MIRROR_VALIDATORS` narrowed to `{navi-direct}` | residual refs + historical records | **PROD (historical)** — `validator=thrifty-direct` persists on 2,823 records in the last 30 d; do not reuse the label |
+| **Poe** | FORMER name of Navi during development (renamed before deployment) | residual refs only | internal — verify no `validator=poe` in records |
 
 ## Phone / edge apps
 
@@ -45,11 +47,14 @@ persisted `device_id` prefix and the **TAK CoT callsign**, and the enforcement p
 
 | Codeword | Real site |
 |---|---|
-| **GRANITE** | Patrick SFB |
-| **IRONWOOD** | Shaw |
-| **COOPER** | Buffalo Trace |
-| **MESO** | Camp Lejeune |
+| **PATRICK** | Patrick SFB (R&D/test fleet — was GRANITE until 2026-07-15) |
+| **LEJEUNE** | Camp Lejeune (was MESO — "Camp" dropped; site name unchanged) |
 | **BENCH** | R&D |
+
+⚠ Verified against `ingest/src/ingest/codewords.py` on 2026-08-11: the map is now
+**exactly these three**. **GRANITE, IRONWOOD, COOPER and MESO are no longer in the
+map** — they may still appear as prefixes on historical `device_id`s and in old TAK
+callsigns, so treat them as read-only legacy, not as live routing.
 
 ## Device-signing terms
 
