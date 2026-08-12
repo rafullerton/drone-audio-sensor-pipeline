@@ -13,7 +13,8 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (HTMLResponse, JSONResponse, RedirectResponse, Response,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -3026,6 +3027,154 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return JSONResponse({"available": False, "files": [], "count": 0,
                                  "note": "audio store not configured"})
         return JSONResponse(await flyby_audio.prepare(fb))
+
+    async def _export_windows(p, sensor: str, hours: str):
+        """Shared front half of the two audio-export routes: authorize the SENSOR,
+        resolve the selected cells to catalog windows, and cost the result.
+
+        Authorization is on the device's site, NOT on a blob path. The flyby
+        download route validates only that the path looks like `prod/…`, which is
+        fine there because the path comes from a flyby the caller could already
+        see; here the caller names the sensor, so the site check is the real gate.
+        """
+        cells = [h for h in (hours or "").split(",") if h.strip()]
+        if not cells:
+            raise HTTPException(status_code=400, detail="no hours selected")
+        if len(cells) > cfg.audio_export_max_hours:
+            raise HTTPException(
+                status_code=413,
+                detail=f"{len(cells)} hours selected; max {cfg.audio_export_max_hours}")
+        try:
+            opts = await catalog.sensors()
+        except Exception as e:  # noqa: BLE001
+            log.warning("audio export sensor list failed: %s", e)
+            opts = []
+        site = next((normalize_site(s.get("site"), s["device_id"], None)
+                     for s in opts if s["device_id"] == sensor), None)
+        if site is None or not _can_view_site(p, site):
+            raise HTTPException(status_code=404, detail="unknown sensor")
+        wins = await catalog.windows_for_hours(sensor, cells)
+        return cells, site, wins
+
+    @app.get("/api/availability/audio/plan", response_class=JSONResponse)
+    async def availability_audio_plan(request: Request, sensor: str = "", hours: str = ""):
+        """What a selection would actually download, before committing to it.
+
+        Archive-tier blobs cannot be read at all, so this also KICKS the
+        High-priority rehydrate — the operator sees "3 rehydrating, retry shortly"
+        instead of a download that silently omits them.
+        """
+        p = await require(request)
+        cells, _site, wins = await _export_windows(p, sensor, hours)
+        ready = arch = rehy = 0
+        for w in wins:
+            tier, status, exists = await flyby_audio.tier_of(w["blob_path"])
+            is_arch = (tier or "").lower() == "archive"
+            is_rehy = bool(status) and "rehydrate" in str(status).lower()
+            if exists and is_arch and not is_rehy:
+                is_rehy = await flyby_audio.start_rehydrate(w["blob_path"])
+            w["ready"] = bool(exists) and not is_arch and not is_rehy
+            ready += 1 if w["ready"] else 0
+            arch += 1 if is_arch else 0
+            rehy += 1 if is_rehy else 0
+        wav_bytes = sum(w["wav_bytes"] for w in wins if w.get("ready"))
+        return JSONResponse({
+            "sensor": sensor, "hours": len(cells), "windows": len(wins),
+            "ready": ready, "archived": arch, "rehydrating": rehy,
+            "wav_bytes": wav_bytes, "flac_bytes": sum(w["size_bytes"] for w in wins),
+            "seconds": sum(w["duration_s"] for w in wins),
+            "max_mb": cfg.audio_export_max_mb,
+            "too_big": wav_bytes > cfg.audio_export_max_mb * 1024 * 1024,
+        })
+
+    @app.get("/api/availability/audio/export")
+    async def availability_audio_export(request: Request, sensor: str = "",
+                                        hours: str = "", fmt: str = "wav"):
+        """Stream the selected hours as a ZIP, one file per archived window.
+
+        Streamed, not buffered: an hour of 16 kHz mono is ~115 MB of WAV, and this
+        runs in a 2 CPU / 4 GiB container. Each window is read, transcoded and
+        handed to the client before the next one starts, so peak memory is one
+        window regardless of how many were selected.
+
+        Stored (uncompressed) entries — the payload is PCM that came from FLAC, and
+        spending CPU to re-compress it in-line would slow the stream for a modest
+        saving. Anyone wanting compact audio can pick `fmt=flac` and get the
+        archive's own bytes untouched.
+        """
+        p = await require(request)
+        cells, _site, wins = await _export_windows(p, sensor, hours)
+        fmt = "flac" if (fmt or "wav").lower() == "flac" else "wav"
+
+        usable = []
+        for w in wins:
+            if await flyby_audio.blob_ready(w["blob_path"]):
+                usable.append(w)
+        if not usable:
+            raise HTTPException(
+                status_code=409,
+                detail="nothing online for that selection — Archive-tier audio is "
+                       "rehydrating, retry shortly")
+        est = sum(w["wav_bytes"] if fmt == "wav" else w["size_bytes"] for w in usable)
+        if est > cfg.audio_export_max_mb * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"selection is ~{est // (1024*1024)} MB as {fmt}; "
+                       f"max {cfg.audio_export_max_mb} MB — select fewer hours")
+
+        class _Sink:
+            """Write-only sink for zipfile. Deliberately has NO tell()/seek(): that
+            is how ZipFile decides the stream is unseekable and emits data
+            descriptors instead of seeking back to patch each local header."""
+
+            def __init__(self):
+                self.parts = []
+
+            def write(self, b):
+                self.parts.append(bytes(b))
+                return len(b)
+
+            def flush(self):
+                return None
+
+            def drain(self):
+                out = b"".join(self.parts)
+                self.parts.clear()
+                return out
+
+        async def _chunks():
+            import zipfile
+            sink = _Sink()
+            zf = zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED, allowZip64=True)
+            written = 0
+            try:
+                for w in usable:
+                    res = await flyby_audio.read_audio(
+                        flyby_audio.blob_name(w["blob_path"]), fmt)
+                    if res is None:          # re-tiered between the check and the read
+                        log.warning("audio export: %s went offline mid-stream",
+                                    w["blob_path"])
+                        continue
+                    data, _ctype, ext = res
+                    stem = w["hour"].replace("/", "-")
+                    zf.writestr(f"{sensor}_{stem}.{ext}", data)
+                    written += 1
+                    yield sink.drain()
+                zf.close()
+                yield sink.drain()
+            finally:
+                log.info("audio export %s: %d/%d windows, fmt=%s",
+                         sensor, written, len(usable), fmt)
+
+        span = f"{cells[0]}_{cells[-1]}" if len(cells) > 1 else cells[0]
+        fname = f"{sensor}_{span}_{len(usable)}win.zip".replace(":", "")
+        await auth.audit.record(
+            actor=p.email, action="availability_audio_export", target=sensor,
+            detail=f"{len(cells)} hours / {len(usable)} windows / {fmt} / ~{est} B",
+            ip=client_ip(request))
+        return StreamingResponse(
+            _chunks(), media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
     @app.get("/api/flyby/audio/download")
     async def flyby_audio_download(request: Request, path: str, fmt: str = "wav"):

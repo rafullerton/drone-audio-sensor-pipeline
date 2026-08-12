@@ -492,6 +492,68 @@ class CatalogRepo:
                 "lag_ok_sec": lag_ok_sec, "lag_text": _dur(lag_sec),
                 "window_min": newest_slot // 60}
 
+    async def windows_for_hours(self, device_id: str,
+                                hours: list[str]) -> list[dict]:
+        """The archived windows inside a set of selected grid hours, for export.
+
+        ``hours`` are ``"YYYY-MM-DDTHH"`` — exactly the cells the Availability grid
+        drew. Queried as ONE range (min..max) and then filtered to the selected
+        set, because a scattered selection would otherwise be one Cosmos query per
+        hour; the range is bounded by the grid, so the over-read is small.
+
+        Returns one row per stored window — NOT per hour. A 15-minute-window
+        device contributes up to four rows per hour, and each is its own file: the
+        archive's own boundaries are the honest unit here, since concatenating
+        across them would invent continuity over gaps that may be real outages.
+        """
+        if self._container is None or not device_id or not hours:
+            return []
+        want = set(hours)
+        stamps = []
+        for h in want:
+            try:
+                d, hh = h.split("T")
+                stamps.append(datetime.datetime.combine(
+                    datetime.date.fromisoformat(d), datetime.time(int(hh)),
+                    datetime.timezone.utc))
+            except (ValueError, TypeError):
+                continue
+        if not stamps:
+            return []
+        lo = int(min(stamps).timestamp() * 1000)
+        # +1 h so the last selected hour is fully covered; last_captured_ms is a
+        # burst START on 15-min windows, so an inclusive bound would clip it.
+        hi = int((max(stamps) + datetime.timedelta(hours=1)).timestamp() * 1000)
+        query = ("SELECT c.hour, c.blob_path, c.size_bytes, c.duration_s, c.tier, "
+                 "c.sample_rate, c.first_captured_ms, c.last_captured_ms, c.site "
+                 "FROM c WHERE c.device_id=@d "
+                 "AND c.last_captured_ms >= @lo AND c.last_captured_ms <= @hi")
+        params = [{"name": "@d", "value": device_id},
+                  {"name": "@lo", "value": lo}, {"name": "@hi", "value": hi}]
+        out: list[dict] = []
+        async for d in self._container.query_items(
+                query=query, parameters=params, partition_key=device_id):
+            bucket = split_window(d.get("hour") or "")
+            if not bucket or not d.get("blob_path"):
+                continue
+            date, hh, mm = bucket
+            if f"{date}T{hh:02d}" not in want:
+                continue
+            sr = int(d.get("sample_rate") or 0)
+            dur = int(float(d.get("duration_s") or 0))
+            out.append({
+                "hour": d["hour"], "cell": f"{date}T{hh:02d}", "mm": mm,
+                "blob_path": d["blob_path"], "tier": d.get("tier") or "Hot",
+                "size_bytes": int(d.get("size_bytes") or 0),
+                "duration_s": dur, "sample_rate": sr, "site": d.get("site") or "",
+                # 16-bit mono PCM is what the FLAC decodes to, so the WAV size is
+                # exactly this plus a 44-byte header. Shown BEFORE download because
+                # an hour of 16 kHz audio is ~115 MB and a day is ~2.7 GB.
+                "wav_bytes": dur * sr * 2 + 44 if (dur and sr) else 0,
+            })
+        out.sort(key=lambda w: (w["cell"], w["mm"]))
+        return out
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.close()

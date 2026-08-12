@@ -79,6 +79,26 @@
       border:1px solid var(--line); border-radius:7px; padding:9px 11px;
       box-shadow:0 6px 22px rgba(0,0,0,.55); font-size:11.5px; line-height:1.55;
       font-family:ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre; }
+  /* Multi-select for audio export. Only cells that HOLD audio are selectable —
+     selecting an outage would promise a download that cannot exist. */
+  table.cov td.hit { cursor:pointer; }
+  /* Near-white double ring: a dark separator then the ring itself, so the
+     selection reads on EVERY tier colour. Amber was the first choice and is
+     invisible — it is the exact Hot-tier fill (#f9a825). */
+  table.cov td.sel { box-shadow:0 0 0 1px #0d1218, 0 0 0 3px #e8eef2; }
+  table.cov { user-select:none; }
+  #expbar { position:sticky; bottom:0; z-index:20; margin-top:12px; display:none;
+      gap:14px; align-items:center; flex-wrap:wrap; padding:10px 14px;
+      background:color-mix(in srgb, var(--yellow) 10%, var(--panel));
+      border:1px solid var(--yellow); border-radius:8px; }
+  #expbar.on { display:flex; }
+  #expbar .n { font-weight:700; font-size:15px; }
+  #expbar .est { color:var(--muted); font-size:12px; }
+  #expbar button { font:inherit; padding:6px 13px; border-radius:6px; cursor:pointer;
+      border:1px solid var(--line); background:#233040; color:var(--text); }
+  #expbar button.go { background:var(--yellow); color:#101418; border-color:var(--yellow);
+      font-weight:600; }
+  #expbar button[disabled] { opacity:.5; cursor:not-allowed; }
 </style>
 {% endblock %}
 {% block content %}
@@ -206,6 +226,16 @@
       </tbody>
     </table>
   </div>
+  <div id="expbar">
+    <span class="n">0 hours</span>
+    <span class="est">—</span>
+    <button type="button" class="go" id="expwav">Download WAV</button>
+    <button type="button" id="expflac">FLAC</button>
+    <button type="button" id="expclear">Clear</button>
+  </div>
+  <p class="hint" style="margin-top:6px">Click an hour to select it · shift-click for a
+     range · drag across several. Selected hours download as one ZIP, one file per
+     archived window.</p>
   <div id="covtip" role="tooltip"></div>
 
   <div class="cov-legend">
@@ -278,6 +308,87 @@
   // The page meta-refreshes, but a scroll should not leave a card floating over
   // an unrelated cell.
   wrap.addEventListener('scroll', function () { tip.style.display = 'none'; });
+})();
+</script>
+<script>
+// Hour multi-select -> audio export. Only `.hit` cells (ones that actually hold
+// archived audio) participate; selecting an outage would offer a download that
+// cannot exist.
+(function () {
+  const wrap = document.querySelector('.cov-wrap');
+  const bar = document.getElementById('expbar');
+  if (!wrap || !bar) return;
+  const sensor = {{ (sel_sensor or '') | tojson }};
+  const cells = Array.from(wrap.querySelectorAll('td.hit'));   // document order = time order
+  const sel = new Set();
+  let anchor = null, dragging = false, dragAdd = true, planTimer = null;
+
+  const key = td => td.getAttribute('data-date') + 'T' + String(td.getAttribute('data-h')).padStart(2, '0');
+  const mb = b => b >= 1073741824 ? (b/1073741824).toFixed(2)+' GB' : Math.round(b/1048576)+' MB';
+
+  function paint() {
+    cells.forEach(td => td.classList.toggle('sel', sel.has(td)));
+    bar.classList.toggle('on', sel.size > 0);
+    bar.querySelector('.n').textContent = sel.size + (sel.size === 1 ? ' hour' : ' hours');
+    if (sel.size) schedulePlan();
+  }
+  function setBusy(txt, disabled) {
+    bar.querySelector('.est').textContent = txt;
+    bar.querySelectorAll('button').forEach(b => {
+      if (b.id !== 'expclear') b.disabled = !!disabled;
+    });
+  }
+  // The estimate is what stops someone downloading a day of 16 kHz audio (~2.7 GB)
+  // by accident, so it is fetched on every change rather than only on click.
+  function schedulePlan() {
+    clearTimeout(planTimer);
+    setBusy('sizing…', true);
+    planTimer = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/availability/audio/plan?sensor=' +
+          encodeURIComponent(sensor) + '&hours=' + hours(), {credentials:'same-origin'});
+        if (!res.ok) { setBusy('could not size selection', true); return; }
+        const j = await res.json();
+        const bits = [j.windows + ' windows', '~' + mb(j.wav_bytes) + ' as WAV'];
+        if (j.rehydrating) bits.push(j.rehydrating + ' rehydrating from Archive — retry shortly');
+        if (j.too_big) bits.push('over the ' + j.max_mb + ' MB limit — select fewer hours');
+        setBusy(bits.join(' · '), j.too_big || j.ready === 0);
+      } catch (e) { setBusy('could not size selection', true); }
+    }, 250);
+  }
+  const hours = () => encodeURIComponent(Array.from(sel).map(key).sort().join(','));
+
+  function range(a, b) {
+    const i = cells.indexOf(a), j = cells.indexOf(b);
+    return cells.slice(Math.min(i, j), Math.max(i, j) + 1);
+  }
+  wrap.addEventListener('mousedown', e => {
+    const td = e.target.closest('td.hit');
+    if (!td) return;
+    e.preventDefault();
+    if (e.shiftKey && anchor) { range(anchor, td).forEach(c => sel.add(c)); }
+    else { dragAdd = !sel.has(td); dragAdd ? sel.add(td) : sel.delete(td); anchor = td; dragging = true; }
+    paint();
+  });
+  wrap.addEventListener('mouseover', e => {
+    if (!dragging) return;
+    const td = e.target.closest('td.hit');
+    if (!td) return;
+    dragAdd ? sel.add(td) : sel.delete(td);
+    paint();
+  });
+  document.addEventListener('mouseup', () => { dragging = false; });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && sel.size) { sel.clear(); anchor = null; paint(); }
+  });
+  document.getElementById('expclear').onclick = () => { sel.clear(); anchor = null; paint(); };
+  function download(fmt) {
+    if (!sel.size) return;
+    window.location = '/api/availability/audio/export?sensor=' +
+      encodeURIComponent(sensor) + '&hours=' + hours() + '&fmt=' + fmt;
+  }
+  document.getElementById('expwav').onclick = () => download('wav');
+  document.getElementById('expflac').onclick = () => download('flac');
 })();
 </script>
 

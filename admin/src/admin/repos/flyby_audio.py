@@ -76,11 +76,40 @@ class FlybyAudioRepo:
         except Exception as e:  # noqa: BLE001
             log.warning("flyby_audio blob unavailable: %s", e)
 
-    def _blob_name(self, blob_path: str) -> str:
+    def blob_name(self, blob_path: str) -> str:
         """Catalog stores the container-qualified path (``audio/prod/…``); the blob
-        client wants the name RELATIVE to the container (``prod/…``)."""
+        client wants the name RELATIVE to the container (``prod/…``).
+
+        Public because the Availability audio export reads the same archive through
+        this repo — the blob plumbing here (live tier, High-priority rehydrate,
+        last-access-resetting reads, FLAC→WAV) is not flyby-specific.
+        """
         pfx = f"{self._cfg.replay_blob_container}/"
         return blob_path[len(pfx):] if blob_path.startswith(pfx) else blob_path
+
+    # Back-compat alias for the flyby call sites.
+    _blob_name = blob_name
+
+    async def tier_of(self, blob_path: str) -> tuple[str | None, str | None, bool]:
+        """``(tier, archive_status, exists)`` for a catalog ``blob_path``."""
+        return await self._live_tier(self.blob_name(blob_path))
+
+    async def start_rehydrate(self, blob_path: str) -> bool:
+        """Kick a High-priority rehydrate on an Archived blob. Archive-tier blobs
+        cannot be read at all, so an export that touches one has to start this and
+        tell the caller to come back."""
+        if self._container is None:
+            return False
+        try:
+            from azure.storage.blob import StandardBlobTier
+            await self._container.get_blob_client(
+                self.blob_name(blob_path)).set_standard_blob_tier(
+                    StandardBlobTier.HOT, rehydrate_priority="High")
+            log.info("audio export: High-priority rehydrate kicked for %s", blob_path)
+            return True
+        except Exception as e:  # noqa: BLE001
+            log.warning("audio export rehydrate %s failed: %s", blob_path, e)
+            return False
 
     async def _catalog_rows(self, flyby: dict) -> list[dict]:
         """audio_catalog device-hours for this flyby (site match + time overlap)."""
