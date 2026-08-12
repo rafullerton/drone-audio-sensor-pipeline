@@ -181,6 +181,13 @@ class Config:
     # detection-ring hold so an ongoing detection refreshes before the ring decays.
     map_poll_seconds: int = field(default_factory=lambda: _env_int("MAP_POLL_SECONDS", 5))
     replay_blob_container: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONTAINER", "audio"))
+    # Ceiling on one Availability audio export, as DECODED WAV megabytes. An hour of
+    # 16 kHz mono is ~115 MB and a day is ~2.7 GB, so an unbounded multi-select is a
+    # trivial way to ask for a request that cannot finish. The UI shows the estimate
+    # before the click; this refuses the ones that would not complete.
+    audio_export_max_mb: int = field(default_factory=lambda: _env_int("AUDIO_EXPORT_MAX_MB", 1024))
+    # Cap on cells per request too — the selection travels in the query string.
+    audio_export_max_hours: int = field(default_factory=lambda: _env_int("AUDIO_EXPORT_MAX_HOURS", 200))
     replay_blob_account_url: str = field(default_factory=lambda: _env("REPLAY_BLOB_ACCOUNT_URL", ""))
     replay_blob_connection_string: str = field(default_factory=lambda: _env("REPLAY_BLOB_CONNECTION_STRING", ""))
     replay_ganon_config: str = field(default_factory=lambda: _env("REPLAY_GANON_CONFIG", "ganon_config_8.2s.json"))
