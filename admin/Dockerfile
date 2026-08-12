@@ -20,8 +20,22 @@ COPY src/ ./src/
 # GANON package for the Replay tab (de-vendored, staged from ganon-v4 at build —
 # gitignored, same as the validator). ganon_replay.py runs as a subprocess.
 COPY ganon_v4_pkg/ ./ganon_v4_pkg/
+# Navi's local_white engine — a DIFFERENT GANON engine, not a config of the v4
+# one (ganon_v4_pkg has no ganon_cli_local_white.py). Staged into this context by
+# scripts/deploy_service.sh; ~4.4 MB.
+COPY navi_ganon_pkg/ ./navi_ganon_pkg/
+# template.npz is GENERATED, not committed — navi/Dockerfile does the same. Without
+# it the Navi backend would fail only when an operator clicked it; the load check
+# turns that into a build failure instead (a failed build leaves admin on its
+# current image, it does not take the app down).
+RUN cd /app/navi_ganon_pkg \
+    && python json_to_npz.py template.json template.npz \
+    && python -c "import sys; sys.path.insert(0,'.'); from template_bank_io import load_template_bank; \
+b=load_template_bank('template.npz'); print('navi template.npz OK:', len(b), 'templates')"
 ENV PYTHONPATH=/app/src
-ENV ADMIN_REPLAY_PKG_ROOT=/app/ganon_v4_pkg
+ENV ADMIN_REPLAY_PKG_ROOT=/app/ganon_v4_pkg \
+    ADMIN_REPLAY_NAVI_PKG_ROOT=/app/navi_ganon_pkg \
+    MPLBACKEND=Agg
 # Point requests/msrest (azure-iot-hub) at the system CA bundle instead of
 # certifi — the Gov IoT Hub chain verifies against the system store (as aiohttp/
 # Cosmos already does) but not the bundled certifi.

@@ -2677,18 +2677,22 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         devs = await _allowed_replay_devices(p) if replay.enabled else []
         # Default the picker to the previous full UTC hour (datetime-local format,
         # no zone — the form treats it as UTC and replay_run appends Z).
-        default_start = (datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
-                         - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
+        _h0 = (datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+               - timedelta(hours=1))
+        default_start = _h0.strftime("%Y-%m-%dT%H:%M")
+        default_end = (_h0 + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
         return templates.TemplateResponse(
             request, "replay.html",
             # no_auto_refresh: /replay is an interactive form (it polls job status via
             # its own JS), so the base meta-refresh must NOT reload it — that reset the
             # device picker back to the first sensor every cycle.
             {"cfg": cfg, "principal": p, "devices": devs, "default_start": default_start,
+             "default_end": default_end,
              "no_auto_refresh": True,
              # Production validator thresholds (live cascade_SF v2) — the form defaults.
              "prod_thr": {"stage1": 0.0, "stage2": 0.0, "corr": 0.2},
-             "backends": [{"key": k, "label": v["label"]} for k, v in BACKENDS.items()],
+             "backends": [{"key": k, "label": v["label"]}
+                          for k, v in replay.available_backends().items()],
              "replay_enabled": replay.enabled, "max_hours": cfg.replay_max_hours,
              "det_last_hour": (await detections.count_recent()) if _full_scope(p) else None,
              "detections_source": detections.source, "devices_source": devices.source},
@@ -2696,7 +2700,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.post("/replay/run")
     async def replay_run(request: Request, device: str = Form(...),
-                         start_utc: str = Form(...), hours: float = Form(1.0),
+                         start_utc: str = Form(...), end_utc: str = Form(""),
+                         hours: float = Form(1.0),
                          backend: str = Form("randomforest"),
                          stage1: float | None = Form(None), stage2: float | None = Form(None),
                          corr: float | None = Form(None)):
@@ -2708,15 +2713,23 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="device not in your sites")
         # The datetime-local picker yields "YYYY-MM-DDTHH:MM" (no zone, UTC by
         # convention here); ganon_replay.py wants a trailing Z. Tolerate either.
-        start = start_utc.strip()
-        if start and not start.endswith("Z") and "+" not in start:
-            start += "Z"
-        job = await replay.start(device, start, hours, backend,
-                                 stage1=stage1, stage2=stage2, corr=corr)
+        def _z(v: str) -> str:
+            v = (v or "").strip()
+            return v + "Z" if v and not v.endswith("Z") and "+" not in v else v
+
+        start, end = _z(start_utc), _z(end_utc)
+        try:
+            job = await replay.start(device, start, hours, backend,
+                                     stage1=stage1, stage2=stage2, corr=corr,
+                                     end_utc=end)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         log.info("user=%s replay device=%s start=%s hours=%s backend=%s job=%s",
                  p.email, device, start_utc, hours, backend, job.id)
         await auth.audit.record(actor=p.email, action="replay", target=device,
-                                detail=f"{start_utc} +{hours}h {backend}", ip=client_ip(request))
+                                detail=(f"{start_utc}->{end_utc} {backend}" if end_utc
+                                        else f"{start_utc} +{hours}h {backend}"),
+                                ip=client_ip(request))
         return JSONResponse({"job_id": job.id})
 
     @app.get("/replay/status/{job_id}")
