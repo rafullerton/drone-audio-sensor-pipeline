@@ -771,8 +771,10 @@ def _drain_archived_sources(cc) -> int:
     remove. Deleting an already-deleted blob is a no-op, which makes a redelivery
     harmless.
 
-    Failures are swallowed per name: an undeleted zip is wasteful, never lossy,
-    and reap_archived_bins.py catches whatever this misses.
+    A failed delete is REQUEUED rather than dropped, so a transient blob fault
+    cannot orphan a zip. gov_receiver/stillage.py remains the backstop for
+    anything that never gets a name published at all (an operator rebuild, or
+    a Redis outage during a requeue).
     """
     deleted = 0
     for _ in range(ARCHIVED_DRAIN_BATCH):
@@ -787,8 +789,18 @@ def _drain_archived_sources(cc) -> int:
             cc.delete_blob(name)
             deleted += 1
         except Exception as e:  # noqa: BLE001 - already gone, or a transient fault
-            if "BlobNotFound" not in str(e):
-                log.warning("archived-source delete failed for %s: %s", name, e)
+            if "BlobNotFound" in str(e):
+                continue          # already deleted; nothing to remember
+            # The name was already LPOPped, so simply logging here ORPHANS the
+            # zip: nothing revisits a binned prefix, and the dispatcher lists
+            # only the container root, so no later pass would ever see it again.
+            # Push it back and let the next drain retry. Re-delivery is harmless
+            # because deleting an already-deleted blob is a no-op.
+            log.warning("archived-source delete failed for %s: %s; requeued", name, e)
+            try:
+                _r.rpush(ARCHIVED_SOURCES_KEY, name.encode())
+            except Exception:  # noqa: BLE001 - Redis down; stillage.py is the backstop
+                log.warning("could not requeue %s; left for stillage", name)
     if deleted:
         _stat(incr={"archived_sources_deleted": deleted})
     return deleted
