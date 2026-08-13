@@ -389,10 +389,14 @@ def imu_block(d: dict) -> dict:
 
     if status and status != "ok":
         return {"state": "none", "label": f"IMU {status}", "tip": "\n".join(lines)}
+    # The block is marked "IMU" and the COLOUR carries the state; only motion adds
+    # a word, so the badge is quiet until there is something to say. Grey keeps an
+    # explicit "n/a" because no-data vs normal is the one pair worth not leaving to
+    # colour alone.
     if moving or events > 0:
         label = "⚠ IMU MOVING" if moving else f"⚠ IMU MOVED ×{events}"
         return {"state": "moving", "label": label, "tip": "\n".join(lines)}
-    return {"state": "still", "label": "◉ IMU STILL", "tip": "\n".join(lines)}
+    return {"state": "still", "label": "IMU", "tip": "\n".join(lines)}
 
 
 def device_kind(soh: dict) -> str:

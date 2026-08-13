@@ -45,15 +45,20 @@ NO_GYRO = {
 # --- the three colours --------------------------------------------------------
 
 def test_a_device_reporting_no_imu_is_grey():
-    """Every phone, Pi and gov station today — and Gauger before GG 1.21."""
+    """Every phone, Pi and gov station today — and Gauger before GG 1.21. Grey keeps
+    an explicit "n/a": no-data vs normal is the one pair worth not leaving to colour
+    alone, since both are otherwise silent."""
     b = imu_block({"batteryPercent": 73})
     assert b["state"] == "none" and b["label"] == "IMU n/a"
+    assert imu_block(AT_REST)["label"] != b["label"]
 
 
-def test_at_rest_is_green():
+def test_at_rest_is_green_and_says_only_IMU():
+    """The block is marked IMU and the colour carries the state — only motion adds
+    a word, so a healthy fleet is a row of quiet green badges."""
     b = imu_block(AT_REST)
     assert b["state"] == "still"
-    assert b["label"] == "◉ IMU STILL"
+    assert b["label"] == "IMU"
 
 
 def test_being_handled_is_red():
