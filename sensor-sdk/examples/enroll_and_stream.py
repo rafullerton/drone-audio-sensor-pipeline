@@ -30,13 +30,19 @@ def main() -> int:
     ap.add_argument("--audio", default="", help="path to a FLAC burst to upload (optional)")
     ap.add_argument("--model", default="reference-sensor")
     ap.add_argument("--app-version", default="sdk-1.0")
+    # Which software family this is — shown next to the version on the operator's
+    # approval page. Bonded phones send "bonded", Gauger monitors "gauger", the Pi
+    # kit "pi-kit". Name yours so a pending entry is not an anonymous key.
+    ap.add_argument("--monitor-type", default="reference-sdk")
     args = ap.parse_args()
 
     c = SensorClient(args.url, key_path=args.key)
     print(f"kid (stable identity): {c.kid}")
 
     # 1) ENROLL --------------------------------------------------------------
-    status, device_id = c.enroll(otp=args.otp or None, model=args.model, app_version=args.app_version)
+    status, device_id = c.enroll(otp=args.otp or None, model=args.model,
+                                 app_version=args.app_version,
+                                 monitor_type=args.monitor_type)
     print(f"enroll -> status={status} device_id={device_id or '(unassigned)'}")
     if status == "pending":
         print("no OTP: queued for operator approval — waiting until active…")

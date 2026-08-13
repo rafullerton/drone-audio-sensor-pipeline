@@ -124,6 +124,31 @@ battery, temperature, network type/quality, firmware version, a GPS fix or a
 `locationStatus` code, uptime, etc. `device_id`, `v`, `type`, and `captured_ms` are
 added for you. Send it every `soh_interval_s` (default 60 s) from `get_config()`.
 
+The SoH is schema-less — the pipeline stores whatever you hand it — but where a
+field means the same thing across sensor types, **use the fleet's existing name** so
+one operator view can read every sensor without special-casing yours.
+
+**IMU (optional, if your hardware has one).** Answers "is this fixed sensor still
+sitting where and how it was placed?" `pi/pi_soh.py::imu_health()` is a complete
+reference implementation (kernel IIO, no third-party library):
+
+| field | meaning |
+|---|---|
+| `imuStatus` | `ok`, or why not: `no-accel`, `err-timeout`, `err-empty`, `err-sample` |
+| `imuSensors` | what was found, e.g. `accel,gyro` (`none` if no IMU) |
+| `imuOrientation` | `face-up` / `face-down` / `upright` / `inverted` / `landscape-*` / `tilted` |
+| `imuTiltDeg` | angle of the board's +Z axis from gravity (0 = flat, 90 = on edge) |
+| `imuAccelMagG` | mean acceleration magnitude in g (≈1.00 at rest) |
+| `imuAccelWobbleG` | spread across the sample burst — how much it moved while sampling |
+| `imuGyroMagDps` | peak rotation rate in °/s |
+| `imuMoving` | is it being handled right now |
+| `imuMotionWatch` | `unsupported` when you have no between-heartbeat motion watch |
+
+Resting tilt differs per unit (however the board is mounted), so alarm on **delta
+from that sensor's own baseline**, never on an absolute angle. Report `imuStatus`
+even when there is no IMU — a missing block is indistinguishable from a broken
+sensor, which is exactly the ambiguity an operator cannot afford.
+
 ---
 
 ## The signing scheme (ES256 compact JWS)
@@ -152,7 +177,7 @@ hold the private key). Bursts, SoH, config polls, and rotations are signed by yo
 | Endpoint | Body | Auth | Returns |
 |---|---|---|---|
 | `POST /v1/enrollment/challenge` | *(empty)* | none | `{challenge, expires_in}` |
-| `POST /v1/enrollment/register` | self-signed JWS `{public_key_jwk, kid, challenge, otp?, model?, app_version?}` | signature | Azure-signed JWS · **200** active / **202** pending / **403** rejected |
+| `POST /v1/enrollment/register` | self-signed JWS `{public_key_jwk, kid, challenge, otp?, model?, app_version?, monitor_type?}` | signature | Azure-signed JWS · **200** active / **202** pending / **403** rejected |
 | `POST /v1/enrollment/status` | self-signed JWS `{public_key_jwk, kid, challenge}` | signature | Azure-signed JWS `{status, device_id}` |
 | `POST /v1/device-config` | JWS signed by active key `{public_key_jwk, kid, nonce}` | signature | Azure-signed config `{capture_enabled, soh_interval_s, config_version, ota?, …}` |
 | `POST /v1/enrollment/rotate` | JWS signed by **current** key `{device_id, new_public_key_jwk, nonce}` | signature (old key) | Azure-signed ACK `{status:"rotated", kid}` |

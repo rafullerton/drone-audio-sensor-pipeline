@@ -28,8 +28,11 @@ android {
         // 4.2: opt-in USB-audio external mic (TYPE_USB_DEVICE via prefer_usb_mic).
         // 4.3: enrollment now self-reports model + app_version (+ MDM label) so a
         //      phone is identifiable in the admin Pending queue before approval.
-        versionCode = 40300
-        versionName = "Bonded 4.3"
+        // 4.4: IMU status in SoH (resting orientation/tilt, handled-now, and a
+        //      hardware significant-motion count for disturbances BETWEEN heartbeats)
+        //      + `monitor_type` on the enrollment handshake so Pending names the app.
+        versionCode = 40400
+        versionName = "Bonded 4.4"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""
@@ -47,6 +50,12 @@ android {
         buildConfigField("String", "DEFAULT_INGEST_URL", "\"$pIngestUrl\"")
         buildConfigField("String", "DEFAULT_INGEST_TOKEN", "\"$pIngestToken\"")
         buildConfigField("String", "DEFAULT_ORIGIN", "\"$pOrigin\"")
+        // WHICH software is running, in the same `monitorType` vocabulary the SoH
+        // uses. Sent on the enrollment handshake so the admin Pending queue can name
+        // the app instead of inferring it from the version string. Per-app constant:
+        // identity/EnrollmentProvisioner.kt is shared VERBATIM with Gauger (which
+        // sets "gauger") via gauger/tools/port_shared.sh.
+        buildConfigField("String", "MONITOR_TYPE", "\"bonded\"")
 
         // arm64-only for the Samsung fleet (all field phones are arm64-v8a). This
         // is what Chaquopy bundles CPython + numpy/scipy/scikit-image for, and

@@ -22,8 +22,14 @@ android {
         applicationId = "com.connectivity.monitor"
         minSdk = 28
         targetSdk = 34
-        versionCode = 20
-        versionName = "GG 1.20"
+        // 1.21: IMU status in SoH (resting orientation/tilt, handled-right-now, and a
+        //       hardware significant-motion count for disturbances BETWEEN heartbeats)
+        //       + `monitor_type` on the enrollment handshake so Pending names the app.
+        // 1.22: 50 Hz magnetometer — hardware-batched (FIFO-derived window so no
+        //       samples are dropped), buffered in RAM, delivered once a minute as one
+        //       gzipped int16 frame on /v1/mag. SoH idle cadence 5 min -> 1 min.
+        versionCode = 22
+        versionName = "GG 1.22"
 
         // Provisioning baked at build time (gradle -P), same enrollment contract
         // as Bonded/Stillhouse: only the ingest URL is needed; site + device id
@@ -40,6 +46,12 @@ android {
         buildConfigField("String", "DEFAULT_INGEST_URL", "\"$pIngestUrl\"")
         buildConfigField("String", "DEFAULT_INGEST_TOKEN", "\"$pIngestToken\"")
         buildConfigField("String", "DEFAULT_ORIGIN", "\"$pOrigin\"")
+        // WHICH software is running — the same value GaugerHealth already puts in
+        // every SoH as `monitorType`, now also sent on the enrollment handshake so
+        // the Pending queue names the app instead of leaving the operator to infer
+        // it from "GG 1.21". Read by the SHARED EnrollmentProvisioner (generated
+        // from the Bonded original, which sets "bonded").
+        buildConfigField("String", "MONITOR_TYPE", "\"gauger\"")
         // IoT fields kept only because the ported AppConfig references them; Gauger
         // never uses IoT (management is the signed HTTPS plane only).
         buildConfigField("String", "DEFAULT_DPS_ID_SCOPE", "\"\"")

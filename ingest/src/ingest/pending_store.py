@@ -32,13 +32,22 @@ class CosmosPendingStore:
 
     def record(self, *, kid: str, site: str = "", attestation_level: str, reason: str,
                public_key_jwk: dict, model: str = "", app_version: str = "",
-               route: str = "") -> None:
+               monitor_type: str = "", route: str = "") -> None:
         now = int(time.time())
         try:
             doc = self._c.read_item(kid, partition_key=kid)
             doc["last_seen"] = now
             doc["attempts"] = int(doc.get("attempts", 1)) + 1
             doc["reason"] = reason
+            # Refresh the self-reported identity on every sighting. These were written
+            # ONLY on first sighting, so a phone whose row predates the field — or that
+            # has since been upgraded — kept reporting them forever as empty/stale: an
+            # app that learned to send its name still showed up anonymous. Never blank
+            # out a known value with an empty one (an older build simply omits them).
+            for k, v in (("model", model), ("app_version", app_version),
+                         ("monitor_type", monitor_type), ("route", route)):
+                if v:
+                    doc[k] = v
         except Exception:  # noqa: BLE001 — first sighting
             doc = {
                 "id": kid, "kid": kid,
@@ -47,7 +56,8 @@ class CosmosPendingStore:
                 "reason": reason,
                 "public_key_jwk": public_key_jwk,
                 "readback": readback_for(kid),
-                "model": model, "app_version": app_version, "route": route,
+                "model": model, "app_version": app_version,
+                "monitor_type": monitor_type, "route": route,
                 "status": "pending", "first_seen": now, "last_seen": now, "attempts": 1,
             }
         try:
