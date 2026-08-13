@@ -40,6 +40,20 @@ class RedisConfig:
     # claim ONE consumer identity, so scaling out did nothing (one effective
     # worker) and audio_bursts backed up to its cap (~20s) under high load.
     consumer: str = field(default_factory=lambda: _env("CONSUMER", f"detector-{socket.gethostname()}"))
+    # Comma-separated device ids this consumer group will process; everything
+    # else on the stream is acked untouched. EMPTY = process everything (the
+    # default, so existing deployments are unaffected).
+    #
+    # This exists so a SECOND consumer group can run the quad cascade (Angels
+    # Envy -> detection_candidates -> Phantom) over a SUBSET of a stream another
+    # detector already owns. Jordan is the case: its 26 stations sit on
+    # audio_bursts_owa for Navi (OWA/Shahed targets) and we also want quad
+    # detection there. A second group reads the SAME bursts — no dual-publish,
+    # so no extra ring pressure and, critically, no second archiver committing
+    # the same device-hour paths.
+    device_allow: frozenset[str] = field(
+        default_factory=lambda: frozenset(
+            d.strip() for d in _env("DEVICE_ALLOW", "").split(",") if d.strip()))
     block_ms: int = field(default_factory=lambda: _env_int("BLOCK_MS", 5000))
     # 50 (was 100): each burst carries a ~100 KB audio payload, so count=100 lets
     # one replica grab ~10 MB and defer its ack while the YAMNet inference grinds

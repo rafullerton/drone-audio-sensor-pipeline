@@ -151,6 +151,12 @@ class StreamConsumer:
                 if msg_id is None or f is None:
                     continue  # trimmed from the stream — cleared below
                 existing.add(msg_id)
+                if self._skip_device(f):
+                    # Out-of-scope entry left pending (e.g. by a replica running
+                    # before the allowlist was set). Ack so it leaves the PEL
+                    # instead of being reclaimed on every sweep forever.
+                    await self.ack([msg_id])
+                    continue
                 try:
                     out.append(self._to_burst(msg_id, f))
                 except Exception as e:  # malformed entry — ack-skip it
@@ -212,8 +218,12 @@ class StreamConsumer:
             )
         except aioredis.TimeoutError:
             return out
+        skipped: list[bytes] = []
         for _stream, entries in resp or []:
             for msg_id, f in entries:
+                if self._skip_device(f):
+                    skipped.append(msg_id)
+                    continue
                 try:
                     out.append(self._to_burst(msg_id, f))
                 except Exception as e:  # malformed entry — ack-skip it
@@ -224,7 +234,28 @@ class StreamConsumer:
                         msg_id, e, codec, len(audio), audio[:4].hex(),
                     )
                     await self.ack([msg_id])
+        if skipped:
+            # Delivered to this group but out of scope — ack, or the PEL grows
+            # without bound.
+            await self.ack(skipped)
         return out
+
+    def _skip_device(self, f: dict) -> bool:
+        """True when `device_allow` is set and this entry is not in it.
+
+        Checked on the RAW stream fields, before `_to_burst`, because decoding a
+        burst also re-encodes its FLAC — work worth avoiding for entries owned by
+        another consumer group. Callers MUST ack a skipped entry: an unacked skip
+        stays in this group's PEL forever.
+        """
+        # getattr, not attribute access: this consumer is constructed with test
+        # doubles and with config objects built before this field existed, and an
+        # AttributeError here would fail the whole read loop rather than one
+        # entry. Absent or empty both mean "no filtering".
+        allow = getattr(self._cfg, "device_allow", None)
+        if not allow:
+            return False
+        return f.get(b"device_id", b"").decode(errors="replace") not in allow
 
     @staticmethod
     def _to_burst(msg_id: bytes, f: dict) -> Burst:
