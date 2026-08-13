@@ -58,6 +58,18 @@ SITE = os.environ.get("OTA_SITE", "Patrick")
 # different app/package). The SoH "SH ..." check below only catches ONLINE ones;
 # this covers offline ones too.
 EXCLUDE = {x.strip() for x in os.environ.get("OTA_EXCLUDE", "").split(",") if x.strip()}
+
+
+def _is_bonded(app_version: str) -> bool:
+    """True only for the Bonded phone app's own version strings.
+
+    Bonded reports "Bonded <maj>.<min>" (4.x, the unified edge app) or the legacy
+    flat "Gen 3.<n>". Everything else at a site — "SH 1.x" (Stillhouse),
+    "GG 1.x" (Gauger), "pi-kit-1.x" (the Raspberry Pi kit), or any partner sensor
+    built on the SDK — is a DIFFERENT package and must never be handed this APK.
+    """
+    v = app_version.strip().lower()
+    return v.startswith("bonded ") or v.startswith("gen ")
 SAS_HOURS = int(os.environ.get("OTA_SAS_HOURS", "24"))
 # A phone whose SoH is fresher than this is "connected". Older => offline (ignore).
 CONNECTED_S = int(os.environ.get("OTA_CONNECTED_S", "900"))
@@ -99,8 +111,21 @@ class Converge:
         return f"https://{STORAGE}.blob.{BLOB_SUFFIX}/{APKS_CONTAINER}/{blob}?{sas}"
 
     def _bonded_devices(self) -> list[str]:
-        """Site's phones minus the Stillhouse units (SoH appVersion 'SH ...') and
-        the bookkeeping docs."""
+        """Site's BONDED phones only — bookkeeping docs, excluded ids and any
+        non-Bonded software at this site are dropped.
+
+        This is an ALLOWLIST on the SoH `appVersion` ("Bonded 4.x" / "Gen 3.x"),
+        not a denylist. It used to skip only Stillhouse ("SH ..."), which meant any
+        NEW kind of sensor enrolled at the site was silently armed with the Android
+        APK: the Raspberry Pi kit PATRICK-023 ("pi-kit-1.1.0") was handed an 86 MB
+        `com.dronesensor.app` APK as its OTA target, which its updater would have
+        downloaded on every config poll and never been able to install. Any sensor
+        whose software we cannot positively identify as Bonded is left alone —
+        an unknown device gets no OTA rather than the wrong one.
+
+        A device with NO SoH yet is still included: that is a freshly enrolled phone
+        which must be armed before it ever reports (the original behaviour).
+        """
         rows = self._keys.query_items(
             "SELECT DISTINCT c.device_id, c.site FROM c WHERE c.site=@s",
             parameters=[{"name": "@s", "value": SITE}], enable_cross_partition_query=True)
@@ -113,10 +138,11 @@ class Converge:
             v = soh.get(dev)
             if v:
                 try:
-                    if str(json.loads(v).get("appVersion", "")).upper().startswith("SH"):
-                        continue   # Stillhouse app — different package, skip
+                    av = str(json.loads(v).get("appVersion", "")).strip()
                 except Exception:
-                    pass
+                    av = ""
+                if av and not _is_bonded(av):
+                    continue   # Stillhouse / Gauger / pi-kit / anything else — not our package
             out.append(dev)
         return sorted(set(out))
 
