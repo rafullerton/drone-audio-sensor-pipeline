@@ -27,6 +27,7 @@ from .detections import DetectionWriter
 from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
 from .redis_sink import RedisSink, ReplayRejected
 from .registry import CachedKeyResolver
+from .mag_store import MagBlobStore
 from .soh_history import KNOWN_KIT, monitor_soh_docs
 from .verify import BurstVerifier, VerificationError
 
@@ -63,6 +64,14 @@ def create_app(
     # one, bursts are published unsigned (signature_verified=0) as before.
     app.state.verifier = BurstVerifier(resolver) if resolver is not None else None
     app.state.enrollment = enrollment
+    # Magnetometer frames go straight to Blob (see mag_store.py). Disabled — and
+    # loudly logged per frame — until MAG_STORAGE_* is configured, so a deploy
+    # that forgets the credential is visible rather than silently discarding.
+    app.state.mag_store = MagBlobStore(
+        account=cfg.mag_storage_account, key=cfg.mag_storage_key,
+        container=cfg.mag_container, prefix=cfg.mag_prefix,
+        suffix=cfg.mag_blob_suffix,
+    )
     # Edge-detection writer (Stillhouse): detections stream + best-effort Cosmos
     # mirror. The Cosmos container is optional — without it, edge detections still
     # reach TAK via the stream, just not the admin dashboard.
@@ -501,26 +510,48 @@ def create_app(
         # Capture-quality fields live in the SIGNED manifest when present, so they
         # cannot be spoofed by a header on an otherwise-signed frame.
         p = vb.payload if vb is not None else {}
-        site_label, origin = cfg.site_origin_for(effective_id, None, None)
-        msg_id = await sink.publish_mag(
-            device_id=effective_id,
-            seq=(vb.sequence if vb else int(x_seq or 0)),
-            sample_rate=(int(p.get("sample_rate") or 0) or int(x_sample_rate or 50)),
-            codec=(str(p.get("codec") or "") or x_codec or "mag-i16-gz"),
-            duration_ms=(int(p.get("duration_ms") or 0) or int(x_duration_ms or 60000)),
-            captured_ms=(int(p.get("captured_ms") or 0) or int(x_captured_ms or 0)),
-            latitude=(vb.latitude if vb else None), longitude=(vb.longitude if vb else None),
-            altitude=(vb.altitude if vb else None),
-            site_label=site_label, origin=origin, body=body,
-            samples=int(p.get("samples") or 0),
-            observed_hz=float(p.get("observed_hz") or 0.0),
-            dropped_samples=int(p.get("dropped_samples") or 0),
-            message_id=(vb.message_id if vb else ""), boot_id=(vb.boot_id if vb else ""),
-            kid=(vb.kid if vb else ""), signature_verified=vb is not None, transport=transport,
-        )
+        codec = (str(p.get("codec") or "") or x_codec or "mag-i16-gz")
+        captured_ms = (int(p.get("captured_ms") or 0) or int(x_captured_ms or 0)
+                       or int(time.time() * 1000))
+
+        # The manifest is stored BESIDE the body because the body alone is
+        # undecodable: a reader needs codec/layout/samples/scale, and above all
+        # sample_rate — a mag-i16-flac header may DECLARE 8000 when the truth is
+        # 50, so trusting it is wrong by 160x. Persist what the device signed,
+        # not a re-derived subset, so no field is lost on the way to storage.
+        manifest = dict(p) if p else {}
+        manifest.setdefault("codec", codec)
+        manifest.setdefault("captured_ms", captured_ms)
+        manifest.update({
+            "device_id": effective_id,
+            "signature_verified": vb is not None,
+            "kid": (vb.kid if vb else ""),
+            "received_ms": int(time.time() * 1000),
+            "transport": transport,
+            "bytes": len(body),
+        })
+
+        blob_path = ""
+        store = app.state.mag_store
+        if store is not None and store.enabled:
+            try:
+                blob_path = await store.write(
+                    device_id=effective_id, captured_ms=captured_ms,
+                    codec=codec, body=body, manifest=manifest,
+                )
+            except Exception as exc:  # noqa: BLE001 — best-effort, never 5xx
+                # The device holds frames in memory with no spool and no retry, so
+                # failing the request would lose the frame anyway; and this POST
+                # rides the same client as the SoH heartbeat, which must not become
+                # collateral damage of a storage hiccup.
+                log.warning("mag: blob write failed for %s: %s", effective_id, exc)
+        else:
+            log.warning("mag: storage not configured; frame from %s DISCARDED",
+                        effective_id)
+
         if vb is not None:
             await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
-        return {"id": msg_id.decode(), "bytes": len(body),
+        return {"path": blob_path, "bytes": len(body), "stored": bool(blob_path),
                 "samples": int(p.get("samples") or 0), "verified": vb is not None}
 
     if enrollment is not None:
