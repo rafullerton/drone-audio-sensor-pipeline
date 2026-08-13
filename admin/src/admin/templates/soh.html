@@ -164,7 +164,7 @@
         <div><div class="btemp"><span class="bt">–</span><small> °C batt</small></div>
         <div class="delta">&Delta; air <b class="dt">–</b> · air <span class="amb">–</span>°</div>
         <div class="intern">CPU <b class="cpu">–</b>° · GPU <b class="gpu">–</b>°</div></div></div>
-      <div class="badges"><span class="badge st">–</span><span class="badge det">–</span><span class="badge net">NET –</span><span class="badge bh">–</span><span class="badge aud">AUDIO –</span><span class="badge scrb">SCREEN –</span></div>
+      <div class="badges"><span class="badge st">–</span><span class="badge det">–</span><span class="badge net">NET –</span><span class="badge bh">–</span><span class="badge aud">AUDIO –</span><span class="badge scrb">SCREEN –</span><span class="badge imu">IMU –</span></div>
       <div class="hrwrap"><div class="hrlabel"><span>thermal headroom</span><span class="hrv">–</span></div>
         <div class="hrbar"><div class="hfill"></div><div class="mark" style="left:83.3%"></div></div></div>
       <div class="gpsrow"><span class="gps">📍 –</span>${(IS_ADMIN && d.can_locate) ? `<button class="gpsbtn" data-id="${d.locate_target||d.id}">Force GPS</button>` : ''}</div>
@@ -243,6 +243,18 @@
                                  else {scr.style.background='#7f1d1d';scr.style.color='#fecaca';} }
     else if(capV===1){scr.style.background='#713f12';scr.style.color='#fef08a';}
     else {scr.style.background='#222b47';scr.style.color='#8b96b8';}
+    // IMU: grey when there is no usable reading, green when nothing moved this
+    // interval, red on movement. The verdict covers BOTH the one-shot `imuMoving`
+    // sample and the hardware motion latch, so a unit that was knocked and then
+    // left alone still reads red — see `imu_block`.
+    const ib=q('.imu'), imu=d.imu||{state:'none',label:'IMU n/a',tip:'no IMU data reported'};
+    ib.textContent=imu.label;
+    ib.title=imu.tip||'';
+    if(imu.state==='moving'){ ib.style.background='#7f1d1d'; ib.style.color='#fecaca'; }
+    else if(imu.state==='still'){ ib.style.background='#14532d'; ib.style.color='#86efac'; }
+    else { ib.style.background='#222b47'; ib.style.color='#8b96b8'; }
+    ib.style.cursor=imu.tip?'help':'';
+
     const ab=q('.aud');
     // The badge tracks DELIVERY (recv_ms). Capture lag is a separate condition —
     // a gov feed can deliver every few seconds while its audio is hours behind

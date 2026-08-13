@@ -317,6 +317,86 @@ def _rd_thermal_state(ts, hr, bt):
     return _rd_state(hr, bt)
 
 
+_IMU_KEYS = ("imuStatus", "imuMoving", "imuMotionEvents", "imuLastMotionAgeS",
+             "imuMotionWatch", "imuAccelMagG", "imuAccelWobbleG", "imuGyroMagDps",
+             "imuTiltDeg", "imuOrientation", "imuSamples", "imuSensors")
+
+
+def imu_block(d: dict) -> dict:
+    """The SOH card's IMU badge: ``{state, label, tip}``.
+
+    Three states, because that is what the badge can honestly say:
+
+    ``none``    no usable reading — the device reports no imu* fields at all, or
+                reports a status other than ok. Grey.
+    ``still``   reporting, and nothing moved this interval. Green.
+    ``moving``  movement. Red.
+
+    "Movement" is deliberately BOTH signals, not just ``imuMoving``. That flag is
+    the one-shot sample's verdict at heartbeat time; ``imuMotionEvents`` is the
+    hardware latch counting bumps BETWEEN heartbeats that the sample never saw. A
+    unit knocked and then left alone reports ``imuMoving: false`` with a non-zero
+    latch, and calling that "still" would hide exactly the event worth seeing.
+    Both are per-interval, so the badge goes green again once a quiet heartbeat
+    lands rather than latching red forever.
+
+    Every field is optional by design — the probe degrades field-by-field on
+    hardware that lacks a gyro or significant-motion support — so nothing here
+    assumes a key exists.
+    """
+    have = {k: d[k] for k in _IMU_KEYS if d.get(k) is not None}
+    if not have:
+        return {"state": "none", "label": "IMU n/a", "tip": "no IMU data reported"}
+
+    status = str(d.get("imuStatus") or "").strip()
+    events = int(d.get("imuMotionEvents") or 0)
+    moving = bool(d.get("imuMoving"))
+
+    def _n(key, fmt="{:.2f}"):
+        v = d.get(key)
+        return fmt.format(v) if isinstance(v, (int, float)) else None
+
+    lines = []
+    if d.get("imuSensors"):
+        lines.append(f"sensors: {d['imuSensors']}")
+    orient = d.get("imuOrientation")
+    tilt = _n("imuTiltDeg", "{:.1f}")
+    if orient or tilt:
+        lines.append(" · ".join(x for x in (orient, f"tilt {tilt}°" if tilt else None) if x))
+    phys = [x for x in (
+        f"accel {_n('imuAccelMagG')} g" if _n("imuAccelMagG") else None,
+        f"wobble {_n('imuAccelWobbleG')} g" if _n("imuAccelWobbleG") else None,
+        # Absent on hardware with no gyro — say so rather than showing a blank,
+        # because "no gyro" changes how much the stillness verdict is worth.
+        f"gyro {_n('imuGyroMagDps', '{:.1f}')} °/s" if _n("imuGyroMagDps") else "gyro: none",
+    ) if x]
+    if phys:
+        lines.append(" · ".join(phys))
+    if d.get("imuSamples") is not None:
+        lines.append(f"samples: {d['imuSamples']}")
+
+    motion = f"{events} motion event{'' if events == 1 else 's'} since last report"
+    age = d.get("imuLastMotionAgeS")
+    if isinstance(age, (int, float)) and age > 0:
+        motion += f" · last {int(age) // 60}m {int(age) % 60}s ago"
+    lines.append(motion)
+    if str(d.get("imuMotionWatch") or "") == "unsupported":
+        # Without the latch, a quiet reading only means "quiet at sample time".
+        lines.append("⚠ no motion-detect hardware — brief bumps between heartbeats "
+                     "are NOT caught")
+    if status and status != "ok":
+        lines.append(f"⚠ status: {status}")
+
+    if status and status != "ok":
+        return {"state": "none", "label": f"IMU {status}", "tip": "\n".join(lines)}
+    # The block is marked "IMU" and the COLOUR carries the state; only motion adds
+    # a word, so the badge is quiet until there is something to say. Grey keeps an
+    # explicit "n/a" because no-data vs normal is the one pair worth not leaving to
+    # colour alone.
+    if moving or events > 0:
+        label = "⚠ IMU MOVING" if moving else f"⚠ IMU MOVED ×{events}"
+        return {"state": "moving", "label": label, "tip": "\n".join(lines)}
+    return {"state": "still", "label": "IMU", "tip": "\n".join(lines)}
 # Which app a device is running, inferred from its version string. There is no
 # software-name field to read: a pending enrollment stores only kid / site /
 # attestation_level / reason / public_key_jwk / model / app_version / first_seen,
@@ -2145,7 +2225,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 slots = soh_slots(d, kind)
                 devices.append({
                     "id": dev, "site": s.get("site"), "origin": s.get("origin") or "",
-                    "kind": kind, **slots,
+                    "kind": kind, **slots, "imu": imu_block(d),
                     "bt": bt, "amb": air,
                     "dt": round(bt - air, 1) if (bt is not None and air is not None) else None,
                     "cpu": d.get("cpuTempC"), "gpu": d.get("gpuTempC"),
