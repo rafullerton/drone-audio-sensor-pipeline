@@ -32,6 +32,9 @@ import androidx.core.content.ContextCompat
  *   • cell signal QUALITY (RSRP/RSRQ/SINR), not just RSSI; roaming
  *   • Doze / battery-optimization exemption (is it allowed to stay alive?)
  *   • durable identity: enrollment-specific id + ANDROID_ID + opportunistic IMEI
+ *   • IMU status ([ImuProbe], GG 1.21): resting orientation/tilt, whether it is being
+ *     handled right now, and a hardware significant-motion count for disturbances
+ *     BETWEEN heartbeats — "is the fixed sensor still sitting how it was placed?"
  *
  * Every field is a one-shot read wrapped so a single failure never sinks the
  * report — the monitor must stay light and must never crash.
@@ -48,6 +51,7 @@ object GaugerHealth {
         throttleLog: List<String>,
         pendingCrash: org.json.JSONObject?,
         location: android.location.Location?,
+        imu: Map<String, Any?>? = null,
     ): Map<String, Any?> {
         // Base shared snapshot; Gauger owns location itself (last-known + a rare
         // fresh fix) rather than running continuous GPS, so pass null here.
@@ -73,6 +77,10 @@ object GaugerHealth {
         }
         putIdentity(context, out)
         putLocation(context, out, location)
+        // IMU is sampled by the service (it owns the between-heartbeat significant-
+        // motion latch), so it arrives pre-built — merge it verbatim. Absent on a
+        // build with no probe wired; never fatal.
+        imu?.forEach { (k, v) -> if (v != null) out[k] = v }
         return out
     }
 

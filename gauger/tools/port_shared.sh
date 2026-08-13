@@ -35,6 +35,7 @@ FILES=(
   health/DeviceHealthSnapshot.kt
   health/SohUploader.kt
   health/CrashReporter.kt
+  health/ImuProbe.kt
   admin/DeviceOwnerReceiver.kt
   admin/KioskController.kt
   admin/WipeHandler.kt

@@ -36,9 +36,14 @@ class HealthReporter(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
     private val sohUploader = SohUploader(context)
+    // Bonded 4.4: IMU status ("is this phone still sitting how it was placed?").
+    // Owned here, at the SoH-loop level, because the significant-motion latch has to
+    // outlive any single report — see [ImuProbe].
+    private val imu = ImuProbe(context)
 
     fun start() {
         if (job?.isActive == true) return
+        imu.start()
         job = scope.launch {
             while (isActive) {
                 val m = uploader.metrics.value
@@ -62,7 +67,10 @@ class HealthReporter(
                     captureEscalations = watchdog?.escalationCount?.value,
                     captureRecycles = watchdog?.recycleCount?.value,
                     audioInput = producer.audioInput.value,
-                ) + edgeSoh()   // merge the on-device edge/GANON-config block (empty if raw-only)
+                ) + edgeSoh() +  // on-device edge/GANON-config block (empty if raw-only)
+                    // One-shot IMU burst + drain of the between-heartbeat motion latch.
+                    // Blocks this thread ≤0.6 s against a 60 s cadence (~1% duty).
+                    (runCatching { imu.sampleAndDrain() }.getOrNull() ?: emptyMap())
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
                 // the loop before the signed SoH path runs. This decoupling is the
                 // point of the cutover: the new path must not depend on IoT working.
@@ -90,7 +98,8 @@ class HealthReporter(
                 captureEscalations = watchdog?.escalationCount?.value,
                 captureRecycles = watchdog?.recycleCount?.value,
                 audioInput = producer.audioInput.value,
-            ) + edgeSoh()
+            ) + edgeSoh() +
+                (runCatching { imu.sampleAndDrain() }.getOrNull() ?: emptyMap())
             runCatching { sohUploader.post(reportedSoh, System.currentTimeMillis(), location) }
         }
     }
@@ -98,5 +107,6 @@ class HealthReporter(
     fun stop() {
         job?.cancel()
         job = null
+        runCatching { imu.stop() }
     }
 }
