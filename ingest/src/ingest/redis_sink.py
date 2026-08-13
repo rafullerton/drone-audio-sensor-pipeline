@@ -303,55 +303,6 @@ class RedisSink:
             maxlen=self._cfg.segments_maxlen, approximate=True,
         )
 
-    async def publish_mag(
-        self,
-        *,
-        device_id: str,
-        seq: int,
-        sample_rate: int,
-        codec: str,
-        duration_ms: int,
-        captured_ms: int,
-        latitude: float | None,
-        longitude: float | None,
-        altitude: float | None,
-        site_label: str,
-        origin: str,
-        body: bytes,
-        samples: int = 0,
-        observed_hz: float = 0.0,
-        dropped_samples: int = 0,
-        message_id: str = "",
-        boot_id: str = "",
-        kid: str = "",
-        signature_verified: bool = False,
-        transport: str = "direct",
-    ) -> bytes:
-        """Magnetometer frame → the `mag_frames` ring.
-
-        Reuses the burst field schema (so anything already able to read a burst
-        envelope can read this) but lands on a SEPARATE stream: a mag frame is
-        gzipped int16, not FLAC, and handing it to an audio consumer would be a
-        decode error at best. The extra `samples`/`observed_hz`/`dropped_samples`
-        fields let a consumer judge capture quality without decompressing the body.
-        """
-        assert self._client is not None, "connect() first"
-        fields = self._fields(
-            device_id=device_id, session_id="mag", seq=seq,
-            sample_rate=sample_rate, codec=codec, duration_ms=duration_ms,
-            captured_ms=captured_ms, latitude=latitude, longitude=longitude,
-            altitude=altitude, site_label=site_label, origin=origin, audio=body,
-            message_id=message_id, boot_id=boot_id, kid=kid,
-            signature_verified=signature_verified, transport=transport,
-        )
-        fields[b"samples"] = str(samples).encode()
-        fields[b"observed_hz"] = str(observed_hz).encode()
-        fields[b"dropped_samples"] = str(dropped_samples).encode()
-        return await self._client.xadd(
-            self._cfg.mag_stream_key, fields,
-            maxlen=self._cfg.mag_maxlen, approximate=True,
-        )
-
     async def publish_detection(self, fields: dict[bytes, bytes]) -> bytes:
         """XADD an edge detection to the `detections` stream (→ tak_publisher).
         Fields are the detections-stream schema built by [DetectionWriter]."""

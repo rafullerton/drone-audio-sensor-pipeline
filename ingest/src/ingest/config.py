@@ -50,12 +50,22 @@ class Config:
     detections_maxlen: int = field(default_factory=lambda: _env_int("DETECTIONS_MAXLEN", 10000))
     segments_stream_key: str = field(default_factory=lambda: _env("SEGMENTS_STREAM", "audio_segments"))
     segments_maxlen: int = field(default_factory=lambda: _env_int("SEGMENTS_MAXLEN", 2000))
-    # Magnetometer frames (Gauger GG 1.22+): a 50 Hz time series, NOT audio. Its own
-    # ring so no audio consumer — detector, resampler, Specter, voice gate — can ever
-    # be handed a frame it would try to FLAC-decode. Frames are ~6-11 KB and arrive
-    # once a minute per device, so a small ring is many hours of buffer.
-    mag_stream_key: str = field(default_factory=lambda: _env("MAG_STREAM", "mag_frames"))
-    mag_maxlen: int = field(default_factory=lambda: _env_int("MAG_MAXLEN", 5000))
+    # Magnetometer frames (Gauger GG 1.22+): a 50 Hz 3-axis time series, NOT audio.
+    # Written straight to Blob beside the audio archive under its own top-level
+    # prefix — see mag_store.py. No Redis ring: at ~7.6 KB and 25 frames/minute
+    # fleet-wide there is nothing to buffer, and a ring would only add memory
+    # pressure to a shared instance plus a consumer to build. Cosmos keeps the SoH
+    # telemetry (the mag* health fields ride the normal heartbeat); the waveform
+    # bulk (~8.2 GB/month) stays in Blob where it is ~10x cheaper per GB.
+    #
+    # Account/key are the SAME archive storage the OTA proxy already reads, so no
+    # new credential is required — point MAG_STORAGE_KEY at the existing secret.
+    mag_storage_account: str = field(default_factory=lambda: _env("MAG_STORAGE_ACCOUNT", ""))
+    mag_storage_key: str = field(default_factory=lambda: _env("MAG_STORAGE_KEY", ""))
+    mag_container: str = field(default_factory=lambda: _env("MAG_CONTAINER", "audio"))
+    mag_prefix: str = field(default_factory=lambda: _env("MAG_PREFIX", "mag"))
+    mag_blob_suffix: str = field(
+        default_factory=lambda: _env("MAG_BLOB_SUFFIX", "core.usgovcloudapi.net"))
     # Label edge detections carry into the `detections` schema (distinct from the
     # cloud validators Phantom/Specter so admin/TAK can tell it came from the phone).
     edge_validator_name: str = field(default_factory=lambda: _env("EDGE_VALIDATOR_NAME", "Cask"))
