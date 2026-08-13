@@ -397,6 +397,35 @@ def imu_block(d: dict) -> dict:
         label = "⚠ IMU MOVING" if moving else f"⚠ IMU MOVED ×{events}"
         return {"state": "moving", "label": label, "tip": "\n".join(lines)}
     return {"state": "still", "label": "IMU", "tip": "\n".join(lines)}
+# Which app a device is running, inferred from its version string. There is no
+# software-name field to read: a pending enrollment stores only kid / site /
+# attestation_level / reason / public_key_jwk / model / app_version / first_seen,
+# and the apps do not send a package or app name at all. `monitorType` DOES exist
+# as a real field — but only in SoH, which arrives after approval, so it cannot
+# help on the Pending page where the decision is actually made.
+#
+# The version prefix is the only signal, and it is a CONVENTION, not a contract.
+# An unrecognised string therefore reports "unknown" rather than being guessed
+# into a family — on a screen whose job is deciding what to admit, a confident
+# wrong label is worse than an honest blank.
+_APP_FAMILIES = (
+    ("gg ", "Gauger"),          # GG 1.20 — health/connectivity monitor
+    ("sh ", "Stillhouse"),      # SH 1.12 — on-device detector
+    ("bonded", "Bonded"),       # Bonded 4.2 — audio streamer (current naming)
+    ("gen ", "Bonded"),         # Gen 3.50 — same app, pre-4.x naming
+    ("pi-kit", "Pi kit"),       # pi-kit-1.1.0 — Raspberry Pi audio kit
+)
+
+
+def monitor_kind(app_version: str) -> str:
+    """``"GG 1.20"`` -> ``"Gauger"``. Empty string when it cannot be told."""
+    v = str(app_version or "").strip().lower()
+    if not v:
+        return ""
+    for prefix, family in _APP_FAMILIES:
+        if v.startswith(prefix):
+            return family
+    return "unknown"
 
 
 def device_kind(soh: dict) -> str:
@@ -2615,6 +2644,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:  # pragma: no cover
             log.warning("pending list failed: %s", e)
             rows = []
+        # Which app each pending device is running. Derived, because nothing in the
+        # enrollment record names the software — see `monitor_kind`.
+        for r in rows:
+            r["monitor"] = monitor_kind(r.get("app_version"))
         is_super = _full_scope(p) or p.sees_all_orgs
         my_sites = _scope_sites(p)          # approve targets in the caller's org scope
         my_orgs = _creatable_orgs(p)        # orgs a new site may be filed under
