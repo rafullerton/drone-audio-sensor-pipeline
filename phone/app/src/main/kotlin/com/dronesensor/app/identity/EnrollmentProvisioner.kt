@@ -181,11 +181,18 @@ class EnrollmentProvisioner(private val context: Context) {
                 .put("kid", newKid)
                 .put("public_key_jwk", DeviceJws.publicKeyJwk(identity.publicKeyOf(newAlias)))
                 // Self-reported identity so the admin Pending queue shows WHAT this is
-                // ("samsung SM-G766U1 · Bonded 4.3") instead of an anonymous key. Ingest
+                // ("samsung SM-G766U1 · Gauger GG 1.21") instead of an anonymous key. Ingest
                 // already persists model/app_version and the admin renders them; the SITE
                 // is still assigned by the admin on approval (never sent by the device).
                 .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
                 .put("app_version", BuildConfig.VERSION_NAME)
+                // WHICH SOFTWARE is handshaking. app_version alone ("GG 1.21") only
+                // implies the app by convention; this states it. Same `monitorType`
+                // vocabulary the SoH already uses (admin maps monitorType ->
+                // monitor_type and already special-cases "gauger"), so Pending and
+                // Sensors name a device the same way. Per-app via BuildConfig because
+                // this file is shared VERBATIM with Gauger via port_shared.sh.
+                .put("monitor_type", BuildConfig.MONITOR_TYPE)
             // Optional MDM-injected label (e.g. the Knox nickname/serial) via managed
             // config — lets an operator identify the exact handset in Pending before
             // approving. Empty/omitted when unmanaged or unset.

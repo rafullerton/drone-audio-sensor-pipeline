@@ -98,6 +98,7 @@ class SensorClient:
         otp: str | None = None,
         model: str = "",
         app_version: str = "",
+        monitor_type: str = "",
         requested_ttl_s: int | None = None,
     ) -> tuple[str, str]:
         """Register this key with the pipeline.
@@ -106,6 +107,13 @@ class SensorClient:
         server AUTO-ACCEPTS: status "active" and your device id is returned. Without
         one, status is "pending" — the sensor is queued on the operator's "approve
         sensors" page; call `poll_status()` until it flips to active.
+
+        `model`, `app_version` and `monitor_type` are self-reported identity shown
+        on the operator's approval page — WHAT hardware this is, what software it
+        runs, and which software family it belongs to (e.g. "pi-kit", "gauger",
+        "bonded"). None of them are trusted or verified; they exist so an operator
+        can tell one pending key from another before approving. Send them: an
+        unlabelled entry in that queue is just an anonymous public key.
 
         Returns (status, device_id). device_id is "" until active.
         """
@@ -121,6 +129,8 @@ class SensorClient:
             payload["model"] = model
         if app_version:
             payload["app_version"] = app_version
+        if monitor_type:
+            payload["monitor_type"] = monitor_type
         if requested_ttl_s:
             payload["requested_ttl_s"] = int(requested_ttl_s)
 

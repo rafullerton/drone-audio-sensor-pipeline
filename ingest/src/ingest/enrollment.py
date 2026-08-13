@@ -375,4 +375,8 @@ class EnrollmentService:
                 kid=kid, site=site, attestation_level=level, reason=reason,
                 public_key_jwk=p.get("public_key_jwk", {}),
                 model=str(p.get("model", "")), app_version=str(p.get("app_version", "")),
+                # WHICH software handshook ("gauger" / "bonded"), self-reported in the
+                # same vocabulary as the SoH `monitorType`. A version string alone only
+                # implies the app by naming convention.
+                monitor_type=str(p.get("monitor_type", "")),
             )

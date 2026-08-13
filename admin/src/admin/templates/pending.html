@@ -89,7 +89,7 @@
             <th>First seen</th>
             <th title="compare this against the code on the phone's screen">Readback</th>
             <th title="self-reported — untrusted">Device</th>
-            <th>App ver</th><th title="which app is enrolling — inferred from the version prefix">Monitor</th>
+            <th>App ver</th><th title="which app is enrolling — self-reported by GG 1.22+ / Bonded 4.4+, else inferred from the version prefix">Monitor</th>
             <th>Attestation</th>
             <th>Reason</th>
             <th>Attempts</th>
@@ -104,10 +104,14 @@
             <td><code>{{ r.readback or '—' }}</code></td>
             <td>{{ r.model or r.device_id or '—' }}</td>
             <td>{{ r.app_version or '—' }}</td>
-            {# Inferred from the version prefix — there is no software-name field in an
-               enrollment, and the real `monitorType` only exists in SoH (post-approval).
+            {# `monitor_type` is now SELF-REPORTED on the enrollment handshake (Gauger
+               GG 1.22+, Bonded 4.4+, pi-kit 1.2.0+, SDK `monitor_type=`), so prefer it:
+               it is the device's own answer rather than a guess. Older rows — and any
+               sensor that predates the field — keep the version-prefix inference below,
+               which is why both paths stay. Still self-reported, so still untrusted;
                "unknown" is shown as-is rather than guessed into a family. #}
-            <td>{% if r.monitor == 'unknown' %}<span class="muted"
+            <td>{% if r.monitor_type %}{{ r.monitor_type | title }}
+                {%- elif r.monitor == 'unknown' %}<span class="muted"
                     title="version string doesn't match a known app prefix">unknown</span>
                 {%- elif r.monitor %}{{ r.monitor }}{% else %}—{% endif %}</td>
             <td>{{ r.attestation_level or '—' }}</td>
