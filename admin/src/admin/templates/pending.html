@@ -89,7 +89,7 @@
             <th>First seen</th>
             <th title="compare this against the code on the phone's screen">Readback</th>
             <th title="self-reported — untrusted">Device</th>
-            <th>App ver</th>
+            <th>App ver</th><th title="which app is enrolling — inferred from the version prefix">Monitor</th>
             <th>Attestation</th>
             <th>Reason</th>
             <th>Attempts</th>
@@ -104,6 +104,12 @@
             <td><code>{{ r.readback or '—' }}</code></td>
             <td>{{ r.model or r.device_id or '—' }}</td>
             <td>{{ r.app_version or '—' }}</td>
+            {# Inferred from the version prefix — there is no software-name field in an
+               enrollment, and the real `monitorType` only exists in SoH (post-approval).
+               "unknown" is shown as-is rather than guessed into a family. #}
+            <td>{% if r.monitor == 'unknown' %}<span class="muted"
+                    title="version string doesn't match a known app prefix">unknown</span>
+                {%- elif r.monitor %}{{ r.monitor }}{% else %}—{% endif %}</td>
             <td>{{ r.attestation_level or '—' }}</td>
             <td>{% if r.reason == 'otp_incident' %}<span style="color:#ef4444" title="same OTP, different key — clone/relay race">otp incident</span>{% else %}{{ r.reason or '—' }}{% endif %}</td>
             <td>{{ r.attempts or 1 }}</td>
