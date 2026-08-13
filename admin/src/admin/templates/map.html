@@ -90,6 +90,19 @@
 
   var STATUS = { online:"#22c55e", stale:"#f59e0b", offline:"#ef4444" };
   var RING   = "#ff2e63";
+  // Detections are drawn per DETECTOR, not all in one colour: a quad confirmation
+  // (Angels Envy -> Phantom, two independent modalities) and an OWA direct publish
+  // (Navi, no validator stage) carry different evidentiary weight, and on a map
+  // that difference was invisible. Colour AND dash pattern both vary, so the two
+  // stay distinguishable on the satellite basemap and for colour-blind readers.
+  var DET_STYLE = {
+    phantom: { color:"#ff2e63", label:"Phantom (quad · validated)",   dash:null   },
+    navi:    { color:"#22d3ee", label:"Navi (OWA · direct publish)",  dash:"6 5"  },
+    specter: { color:"#a78bfa", label:"Specter (16 kHz branch)",      dash:"2 6"  },
+    cask:    { color:"#fbbf24", label:"Cask (on-device edge)",        dash:"10 4" },
+    other:   { color:"#9aa0a6", label:"other / unknown",              dash:"1 6"  }
+  };
+  function detStyle(v) { return DET_STYLE[v] || DET_STYLE.other; }
   var HOLD_MS = 10000, DECAY_MS = 60000;     // hold wide 10s w/o a new detection, then fade 60s
   var MAXR = 55, MINR = 9, MAXFILL = 0.30, MAXSTROKE = 0.9;
 
@@ -224,11 +237,22 @@
     if (site !== "" && s && s.site !== site) return;   // filtered out by the site selector
     var r = rings[det.dev];
     if (!r) {
-      var mk = L.circleMarker([lat, lon], { radius:MAXR, color:RING, weight:2, opacity:MAXSTROKE,
-                 fillColor:RING, fillOpacity:MAXFILL, interactive:false });
+      noteDetector(det.v);
+      var st = detStyle(det.v);
+      var mk = L.circleMarker([lat, lon], { radius:MAXR, color:st.color, weight:2,
+                 opacity:MAXSTROKE, dashArray:st.dash,
+                 fillColor:st.color, fillOpacity:MAXFILL, interactive:false });
       ringLayer.addLayer(mk);
-      rings[det.dev] = { marker:mk, last:Date.now() };
+      rings[det.dev] = { marker:mk, last:Date.now(), v:det.v };
     } else {
+      // A sensor can flip detector between polls (a site rerouted quad<->OWA), so
+      // restyle rather than leaving it painted as whatever fired first.
+      noteDetector(det.v);
+      if (r.v !== det.v) {
+        var st2 = detStyle(det.v);
+        r.marker.setStyle({ color:st2.color, fillColor:st2.color, dashArray:st2.dash });
+        r.v = det.v;
+      }
       r.marker.setLatLng([lat, lon]);
       r.last = Date.now();
     }
@@ -249,6 +273,34 @@
       }
     });
   }
+  // Legend for the detection colours. Without it the styling is a private code —
+  // and it only lists detectors actually seen this session, so a fleet that never
+  // produces Cask or Specter is not told to look for them.
+  var legendSeen = {}, legendCtl = null;
+  function noteDetector(v) {
+    if (legendSeen[v]) return;
+    legendSeen[v] = true;
+    if (!legendCtl) {
+      legendCtl = L.control({ position: "bottomright" });
+      legendCtl.onAdd = function () {
+        var d = L.DomUtil.create("div", "det-legend");
+        d.style.cssText = "background:rgba(13,18,24,.86);border:1px solid #2a3540;" +
+          "border-radius:6px;padding:6px 9px;font:11px system-ui,sans-serif;color:#e8eef2;" +
+          "line-height:1.7;max-width:210px";
+        this._el = d;
+        return d;
+      };
+      legendCtl.addTo(map);
+    }
+    var rows = Object.keys(legendSeen).map(function (k) {
+      var s = detStyle(k);
+      return '<div><svg width="22" height="10" style="vertical-align:-1px">' +
+             '<line x1="1" y1="5" x2="21" y2="5" stroke="' + s.color + '" stroke-width="2.5"' +
+             (s.dash ? ' stroke-dasharray="' + s.dash + '"' : '') + '/></svg> ' + s.label + '</div>';
+    }).join("");
+    legendCtl._el.innerHTML = '<div style="color:#9fb0bd;letter-spacing:.6px">DETECTIONS</div>' + rows;
+  }
+
   setInterval(animateRings, 100);
 
   /* Fused tracks from the tracker service: one uncertainty ELLIPSE + head
