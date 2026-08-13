@@ -452,6 +452,77 @@ def create_app(
             await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
         return {"id": msg_id.decode(), "bytes": len(body), "verified": vb is not None}
 
+    # Magnetometer frames (Gauger GG 1.22+). A 50 Hz x 3-axis time series arrives as
+    # ONE gzipped int16 frame per minute, NOT as SoH JSON — at this rate JSON inside
+    # the JWS would be ~39x larger than the binary body.
+    #
+    # Additive by construction: a pre-1.22 Gauger never calls this, so old and new
+    # units coexist with no dual-format parsing anywhere. The body rides the SAME
+    # signed-manifest contract as a burst (bound by `audio_sha256`, which is what
+    # verify() looks up — the verifier is untouched), but publishes to its OWN ring
+    # so no audio consumer can be handed a frame it would try to FLAC-decode.
+    @app.post("/v1/mag", status_code=202)
+    async def post_mag(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_device_jws: str | None = Header(default=None),
+        x_relay_route: str | None = Header(default=None),
+        x_device_id: str | None = Header(default=None),
+        x_seq: str | None = Header(default=None),
+        x_captured_ms: str | None = Header(default=None),
+        x_sample_rate: str | None = Header(default=None),
+        x_duration_ms: str | None = Header(default=None),
+        x_codec: str | None = Header(default=None),
+    ) -> dict:
+        _check_auth(cfg, authorization, x_device_id,
+                    signed=bool(x_device_jws) and cfg.must_sign(x_device_id or ""))
+        body = await request.body()
+        if not body:
+            raise HTTPException(status_code=400, detail="empty body")
+        if len(body) > cfg.max_body_bytes:
+            raise HTTPException(status_code=413, detail="mag frame too large")
+        transport = (x_relay_route or "direct")
+        verifier = app.state.verifier
+
+        vb = None
+        if cfg.verify_signature and verifier is not None and x_device_jws:
+            try:
+                vb = verifier.verify(x_device_jws, body)
+            except VerificationError as exc:
+                if cfg.require_signature:
+                    raise HTTPException(status_code=401, detail=f"signature: {exc}") from exc
+                log.warning("mag: shadow signature verify failed: %s", exc)
+        effective_id = vb.device_id if vb is not None else (x_device_id or "")
+        if cfg.must_sign(effective_id) and vb is None:
+            raise HTTPException(status_code=401, detail="signature required for this device")
+        if not effective_id:
+            raise HTTPException(status_code=400, detail="missing x-device-id")
+
+        # Capture-quality fields live in the SIGNED manifest when present, so they
+        # cannot be spoofed by a header on an otherwise-signed frame.
+        p = vb.payload if vb is not None else {}
+        site_label, origin = cfg.site_origin_for(effective_id, None, None)
+        msg_id = await sink.publish_mag(
+            device_id=effective_id,
+            seq=(vb.sequence if vb else int(x_seq or 0)),
+            sample_rate=(int(p.get("sample_rate") or 0) or int(x_sample_rate or 50)),
+            codec=(str(p.get("codec") or "") or x_codec or "mag-i16-gz"),
+            duration_ms=(int(p.get("duration_ms") or 0) or int(x_duration_ms or 60000)),
+            captured_ms=(int(p.get("captured_ms") or 0) or int(x_captured_ms or 0)),
+            latitude=(vb.latitude if vb else None), longitude=(vb.longitude if vb else None),
+            altitude=(vb.altitude if vb else None),
+            site_label=site_label, origin=origin, body=body,
+            samples=int(p.get("samples") or 0),
+            observed_hz=float(p.get("observed_hz") or 0.0),
+            dropped_samples=int(p.get("dropped_samples") or 0),
+            message_id=(vb.message_id if vb else ""), boot_id=(vb.boot_id if vb else ""),
+            kid=(vb.kid if vb else ""), signature_verified=vb is not None, transport=transport,
+        )
+        if vb is not None:
+            await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
+        return {"id": msg_id.decode(), "bytes": len(body),
+                "samples": int(p.get("samples") or 0), "verified": vb is not None}
+
     if enrollment is not None:
 
         def _jose(jws: str, code: int) -> Response:

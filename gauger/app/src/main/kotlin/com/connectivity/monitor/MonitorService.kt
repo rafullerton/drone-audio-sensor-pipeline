@@ -23,6 +23,9 @@ import com.connectivity.monitor.admin.WipeHandler
 import com.connectivity.monitor.config.AppConfig
 import com.connectivity.monitor.health.CrashReporter
 import com.connectivity.monitor.health.GaugerHealth
+import com.connectivity.monitor.health.ImuProbe
+import com.connectivity.monitor.mag.MagCollector
+import com.connectivity.monitor.mag.MagUploader
 import com.connectivity.monitor.health.SohUploader
 import com.connectivity.monitor.identity.ConfigPoller
 import com.connectivity.monitor.identity.EnrollmentProvisioner
@@ -72,6 +75,17 @@ class MonitorService : Service() {
     private lateinit var configPoller: ConfigPoller
     private var powerManager: PowerManager? = null
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+    // GG 1.21: IMU status. Sampled one-shot at each heartbeat; also keeps the
+    // hardware significant-motion trigger armed so a bump BETWEEN heartbeats is
+    // still counted. Owned here (not inside GaugerHealth) because the latch has to
+    // outlive a single report.
+    private var imu: ImuProbe? = null
+    // GG 1.22: continuous 50 Hz magnetometer, hardware-batched, held in RAM and
+    // delivered as ONE compressed binary frame per heartbeat on /v1/mag.
+    private var mag: MagCollector? = null
+    private var magUploader: MagUploader? = null
+    @Volatile private var magEnabled = true
+    @Volatile private var lastMagOk: Boolean? = null
     private var locationManager: LocationManager? = null
     // GG 1.19: the FUSED provider (Play Services). On a GMS device this is where the
     // OS keeps the current fix — the legacy LocationManager GPS/NETWORK last-known
@@ -118,6 +132,19 @@ class MonitorService : Service() {
             onTuning = { cfg ->   // fleet-steer the adaptive cadence, no rebuild
                 cfg.optInt("soh_idle_s", 0).takeIf { it > 0 }?.let { sohIdleMs = it * 1000L }
                 cfg.optInt("soh_hot_s", 0).takeIf { it > 0 }?.let { sohHotMs = it * 1000L }
+                // Magnetometer is cloud-steerable: kill it fleet-wide or retune the
+                // rate without a rebuild/OTA. `mag_enabled` absent = leave as-is.
+                if (cfg.has("mag_enabled")) {
+                    val want = cfg.optBoolean("mag_enabled", true)
+                    if (want != magEnabled) {
+                        magEnabled = want
+                        if (want) mag?.start() else mag?.stop()
+                        Log.i(TAG, "mag capture -> $want (cloud config)")
+                    }
+                }
+                cfg.optInt("mag_rate_hz", 0).takeIf { it > 0 }?.let {
+                    if (magEnabled) mag?.setRate(it)
+                }
             },
         )
         powerManager = getSystemService(POWER_SERVICE) as? PowerManager
@@ -126,6 +153,9 @@ class MonitorService : Service() {
         lastLocation = lastKnownFree()          // cheap seed; fused primed async below
         primeFusedLastLocation()                // pull the fused cache (Knox's fix) in
         registerThermalListener()
+        imu = ImuProbe(this).also { it.start() }
+        magUploader = MagUploader(this)
+        mag = MagCollector(this).also { if (magEnabled) it.start() }
 
         timeSync.start()
         enroll.startRetryLoop()
@@ -195,8 +225,36 @@ class MonitorService : Service() {
         // device's fix actually lives), then the last active fix, then the legacy
         // LocationManager last-known. lastKnownFused() blocks briefly — fine here (IO).
         val loc = freshest(freshest(lastLocation, lastKnownFused()), lastKnownFree())
-        val soh = GaugerHealth.rich(this, uptime, log, CrashReporter.take(this), loc)
+        // One-shot IMU burst + drain of the significant-motion latch. Blocks this IO
+        // thread for at most ~0.6 s, same posture as the last-known location reads.
+        val imuFields = runCatching { imu?.sampleAndDrain() }.getOrNull()
+        val soh = (GaugerHealth.rich(this, uptime, log, CrashReporter.take(this), loc, imuFields)
+            + (runCatching { mag?.sohFields() }.getOrNull() ?: emptyMap()))
+            .toMutableMap()
         val capturedMs = timeSync.nowMs()
+
+        // Ship the buffered magnetometer frame on the DATA plane, before the SoH, so
+        // the heartbeat can report whether it landed. Independent of the SoH POST: a
+        // failed frame must not cost us the health report, and vice versa. Samples
+        // stay in the ring only until drained — a failed upload loses that frame
+        // (in-memory by design), which `magDeliveryOk=false` makes visible.
+        if (magEnabled) {
+            val frame = runCatching { mag?.drainFrame() }.getOrNull()
+            if (frame != null) {
+                val ok = runCatching { magUploader?.post(frame, loc) }.getOrNull() ?: false
+                soh["magDeliveryOk"] = ok
+                soh["magFrameBytes"] = frame.body.size
+                soh["magFrameSamples"] = frame.samples
+                soh["magObservedHz"] = Math.round(frame.observedHz * 10.0) / 10.0
+                soh["magDroppedSamples"] = frame.droppedSamples
+                if (ok != lastMagOk) {      // log transitions only — 1/min would flood
+                    lastMagOk = ok
+                    Log.i(TAG, if (ok) "mag uplink UP (${frame.samples} samples, "
+                                       + "${frame.body.size}B, ${frame.observedHz.toInt()}Hz)"
+                               else "mag uplink DOWN — frame dropped")
+                }
+            }
+        }
 
         val ok = sohUploader.post(soh, capturedMs, null)
         if (ok != lastUplinkOk) {            // log ONLY on a state change (incl. the first) — can't flood
@@ -441,6 +499,8 @@ class MonitorService : Service() {
 
     override fun onDestroy() {
         thermalListener?.let { l -> if (Build.VERSION.SDK_INT >= 29) runCatching { powerManager?.removeThermalStatusListener(l) } }
+        runCatching { imu?.stop() }; imu = null
+        runCatching { mag?.stop() }; mag = null
         sohJob?.cancel()
         enroll.stopRetryLoop(); keyRotator.stop(); configPoller.stop(); timeSync.stop()
         scope.cancel()
