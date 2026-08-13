@@ -164,3 +164,54 @@ def test_the_card_has_an_imu_badge():
     assert 'class="badge imu"' in html
     assert "d.imu" in html and "imu.state==='moving'" in html
     assert "ib.title=imu.tip" in html, "tooltip must be wired"
+
+
+# --- the reading has to reach a card at all -----------------------------------
+# GG 1.21 shipped to 13 BENCH units, and NOTHING showed. Two compounding reasons:
+# `_is_bench` filters bench monitors off /soh by design ("backdoor, shown under
+# its gov sensor"), and a paired monitor only donates `_BENCH_RICH_KEYS` to its
+# station — which did not include imu*. So the data existed, was parsed correctly,
+# and had nowhere to land.
+
+from admin.server import _BENCH_RICH_KEYS, _merge_bench_soh, _is_bench  # noqa: E402
+
+
+def test_bench_monitors_are_still_hidden_from_the_page():
+    """Unchanged by design — the fix must NOT be 'show bench units'."""
+    assert _is_bench("BENCH-020") and not _is_bench("EJ0B8")
+
+
+def test_a_paired_station_inherits_its_gaugers_imu():
+    """A gov audio sensor has no inertial hardware; the Gauger is bolted into the
+    same kit, so a bump to the Gauger IS a bump to the station — the same
+    reasoning that already makes the Gauger's GPS authoritative for a gov feed."""
+    gov = {"deviceType": "ENSCO station", "batteryPercent": 88}
+    merged = _merge_bench_soh(gov, AT_REST)
+    assert imu_block(merged)["state"] == "still"
+    assert imu_block(gov)["state"] == "none", "the station alone has nothing"
+
+
+def test_movement_on_the_gauger_reaches_the_station():
+    merged = _merge_bench_soh({"batteryPercent": 88}, HANDLED)
+    b = imu_block(merged)
+    assert b["state"] == "moving" and b["label"] == "⚠ IMU MOVING"
+
+
+def test_every_imu_field_is_donated_not_just_the_verdict():
+    """Donating `imuMoving` alone would light the badge with an empty tooltip."""
+    for k in ("imuStatus", "imuMoving", "imuMotionEvents", "imuLastMotionAgeS",
+              "imuMotionWatch", "imuAccelMagG", "imuAccelWobbleG", "imuGyroMagDps",
+              "imuTiltDeg", "imuOrientation", "imuSamples", "imuSensors"):
+        assert k in _BENCH_RICH_KEYS, k
+    tip = imu_block(_merge_bench_soh({}, HANDLED))["tip"]
+    assert "gyro 37.4 °/s" in tip and "tilt 42.3°" in tip
+
+
+def test_a_station_with_no_paired_gauger_stays_grey():
+    assert imu_block(_merge_bench_soh({"batteryPercent": 88}, {}))["state"] == "none"
+
+
+def test_a_gauger_on_an_older_build_leaves_the_station_grey():
+    """21 of 33 pairings are still GG 1.14-1.20 — no imu* fields at all."""
+    old = {"appVersion": "GG 1.20", "cpuTempC": 41.0, "batteryPercent": 80}
+    assert imu_block(_merge_bench_soh({"batteryPercent": 88}, old))["state"] == "none"

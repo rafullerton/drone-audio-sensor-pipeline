@@ -729,7 +729,15 @@ def _attach_ambient(points: list[dict], amb_pts: list[dict]) -> None:
 # (auto co-location); _RD_MATCH is the fallback for known kit not yet pinned.
 _BENCH_RICH_KEYS = ("cpuTempC", "gpuTempC", "thermalHeadroom", "batteryCurrentNowUa",
                     "thermalState", "screenOn", "networkType", "wifiRssiDbm",
-                    "cellularRssiDbm", "batteryHealth")
+                    "cellularRssiDbm", "batteryHealth",
+                    # IMU (Gauger GG 1.21+). A gov audio sensor has no inertial
+                    # hardware of its own, and the Gauger is bolted into the same
+                    # kit — so a bump to the Gauger IS a bump to the station. Same
+                    # reasoning that already makes the Gauger's GPS authoritative
+                    # for a gov feed. Without these the reading is stranded: the
+                    # BENCH unit is filtered off /soh by design (`_is_bench`), so
+                    # its paired station is the ONLY place the IMU can surface.
+                    *_IMU_KEYS)
 
 
 def _is_bench(device_id) -> bool:
