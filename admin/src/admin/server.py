@@ -168,6 +168,35 @@ def _validator_label(v) -> str:
     return s
 
 
+# How a detection is DRAWN on the map. Same matching as `_detector_emblem`, so the
+# map and the Detections table never disagree about which detector a row came from.
+# Returns a stable key; the colours live in the template with the rest of the map
+# styling.
+def detection_family(validator, model_name=None) -> str:
+    """``phantom`` | ``navi`` | ``specter`` | ``cask`` | ``other``.
+
+    Falls back to the model only when there is no validator, because the
+    validator is what actually confirmed the detection — an OWA detection is
+    `validator=navi-direct` with `model_name=navi`, while a quad one is
+    `validator=Phantom` with `model_name=angels-envy`, and keying off the model
+    would label the quad pipeline by its stage-1 gate rather than its validator.
+    """
+    s = str(validator or "").strip().lower()
+    if not s:
+        s = str(model_name or "").strip().lower()
+    if not s:
+        return "other"
+    if "phantom" in s or s.startswith("ganon"):
+        return "phantom"
+    if "navi" in s:
+        return "navi"
+    if "specter" in s:
+        return "specter"
+    if "cask" in s:
+        return "cask"
+    return "other"
+
+
 def _detector_emblem(validator, model_name):
     """Emblem badge for the Detections 'Model' column. Show the **validator** that
     confirmed the detection, falling back to the detector model only when there is
@@ -2076,6 +2105,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 "dev": x.get("device_id"), "site": x.get("site"),
                 "lat": lat if isinstance(lat, (int, float)) else None,
                 "lon": lon if isinstance(lon, (int, float)) else None, "t": t,
+                # Which detector confirmed it — the map draws Phantom and Navi
+                # differently so a quad confirmation and an OWA direct-publish are
+                # not the same red circle.
+                "v": detection_family(x.get("validator"), x.get("model_name")),
+                "vl": _validator_label(x.get("validator")),
             })
         # Fused tracks from the tracker service (Bloodhound) — GeoJSON features,
         # same site-RBAC as everything else on the map.
