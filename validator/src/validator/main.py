@@ -12,7 +12,7 @@ from .pipeline import amain
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="validator", description=__doc__)
     p.add_argument("--redis-url")
-    p.add_argument("--backend", choices=["kilo", "mock"])
+    p.add_argument("--backend", choices=["ganon-v4", "mock"])
     p.add_argument("--max-concurrency", type=int)
     p.add_argument("--log-level")
     return p.parse_args(argv)

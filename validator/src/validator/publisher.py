@@ -46,7 +46,7 @@ class DetectionPublisher:
             b"ae_drone_score": g(b"ae_drone_score"),
             b"ae_peak": g(b"ae_peak"),
             b"ae_seconds_over": g(b"ae_seconds_over"),
-            b"validator": getattr(result, "validator_name", "kilo").encode(),
+            b"validator": getattr(result, "validator_name", "ganon-v4").encode(),
             # `validator_correlation` is the validator-agnostic score; `ganon_correlation`
             # is the legacy key kept for back-compat (admin + older records read it).
             b"ganon_correlation": repr(result.correlation).encode(),
@@ -57,7 +57,7 @@ class DetectionPublisher:
         }
         # Structured GANON payload (parity with the Cosmos doc): promoted scalars
         # as their own stream fields + the full blob (incl. the Features map) as a
-        # JSON string. Stream values are bytes; extra is empty for Kilo/mock, and
+        # JSON string. Stream values are bytes; extra is empty for mock, and
         # tak_publisher only reads what it needs, so these are additive & harmless.
         extra = getattr(result, "extra", None) or {}
         if extra:

@@ -2,9 +2,6 @@
 redis>=5.0
 numpy>=1.26,<2.3
 soundfile>=0.12
-# Kilo Lani validator (default backend) — same spectrogram CNN as the detector.
-# TF 2.21 / keras 3.14 (the version the Kilo .keras was saved with). CPU-only.
-tensorflow-cpu==2.21.0
 # Cosmos detections store (Firestore parity) — only needed when
 # VALIDATOR_COSMOS_ENABLED=true; imported lazily so local/mock runs don't
 # require them.
@@ -12,8 +9,8 @@ azure-cosmos>=4.5
 azure-identity>=1.15
 # Async transport for azure.cosmos.aio / azure.identity.aio.
 aiohttp>=3.9
-# Anti-alias downsample for Kilo (resample_poly). The mock validator
-# (autocorrelation harmonicity) needs only numpy.
+# Anti-alias resampling + the numerical kernels scikit-image builds on. The mock
+# validator (autocorrelation harmonicity) needs only numpy.
 scipy>=1.11
 # GANON v4 validator (production backend, VALIDATOR_BACKEND=ganon-v4): spectrogram
 # template match (scikit-image) + RandomForest TP/FP gate (scikit-learn/joblib).

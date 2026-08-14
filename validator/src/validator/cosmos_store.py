@@ -85,7 +85,7 @@ class CosmosDetectionStore:
             "ae_drone_score": f(b"ae_drone_score"),
             "ae_peak": f(b"ae_peak"),
             "ae_seconds_over": f(b"ae_seconds_over"),
-            "validator": getattr(result, "validator_name", "kilo"),
+            "validator": getattr(result, "validator_name", "ganon-v4"),
             # `validator_correlation` is the validator-agnostic score; `ganon_correlation`
             # is the legacy name kept for back-compat with existing records/readers.
             "ganon_correlation": result.correlation,
@@ -107,7 +107,7 @@ class CosmosDetectionStore:
         # Structured GANON payload (prob/stage numbers, band/platform, Features
         # blob) beyond the legacy correlation + detail string. Nested under
         # `ganon`, with a few scalars promoted top-level for cheap querying.
-        # Empty for non-GANON backends (Kilo/mock) => doc unchanged.
+        # Empty for non-GANON backends (mock) => doc unchanged.
         extra = getattr(result, "extra", None) or {}
         if extra:
             doc["ganon"] = extra
