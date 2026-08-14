@@ -276,10 +276,55 @@ class MagCollector(private val context: Context) {
         for (rate in intArrayOf(rateHz, FLAC_FALLBACK_RATE_HZ)) {
             val (bytes, label) = runCatching { FlacEncoder(rate).encode(pcm) }
                 .getOrDefault(ByteArray(0) to "")
-            if (label == "flac" && bytes.isNotEmpty()) return Triple(bytes, CODEC_FLAC, rate)
+            if (label == "flac" && bytes.isNotEmpty()) {
+                return Triple(patchFlacTotalSamples(bytes, n * 3), CODEC_FLAC, rate)
+            }
         }
         Log.w(TAG, "FLAC unavailable for mag frame — falling back to gzip")
         return Triple(gzip(pcm), CODEC_GZIP, rateHz)
+    }
+
+    /**
+     * Write the true sample count into STREAMINFO.
+     *
+     * MediaCodec is a STREAMING encoder: it emits the header before it knows how
+     * long the stream will be and never seeks back, so it leaves
+     * `total_samples = 0` — which the FLAC spec defines as "unknown". That is legal,
+     * but it makes the file hostile to ordinary tools: libsndfile reports
+     * `frames = 2^63-1` and then FAILS every read path (whole-file, block-wise and
+     * seek), rather than degrading. Verified against real device output.
+     *
+     * Since the archived `.flac` outlives the request that carried its manifest, it
+     * should be openable on its own by anything that speaks FLAC. Patching the
+     * count here — where the true value is known — is one 5-byte write, and it also
+     * makes the per-axis split recoverable from the file alone (`total / 3`).
+     *
+     * STREAMINFO layout: "fLaC", a 4-byte block header, then a 34-byte body whose
+     * bytes 10..17 pack 20b sample_rate | 3b channels-1 | 5b bits-1 | 36b total.
+     * The 36-bit field is therefore the low 36 bits of bytes 13..17.
+     *
+     * Defensive throughout: anything unexpected returns the input untouched. A
+     * frame with an awkward header is far better than a corrupted one.
+     */
+    private fun patchFlacTotalSamples(flac: ByteArray, totalSamples: Int): ByteArray {
+        if (totalSamples <= 0 || flac.size < HDR_MIN) return flac
+        if (flac[0] != 'f'.code.toByte() || flac[1] != 'L'.code.toByte() ||
+            flac[2] != 'a'.code.toByte() || flac[3] != 'C'.code.toByte()
+        ) return flac
+        if ((flac[4].toInt() and 0x7F) != 0) return flac        // first block must be STREAMINFO
+        val blockLen = ((flac[5].toInt() and 0xFF) shl 16) or
+            ((flac[6].toInt() and 0xFF) shl 8) or (flac[7].toInt() and 0xFF)
+        if (blockLen != STREAMINFO_LEN) return flac
+
+        val off = 8 + 13
+        var packed = 0L
+        for (i in 0 until 5) packed = (packed shl 8) or (flac[off + i].toLong() and 0xFF)
+        // Already populated by some other encoder — leave it alone.
+        if ((packed and MASK_36) != 0L) return flac
+        val patched = (packed and MASK_36.inv()) or (totalSamples.toLong() and MASK_36)
+        val out = flac.copyOf()
+        for (i in 0 until 5) out[off + i] = ((patched shr (8 * (4 - i))) and 0xFF).toByte()
+        return out
     }
 
     private fun packLe(s: ShortArray): ByteArray {
@@ -310,6 +355,11 @@ class MagCollector(private val context: Context) {
         /** Declared when an encoder refuses the true rate. Header metadata only —
          *  the manifest's `sample_rate` remains authoritative. */
         private const val FLAC_FALLBACK_RATE_HZ = 8000
+
+        // STREAMINFO patching (see patchFlacTotalSamples).
+        private const val STREAMINFO_LEN = 34
+        private const val HDR_MIN = 4 + 4 + STREAMINFO_LEN
+        private const val MASK_36 = 0xFFFFFFFFFL
 
         /** Samples held in memory. Sized at [MonitorConfig.MAG_BUFFER_SECONDS] of
          *  headroom at the max rate, so several failed deliveries can still be

@@ -30,8 +30,11 @@ android {
         //       gzipped int16 frame on /v1/mag. SoH idle cadence 5 min -> 1 min.
         // 1.23: those frames are now FLAC (planar mono int16) instead of gzip —
         //       ~30% smaller, bit-exact, reuses Bonded's proven MediaCodec encoder.
-        versionCode = 23
-        versionName = "GG 1.23"
+        // 1.24: write the true total_samples into the FLAC STREAMINFO. MediaCodec
+        //       leaves it 0 ("unknown"), which makes libsndfile report 2^63-1 frames
+        //       and FAIL every read — the archived file must open on its own.
+        versionCode = 24
+        versionName = "GG 1.24"
 
         // Provisioning baked at build time (gradle -P), same enrollment contract
         // as Bonded/Stillhouse: only the ingest URL is needed; site + device id
