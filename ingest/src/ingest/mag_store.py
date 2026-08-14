@@ -47,6 +47,34 @@ log = logging.getLogger("ingest.mag")
 _EXT = {"mag-i16-flac": "flac", "mag-i16-gz": "gz"}
 
 
+def resolve_sensor(monitor_id: str, pairs: dict, known_kit: dict | None = None) -> str:
+    """Monitor (Gauger/BENCH) id -> the SENSOR it watches, else the monitor id.
+
+    A Gauger is a health monitor bolted to a gov station; the magnetometer is
+    measuring the STATION's environment, so the frame belongs to the station.
+    Storing it under the monitor's own name buries it under a device nobody
+    correlates against detections.
+
+    Same precedence as `soh_history.monitor_soh_docs`, which already attributes a
+    monitor's SoH to its sensor: `sensors:pairing` (auto co-location) WINS, then
+    KNOWN_KIT (static fallback for OCONUS kit at 0/0 GPS that cannot auto-pair).
+
+    Falls back to the monitor id when unpaired — never drop a frame over a missing
+    mapping. Frames are memory-only on the device with no retry, so a dropped one
+    is gone; a frame under the wrong name is at least recoverable by rename.
+    """
+    for prec in (pairs or {}).values():
+        rec = prec
+        if not isinstance(rec, dict):
+            try:
+                rec = json.loads(rec)
+            except (TypeError, ValueError):
+                continue
+        if rec.get("gauger_id") == monitor_id and rec.get("gov_id"):
+            return str(rec["gov_id"])
+    return str((known_kit or {}).get(monitor_id) or monitor_id)
+
+
 def frame_stem(device_id: str, captured_ms: int, *, prefix: str = "mag") -> str:
     """`mag/<DEV>/<YYYY>/<MM>/<DD>/<HH>-<MMSS>` — everything but the extension.
 
@@ -99,6 +127,9 @@ class MagBlobStore:
 
     def write_sync(self, *, device_id: str, captured_ms: int, codec: str,
                    body: bytes, manifest: dict) -> str:
+        """`device_id` is the SENSOR the frame is filed under (already resolved
+        from the reporting monitor by `resolve_sensor`); the monitor's own id
+        travels in the manifest as `monitor_id`."""
         stem = frame_stem(device_id, captured_ms, prefix=self._prefix)
         body_name = f"{stem}.{body_extension(codec)}"
         self._put(body_name, body, "application/octet-stream")

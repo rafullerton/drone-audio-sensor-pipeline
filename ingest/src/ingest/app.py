@@ -27,7 +27,7 @@ from .detections import DetectionWriter
 from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
 from .redis_sink import RedisSink, ReplayRejected
 from .registry import CachedKeyResolver
-from .mag_store import MagBlobStore
+from .mag_store import MagBlobStore, resolve_sensor
 from .soh_history import KNOWN_KIT, monitor_soh_docs
 from .verify import BurstVerifier, VerificationError
 
@@ -67,6 +67,9 @@ def create_app(
     # Magnetometer frames go straight to Blob (see mag_store.py). Disabled — and
     # loudly logged per frame — until MAG_STORAGE_* is configured, so a deploy
     # that forgets the credential is visible rather than silently discarding.
+    # Refreshed by the gov SoH sweep; empty until then, in which case /v1/mag
+    # falls back to KNOWN_KIT and then the monitor's own id.
+    app.state.sensor_pairs = {}
     app.state.mag_store = MagBlobStore(
         account=cfg.mag_storage_account, key=cfg.mag_storage_key,
         container=cfg.mag_container, prefix=cfg.mag_prefix,
@@ -163,6 +166,11 @@ def create_app(
                     # archive manifest embeds it. Keyed sensor<-monitor so a station that
                     # ALSO self-reports keeps both sources.
                     pairs = await client.hgetall("sensors:pairing")
+                    # /v1/mag files frames under the sensor a monitor watches and
+                    # needs the same map. This sweep already refreshes it ~every
+                    # 60 s, so cache it here instead of paying a Redis round-trip
+                    # on every frame (25/min fleet-wide).
+                    app.state.sensor_pairs = pairs
                     for sensor_id, doc in monitor_soh_docs(raw, pairs, KNOWN_KIT):
                         ts = int(doc["captured_ms"])
                         key = f"{sensor_id}<-{doc['monitor_id']}"
@@ -519,11 +527,23 @@ def create_app(
         # sample_rate — a mag-i16-flac header may DECLARE 8000 when the truth is
         # 50, so trusting it is wrong by 160x. Persist what the device signed,
         # not a re-derived subset, so no field is lost on the way to storage.
+        # File the frame under the SENSOR this monitor watches, not the monitor's
+        # own name. A Gauger is bolted to a gov station and its magnetometer is
+        # measuring THAT station's environment, so BENCH-043's frames belong to
+        # GW0F4. Same precedence soh_history already uses to attribute a monitor's
+        # SoH to its sensor: sensors:pairing (co-location) wins, KNOWN_KIT is the
+        # static fallback. Unpaired falls back to the monitor id rather than
+        # dropping the frame — the device has no retry, so a drop is permanent.
+        pairs = getattr(app.state, "sensor_pairs", None) or {}
+        sensor_id = resolve_sensor(effective_id, pairs, KNOWN_KIT)
+
         manifest = dict(p) if p else {}
         manifest.setdefault("codec", codec)
         manifest.setdefault("captured_ms", captured_ms)
         manifest.update({
-            "device_id": effective_id,
+            "device_id": sensor_id,
+            "monitor_id": effective_id,
+            "mag_source": "gauger" if sensor_id != effective_id else "self",
             "signature_verified": vb is not None,
             "kid": (vb.kid if vb else ""),
             "received_ms": int(time.time() * 1000),
@@ -536,7 +556,7 @@ def create_app(
         if store is not None and store.enabled:
             try:
                 blob_path = await store.write(
-                    device_id=effective_id, captured_ms=captured_ms,
+                    device_id=sensor_id, captured_ms=captured_ms,
                     codec=codec, body=body, manifest=manifest,
                 )
             except Exception as exc:  # noqa: BLE001 — best-effort, never 5xx
@@ -552,6 +572,7 @@ def create_app(
         if vb is not None:
             await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
         return {"path": blob_path, "bytes": len(body), "stored": bool(blob_path),
+                "device_id": sensor_id, "monitor_id": effective_id,
                 "samples": int(p.get("samples") or 0), "verified": vb is not None}
 
     if enrollment is not None:
