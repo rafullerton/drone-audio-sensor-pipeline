@@ -40,7 +40,8 @@
     <div><label for="mg-span">Span</label>
       <select id="mg-span">
         <option value="30">30 s</option><option value="60" selected>1 min</option>
-        <option value="300">5 min</option><option value="900">15 min</option></select></div>
+        <option value="300">5 min</option><option value="900">15 min</option>
+        <option value="1800">30 min</option><option value="3600">1 hour</option></select></div>
     <div><label for="mg-thr">Anomaly threshold (µT)</label>
       <input type="number" id="mg-thr" value="{{ noise_floor }}" min="0.1" max="50" step="0.1"></div>
     <div><button type="button" id="mg-live">● Live</button></div>
@@ -77,7 +78,12 @@ var MC = {{ map_cfg | tojson }};
       wave=document.getElementById('mg-wave'), comp=document.getElementById('mg-compass'),
       waveNote=document.getElementById('mg-wave-note'), compNote=document.getElementById('mg-compass-note'),
       mapNote=document.getElementById('mg-map-note');
-  var data=null, cursor=null, live=false, timer=null, map=null, sensorMk=null, rayLayer=null;
+  var data=null, cursor=null, live=false, timer=null, map=null, sensorMk=null,
+      rayLayer=null, rangeLayer=null, fitted=false;
+  // Same satellite source the /map page uses, so the two pages agree.
+  var SAT_URL="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+  var SAT_ATTR="Tiles &copy; Esri &mdash; Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, GIS User Community";
+  var RANGE_M=(MC&&MC.range_m)||10;
   var AX={x:'#f9a825', y:'#22d3ee', z:'#a78bfa'}, BEAR='#ff2e63';
 
   function utcNowLocalInput(){ var d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*0).toISOString().slice(0,19); }
@@ -104,7 +110,7 @@ var MC = {{ map_cfg | tojson }};
     g.fillStyle='#8b96b8'; g.font='10px ui-monospace,monospace';
     g.fillText(hi.toFixed(1)+' µT', 2, padT+8); g.fillText(lo.toFixed(1), 2, padT+PH);
     // step so a 45 000-sample window still draws fast
-    var step=Math.max(1, Math.floor(n/PW/2));
+    var step=1;   // already decimated server-side
     ['x','y','z'].forEach(function(k){
       g.strokeStyle=AX[k]; g.lineWidth=1.1; g.beginPath();
       for(var i=0;i<n;i+=step){ var X=xi(i), Y=yv(data[k][i]); i?g.lineTo(X,Y):g.moveTo(X,Y); }
@@ -184,13 +190,31 @@ var MC = {{ map_cfg | tojson }};
   function drawMap(){
     if(!data||data.lat==null||data.lon==null){ mapNote.textContent='no position reported for this sensor'; return; }
     if(!map){
-      map=L.map('mg-map',{preferCanvas:true}).setView([data.lat,data.lon],15);
-      L.tileLayer(MC.tile_url,{maxZoom:19,attribution:MC.attribution}).addTo(map);
+      map=L.map('mg-map',{preferCanvas:true}).setView([data.lat,data.lon],19);
+      var baseMap=L.tileLayer(MC.tile_url,{maxZoom:22,maxNativeZoom:19,attribution:MC.attribution}).addTo(map);
+      var baseSat=L.tileLayer(SAT_URL,{maxZoom:22,maxNativeZoom:19,attribution:SAT_ATTR});
+      L.control.layers({"Map":baseMap,"Satellite":baseSat},null,{collapsed:true,position:'topright'}).addTo(map);
+      rangeLayer=L.layerGroup().addTo(map);
       rayLayer=L.layerGroup().addTo(map);
     }
     if(!sensorMk){ sensorMk=L.circleMarker([data.lat,data.lon],{radius:6,color:'#22d3ee',fillColor:'#22d3ee',fillOpacity:.9}).addTo(map); }
     else sensorMk.setLatLng([data.lat,data.lon]);
-    map.setView([data.lat,data.lon], map.getZoom());
+    // Theoretical max detection range. A dipole falls off as 1/r^3, so this is a
+    // hard ceiling rather than a soft one — drawing it stops the bearing rays from
+    // implying a detection kilometres away.
+    rangeLayer.clearLayers();
+    var ring=L.circle([data.lat,data.lon],{radius:RANGE_M,color:'#22d3ee',weight:1.5,
+      opacity:.7,dashArray:'5 6',fill:true,fillColor:'#22d3ee',fillOpacity:.05});
+    rangeLayer.addLayer(ring);
+    // Label pinned to the ring's north edge so it never sits under the rays.
+    rangeLayer.addLayer(L.marker(dest(data.lat,data.lon,0,RANGE_M),{interactive:false,
+      icon:L.divIcon({className:'',iconSize:[0,0],
+        html:'<div style="transform:translate(6px,-16px);color:#22d3ee;'+
+             'font:10px system-ui;white-space:nowrap">'+RANGE_M+' m max range</div>'})}));
+    // Fit once to the range ring: at zoom 15 a 10 m circle is sub-pixel, so the
+    // panel would have looked empty.
+    if(!fitted){ map.fitBounds(ring.getBounds().pad(1.6)); fitted=true; }
+    else { map.setView([data.lat,data.lon], map.getZoom()); }
     rayLayer.clearLayers();
     // Which way the sensor itself points, solved once from the calmest 60 s.
     // Deliberately a different colour and weight from the anomaly ray: one is
@@ -198,7 +222,7 @@ var MC = {{ map_cfg | tojson }};
     // confusing them would be the whole point of the panel lost.
     var hd = data.heading;
     if(hd){
-      var tip = dest(data.lat,data.lon,hd.heading,600);
+      var tip = dest(data.lat,data.lon,hd.heading,RANGE_M*0.9);
       rayLayer.addLayer(L.polyline([[data.lat,data.lon],tip],
         {color:'#22d3ee', weight:4, opacity:.85}));
       rayLayer.addLayer(L.circleMarker(tip,{radius:4,color:'#22d3ee',
@@ -218,7 +242,7 @@ var MC = {{ map_cfg | tojson }};
     arr.forEach(function(bb,idx){
       var age = moving ? (arr.length-1-idx)/Math.max(1,arr.length-1) : 0;
       [[bb.bearing,0.85],[bb.bearing_alt,0.30]].forEach(function(pair){
-        var end=dest(data.lat,data.lon,pair[0],1200);
+        var end=dest(data.lat,data.lon,pair[0],RANGE_M);
         rayLayer.addLayer(L.polyline([[data.lat,data.lon],end],
           {color:BEAR, weight:pair[1]>0.5?3:1.5, opacity:(1-age)*pair[1],
            dashArray:pair[1]>0.5?null:'5 5'}));
@@ -255,7 +279,10 @@ var MC = {{ map_cfg | tojson }};
     var frac=Math.max(0,Math.min(1,(e.clientX-r.left-padL)/PW));
     cursor=Math.round(frac*(data.n-1));
     var b=data.bearings[cursor];
-    var t=data.t0_ms? new Date(data.t0_ms+cursor/data.rate_hz*1000).toISOString().replace('T',' ').slice(0,23)+'Z' : '';
+    // Index maps to time through the SPAN, not the sample rate — the series is
+    // decimated, so one point is no longer one sample.
+    var frac=data.n>1 ? cursor/(data.n-1) : 0;
+    var t=data.t0_ms? new Date(data.t0_ms+frac*(data.span_s||0)*1000).toISOString().replace('T',' ').slice(0,23)+'Z' : '';
     waveNote.innerHTML='t '+t+' · X '+data.x[cursor].toFixed(2)+' Y '+data.y[cursor].toFixed(2)+
       ' Z '+data.z[cursor].toFixed(2)+' µT'+(b&&b.bearing!=null?(' · bearing '+b.bearing.toFixed(0)+'°'):' · no anomaly');
     redraw();
@@ -297,6 +324,8 @@ var MC = {{ map_cfg | tojson }};
         ' Hz · <b>'+fired+'</b> above '+thrEl.value+' µT'+
         (data.dropped_samples?' · <span class="mg-warn">'+data.dropped_samples+' dropped</span>':'')+
         (data.short_frames?' · <span class="mg-warn">'+data.short_frames+' short frame(s)</span>':'')+
+        (data.decimated?' · <span class="muted">'+data.n_raw.toLocaleString()+' samples drawn as '+
+          data.n.toLocaleString()+' (min/max envelope)</span>':'')+
         ' · bearings are <b>magnetic</b>';
       compNote.textContent = fired ? 'solid = bearing, dashed = its 180° twin (a dipole gives an axis)'
                                    : 'nothing above threshold — the field is quiet';
