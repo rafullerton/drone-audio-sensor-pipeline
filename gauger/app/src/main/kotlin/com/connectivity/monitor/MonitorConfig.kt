@@ -44,15 +44,6 @@ object MonitorConfig {
     const val LOCATION_FIX_TIMEOUT_MS = 45_000L
 
     // ---- Magnetometer (GG 1.22) ----
-    /** Capture rate. 50 Hz x 3 axes is a real time series, not telemetry: it ships
-     *  as one gzipped int16 frame per heartbeat, NOT as SoH JSON fields. */
-    const val MAG_RATE_HZ = 50
-    /** Upper bound accepted from the signed config (`mag_rate_hz`). Also sizes the
-     *  in-memory ring, so raising it costs memory even at a lower running rate. */
-    const val MAG_RATE_HZ_MAX = 100
-    /** int16 counts per microtesla: 0.01 uT/LSB -> +/-327 uT, ~30x finer than the
-     *  sensor's own noise floor, so the quantisation is lossless in practice. */
-    const val MAG_SCALE = 100.0f
     /** Seconds of samples held in RAM. One frame is delivered per heartbeat (60 s),
      *  so this is ~5 failed deliveries of headroom before the oldest samples are
      *  overwritten — and overwrites are COUNTED into `dropped_samples`, never silent.
@@ -62,10 +53,6 @@ object MonitorConfig {
      *  longer than we ship adds latency and buys nothing). Keep in step with
      *  [SOH_INTERVAL_IDLE_MS]. */
     const val MAG_DELIVERY_SECONDS = 60
-    /** Fraction of the sensor FIFO we are willing to fill before a flush. The FIFO
-     *  is shared with other batching apps and an overrun is SILENT loss in hardware,
-     *  so only half of the guaranteed reservation is used. */
-    const val MAG_FIFO_MARGIN = 0.5
 
     // ---- Early post-boot locate ----
     // A fixed monitor that just rebooted (e.g. after an OTA) has an empty

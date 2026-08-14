@@ -1,3 +1,5 @@
+// GENERATED COPY of phone/.../mag/MagUploader.kt — edit the Bonded original + re-run
+// gauger/tools/port_shared.sh. Do not hand-edit this file.
 package com.connectivity.monitor.mag
 
 import android.content.Context
@@ -31,9 +33,11 @@ class MagUploader(private val context: Context) {
     private val config = AppConfig.get(context)
 
     /** POST the frame. Returns true on 2xx. Never throws — capture must not die.
-     *  Takes Gauger's own [android.location.Location] (it owns location directly,
-     *  rather than Bonded's continuous LocationProvider/GeoPoint). */
-    fun post(frame: MagFrame, location: android.location.Location?): Boolean {
+     *  Coordinates are passed as plain values rather than a platform type: Gauger
+     *  holds an [android.location.Location], Bonded a GeoPoint from its continuous
+     *  LocationProvider, and this file is shared verbatim between them. */
+    fun post(frame: MagFrame, lat: Double? = null, lon: Double? = null,
+             alt: Double? = null, extra: Map<String, Any?>? = null): Boolean {
         val url = magUrl() ?: return false
         if (!url.startsWith("https://", ignoreCase = true)) {
             Log.e(TAG, "refusing mag upload: URL must be https")
@@ -41,7 +45,7 @@ class MagUploader(private val context: Context) {
         }
         return try {
             val identity = DeviceIdentity.get(context)
-            val manifest = manifest(identity.deviceId, frame, location)
+            val manifest = manifest(identity.deviceId, frame, lat, lon, alt, extra)
             val header = DeviceJws.protectedHeader(identity.kid(), SCHEMA_MAG)
             val jws = identity.signJws(header, manifest.toByteArray(Charsets.UTF_8))
 
@@ -65,7 +69,9 @@ class MagUploader(private val context: Context) {
         }
     }
 
-    private fun manifest(deviceId: String, f: MagFrame, loc: android.location.Location?): String =
+    private fun manifest(deviceId: String, f: MagFrame,
+                         lat: Double?, lon: Double?, alt: Double?,
+                         extra: Map<String, Any?>?): String =
         JSONObject()
             .put("v", 1)
             .put("type", TYPE_MAG)
@@ -90,12 +96,15 @@ class MagUploader(private val context: Context) {
             .put("observed_hz", (Math.round(f.observedHz * 10.0) / 10.0))
             .put("dropped_samples", f.droppedSamples)
             .put("batch_ms", f.batchLatencyMs)
+            // Extra per-frame fields. Bonded rides its IMU snapshot here so both
+            // arrive at the DATA cadence rather than waiting on the slower SoH; the
+            // ingest copies the signed payload verbatim, so nothing downstream
+            // changes to carry them.
+            .apply { extra?.forEach { (k, v) -> if (v != null) put(k, v) } }
             .apply {
-                if (loc != null) {
-                    put("latitude", loc.latitude)
-                    put("longitude", loc.longitude)
-                    if (loc.hasAltitude()) put("altitude", loc.altitude)
-                }
+                if (lat != null) put("latitude", lat)
+                if (lon != null) put("longitude", lon)
+                if (alt != null) put("altitude", alt)
             }
             // NAME IS DELIBERATE. The ingest verifier binds a signed body by looking
             // up exactly `audio_sha256` (verify.py::verify) and does NOT inspect

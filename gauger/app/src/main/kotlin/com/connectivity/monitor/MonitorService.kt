@@ -155,7 +155,11 @@ class MonitorService : Service() {
         registerThermalListener()
         imu = ImuProbe(this).also { it.start() }
         magUploader = MagUploader(this)
-        mag = MagCollector(this).also { if (magEnabled) it.start() }
+        mag = MagCollector(
+            this,
+            deliverySeconds = MonitorConfig.MAG_DELIVERY_SECONDS,
+            bufferSeconds = MonitorConfig.MAG_BUFFER_SECONDS,
+        ).also { if (magEnabled) it.start() }
 
         timeSync.start()
         enroll.startRetryLoop()
@@ -241,7 +245,10 @@ class MonitorService : Service() {
         if (magEnabled) {
             val frame = runCatching { mag?.drainFrame() }.getOrNull()
             if (frame != null) {
-                val ok = runCatching { magUploader?.post(frame, loc) }.getOrNull() ?: false
+                val ok = runCatching {
+                    magUploader?.post(frame, loc?.latitude, loc?.longitude,
+                                      loc?.takeIf { it.hasAltitude() }?.altitude)
+                }.getOrNull() ?: false
                 soh["magDeliveryOk"] = ok
                 soh["magFrameBytes"] = frame.body.size
                 soh["magFrameSamples"] = frame.samples

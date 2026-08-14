@@ -32,6 +32,9 @@ import com.dronesensor.app.detect.GanonChaquopyDetector
 import com.dronesensor.app.event.Distiller
 import com.dronesensor.app.event.EventAudioPump
 import com.dronesensor.app.health.HealthReporter
+import com.dronesensor.app.health.ImuProbe
+import com.dronesensor.app.mag.MagCollector
+import com.dronesensor.app.mag.MagUploader
 import com.dronesensor.app.identity.DeviceIdentity
 import com.dronesensor.app.net.EventUploadQueue
 import com.dronesensor.app.iot.ConnectionStatus
@@ -102,6 +105,17 @@ class AudioCaptureService : Service() {
     private var locationProvider: LocationProvider? = null
     private var watchdog: AudioWatchdog? = null
     private var healthReporter: HealthReporter? = null
+    // Bonded 4.5: IMU + 50 Hz magnetometer, delivered on the DATA cadence (the 5 s
+    // audio-burst period) rather than the 60 s SoH heartbeat. The radio is already
+    // up for every burst, so a frame rides along without waking anything extra.
+    // SINGLE owner for the probe: sampleAndDrain() drains the significant-motion
+    // latch, so two callers would race and each see a fraction of the events.
+    private var imuProbe: ImuProbe? = null
+    private var magCollector: MagCollector? = null
+    private var magUploader: MagUploader? = null
+    private var magJob: Job? = null
+    @Volatile private var magEnabled = true
+    @Volatile private var lastMagOk: Boolean? = null
     private var connectivityMonitor: ConnectivityMonitor? = null
     private var connectivityWatchdog: ConnectivityWatchdog? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -180,7 +194,18 @@ class AudioCaptureService : Service() {
 
             val wd = AudioWatchdog(p, onUnrecoverable = { escalateCaptureRecovery() })
             val hr = HealthReporter(this, p, up, hub, loc, config.healthReportIntervalMs, wd,
-                edgeSoh = ::buildEdgeSoh)
+                edgeSoh = ::buildEdgeSoh,
+                magSoh = { magCollector?.sohFields() ?: emptyMap() })
+            imuProbe = ImuProbe(this).also { it.start() }
+            magUploader = MagUploader(this)
+            // Delivery period = the burst duration, so mag frames land on the same
+            // cadence as audio. It also CAPS the sensor-hub batch window: batching
+            // for longer than we ship would only add latency.
+            magCollector = MagCollector(
+                this,
+                deliverySeconds = (config.burstDurationMs / 1000).coerceAtLeast(1),
+            ).also { if (magEnabled) it.start() }
+            startMagLoop()
             // Enrollment owner — created here so KeyRotator can hand off to it when
             // the server reports this device was deprovisioned (→ reset + re-enroll).
             val ep = com.dronesensor.app.identity.EnrollmentProvisioner(this)
@@ -216,6 +241,20 @@ class AudioCaptureService : Service() {
                         config.preferUsbMic = u
                         Log.i(TAG, "prefer_usb_mic -> $u; recycling capture to re-select input")
                         producer?.runCatching { stop(); start() }
+                    }
+                    // Magnetometer is cloud-steerable, same keys as Gauger: kill it
+                    // fleet-wide or retune the rate with no rebuild/OTA. An absent
+                    // `mag_enabled` leaves the current state alone.
+                    if (cfg.has("mag_enabled")) {
+                        val want = cfg.optBoolean("mag_enabled", true)
+                        if (want != magEnabled) {
+                            magEnabled = want
+                            if (want) magCollector?.start() else magCollector?.stop()
+                            Log.i(TAG, "mag capture -> $want (cloud config)")
+                        }
+                    }
+                    cfg.optInt("mag_rate_hz", 0).takeIf { it > 0 }?.let {
+                        if (magEnabled) magCollector?.setRate(it)
                     }
                 },
             )
@@ -433,6 +472,42 @@ class AudioCaptureService : Service() {
 
     /** Phase 3: a pushed GANON config arrived (ConfigPoller, version-gated). Apply it
      *  now if the detector is up, else stash it for when the detector is next built. */
+    /**
+     * Ship one magnetometer frame per audio-burst period, carrying the IMU snapshot
+     * with it. This is the DATA cadence, not the SoH cadence: a 5 s frame costs ~24%
+     * more bytes/minute than a 60 s one (the FLAC container overhead is amortised
+     * over fewer samples), which buys freshness on a phone whose radio is already up
+     * every 5 s for audio.
+     *
+     * Independent of the SoH loop and of audio upload — a failed frame must not cost
+     * a heartbeat or a burst, and vice versa. Frames are memory-only on the device
+     * with no retry, so a failed upload loses that frame; `magDeliveryOk` says so.
+     */
+    private fun startMagLoop() {
+        if (magJob?.isActive == true) return
+        val periodMs = AppConfig.get(this).burstDurationMs.toLong().coerceAtLeast(1_000L)
+        magJob = scope.launch {
+            while (isActive) {
+                delay(periodMs)
+                if (!magEnabled) continue
+                val frame = runCatching { magCollector?.drainFrame() }.getOrNull() ?: continue
+                // IMU rides in the frame manifest so it arrives at the data cadence
+                // too. ONE drain per cycle — this is the probe's only consumer.
+                val imu = runCatching { imuProbe?.sampleAndDrain() }.getOrNull()
+                val loc = locationProvider?.state?.value
+                val ok = runCatching {
+                    magUploader?.post(frame, loc?.latitude, loc?.longitude, loc?.altitude, imu)
+                }.getOrNull() ?: false
+                if (ok != lastMagOk) {      // transitions only — 12/min would flood
+                    lastMagOk = ok
+                    Log.i(TAG, if (ok) "mag uplink UP (${frame.samples} samples, "
+                                       + "${frame.body.size}B, ${frame.observedHz.toInt()}Hz)"
+                               else "mag uplink DOWN — frame dropped")
+                }
+            }
+        }
+    }
+
     private fun onGanonPush(g: JSONObject) {
         pendingGanon = g
         val d = detector as? GanonChaquopyDetector
@@ -644,6 +719,10 @@ class AudioCaptureService : Service() {
         connectivityWatchdog?.stop()
         connectivityMonitor?.stop()
         healthReporter?.stop()
+        magJob?.cancel(); magJob = null
+        runCatching { magCollector?.stop() }; magCollector = null
+        runCatching { imuProbe?.stop() }; imuProbe = null
+        magUploader = null
         watchdog?.stop()
         // Tear down the edge chain + release the embedded-Python detector.
         stopEdgeDetector()

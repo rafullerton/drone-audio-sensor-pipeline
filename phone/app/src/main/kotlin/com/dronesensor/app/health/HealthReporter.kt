@@ -32,18 +32,24 @@ class HealthReporter(
     // GANON config (capture_mode, ganon backend/config/thresholds, phase, spool).
     // Default empty — a raw-only phone reports no edge block.
     private val edgeSoh: () -> Map<String, Any?> = { emptyMap() },
+    // Bonded 4.5: magnetometer PLUMBING health (status, rate, batch window, FIFO).
+    // The per-frame quality numbers ride the frame manifest, but those vanish when
+    // no frames flow — which is exactly when you need to know why. This stays in the
+    // heartbeat so a stopped or unsupported sensor is still visible.
+    private val magSoh: () -> Map<String, Any?> = { emptyMap() },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
     private val sohUploader = SohUploader(context)
-    // Bonded 4.4: IMU status ("is this phone still sitting how it was placed?").
-    // Owned here, at the SoH-loop level, because the significant-motion latch has to
-    // outlive any single report — see [ImuProbe].
-    private val imu = ImuProbe(context)
+    // Bonded 4.5: the IMU MOVED OUT of this heartbeat. It is now sampled at the 5 s
+    // audio-burst cadence and rides in the magnetometer frame's manifest, so both
+    // arrive at the DATA frequency instead of waiting up to 60 s here.
+    // The probe must have exactly ONE owner, because sampleAndDrain() DRAINS the
+    // significant-motion latch — two callers would race and each see only a
+    // fraction of the events. AudioCaptureService owns it now.
 
     fun start() {
         if (job?.isActive == true) return
-        imu.start()
         job = scope.launch {
             while (isActive) {
                 val m = uploader.metrics.value
@@ -67,10 +73,7 @@ class HealthReporter(
                     captureEscalations = watchdog?.escalationCount?.value,
                     captureRecycles = watchdog?.recycleCount?.value,
                     audioInput = producer.audioInput.value,
-                ) + edgeSoh() +  // on-device edge/GANON-config block (empty if raw-only)
-                    // One-shot IMU burst + drain of the between-heartbeat motion latch.
-                    // Blocks this thread ≤0.6 s against a 60 s cadence (~1% duty).
-                    (runCatching { imu.sampleAndDrain() }.getOrNull() ?: emptyMap())
+                ) + edgeSoh() + magSoh()   // edge/GANON block (empty if raw-only) + mag plumbing
                 // IoT path (legacy) — wrapped so a flaky IoT connection can't kill
                 // the loop before the signed SoH path runs. This decoupling is the
                 // point of the cutover: the new path must not depend on IoT working.
@@ -98,8 +101,7 @@ class HealthReporter(
                 captureEscalations = watchdog?.escalationCount?.value,
                 captureRecycles = watchdog?.recycleCount?.value,
                 audioInput = producer.audioInput.value,
-            ) + edgeSoh() +
-                (runCatching { imu.sampleAndDrain() }.getOrNull() ?: emptyMap())
+            ) + edgeSoh() + magSoh()
             runCatching { sohUploader.post(reportedSoh, System.currentTimeMillis(), location) }
         }
     }
@@ -107,6 +109,5 @@ class HealthReporter(
     fun stop() {
         job?.cancel()
         job = null
-        runCatching { imu.stop() }
     }
 }
