@@ -2889,6 +2889,24 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                 ip=client_ip(request))
         return JSONResponse({"job_id": job.id})
 
+    @app.get("/replay/png/{job_id}/{name}")
+    async def replay_png(request: Request, job_id: str, name: str):
+        """One spectrogram PNG from a replay run.
+
+        The name is validated against the job's OWN recorded file list rather than
+        trusted from the URL, so a traversal or a guessed path cannot reach
+        anything the run did not produce.
+        """
+        await require(request)
+        path = replay.image_path(job_id, name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="no such image")
+        with open(path, "rb") as fp:
+            data = fp.read()
+        # Immutable for the life of the job — the bytes never change under a name.
+        return Response(content=data, media_type="image/png",
+                        headers={"Cache-Control": "private, max-age=3600"})
+
     @app.get("/replay/status/{job_id}")
     async def replay_status(request: Request, job_id: str):
         p = await require(request)

@@ -114,6 +114,8 @@ class Job:
     end_utc: str = ""             # true range end; scan window is hour-aligned around it
     scanned_hours: float = 0.0    # whole hours actually fed to GANON (>= requested span)
     trimmed: int = 0              # fires inside the scanned hours but outside the request
+    images: list = field(default_factory=list)   # spectrogram PNG filenames kept for this job
+    images_dropped: int = 0                     # over the per-job cap
     stage1: float | None = None   # tp_model stage-1 threshold override (None = backend config)
     stage2: float | None = None   # tp_model stage-2 threshold override
     corr: float | None = None     # high/low correlation threshold override
@@ -142,6 +144,7 @@ class Job:
             "started_ms": self.started_ms, "finished_ms": self.finished_ms,
             "decisions": self.decisions, "blobs": self.blobs, "fires": self.fires,
             "error": self.error, "log_tail": self.log_tail[-12:],
+            "images": self.images, "images_dropped": self.images_dropped,
             "stage1": self.stage1, "stage2": self.stage2, "corr": self.corr,
             "metrics": self.metrics(),
         }
@@ -177,6 +180,39 @@ def _within(decisions: list, start_iso: str, end_iso: str) -> tuple[list, int]:
         else:
             dropped += 1
     return kept, dropped
+
+
+# GANON's local_white engine (Navi) renders a spectrogram PNG beside every summary
+# JSON it writes — unconditionally, no config flag. Those land in the job's --out
+# dir, which is deleted the moment the run finishes, so they were being produced
+# and thrown away. Keep them under a stable base so a route can serve them, and
+# delete them with the job.
+PNG_BASE = os.path.join(tempfile.gettempdir(), "admin-replay-png")
+MAX_IMAGES = 60          # bounds disk: a busy hour can fire a lot; ~1 MB each at 150 dpi
+
+
+def _keep_images(job: "Job", out: str) -> None:
+    """Move the run's PNGs out of the doomed temp dir, before it is removed."""
+    try:
+        names = sorted(n for n in os.listdir(out) if n.lower().endswith(".png"))
+    except OSError:
+        return
+    if not names:
+        return
+    dest = os.path.join(PNG_BASE, job.id)
+    try:
+        os.makedirs(dest, exist_ok=True)
+        for n in names[:MAX_IMAGES]:
+            shutil.move(os.path.join(out, n), os.path.join(dest, n))
+        job.images = names[:MAX_IMAGES]
+        # Say what was dropped rather than silently showing a partial gallery.
+        job.images_dropped = max(0, len(names) - MAX_IMAGES)
+    except OSError as e:
+        log.warning("replay job %s: keeping PNGs failed: %s", job.id, e)
+
+
+def _drop_images(job_id: str) -> None:
+    shutil.rmtree(os.path.join(PNG_BASE, job_id), ignore_errors=True)
 
 
 class ReplayRunner:
@@ -263,10 +299,12 @@ class ReplayRunner:
         return job
 
     def _prune(self) -> None:
-        # keep the most recent ~25 jobs
+        # keep the most recent ~25 jobs — and their images die with them, or the
+        # temp dir grows without bound across restarts
         if len(self._jobs) > 25:
             for k in sorted(self._jobs, key=lambda j: self._jobs[j].started_ms)[:-25]:
                 self._jobs.pop(k, None)
+                _drop_images(k)
 
     def _env_for(self, backend: str) -> dict:
         b = BACKENDS[backend]
@@ -376,6 +414,7 @@ class ReplayRunner:
                 log.exception("replay job %s failed", job.id)
             finally:
                 job.finished_ms = int(time.time() * 1000)
+                _keep_images(job, out)      # must run BEFORE the temp dir goes
                 shutil.rmtree(out, ignore_errors=True)
 
     async def _pump(self, proc, job, out) -> None:
@@ -412,6 +451,17 @@ class ReplayRunner:
                 job.blobs = int(md.group(1))
                 job.proc_s = float(md.group(2))
         await proc.wait()
+
+    def image_path(self, job_id: str, name: str) -> str | None:
+        """Absolute path of one kept PNG, or None if it is not a file this job
+        actually produced. Both halves matter: the name is matched against the
+        job's OWN recorded list rather than trusted from the URL, which is what
+        stops `..` or a guessed path escaping the directory."""
+        job = self._jobs.get(job_id)
+        if job is None or name not in job.images:
+            return None
+        p = os.path.join(PNG_BASE, job_id, name)
+        return p if os.path.isfile(p) else None
 
     async def close(self) -> None:
         if self._catalog is not None:
