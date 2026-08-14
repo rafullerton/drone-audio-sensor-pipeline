@@ -31,8 +31,11 @@ android {
         // 4.4: IMU status in SoH (resting orientation/tilt, handled-now, and a
         //      hardware significant-motion count for disturbances BETWEEN heartbeats)
         //      + `monitor_type` on the enrollment handshake so Pending names the app.
-        versionCode = 40400
-        versionName = "Bonded 4.4"
+        // 4.5: IMU + 50 Hz magnetometer, same collection as Gauger but delivered on
+        //      the DATA cadence (5 s audio-burst period) instead of the 60 s SoH
+        //      heartbeat. IMU moved out of SoH into the mag frame manifest.
+        versionCode = 40500
+        versionName = "Bonded 4.5"
 
         // Provisioning defaults, baked at build time. See gradle.properties.
         val pDpsIdScope    = (project.findProperty("dpsIdScope") as String?) ?: ""

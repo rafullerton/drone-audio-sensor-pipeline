@@ -33,6 +33,11 @@ FILES=(
   # compress, so it takes Bonded's proven MediaCodec FLAC encoder after all. It is
   # still true that Gauger never touches AUDIO — this encodes magnetometer counts.
   stream/FlacEncoder.kt
+  # GG 1.23+: continuous magnetometer capture. Shared so Bonded and Gauger cannot
+  # drift on the wire format; the ONLY difference is delivery cadence, which each
+  # app passes into MagCollector (Gauger 60 s SoH, Bonded 5 s burst).
+  mag/MagCollector.kt
+  mag/MagUploader.kt
   location/LocationProvider.kt
   config/AppConfig.kt
   config/ProvisioningPayload.kt

@@ -1,3 +1,5 @@
+// GENERATED COPY of phone/.../mag/MagCollector.kt — edit the Bonded original + re-run
+// gauger/tools/port_shared.sh. Do not hand-edit this file.
 package com.connectivity.monitor.mag
 
 import android.content.Context
@@ -10,7 +12,6 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.connectivity.monitor.MonitorConfig
 import com.connectivity.monitor.stream.FlacEncoder
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
@@ -19,12 +20,19 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Continuous magnetometer capture for the Gauger monitor.
+ * Continuous magnetometer capture.
  *
- * Unlike the one-shot [com.connectivity.monitor.health.ImuProbe] burst, this is a
- * real time series: 50 Hz x 3 axes, buffered in memory and shipped once a minute
- * as ONE compressed binary frame. JSON is not an option at this rate — see
- * [MagFrame] for the wire format and the measured size argument.
+ * SHARED: this is the Bonded original; Gauger takes a generated copy via
+ * gauger/tools/port_shared.sh. The only difference between them is CADENCE —
+ * Gauger drains on its 60 s SoH heartbeat, Bonded on its 5 s audio-burst cadence,
+ * passed in as `deliverySeconds`. Shorter frames cost ~24% more bytes/minute
+ * (measured: 9.2 vs 7.4 KB/min) because the FLAC container overhead is amortised
+ * over fewer samples; on Bonded that is paid for by the radio already being up.
+ *
+ * Unlike the one-shot [com.connectivity.monitor.health.ImuProbe] burst, this is a real
+ * time series: 50 Hz x 3 axes, buffered in memory and shipped as ONE compressed
+ * binary frame per delivery. JSON is not an option at this rate — see [MagFrame]
+ * for the wire format and the measured size argument.
  *
  * ## Hardware batching (the whole point)
  * A 50 Hz listener that wakes the application processor 50 times a second on a
@@ -52,7 +60,19 @@ import kotlin.math.roundToInt
  * of samples dropped from our own buffer — so "is it dropping data?" is answered by
  * the telemetry instead of by inference.
  */
-class MagCollector(private val context: Context) {
+class MagCollector(
+    private val context: Context,
+    /** Delivery period in seconds. It CAPS the hardware batch window — batching for
+     *  longer than we ship buys latency and nothing else. Gauger drains on its SoH
+     *  heartbeat (60 s); Bonded drains on the audio burst cadence (5 s), where the
+     *  radio is already up so a frame rides along for free. */
+    private val deliverySeconds: Int = DELIVERY_SECONDS_DEFAULT,
+    /** Seconds of samples held in RAM before the oldest are overwritten (counted,
+     *  never silent). Sized independently of delivery so a run of failed uploads
+     *  still has headroom. */
+    bufferSeconds: Int = BUFFER_SECONDS_DEFAULT,
+) {
+    private val ringSamples = bufferSeconds * RATE_HZ_MAX
 
     private val sm: SensorManager? =
         runCatching { ContextCompat.getSystemService(context, SensorManager::class.java) }.getOrNull()
@@ -66,7 +86,7 @@ class MagCollector(private val context: Context) {
     // Interleaved x,y,z as int16 counts at MAG_SCALE (0.01 uT/LSB). A short[] rather
     // than objects: 3000 samples/frame would otherwise be 3000 allocations a minute.
     private val lock = Any()
-    private var ring = ShortArray(RING_SAMPLES * 3)
+    private var ring = ShortArray(ringSamples * 3)
     private var ringCount = 0          // samples currently held
     private var ringHead = 0           // next write slot, in samples
     private var droppedSamples = 0L    // overwritten because delivery fell behind
@@ -75,7 +95,7 @@ class MagCollector(private val context: Context) {
     private var eventsSeen = 0L
 
     @Volatile private var running = false
-    @Volatile private var rateHz = MonitorConfig.MAG_RATE_HZ
+    @Volatile private var rateHz = RATE_HZ_DEFAULT
     @Volatile private var batchLatencyUs = 0
     @Volatile private var fifoReserved = 0
     @Volatile private var fifoMax = 0
@@ -93,8 +113,8 @@ class MagCollector(private val context: Context) {
                 ring[base] = clampToShort(v[0])
                 ring[base + 1] = clampToShort(v[1])
                 ring[base + 2] = clampToShort(v[2])
-                ringHead = (ringHead + 1) % RING_SAMPLES
-                if (ringCount < RING_SAMPLES) ringCount++ else droppedSamples++
+                ringHead = (ringHead + 1) % ringSamples
+                if (ringCount < ringSamples) ringCount++ else droppedSamples++
             }
         }
     }
@@ -102,18 +122,18 @@ class MagCollector(private val context: Context) {
     /** uT -> int16 counts at 0.01 uT/LSB, clamped. Earth's field is ~25-65 uT, so
      *  +/-327 uT of headroom covers any realistic disturbance without wrapping. */
     private fun clampToShort(uT: Float): Short {
-        val c = (uT * MonitorConfig.MAG_SCALE).roundToInt()
+        val c = (uT * SCALE).roundToInt()
         return c.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
     }
 
     fun isSupported(): Boolean = sensor != null
 
     /** Register the batched listener. Idempotent; safe with no magnetometer. */
-    fun start(rate: Int = MonitorConfig.MAG_RATE_HZ) {
+    fun start(rate: Int = RATE_HZ_DEFAULT) {
         val m = sm ?: return
         val s = sensor ?: run { Log.w(TAG, "no magnetometer — mag capture disabled"); return }
         if (running) return
-        rateHz = rate.coerceIn(1, MonitorConfig.MAG_RATE_HZ_MAX)
+        rateHz = rate.coerceIn(1, RATE_HZ_MAX)
 
         val t = runCatching { HandlerThread("mag-collector").apply { start() } }.getOrNull() ?: return
         thread = t
@@ -122,7 +142,7 @@ class MagCollector(private val context: Context) {
         fifoMax = runCatching { s.fifoMaxEventCount }.getOrDefault(0)
         fifoReserved = runCatching { s.fifoReservedEventCount }.getOrDefault(0)
         val samplingUs = 1_000_000 / rateHz
-        batchLatencyUs = safeBatchLatencyUs(fifoReserved, fifoMax, rateHz)
+        batchLatencyUs = safeBatchLatencyUs(fifoReserved, fifoMax, rateHz, deliverySeconds)
 
         running = runCatching {
             m.registerListener(listener, s, samplingUs, batchLatencyUs, handler)
@@ -170,9 +190,9 @@ class MagCollector(private val context: Context) {
             if (n == 0) return null
             samples = ShortArray(n * 3)
             // Oldest-first: the ring may have wrapped, so start at head-count.
-            val start = ((ringHead - n) % RING_SAMPLES + RING_SAMPLES) % RING_SAMPLES
+            val start = ((ringHead - n) % ringSamples + ringSamples) % ringSamples
             for (i in 0 until n) {
-                val src = ((start + i) % RING_SAMPLES) * 3
+                val src = ((start + i) % ringSamples) * 3
                 val dst = i * 3
                 samples[dst] = ring[src]
                 samples[dst + 1] = ring[src + 1]
@@ -350,7 +370,8 @@ class MagCollector(private val context: Context) {
         /** Body is ONE mono FLAC stream, planar int16: all X, then all Y, then all Z.
          *  `samples` in the manifest is the PER-AXIS count (total frames = samples*3). */
         const val CODEC_FLAC = "mag-i16-flac"
-        /** Degraded path, and the format GG 1.22 shipped: gzipped INTERLEAVED int16. */
+        /** Degraded path when the FLAC encoder faults. NOT legacy: a handset with a
+         *  bad codec ships this indefinitely. Gzipped INTERLEAVED int16. */
         const val CODEC_GZIP = "mag-i16-gz"
         /** Declared when an encoder refuses the true rate. Header metadata only —
          *  the manifest's `sample_rate` remains authoritative. */
@@ -361,11 +382,25 @@ class MagCollector(private val context: Context) {
         private const val HDR_MIN = 4 + 4 + STREAMINFO_LEN
         private const val MASK_36 = 0xFFFFFFFFFL
 
-        /** Samples held in memory. Sized at [MonitorConfig.MAG_BUFFER_SECONDS] of
-         *  headroom at the max rate, so several failed deliveries can still be
-         *  recovered before the oldest data is overwritten (and counted). */
-        private val RING_SAMPLES =
-            MonitorConfig.MAG_BUFFER_SECONDS * MonitorConfig.MAG_RATE_HZ_MAX
+        /** Capture rate. 50 Hz x 3 axes is a real time series, not telemetry: it
+         *  ships as one gzipped/FLAC int16 frame per delivery, NOT as SoH fields. */
+        const val RATE_HZ_DEFAULT = 50
+        /** Upper bound accepted from the signed config (`mag_rate_hz`). Also sizes
+         *  the in-memory ring, so raising it costs memory even at a lower rate. */
+        const val RATE_HZ_MAX = 100
+        /** int16 counts per microtesla: 0.01 uT/LSB -> +/-327 uT, ~30x finer than
+         *  the sensor's noise floor, so the quantisation is lossless in practice. */
+        const val SCALE = 100.0f
+        /** Default delivery period. Gauger overrides nothing (its SoH heartbeat is
+         *  60 s); Bonded passes its 5 s burst cadence. */
+        const val DELIVERY_SECONDS_DEFAULT = 60
+        /** Default RAM headroom: ~5 missed 60 s deliveries. At the max rate this is
+         *  100 Hz * 300 s * 3 axes * 2 B = 180 KB. */
+        const val BUFFER_SECONDS_DEFAULT = 300
+        /** Fraction of the sensor FIFO we fill before a flush. The FIFO is shared
+         *  with other batching apps and an overrun is SILENT loss in hardware, so
+         *  only half of the guaranteed reservation is used. */
+        const val FIFO_MARGIN = 0.5
 
         /**
          * Longest batch window the hardware can hold WITHOUT dropping events.
@@ -376,11 +411,12 @@ class MagCollector(private val context: Context) {
          * Capped at the delivery interval — batching longer than we ship buys
          * nothing but latency. Returns 0 (unbatched) when there is no FIFO.
          */
-        fun safeBatchLatencyUs(reserved: Int, max: Int, rateHz: Int): Int {
+        fun safeBatchLatencyUs(reserved: Int, max: Int, rateHz: Int,
+                               deliverySeconds: Int = DELIVERY_SECONDS_DEFAULT): Int {
             val capacity = if (reserved > 0) reserved else max
             if (capacity <= 0 || rateHz <= 0) return 0
-            val safeSeconds = (capacity.toDouble() / rateHz) * MonitorConfig.MAG_FIFO_MARGIN
-            val cappedSeconds = min(safeSeconds, MonitorConfig.MAG_DELIVERY_SECONDS.toDouble())
+            val safeSeconds = (capacity.toDouble() / rateHz) * FIFO_MARGIN
+            val cappedSeconds = min(safeSeconds, deliverySeconds.toDouble())
             return max(0.0, cappedSeconds * 1_000_000.0).toInt()
         }
     }
