@@ -1,0 +1,19 @@
+# Core — required. On Raspberry Pi OS prefer the apt package
+# (`apt install python3-cryptography`); the pip build compiles Rust and is slow
+# and failure-prone on a Pi 3B. install.sh creates the venv with
+# --system-site-packages so the apt build is reused.
+cryptography>=3.4
+
+# Python < 3.11 (Raspberry Pi OS Bullseye ships 3.9) has no tomllib.
+tomli>=2.0; python_version < "3.11"
+
+# Optional — LoRa HAT (SPI). Omit if you are not using LoRa.
+spidev>=3.5
+
+# Optional — cleaner GPS serial handling. pi_gps.py falls back to reading the
+# UART as a plain file when this is absent, so it is a nicety, not a requirement.
+pyserial>=3.5
+
+# Optional — GPIO for the LoRa hardware reset line. Best-effort; the driver
+# works on most HATs without an explicit reset.
+gpiozero>=1.6

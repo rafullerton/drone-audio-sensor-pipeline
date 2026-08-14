@@ -1,0 +1,97 @@
+## Raspberry Pi drone-audio sensor — configuration
+## Installed to /etc/drone-sensor/sensor.toml
+## Every key can also be set by environment variable: SENSOR_<UPPERCASE_KEY>
+
+# ---- pipeline -------------------------------------------------------------
+
+# Ingest base URL. The default below is the program's Azure US-Gov ingest.
+ingest_url = "https://drone-audio-ingest.redground-5214f47f.usgovtexas.azurecontainerapps.us"
+
+# Device-bound OTP from the program office. WITH one the sensor auto-activates;
+# WITHOUT one it lands in the operator's approval queue and waits for a human.
+otp = ""
+
+# PEM file holding the pipeline's Azure signing PUBLIC key. Pin this: when set,
+# every cloud response (config, enrollment status, OTA descriptor) is signature-
+# verified before it is trusted. Leaving it empty logs a warning and accepts
+# responses unverified — acceptable for a first bring-up, never for a deployment.
+azure_public_key_pem = ""
+
+# Reported at enrollment; shows up in the admin device list.
+model = "raspberrypi-3b"
+
+# ---- identity / state -----------------------------------------------------
+# Re-using the same key file keeps the same identity. A NEW key is a NEW sensor
+# requiring a fresh enrollment, so back this file up before reimaging the SD card.
+key_path   = "/var/lib/drone-sensor/device.pem"
+state_path = "/var/lib/drone-sensor/state.json"
+spool_dir  = "/var/lib/drone-sensor/spool"
+
+# ---- audio ----------------------------------------------------------------
+
+# "auto" picks the first ALSA capture endpoint, which on a Pi is almost always
+# correct: the board has no built-in capture, so the only card present IS the USB
+# microphone. Override with an explicit name if you have more than one.
+#
+# Do NOT use "default" on a Pi — with no onboard audio it resolves to nothing and
+# the sensor looks mysteriously silent instead of reporting a missing mic.
+# Run `arecord -l` to see the cards; a USB mic on card 1 is "plughw:1,0".
+# Prefer plughw over hw: most USB mics only do 44.1/48 kHz and plughw lets ALSA
+# resample to the 16 kHz the pipeline requires.
+audio_device = "auto"
+
+# FLAC compression 0-8. Level 5 is ~55% of PCM for ~25 ms CPU per window on a
+# Pi 3B. Raising it buys single-digit percent for several times the CPU.
+flac_level = 5
+
+# ---- cadence --------------------------------------------------------------
+soh_interval_s    = 60      # heartbeat; the cloud config can override this
+config_interval_s = 300     # how often to poll for capture_enabled / OTA
+rotate_interval_s = 2700    # key rotation — keep below the ~2 h server expiry
+
+# ---- offline buffering ----------------------------------------------------
+# Bursts spool to disk when the uplink is down, so a Wi-Fi outage delays audio
+# instead of losing it. FIFO with oldest-drop once either bound is hit.
+spool_max_files = 2000      # ~160 MB of FLAC, roughly 2.8 h of continuous audio
+spool_max_age_s = 21600     # 6 h — older audio is rarely worth the upload
+
+# ---- GPS (optional; many LoRa HATs include a GNSS receiver) ---------------
+# Supplies latitude/longitude for the SoH and burst manifests, AND an
+# authoritative clock — which matters because a Pi 3B has no RTC and stamps
+# wrong timestamps until something tells it the time.
+gps_enabled = true
+gps_port    = ""            # blank = autodetect /dev/serial0, ttyS0, ttyUSB0 …
+
+# ---- LoRa (optional telemetry sideband) -----------------------------------
+#
+# LoRa CANNOT carry audio. A 5 s burst is ~80 kB; LoRa gives ~2-3 kbit/s usable,
+# so one burst would need ~2 minutes of airtime and you generate one every 5
+# seconds. Under EU868's 1% duty cycle a node gets ~24 kB per HOUR.
+#
+# Enabling this sends a ~20-byte SoH beacon alongside each heartbeat, which is
+# the only telemetry that survives an IP outage. Audio always goes over IP.
+# Needs `lora_gateway.py` running on a Pi that has connectivity.
+lora_enabled = false
+
+# 903.9 MHz = US915. Use 868100000 for EU868. Transmitting outside your licensed
+# band is a regulatory violation — set this deliberately.
+lora_frequency_hz = 903900000
+
+# 7 (fast, short range) … 12 (slow, long range). SF9 is a reasonable default.
+lora_spreading_factor = 9
+
+# Unique small integer per remote node; the gateway maps it to a device id.
+lora_node_id = 1
+lora_beacon_interval_s = 300
+
+# ---- OTA ------------------------------------------------------------------
+# Install updates offered by the cloud in the Azure-signed device-config as
+#   "ota": {"version_code": N, "url": "https://…", "sha256": "<hex>"}
+# The sensor installs only when version_code is NEWER than what it runs, verifies
+# the sha256, activates by atomic symlink swap, restarts, and confirms once its
+# first SoH heartbeat lands. A release that never confirms across 3 restarts is
+# rolled back automatically and the sensor pins itself so it does not loop.
+#
+# REQUIRES azure_public_key_pem to be set. An unverified OTA descriptor names
+# code that this daemon runs as root, so OTA is refused without the pinned key.
+ota_enabled = true

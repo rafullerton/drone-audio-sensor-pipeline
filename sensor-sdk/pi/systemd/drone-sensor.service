@@ -1,0 +1,49 @@
+[Unit]
+Description=Drone-audio acoustic sensor (Raspberry Pi)
+Documentation=file:/var/lib/drone-sensor/current/README.md
+# Capture is useless before the clock is right — a Pi 3B has no RTC and would
+# stamp bursts with a 1970 captured_ms, filing audio into the wrong archive hour.
+# The daemon also gates on this at runtime; ordering here just avoids the noise.
+After=network-online.target time-sync.target sound.target
+Wants=network-online.target time-sync.target
+
+[Service]
+Type=simple
+# Runs the CURRENT release symlink, not a fixed path: OTA activates a new
+# version by atomically re-pointing that symlink, so a restart picks it up.
+ExecStart=/opt/drone-sensor/venv/bin/python /var/lib/drone-sensor/current/pi_sensor.py --config /etc/drone-sensor/sensor.toml
+WorkingDirectory=/var/lib/drone-sensor/current
+Restart=always
+RestartSec=10
+# A field sensor must survive a flapping uplink without systemd giving up on it.
+StartLimitIntervalSec=0
+
+# The device private key lives here; keep it off the world.
+StateDirectory=drone-sensor
+StateDirectoryMode=0700
+UMask=0077
+
+# audio group for ALSA; spi/gpio/dialout for a LoRa HAT and its GNSS UART.
+User=root
+SupplementaryGroups=audio spi gpio dialout
+
+# Hardening. NOT PrivateDevices — that would hide /dev/snd, /dev/spidev* and the
+# GPS UART, which are exactly what this service needs.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/drone-sensor
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+# A Pi 3B has 1 GB total; this bounds a runaway without starving normal work.
+MemoryMax=512M
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=drone-sensor
+
+[Install]
+WantedBy=multi-user.target
