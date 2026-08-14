@@ -1033,7 +1033,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     from .repos.site_registry import SiteRegistryRepo
     site_registry = SiteRegistryRepo(cfg)
     from .repos.flyby_audio import FlybyAudioRepo
-    from .repos.mag import NOISE_FLOOR_UT, MagRepo, anomaly_bearing
+    from .repos.mag import (HEADING_WINDOW_S, NOISE_FLOOR_UT, MagRepo,
+                            anomaly_bearing)
     flyby_audio = FlybyAudioRepo(cfg)
     mag = MagRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
@@ -2951,14 +2952,26 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             dropped += int(m.get("dropped_samples") or 0)
             if len(X) < int(m.get("samples") or 0):
                 short += 1
+        # Heading is solved ONCE per sensor, from the calmest 60 s we have seen.
+        # It is not used to rotate the bearing — `anomaly_bearing` is already
+        # north-referenced — but its attitude term fixes the rotation SENSE, which
+        # a face-down sensor otherwise mirrors east-for-west.
+        head = mag.learn_heading(device, xs, ys, zs, rate) if xs else None
         rows = anomaly_bearing(xs, ys, zs, rate_hz=rate, baseline_s=baseline_s,
                                threshold_ut=threshold) if xs else []
+        flip = int((head or {}).get("flip", 1))
+        if flip == -1:
+            for r in rows:
+                if r["bearing"] is not None:
+                    r["bearing"] = round((-r["bearing"]) % 360.0, 1)
+                    r["bearing_alt"] = round((r["bearing"] + 180.0) % 360.0, 1)
         return JSONResponse({
             "device": device, "site": site, "t0_ms": t0, "rate_hz": rate,
             "n": len(xs), "x": xs, "y": ys, "z": zs,
             "bearings": rows, "frames": len(mans),
             "dropped_samples": dropped, "short_frames": short,
             "threshold": threshold, "baseline_s": baseline_s,
+            "heading": head, "heading_window_s": HEADING_WINDOW_S,
             # Everything here is MAGNETIC north — no declination model, and a
             # wrong correction is worse than a labelled raw bearing.
             "north": "magnetic",

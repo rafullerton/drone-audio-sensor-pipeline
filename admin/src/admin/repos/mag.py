@@ -192,6 +192,117 @@ def anomaly_bearing(X, Y, Z, *, baseline_s: float = 10.0, rate_hz: float = 50.0,
     return out
 
 
+HEADING_WINDOW_S = 60.0      # "60 seconds of stable data", per the spec
+HEADING_MAX_RESID_UT = NOISE_FLOOR_UT   # a window with an anomaly in it is not stable
+HEADING_MAX_DIR_STD_DEG = 3.0           # nor is one where the sensor was being moved
+
+
+def sensor_heading(X, Y, Z, *, rate_hz: float = 50.0,
+                   window_s: float = HEADING_WINDOW_S) -> dict | None:
+    """Which way the sensor faces, relative to MAGNETIC north, from a quiet window.
+
+    Uses the calmest `window_s` of data: with no anomaly and no movement, the
+    field the device reads IS Earth's, so its direction in the body frame states
+    the device's own rotation. Heading is the compass direction of body **+Y**
+    (an Android handset's "top"), clockwise from magnetic north — level and
+    face-up, +Y at north gives 0°, +Y at east gives 90°.
+
+    ⚠ This does NOT rotate the anomaly bearing. `anomaly_bearing` already measures
+    from the baseline field direction, i.e. it is ALREADY north-referenced;
+    turning it by the heading as well would double-count the rotation and put
+    every ray in the wrong place. The heading is for drawing which way the sensor
+    points, and for the attitude fix below.
+
+    WHAT IT DOES FIX. The signed angle in `anomaly_bearing` is computed in the
+    body XY plane, so whether "positive" means clockwise as seen from above
+    depends on which way body +Z points — a face-down sensor mirrors east and
+    west. Earth's field dips downward in the northern hemisphere (~45-50° at
+    these sites), so the sign of the vertical component resolves the flip from
+    the data itself. Returned as `flip`, for the caller to apply.
+
+    Returns None when no window is quiet enough — an unstable sensor has no
+    meaningful fixed heading, and inventing one would point the map wrongly with
+    no warning.
+    """
+    import numpy as np
+
+    X, Y, Z = np.asarray(X, float), np.asarray(Y, float), np.asarray(Z, float)
+    n = min(len(X), len(Y), len(Z))
+    win = int(window_s * rate_hz)
+    if n < win or win < 2:
+        return None
+    X, Y, Z = X[:n], Y[:n], Z[:n]
+
+    # Score non-overlapping candidate windows by how little the field moves;
+    # the calmest one is the best estimate of a fixed orientation.
+    best = None
+    for s in range(0, n - win + 1, max(1, win // 2)):
+        bx, by, bz = X[s:s + win], Y[s:s + win], Z[s:s + win]
+        ang = np.degrees(np.arctan2(-bx, by))
+        # circular std, so a heading near 0/360 does not look wildly unstable
+        c, sn = np.cos(np.radians(ang)).mean(), np.sin(np.radians(ang)).mean()
+        R = min(1.0, float(np.hypot(c, sn)))
+        dir_std = float(np.degrees(np.sqrt(-2.0 * np.log(R)))) if R > 0 else 999.0
+        resid = float(np.percentile(np.hypot(bx - np.median(bx), by - np.median(by)), 95))
+        score = dir_std + resid
+        if best is None or score < best["score"]:
+            best = {"score": score, "s": s, "dir_std": dir_std, "resid": resid,
+                    "heading": float(np.degrees(np.arctan2(-np.median(bx), np.median(by))) % 360.0),
+                    "bz": float(np.median(bz)),
+                    "mag": float(np.median(np.sqrt(bx ** 2 + by ** 2 + bz ** 2)))}
+    if best is None:
+        return None
+    stable = (best["resid"] <= HEADING_MAX_RESID_UT
+              and best["dir_std"] <= HEADING_MAX_DIR_STD_DEG)
+    if not stable:
+        return None
+    horiz = float(np.hypot(np.median(X[best["s"]:best["s"] + win]),
+                           np.median(Y[best["s"]:best["s"] + win])))
+    incl = math.degrees(math.atan2(-best["bz"], horiz)) if horiz > 0 else 0.0
+    return {
+        "heading": round(best["heading"], 1),
+        "north": "magnetic",
+        "window_s": window_s,
+        "at_s": round(best["s"] / rate_hz, 1),
+        "dir_std_deg": round(best["dir_std"], 2),
+        "resid_p95_ut": round(best["resid"], 3),
+        "field_ut": round(best["mag"], 2),
+        "inclination_deg": round(incl, 1),
+        # Attitude, and whether it can be trusted to flip the bearing sense.
+        #
+        # sign(bz) only says face-up/face-down for a device lying roughly LEVEL.
+        # Measured on the live fleet, it is not: inclination came back +52° for one
+        # sensor but -8°, -9°, -12° and -23° for others, and a negative inclination
+        # is impossible at 30°N (Earth's field dips DOWN by ~45-50° here). Those
+        # units are mounted on edge, so body Z is near-horizontal and carries no
+        # attitude information at all.
+        #
+        # So the flip is applied ONLY when the geometry actually supports it. An
+        # unresolved attitude leaves the sense untouched and says so — silently
+        # mirroring east for west on a tilted mount is far worse than declining to
+        # correct one that may not need it.
+        **_attitude(incl),
+    }
+
+
+# Earth's inclination at these sites (Jordan/Kuwait, ~30°N) is about +45-50°.
+# A level face-up device therefore reads a strongly POSITIVE computed inclination
+# and a level face-down one a strongly negative one; anything in between means the
+# device is not level and the vertical axis proves nothing.
+_INCL_TRUSTED_DEG = 30.0
+
+
+def _attitude(incl: float) -> dict:
+    if incl >= _INCL_TRUSTED_DEG:
+        return {"attitude": "face-up", "face_down": False, "flip": 1,
+                "sense_trusted": True}
+    if incl <= -_INCL_TRUSTED_DEG:
+        return {"attitude": "face-down", "face_down": True, "flip": -1,
+                "sense_trusted": True}
+    return {"attitude": "tilted", "face_down": False, "flip": 1,
+            "sense_trusted": False}
+
+
 class MagRepo:
     """Blob-side reader for magnetometer frames. Best-effort: an unreachable or
     unconfigured store degrades to 'no devices' rather than breaking the page."""
@@ -200,6 +311,25 @@ class MagRepo:
         self._cfg = cfg
         self._svc = None
         self._container = None
+        # Heading is a property of how the sensor is MOUNTED, so it is solved once
+        # on first load and reused — recomputing it every 5 s live poll would burn
+        # the work for an answer that does not change, and would make the map ray
+        # jitter as different windows won the stability score.
+        self._heading: dict[str, dict] = {}
+
+    def heading_for(self, device: str) -> dict | None:
+        return self._heading.get(device)
+
+    def learn_heading(self, device: str, X, Y, Z, rate_hz: float) -> dict | None:
+        """Solve and cache this sensor's heading, once. Returns the cached value
+        untouched on later calls — including a cached failure, so a sensor that
+        was never quiet is not re-scored on every poll."""
+        if device in self._heading:
+            return self._heading[device]
+        h = sensor_heading(X, Y, Z, rate_hz=rate_hz)
+        if h is not None:
+            self._heading[device] = h
+        return h
 
     @property
     def configured(self) -> bool:

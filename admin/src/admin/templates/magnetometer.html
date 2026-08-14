@@ -143,7 +143,14 @@ var MC = {{ map_cfg | tojson }};
       g.moveTo(cx+Math.cos(a)*r0, cy+Math.sin(a)*r0); g.lineTo(cx+Math.cos(a)*R, cy+Math.sin(a)*R); g.stroke(); }
     var b = curBearing();
     if(b==null){ g.fillStyle='#8b96b8'; g.font='12px system-ui';
-      g.fillText('no anomaly', cx, cy+4); g.textAlign='left'; return; }
+      g.fillText('no anomaly', cx, cy+4);
+      if(data.heading){
+        var ha2=(data.heading.heading-90)*Math.PI/180;
+        g.strokeStyle='#22d3ee'; g.lineWidth=3; g.beginPath();
+        g.moveTo(cx+Math.cos(ha2)*R*0.72, cy+Math.sin(ha2)*R*0.72);
+        g.lineTo(cx+Math.cos(ha2)*R, cy+Math.sin(ha2)*R); g.stroke();
+      }
+      g.textAlign='left'; return; }
     // Both ends drawn: a dipole gives an axis, so committing to one would be a
     // coin flip presented as a fact. The primary end is solid, its twin dashed.
     function ray(deg, solid){
@@ -151,6 +158,12 @@ var MC = {{ map_cfg | tojson }};
       g.strokeStyle=BEAR; g.lineWidth=solid?3:1.5; g.setLineDash(solid?[]:[4,4]);
       g.beginPath(); g.moveTo(cx,cy); g.lineTo(cx+Math.cos(a)*R*0.92, cy+Math.sin(a)*R*0.92); g.stroke();
       g.setLineDash([]);
+    }
+    if(data.heading){                       // sensor facing, as a short cyan tick
+      var ha=(data.heading.heading-90)*Math.PI/180;
+      g.strokeStyle='#22d3ee'; g.lineWidth=3; g.beginPath();
+      g.moveTo(cx+Math.cos(ha)*R*0.72, cy+Math.sin(ha)*R*0.72);
+      g.lineTo(cx+Math.cos(ha)*R, cy+Math.sin(ha)*R); g.stroke();
     }
     ray(b.bearing,true); ray(b.bearing_alt,false);
     g.fillStyle='#e8eef2'; g.font='600 20px ui-monospace,monospace';
@@ -179,8 +192,25 @@ var MC = {{ map_cfg | tojson }};
     else sensorMk.setLatLng([data.lat,data.lon]);
     map.setView([data.lat,data.lon], map.getZoom());
     rayLayer.clearLayers();
+    // Which way the sensor itself points, solved once from the calmest 60 s.
+    // Deliberately a different colour and weight from the anomaly ray: one is
+    // where the hardware faces, the other is where something was detected, and
+    // confusing them would be the whole point of the panel lost.
+    var hd = data.heading;
+    if(hd){
+      var tip = dest(data.lat,data.lon,hd.heading,600);
+      rayLayer.addLayer(L.polyline([[data.lat,data.lon],tip],
+        {color:'#22d3ee', weight:4, opacity:.85}));
+      rayLayer.addLayer(L.circleMarker(tip,{radius:4,color:'#22d3ee',
+        fillColor:'#22d3ee',fillOpacity:1}));
+    }
     var b=curBearing();
-    if(!b){ mapNote.textContent='no anomaly above '+thrEl.value+' µT in this window'; return; }
+    var hnote = hd
+      ? '<span style="color:#22d3ee">sensor faces '+hd.heading.toFixed(0)+'° mag</span>'
+        + ' <span class="muted">·  '+hd.attitude+'</span>'+ (hd.sense_trusted ? (hd.face_down?' <span class="mg-warn">(sense inverted)</span>':'')                    : ' <span class="mg-warn">(mount not level — E/W sense unverified)</span>')
+        + ' <span class="muted">·  from '+hd.window_s+'s stable, ±'+hd.dir_std_deg+'°</span>'
+      : '<span class="muted">heading unsolved — no '+(data.heading_window_s||60)+'s of stable field yet</span>';
+    if(!b){ mapNote.innerHTML = hnote + '<br>no anomaly above '+thrEl.value+' µT in this window'; return; }
     // A moving detection leaves a fading trail of past bearings; a static
     // inspection (scrubbing) draws only the one ray, per the design.
     var moving = live && movingNow();
@@ -194,8 +224,9 @@ var MC = {{ map_cfg | tojson }};
            dashArray:pair[1]>0.5?null:'5 5'}));
       });
     });
-    mapNote.innerHTML='bearing <b>'+b.bearing.toFixed(0)+'°</b> or <b>'+b.bearing_alt.toFixed(0)+
-      '°</b> magnetic · strength '+b.strength.toFixed(2)+' µT'+(moving?' · <span class="mg-warn">moving</span>':'');
+    mapNote.innerHTML = hnote + '<br>bearing <b>'+b.bearing.toFixed(0)+'°</b> or <b>'+
+      b.bearing_alt.toFixed(0)+'°</b> magnetic · strength '+b.strength.toFixed(2)+' µT'+
+      (moving?' · <span class="mg-warn">moving</span>':'');
   }
   function dest(lat,lon,brg,m){
     var R=6371000,d=m/R,t=brg*Math.PI/180,p1=lat*Math.PI/180,l1=lon*Math.PI/180;
