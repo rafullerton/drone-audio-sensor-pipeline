@@ -261,3 +261,57 @@ def test_it_reports_how_good_the_fix_was():
     assert h["dir_std_deg"] < 3.0 and h["resid_p95_ut"] <= NOISE_FLOOR_UT
     assert 30 < h["field_ut"] < 70 and 30 < h["inclination_deg"] < 60
     assert h["window_s"] == HEADING_WINDOW_S
+
+
+# --- long windows ---------------------------------------------------------------
+# "Up to an hour on the waveform." Frames are ~3090 samples ≈ 62 s each, so an hour
+# is ~58 frames ≈ 180 000 samples per axis — several MB of JSON for a plot a few
+# hundred pixels wide.
+
+from admin.repos.mag import MAX_PLOT_POINTS, decimate, decimate_bearings  # noqa: E402
+
+
+def test_a_short_trace_is_untouched():
+    assert decimate([1.0, 2.0, 3.0]) == [1.0, 2.0, 3.0]
+
+
+def test_an_hour_is_cut_to_something_a_plot_can_hold():
+    hour = list(np.random.default_rng(0).normal(50, 1, 180_000))
+    out = decimate(hour)
+    assert len(out) <= MAX_PLOT_POINTS + 2
+    assert len(out) < len(hour) / 20
+
+
+def test_decimation_keeps_the_envelope_not_just_every_nth_sample():
+    """A brief spike is the one feature the page exists to show; stride-sampling
+    would drop it between the samples it kept."""
+    flat = [50.0] * 180_000
+    flat[123_456] = 400.0                      # a single-sample excursion
+    out = decimate(flat)
+    assert max(out) == 400.0, "the spike must survive"
+
+
+def test_the_envelope_keeps_min_and_max_in_time_order():
+    """Emitting them out of order would make the line zig-zag against the data."""
+    ramp = list(range(10_000))
+    out = decimate(ramp, keep=100)
+    assert out == sorted(out), "a monotonic input must stay monotonic"
+
+
+def test_bearing_decimation_never_drops_a_detection():
+    """Averaging or striding the bearing series would silently lose a short pass."""
+    rows = [{"i": i, "t_s": i / 50, "bearing": None, "bearing_alt": None,
+             "strength": 0.1, "ambiguous": True} for i in range(180_000)]
+    rows[99_000] = {"i": 99_000, "t_s": 1980.0, "bearing": 212.0,
+                    "bearing_alt": 32.0, "strength": 9.9, "ambiguous": True}
+    out = decimate_bearings(rows)
+    assert len(out) <= MAX_PLOT_POINTS + 1
+    kept = [r for r in out if r["bearing"] is not None]
+    assert len(kept) == 1 and kept[0]["strength"] == 9.9
+
+
+def test_the_strongest_sample_in_a_bucket_wins():
+    rows = [{"i": i, "t_s": 0, "bearing": float(i), "bearing_alt": 0.0,
+             "strength": float(i), "ambiguous": True} for i in range(10_000)]
+    out = decimate_bearings(rows, keep=10)
+    assert out[0]["strength"] == max(r["strength"] for r in rows[:1000])

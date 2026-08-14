@@ -303,6 +303,61 @@ def _attitude(incl: float) -> dict:
             "sense_trusted": False}
 
 
+MAX_PLOT_POINTS = 4000
+
+
+def decimate(series: list, keep: int = MAX_PLOT_POINTS) -> list:
+    """Down-sample a trace for display, preserving the ENVELOPE.
+
+    An hour at 50 Hz is ~180 000 samples per axis — several MB of JSON for a plot
+    a few hundred pixels wide. Plain stride-sampling would drop the extremes
+    between the samples it keeps, so a brief spike could vanish entirely: the one
+    feature the page exists to show. Each bucket therefore contributes its MIN and
+    its MAX, in time order, which keeps the visual envelope intact.
+    """
+    n = len(series)
+    if n <= keep:
+        return [round(float(v), 3) for v in series]
+    step = n / (keep / 2)
+    out = []
+    i = 0.0
+    while i < n:
+        lo, hi = int(i), min(n, int(i + step))
+        if hi <= lo:
+            break
+        chunk = series[lo:hi]
+        a, b = min(chunk), max(chunk)
+        # keep them in the order they occurred, so the line does not zig-zag
+        first_is_min = chunk.index(a) <= chunk.index(b)
+        out.append(round(float(a if first_is_min else b), 3))
+        out.append(round(float(b if first_is_min else a), 3))
+        i += step
+    return out
+
+
+def decimate_bearings(rows: list, keep: int = MAX_PLOT_POINTS) -> list:
+    """Down-sample the bearing series WITHOUT losing a detection.
+
+    Each bucket yields its STRONGEST firing sample if it has one, else its first
+    quiet sample. Averaging or striding here would silently drop a short pass —
+    the very event the operator is looking for.
+    """
+    n = len(rows)
+    if n <= keep:
+        return rows
+    step = n / keep
+    out, i = [], 0.0
+    while i < n:
+        lo, hi = int(i), min(n, int(i + step))
+        if hi <= lo:
+            break
+        chunk = rows[lo:hi]
+        fired = [r for r in chunk if r["bearing"] is not None]
+        out.append(max(fired, key=lambda r: r["strength"]) if fired else chunk[0])
+        i += step
+    return out
+
+
 class MagRepo:
     """Blob-side reader for magnetometer frames. Best-effort: an unreachable or
     unconfigured store degrades to 'no devices' rather than breaking the page."""

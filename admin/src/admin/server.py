@@ -1033,8 +1033,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     from .repos.site_registry import SiteRegistryRepo
     site_registry = SiteRegistryRepo(cfg)
     from .repos.flyby_audio import FlybyAudioRepo
-    from .repos.mag import (HEADING_WINDOW_S, NOISE_FLOOR_UT, MagRepo,
-                            anomaly_bearing)
+    from .repos.mag import (HEADING_WINDOW_S, MAX_PLOT_POINTS, NOISE_FLOOR_UT,
+                            MagRepo, anomaly_bearing, decimate, decimate_bearings)
     flyby_audio = FlybyAudioRepo(cfg)
     mag = MagRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
@@ -2903,7 +2903,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             # Same tile source the other map pages use — gov cloud blocks public
             # CDNs, so Leaflet is vendored under /static and tiles come from config.
             "map_cfg": {"tile_url": cfg.map_tile_url,
-                        "attribution": cfg.map_tile_attribution}})
+                        "attribution": cfg.map_tile_attribution,
+                        "range_m": cfg.mag_range_m}})
 
     @app.get("/api/mag/devices", response_class=JSONResponse)
     async def mag_devices(request: Request):
@@ -2965,9 +2966,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 if r["bearing"] is not None:
                     r["bearing"] = round((-r["bearing"]) % 360.0, 1)
                     r["bearing_alt"] = round((r["bearing"] + 180.0) % 360.0, 1)
+        # Bearings are computed at FULL resolution and only then decimated, so a
+        # one-second pass inside an hour-long window is still found. Decimating
+        # first would look identical and quietly miss it.
+        n_raw = len(xs)
+        span_s = n_raw / rate if rate else 0.0
+        px, py, pz = decimate(xs), decimate(ys), decimate(zs)
+        rows = decimate_bearings(rows)
         return JSONResponse({
             "device": device, "site": site, "t0_ms": t0, "rate_hz": rate,
-            "n": len(xs), "x": xs, "y": ys, "z": zs,
+            "n": len(px), "n_raw": n_raw, "span_s": round(span_s, 2),
+            "decimated": len(px) < n_raw, "max_points": MAX_PLOT_POINTS,
+            "x": px, "y": py, "z": pz,
             "bearings": rows, "frames": len(mans),
             "dropped_samples": dropped, "short_frames": short,
             "threshold": threshold, "baseline_s": baseline_s,

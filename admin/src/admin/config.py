@@ -147,6 +147,11 @@ class Config:
     replay_catalog_container: str = field(default_factory=lambda: _env("REPLAY_CATALOG_CONTAINER", "audio_catalog"))
     # Navi runs a different GANON engine (local_white), staged separately.
     replay_navi_pkg_root: str = field(default_factory=lambda: _env("REPLAY_NAVI_PKG_ROOT", ""))
+    # Theoretical max range at which this magnetometer could see an anomaly. A
+    # dipole falls off as 1/r^3, so the usable radius is small and fixed by the
+    # sensor, not the site — but it is an ASSUMPTION, so it is tunable rather than
+    # hardcoded into the drawing.
+    mag_range_m: float = field(default_factory=lambda: float(_env("MAG_RANGE_M", "10")))
     # Availability tab: age-derived tier fallback when a catalog doc has no
     # stored `tier` (matches the storage lifecycle: Hot<1d, Cool<30d, else Archive).
     cool_after_days: float = field(default_factory=lambda: float(_env("COOL_AFTER_DAYS", "1")))
