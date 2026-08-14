@@ -1033,7 +1033,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     from .repos.site_registry import SiteRegistryRepo
     site_registry = SiteRegistryRepo(cfg)
     from .repos.flyby_audio import FlybyAudioRepo
+    from .repos.mag import NOISE_FLOOR_UT, MagRepo, anomaly_bearing
     flyby_audio = FlybyAudioRepo(cfg)
+    mag = MagRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
     soh_history = SohHistoryRepo(cfg)
     from .repos.ambient_history import AmbientHistoryRepo
@@ -1196,6 +1198,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             log.warning("site registry unavailable (%s); using hardcoded sites only", e)
         try:
             await flyby_audio.connect()
+            await mag.connect()
         except Exception as e:
             log.warning("flyby audio unavailable (%s); Flyby Review audio download degraded", e)
         try:
@@ -1213,6 +1216,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         yield
         await site_registry.close()
         await flyby_audio.close()
+        await mag.close()
         await sensor_meta.close()
         await ambient_history.close()
         await soh_history.close()
@@ -2888,6 +2892,79 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                                         else f"{start_utc} +{hours}h {backend}"),
                                 ip=client_ip(request))
         return JSONResponse({"job_id": job.id})
+
+    @app.get("/magnetometer", response_class=HTMLResponse)
+    async def magnetometer_page(request: Request):
+        p = await require(request)
+        return templates.TemplateResponse(request, "magnetometer.html", {
+            "cfg": cfg, "principal": p, "no_auto_refresh": True,
+            "noise_floor": NOISE_FLOOR_UT,
+            # Same tile source the other map pages use — gov cloud blocks public
+            # CDNs, so Leaflet is vendored under /static and tiles come from config.
+            "map_cfg": {"tile_url": cfg.map_tile_url,
+                        "attribution": cfg.map_tile_attribution}})
+
+    @app.get("/api/mag/devices", response_class=JSONResponse)
+    async def mag_devices(request: Request):
+        """Only sensors that actually HAVE mag data — the picker must not offer
+        the other ~150, none of which will ever have a frame."""
+        p = await require(request)
+        out = []
+        for dev in await mag.devices():
+            site = normalize_site(None, dev, None)
+            if _can_view_site(p, site):
+                out.append({"device_id": dev, "site": site})
+        return JSONResponse({"devices": out, "configured": mag.configured})
+
+    @app.get("/api/mag/frames", response_class=JSONResponse)
+    async def mag_frames(request: Request, device: str = "", start_ms: int = 0,
+                         end_ms: int = 0, threshold: float = NOISE_FLOOR_UT,
+                         baseline_s: float = 10.0):
+        """Decoded X/Y/Z plus the anomaly bearing for one device over a window.
+
+        Authorization is on the device's SITE. Frames are ~500 ms each, so the
+        window is what bounds the work — the repo caps how many are fetched and
+        keeps the NEWEST, since a live view wants the latest rather than the
+        oldest of a truncated set.
+        """
+        p = await require(request)
+        site = normalize_site(None, device, None)
+        if not device or not _can_view_site(p, site):
+            raise HTTPException(status_code=404, detail="unknown device")
+        if end_ms <= 0:
+            end_ms = int(time.time() * 1000)
+        if start_ms <= 0:
+            start_ms = end_ms - 60_000
+        mans = await mag.frames(device, start_ms, end_ms)
+        xs, ys, zs, t0, rate, dropped, short = [], [], [], None, 50.0, 0, 0
+        for m in mans:
+            got = await mag.read_frame(m)
+            if got is None:
+                continue
+            X, Y, Z = got
+            if t0 is None:
+                t0 = int(m.get("captured_ms") or 0)
+                rate = float(m.get("sample_rate") or 50.0)
+            xs += [round(v, 3) for v in X]
+            ys += [round(v, 3) for v in Y]
+            zs += [round(v, 3) for v in Z]
+            dropped += int(m.get("dropped_samples") or 0)
+            if len(X) < int(m.get("samples") or 0):
+                short += 1
+        rows = anomaly_bearing(xs, ys, zs, rate_hz=rate, baseline_s=baseline_s,
+                               threshold_ut=threshold) if xs else []
+        return JSONResponse({
+            "device": device, "site": site, "t0_ms": t0, "rate_hz": rate,
+            "n": len(xs), "x": xs, "y": ys, "z": zs,
+            "bearings": rows, "frames": len(mans),
+            "dropped_samples": dropped, "short_frames": short,
+            "threshold": threshold, "baseline_s": baseline_s,
+            # Everything here is MAGNETIC north — no declination model, and a
+            # wrong correction is worse than a labelled raw bearing.
+            "north": "magnetic",
+            "lat": next((m.get("latitude") for m in mans if m.get("latitude")), None),
+            "lon": next((m.get("longitude") for m in mans if m.get("longitude")), None),
+        })
 
     @app.get("/replay/png/{job_id}/{name}")
     async def replay_png(request: Request, job_id: str, name: str):

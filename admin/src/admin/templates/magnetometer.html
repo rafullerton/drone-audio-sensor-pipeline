@@ -1,0 +1,286 @@
+{% extends "base.html" %}
+{% block title %}Magnetometer · Drone Sensor Admin{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<style>
+  .mg-top{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
+  .mg-top label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+  .mg-top select,.mg-top input{background:#233040;color:var(--text);border:1px solid var(--line);
+    border-radius:6px;padding:6px 9px;font:inherit;min-width:170px}
+  #mg-live{cursor:pointer;font-weight:600;border-radius:6px;padding:7px 16px;
+    border:1px solid var(--line);background:#233040;color:var(--text)}
+  #mg-live.on{background:#c62828;border-color:#c62828;color:#fff}
+  .mg-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+  .mg-wide{grid-column:1 / -1}
+  .mg-panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .mg-panel h3{margin:0 0 8px;font-size:13px;letter-spacing:.6px;color:var(--muted);font-weight:600}
+  #mg-wave{width:100%;height:230px;display:block;cursor:crosshair}
+  #mg-compass{width:100%;height:250px;display:block}
+  #mg-map{height:250px;border-radius:8px}
+  .mg-note{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.6}
+  .mg-kv{font-size:12px;color:var(--muted)}
+  .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
+  .mg-warn{color:var(--yellow)}
+</style>
+{% endblock %}
+{% block content %}
+<section class="panel">
+  <h2>Magnetometer</h2>
+  <p class="hint">Three-axis field from the archive (<code>mag/&lt;SENSOR&gt;/…</code>), with the
+     bearing to a magnetic anomaly. Bearings are <strong>magnetic</strong>, not true — no
+     declination is applied, because a wrong correction is worse than a labelled raw one.
+     A dipole gives a <strong>line</strong>, not a direction, so every bearing carries its
+     opposite end until motion resolves which is which.</p>
+  <div class="mg-top">
+    <div><label for="mg-dev">Sensor <span class="muted">(only those with mag data)</span></label>
+      <select id="mg-dev"><option value="">— loading —</option></select></div>
+    <div><label for="mg-end">Window end (UTC)</label>
+      <input type="datetime-local" id="mg-end" step="1"></div>
+    <div><label for="mg-span">Span</label>
+      <select id="mg-span">
+        <option value="30">30 s</option><option value="60" selected>1 min</option>
+        <option value="300">5 min</option><option value="900">15 min</option></select></div>
+    <div><label for="mg-thr">Anomaly threshold (µT)</label>
+      <input type="number" id="mg-thr" value="{{ noise_floor }}" min="0.1" max="50" step="0.1"></div>
+    <div><button type="button" id="mg-live">● Live</button></div>
+  </div>
+  <div class="mg-kv" id="mg-stat" style="margin-top:8px">—</div>
+</section>
+
+<div class="mg-grid">
+  <section class="mg-panel mg-wide">
+    <h3>FIELD — X / Y / Z AND ANOMALY BEARING</h3>
+    <canvas id="mg-wave"></canvas>
+    <div class="mg-note" id="mg-wave-note">Click or drag on the trace to inspect a moment.</div>
+  </section>
+
+  <section class="mg-panel">
+    <h3>BEARING TO ANOMALY (MAGNETIC)</h3>
+    <canvas id="mg-compass"></canvas>
+    <div class="mg-note" id="mg-compass-note">—</div>
+  </section>
+
+  <section class="mg-panel">
+    <h3>SENSOR</h3>
+    <div id="mg-map"></div>
+    <div class="mg-note" id="mg-map-note">—</div>
+  </section>
+</div>
+
+<script>
+var MC = {{ map_cfg | tojson }};
+(function () {
+  var devSel=document.getElementById('mg-dev'), endEl=document.getElementById('mg-end'),
+      spanEl=document.getElementById('mg-span'), thrEl=document.getElementById('mg-thr'),
+      liveBtn=document.getElementById('mg-live'), stat=document.getElementById('mg-stat'),
+      wave=document.getElementById('mg-wave'), comp=document.getElementById('mg-compass'),
+      waveNote=document.getElementById('mg-wave-note'), compNote=document.getElementById('mg-compass-note'),
+      mapNote=document.getElementById('mg-map-note');
+  var data=null, cursor=null, live=false, timer=null, map=null, sensorMk=null, rayLayer=null;
+  var AX={x:'#f9a825', y:'#22d3ee', z:'#a78bfa'}, BEAR='#ff2e63';
+
+  function utcNowLocalInput(){ var d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*0).toISOString().slice(0,19); }
+  endEl.value = new Date().toISOString().slice(0,19);
+
+  function fit(c){ var r=c.getBoundingClientRect(), s=window.devicePixelRatio||1;
+    c.width=r.width*s; c.height=r.height*s; var g=c.getContext('2d'); g.setTransform(s,0,0,s,0,0);
+    return {g:g, w:r.width, h:r.height}; }
+
+  // ---- waveform: 3 axes + the bearing track ---------------------------------
+  function drawWave(){
+    var f=fit(wave), g=f.g, W=f.w, H=f.h;
+    g.clearRect(0,0,W,H);
+    if(!data||!data.n){ g.fillStyle='#8b96b8'; g.font='12px system-ui';
+      g.fillText('no frames in this window', 10, 20); return; }
+    var padL=44, padR=44, padT=8, padB=18, PW=W-padL-padR, PH=H-padT-padB;
+    var n=data.n, all=data.x.concat(data.y,data.z);
+    var lo=Math.min.apply(null,all), hi=Math.max.apply(null,all);
+    if(hi-lo<1){ hi+=0.5; lo-=0.5; }
+    var yv=function(v){ return padT+PH-(v-lo)/(hi-lo)*PH; };
+    var xi=function(i){ return padL+(n<2?0:i/(n-1)*PW); };
+    g.strokeStyle='#2a3540'; g.lineWidth=1;
+    g.beginPath(); g.moveTo(padL,padT); g.lineTo(padL,padT+PH); g.lineTo(padL+PW,padT+PH); g.stroke();
+    g.fillStyle='#8b96b8'; g.font='10px ui-monospace,monospace';
+    g.fillText(hi.toFixed(1)+' µT', 2, padT+8); g.fillText(lo.toFixed(1), 2, padT+PH);
+    // step so a 45 000-sample window still draws fast
+    var step=Math.max(1, Math.floor(n/PW/2));
+    ['x','y','z'].forEach(function(k){
+      g.strokeStyle=AX[k]; g.lineWidth=1.1; g.beginPath();
+      for(var i=0;i<n;i+=step){ var X=xi(i), Y=yv(data[k][i]); i?g.lineTo(X,Y):g.moveTo(X,Y); }
+      g.stroke();
+    });
+    // bearing on its own 0-360 scale, right axis, only where it exists
+    var br=data.bearings||[];
+    g.fillStyle=BEAR;
+    for(var i=0;i<br.length;i+=step){
+      var b=br[i]; if(b.bearing==null) continue;
+      g.fillRect(xi(i)-0.6, padT+PH-(b.bearing/360)*PH-0.6, 1.6, 1.6);
+    }
+    g.fillStyle='#8b96b8'; g.fillText('360°', W-padR+4, padT+8); g.fillText('0°', W-padR+4, padT+PH);
+    if(cursor!=null){ var cx=xi(cursor);
+      g.strokeStyle='#e8eef2'; g.lineWidth=1; g.beginPath(); g.moveTo(cx,padT); g.lineTo(cx,padT+PH); g.stroke(); }
+    // legend
+    g.font='10px system-ui';
+    var L=[['X',AX.x],['Y',AX.y],['Z',AX.z],['bearing',BEAR]], lx=padL+4;
+    L.forEach(function(p){ g.fillStyle=p[1]; g.fillRect(lx,padT+2,8,3); g.fillStyle='#8b96b8';
+      g.fillText(p[0], lx+11, padT+6); lx+=11+g.measureText(p[0]).width+12; });
+  }
+
+  // ---- compass --------------------------------------------------------------
+  function drawCompass(){
+    var f=fit(comp), g=f.g, W=f.w, H=f.h, cx=W/2, cy=H/2, R=Math.min(W,H)/2-18;
+    g.clearRect(0,0,W,H);
+    g.strokeStyle='#2a3540'; g.lineWidth=1.5;
+    g.beginPath(); g.arc(cx,cy,R,0,Math.PI*2); g.stroke();
+    g.fillStyle='#8b96b8'; g.font='11px system-ui'; g.textAlign='center';
+    [['N',0],['E',90],['S',180],['W',270]].forEach(function(p){
+      var a=(p[1]-90)*Math.PI/180;
+      g.fillText(p[0], cx+Math.cos(a)*(R+10), cy+Math.sin(a)*(R+10)+4);
+    });
+    for(var d=0; d<360; d+=15){ var a=(d-90)*Math.PI/180, r0=R-(d%90?4:8);
+      g.strokeStyle='#2a3540'; g.beginPath();
+      g.moveTo(cx+Math.cos(a)*r0, cy+Math.sin(a)*r0); g.lineTo(cx+Math.cos(a)*R, cy+Math.sin(a)*R); g.stroke(); }
+    var b = curBearing();
+    if(b==null){ g.fillStyle='#8b96b8'; g.font='12px system-ui';
+      g.fillText('no anomaly', cx, cy+4); g.textAlign='left'; return; }
+    // Both ends drawn: a dipole gives an axis, so committing to one would be a
+    // coin flip presented as a fact. The primary end is solid, its twin dashed.
+    function ray(deg, solid){
+      var a=(deg-90)*Math.PI/180;
+      g.strokeStyle=BEAR; g.lineWidth=solid?3:1.5; g.setLineDash(solid?[]:[4,4]);
+      g.beginPath(); g.moveTo(cx,cy); g.lineTo(cx+Math.cos(a)*R*0.92, cy+Math.sin(a)*R*0.92); g.stroke();
+      g.setLineDash([]);
+    }
+    ray(b.bearing,true); ray(b.bearing_alt,false);
+    g.fillStyle='#e8eef2'; g.font='600 20px ui-monospace,monospace';
+    g.fillText(b.bearing.toFixed(0)+'°', cx, cy-6);
+    g.fillStyle='#8b96b8'; g.font='11px system-ui';
+    g.fillText('or '+b.bearing_alt.toFixed(0)+'°', cx, cy+12);
+    g.textAlign='left';
+  }
+
+  function curBearing(){
+    if(!data||!data.bearings||!data.bearings.length) return null;
+    var i = cursor!=null ? cursor : data.bearings.length-1;
+    for(var k=i;k>=0 && k>i-200;k--){ if(data.bearings[k].bearing!=null) return data.bearings[k]; }
+    return null;
+  }
+
+  // ---- map ------------------------------------------------------------------
+  function drawMap(){
+    if(!data||data.lat==null||data.lon==null){ mapNote.textContent='no position reported for this sensor'; return; }
+    if(!map){
+      map=L.map('mg-map',{preferCanvas:true}).setView([data.lat,data.lon],15);
+      L.tileLayer(MC.tile_url,{maxZoom:19,attribution:MC.attribution}).addTo(map);
+      rayLayer=L.layerGroup().addTo(map);
+    }
+    if(!sensorMk){ sensorMk=L.circleMarker([data.lat,data.lon],{radius:6,color:'#22d3ee',fillColor:'#22d3ee',fillOpacity:.9}).addTo(map); }
+    else sensorMk.setLatLng([data.lat,data.lon]);
+    map.setView([data.lat,data.lon], map.getZoom());
+    rayLayer.clearLayers();
+    var b=curBearing();
+    if(!b){ mapNote.textContent='no anomaly above '+thrEl.value+' µT in this window'; return; }
+    // A moving detection leaves a fading trail of past bearings; a static
+    // inspection (scrubbing) draws only the one ray, per the design.
+    var moving = live && movingNow();
+    var arr = moving ? recentBearings() : [b];
+    arr.forEach(function(bb,idx){
+      var age = moving ? (arr.length-1-idx)/Math.max(1,arr.length-1) : 0;
+      [[bb.bearing,0.85],[bb.bearing_alt,0.30]].forEach(function(pair){
+        var end=dest(data.lat,data.lon,pair[0],1200);
+        rayLayer.addLayer(L.polyline([[data.lat,data.lon],end],
+          {color:BEAR, weight:pair[1]>0.5?3:1.5, opacity:(1-age)*pair[1],
+           dashArray:pair[1]>0.5?null:'5 5'}));
+      });
+    });
+    mapNote.innerHTML='bearing <b>'+b.bearing.toFixed(0)+'°</b> or <b>'+b.bearing_alt.toFixed(0)+
+      '°</b> magnetic · strength '+b.strength.toFixed(2)+' µT'+(moving?' · <span class="mg-warn">moving</span>':'');
+  }
+  function dest(lat,lon,brg,m){
+    var R=6371000,d=m/R,t=brg*Math.PI/180,p1=lat*Math.PI/180,l1=lon*Math.PI/180;
+    var p2=Math.asin(Math.sin(p1)*Math.cos(d)+Math.cos(p1)*Math.sin(d)*Math.cos(t));
+    var l2=l1+Math.atan2(Math.sin(t)*Math.sin(d)*Math.cos(p1), Math.cos(d)-Math.sin(p1)*Math.sin(p2));
+    return [p2*180/Math.PI, l2*180/Math.PI];
+  }
+  function recentBearings(){
+    var out=[], br=data.bearings||[];
+    for(var i=Math.max(0,br.length-2500);i<br.length;i++) if(br[i].bearing!=null) out.push(br[i]);
+    return out.slice(-60);
+  }
+  function movingNow(){
+    var r=recentBearings();
+    if(r.length<8) return false;
+    var a=r[0].bearing, b=r[r.length-1].bearing, d=Math.abs(((b-a+540)%360)-180);
+    return d>8;   // the line of bearing is sweeping — something is crossing
+  }
+
+  function redraw(){ drawWave(); drawCompass(); drawMap(); }
+
+  // ---- scrub ----------------------------------------------------------------
+  function pick(e){
+    if(!data||!data.n) return;
+    var r=wave.getBoundingClientRect(), padL=44, padR=44, PW=r.width-padL-padR;
+    var frac=Math.max(0,Math.min(1,(e.clientX-r.left-padL)/PW));
+    cursor=Math.round(frac*(data.n-1));
+    var b=data.bearings[cursor];
+    var t=data.t0_ms? new Date(data.t0_ms+cursor/data.rate_hz*1000).toISOString().replace('T',' ').slice(0,23)+'Z' : '';
+    waveNote.innerHTML='t '+t+' · X '+data.x[cursor].toFixed(2)+' Y '+data.y[cursor].toFixed(2)+
+      ' Z '+data.z[cursor].toFixed(2)+' µT'+(b&&b.bearing!=null?(' · bearing '+b.bearing.toFixed(0)+'°'):' · no anomaly');
+    redraw();
+  }
+  var dragging=false;
+  wave.addEventListener('mousedown',function(e){ dragging=true; live=false; liveBtn.classList.remove('on'); pick(e); });
+  wave.addEventListener('mousemove',function(e){ if(dragging) pick(e); });
+  document.addEventListener('mouseup',function(){ dragging=false; });
+
+  // ---- load -----------------------------------------------------------------
+  async function loadDevices(){
+    try{
+      var r=await fetch('/api/mag/devices',{credentials:'same-origin'});
+      var j=await r.json();
+      if(!j.devices.length){
+        devSel.innerHTML='<option value="">— no sensor has mag data yet —</option>';
+        stat.textContent = j.configured ? 'no magnetometer frames in the archive yet'
+                                        : 'magnetometer storage is not configured for this admin';
+        return;
+      }
+      devSel.innerHTML=j.devices.map(function(d){
+        return '<option value="'+d.device_id+'">'+d.device_id+' · '+d.site+'</option>'; }).join('');
+      load();
+    }catch(e){ devSel.innerHTML='<option value="">— failed to load —</option>'; }
+  }
+  async function load(){
+    var dev=devSel.value; if(!dev) return;
+    var end = live ? Date.now() : (endEl.value? Date.parse(endEl.value+'Z') : Date.now());
+    var span = parseInt(spanEl.value,10)*1000;
+    stat.textContent='loading…';
+    try{
+      var u='/api/mag/frames?device='+encodeURIComponent(dev)+'&start_ms='+(end-span)+
+            '&end_ms='+end+'&threshold='+encodeURIComponent(thrEl.value);
+      var r=await fetch(u,{credentials:'same-origin'});
+      if(!r.ok){ stat.textContent='load failed ('+r.status+')'; return; }
+      data=await r.json(); cursor=null;
+      var fired=(data.bearings||[]).filter(function(b){return b.bearing!=null;}).length;
+      stat.innerHTML='<b>'+data.frames+'</b> frames · <b>'+data.n+'</b> samples @ '+data.rate_hz+
+        ' Hz · <b>'+fired+'</b> above '+thrEl.value+' µT'+
+        (data.dropped_samples?' · <span class="mg-warn">'+data.dropped_samples+' dropped</span>':'')+
+        (data.short_frames?' · <span class="mg-warn">'+data.short_frames+' short frame(s)</span>':'')+
+        ' · bearings are <b>magnetic</b>';
+      compNote.textContent = fired ? 'solid = bearing, dashed = its 180° twin (a dipole gives an axis)'
+                                   : 'nothing above threshold — the field is quiet';
+      redraw();
+    }catch(e){ stat.textContent='load failed'; }
+  }
+
+  liveBtn.onclick=function(){
+    live=!live; liveBtn.classList.toggle('on',live);
+    if(timer){ clearInterval(timer); timer=null; }
+    if(live){ cursor=null; load(); timer=setInterval(load, 5000); }
+  };
+  devSel.onchange=load; endEl.onchange=load; spanEl.onchange=load; thrEl.onchange=load;
+  window.addEventListener('resize', redraw);
+  loadDevices();
+})();
+</script>
+{% endblock %}
