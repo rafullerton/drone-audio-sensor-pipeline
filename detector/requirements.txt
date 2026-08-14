@@ -3,8 +3,8 @@ redis>=5.0
 numpy>=1.26,<2.3
 soundfile>=0.12
 av>=12.0
-# Kilo Lani (spectrogram CNN) + Angels Envy (YAMNet head). TF 2.21 bundles keras
-# 3.14 — the version the Kilo .keras was saved with (older keras can't deserialize
+# Angels Envy (YAMNet head). TF 2.21 bundles keras 3.14 — the version the
+# Angels Envy .keras was saved with (older keras can't deserialize
 # it). CPU-only.
 tensorflow-cpu==2.21.0
 # Angels Envy (primary): YAMNet from TF Hub (baked into the image at build, loaded
@@ -12,8 +12,3 @@ tensorflow-cpu==2.21.0
 # SavedModel under TF 2.21 / Keras 3 (else "No module named 'tf_keras'").
 tensorflow-hub>=0.16
 tf-keras
-# Thrifty (OWA detector, site-routed): ONNX YAMNet + librosa log-mel frontend.
-# Imported lazily — only loaded when a site routes to OWA (DETECTOR_OWA_SITES);
-# a pure-Quad deployment never touches these.
-onnxruntime>=1.17
-librosa>=0.10

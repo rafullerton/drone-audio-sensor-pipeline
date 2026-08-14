@@ -53,29 +53,6 @@ class RedisConfig:
 
 
 @dataclass
-class KiloConfig:
-    """Kilo Lani validator (stage 2). Same spectrogram CNN as the detector's
-    primary; here it confirms AE first-pass candidates. mu/sigma/method/threshold
-    match the deployed Kilo numerics (native per-clip threshold 0.35, mean-over-
-    windows)."""
-
-    model_path: str = field(default_factory=lambda: _env("KILO_MODEL_PATH", "models/Kilo_Lani_v9_APR202026.keras"))
-    # per_clip_mean normalization (default) makes Kilo level-invariant — fixed
-    # mu=-14 was calibrated to Argos-sensor levels and scored ~0 on the hotter
-    # live pipeline audio. With per-clip centering a drone scores well while
-    # ambient stays low. Set KILO_NORM=fixed to restore the original.
-    norm: str = field(default_factory=lambda: _env("KILO_NORM", "per_clip_mean"))  # per_clip_mean|fixed
-    # method=mean + thr=0.55: phone ambient mean-over-windows tops ~0.49 so it's
-    # rejected, while a SUSTAINED drone clears 0.55. method=max over-fired on lone
-    # spurious windows (ambient max reached ~0.94). Terraform pins these too.
-    threshold: float = field(default_factory=lambda: _env_float("KILO_THRESHOLD", 0.55))
-    mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
-    sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
-    method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
-    target_rate: int = field(default_factory=lambda: _env_int("KILO_TARGET_RATE", 8000))
-
-
-@dataclass
 class GanonV4Config:
     """GANON v4 validator (production stage 2). Runs the warm in-process
     GanonDetector from the ganon-v4 package staged at pkg_root; configs/templates/
@@ -117,11 +94,10 @@ class CosmosConfig:
 @dataclass
 class Config:
     redis: RedisConfig = field(default_factory=RedisConfig)
-    # Validator backend: kilo (default, Kilo Lani CNN) | mock. Kilo confirms the
+    # Validator backend: ganon-v4 (default, production) | mock. GANON confirms the
     # AE first pass. The independent-modality template matcher (GANON) is no
     # longer a backend here — it runs as its own standalone Redis service.
-    backend: str = field(default_factory=lambda: _env("BACKEND", "kilo"))
-    kilo: KiloConfig = field(default_factory=KiloConfig)
+    backend: str = field(default_factory=lambda: _env("BACKEND", "ganon-v4"))
     ganon_v4: GanonV4Config = field(default_factory=GanonV4Config)
     # Confidence the mock fallback needs to confirm (no-model local dev).
     mock_confirm_correlation: float = field(default_factory=lambda: _env_float("MOCK_CONFIRM_CORRELATION", 0.5))

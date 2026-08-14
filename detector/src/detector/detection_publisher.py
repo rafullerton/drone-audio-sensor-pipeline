@@ -1,16 +1,17 @@
-"""Direct-to-detections publisher — the OWA (Thrifty) pipeline's output stage.
+"""Direct-to-detections publisher — output stage for a no-validator pipeline.
 
 The quad cascade publishes CANDIDATES (audio + evidence) for the GANON
-validator to confirm. The OWA pipeline has no second-stage validator — Thrifty's
-gate decision IS the detection — so this publishes a confirmed, detections-
+validator to confirm. A direct-publish pipeline has no second-stage validator —
+the gate decision IS the detection — so this publishes a confirmed, detections-
 schema record straight to the ``detections`` stream (same shape the validator
 writes: lightweight, NO audio), where tak_publisher and the admin pick it up
 exactly like a quad confirmation.
 
 Selected with ``DETECTOR_PUBLISH=detections`` (default ``candidates`` keeps the
 quad behavior). Schema notes: ``ganon_*`` keys are kept for detections-schema
-compat (admin/review read them) and carry Thrifty's score;
-``validator=thrifty-direct`` marks the no-validator provenance.
+compat (admin/review read them) and carry the primary model's score;
+``validator=<model_name>-direct`` marks the no-validator provenance (the same
+convention Navi uses with ``navi-direct``).
 """
 
 from __future__ import annotations
@@ -67,7 +68,7 @@ class DirectDetectionPublisher:
             b"ae_peak": repr(peak).encode(),
             b"ae_seconds_over": repr(seconds_over).encode(),
             b"ae_over_count": str(over_count).encode(),
-            b"validator": b"thrifty-direct",
+            b"validator": f"{self._meta.model_name}-direct".encode(),
             b"ganon_correlation": repr(drone_score).encode(),
             b"ganon_detail": b"owa direct (no validator stage)",
             b"confirmed": b"1",

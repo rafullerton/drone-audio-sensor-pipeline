@@ -1,4 +1,4 @@
-"""Publishes AE candidates to the candidates stream for the Kilo validator.
+"""Publishes AE candidates to the candidates stream for the GANON validator.
 
 A candidate carries the AE evidence AND the native audio (FLAC), so the
 validator can re-analyze the original signal rather than trust AE. Volume is

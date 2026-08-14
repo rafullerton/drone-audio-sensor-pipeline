@@ -1,4 +1,4 @@
-"""Validator pipeline: consume candidate -> Kilo validate -> confirm.
+"""Validator pipeline: consume candidate -> GANON validate -> confirm.
 
 The validator is CPU-heavy, so validations run in a bounded thread pool (Semaphore +
 to_thread); excess candidates wait rather than overwhelm the replica. Scale OUT
@@ -87,7 +87,7 @@ class Validator:
         """Publish the live GANON config to Redis so the admin pipeline page can
         show the quad detector's values (issue #175). Reads the GANON detection
         config JSON directly (the de-vendored adapter isn't tracked here), keyed
-        by validator name so Phantom / Specter / Kilo don't clobber each other.
+        by validator name so Phantom / Specter don't clobber each other.
         Best-effort; only the GANON path publishes."""
         import json
         import os
@@ -146,7 +146,7 @@ class Validator:
             async with self._sem:  # bound heavy validator work
                 result = await asyncio.to_thread(self._validator.validate, window, sr)
             # Carry the window anchor alongside GANON's relative start/end_seconds
-            # so it publishes with them (empty extra for Kilo/mock -> untouched).
+            # so it publishes with them (empty extra for mock -> untouched).
             if getattr(result, "extra", None):
                 result.extra["window_start_ms"] = window_start_ms
             did = cand.fields.get(b"detection_id", b"?").decode()[:8]

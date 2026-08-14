@@ -24,9 +24,9 @@ codename is added, renamed, or retired.
 | **GANON** (v4/v6/v6p/v7) | Stage-2 validator engine (spectrogram template-match + RandomForest gate) | `validator/` (`GANON_V4_NAME` default `ganon-v6p`) | **PROD** — persisted `validator` value; `ganon_correlation` is a permanent schema field |
 | **Phantom** | The prod quad validator (GANON v6p) | `VALIDATOR_GANON_V4_NAME=Phantom`, set live | **PROD** — verified 2026-08-11: `validator=Phantom` is the most common persisted value (6,609 in 30 d). The old "code writes ganon-v6p" drift note is resolved |
 | **Specter** | Parallel 16 kHz-only detector/validator branch (comparison, never feeds TAK) | `detector-16k` / `validator-specter` → `detections_specter` | **PROD (admin-only)** — persisted `validator=Specter` off the main `detections` stream |
-| **Kilo Lani** ("kilo") | Spectrogram-CNN validator backend / 8k comparison detector ("Argos sensor" model) | `validator/kilo_validator.py`, `models/Kilo_Lani_v9_*.keras` | **PROD (conditional)** — persists `validator=kilo` if the kilo backend runs. 8k path was **DELETED 2026-07-12** (no `detector-8k` app, no `audio_bursts_8k`) |
+| **Kilo Lani** ("kilo") | FORMER spectrogram-CNN validator backend / 8k comparison detector ("Argos sensor" model). **RETIRED** — 8k app deleted 2026-07-12, code removed 2026-08-13 | historical records only | **RETIRED** — the backend no longer exists, so no new `validator=kilo` can be written; old records keep the label |
 | **Navi** | **Current** OWA/Shahed detector (GANON-family), publishes straight to `detections`, no validator stage. Runs as a middle-tool split with `navi-assembler` (150 s windows) | `detector-owa` on `navi_windows`; `navi/` | **PROD** — persisted `validator=navi-direct` / `model_name=navi` (1,858 in the last 30 d) |
-| **Thrifty** | FORMER OWA detector (ONNX YAMNet). **RETIRED 2026-08-07**, replaced by Navi; `MIRROR_VALIDATORS` narrowed to `{navi-direct}` | residual refs + historical records | **PROD (historical)** — `validator=thrifty-direct` persists on 2,823 records in the last 30 d; do not reuse the label |
+| **Thrifty** | FORMER OWA detector (ONNX YAMNet). **RETIRED 2026-08-07**, replaced by Navi (code removed 2026-08-13); `MIRROR_VALIDATORS` narrowed to `{navi-direct}` | residual refs + historical records | **PROD (historical)** — `validator=thrifty-direct` persists on 2,823 records in the last 30 d; do not reuse the label |
 | **Poe** | FORMER name of Navi during development (renamed before deployment) | residual refs only | internal — verify no `validator=poe` in records |
 
 ## Phone / edge apps
@@ -78,5 +78,4 @@ callsigns, so treat them as read-only legacy, not as live routing.
 |---|---|---|---|
 | **BLANTONS** | Fake simulator phone fleet (`BLANTONS-NNN`) | `tools/simulator/.../fixtures.py` | test-only — bursts carry `origin=sim` (1 h TTL), quarantined by origin |
 | **Buffalo Trace** | (a) real site codeworded COOPER; (b) the simulator's fake distillery location | `tools/simulator/`, `SITE_CODEWORDS` | dual-use — the COOPER site meaning is PROD |
-| **Stagg** | FORMER name of the Thrifty OWA detector (renamed 2026-07-06) | residual refs only | near-dead — verify no `validator=stagg` in old records |
 | **HNL01 / GOV-\<group\>-\<hash\>** | Gov/Honolulu synthetic station ids | `gov_receiver/receiver.py` | **PROD** — persisted `device_id` + TAK callsign |

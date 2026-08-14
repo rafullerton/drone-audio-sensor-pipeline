@@ -1,13 +1,12 @@
-"""Stage-2 validator backends — Kilo Lani (default) and a mock fallback.
+"""Stage-2 validator backends — GANON v4 (default) and a mock fallback.
 
 The validator confirms the detector's (Angels Envy) first-pass candidates. The
-deployed backend is **Kilo Lani** (a spectrogram CNN, 8 kHz); the mock
+deployed backend is **GANON v4** (independent-modality template match + a
+RandomForest TP/FP gate), staged from its own repo into ganon_v4_pkg; the mock
 (autocorrelation harmonicity) lets the cascade run with no model for local dev.
 
-The independent-modality template matcher (GANON) used to be vendored here and
-selected via VALIDATOR_BACKEND=ganon. It now lives in its own repo and runs as a
-standalone Redis-consuming service (built/deployed separately), so it is no
-longer a backend of this process — the validator is Kilo + mock only.
+Kilo Lani (a spectrogram CNN) was retired 2026-08-13 and is no longer a backend
+of this process — the validator is GANON v4 + mock only.
 """
 
 from __future__ import annotations
@@ -25,12 +24,12 @@ log = logging.getLogger("validator.backends")
 @dataclass
 class ValidationResult:
     confirmed: bool
-    correlation: float       # the backend's confidence/score (Kilo drone prob)
+    correlation: float       # the backend's confidence/score
     detail: str = ""
-    validator_name: str = "kilo"
+    validator_name: str = "ganon-v4"
     # Structured payload from the winning candidate (GANON): prob_tp + stage
     # probs, band/time bounds, platform, and the full spectral Features blob.
-    # Empty for backends that don't produce one (Kilo/mock). Persisted to Cosmos
+    # Empty for backends that don't produce one (mock). Persisted to Cosmos
     # as the nested `ganon` object + a few promoted scalars for querying.
     extra: dict = field(default_factory=dict)
 
@@ -59,8 +58,8 @@ class MockValidator:
 
 
 def build_validator(cfg):
-    """Stage-2 validator factory. backend: ganon-v4 (production) | kilo | mock."""
-    backend = getattr(cfg, "backend", "kilo").lower()
+    """Stage-2 validator factory. backend: ganon-v4 (production) | mock."""
+    backend = getattr(cfg, "backend", "ganon-v4").lower()
 
     if backend in ("ganon-v4", "ganon_v4", "ganonv4"):
         try:
@@ -70,15 +69,6 @@ def build_validator(cfg):
                                     name=getattr(g, "name", "ganon-v6"))
         except Exception as e:
             log.warning("GANON v4 validator load failed (%s); falling back to mock", e)
-            return MockValidator(cfg.mock_confirm_correlation)
-
-    if backend == "kilo":
-        try:
-            from .kilo_validator import KiloValidator
-            k = cfg.kilo
-            return KiloValidator(k.model_path, k.threshold, k.mu, k.sigma, k.method, k.target_rate, k.norm)
-        except Exception as e:
-            log.warning("Kilo validator load failed (%s); falling back to mock", e)
             return MockValidator(cfg.mock_confirm_correlation)
 
     return MockValidator(cfg.mock_confirm_correlation)

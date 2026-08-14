@@ -3,7 +3,7 @@
 The detector is the *fast* stage: it scores every burst with the clean Angels
 Envy head and applies the smoothing/suppression gate. When the gate fires it
 publishes a **candidate** (audio + AE evidence) to the candidates stream — it
-does NOT run the validator. Kilo validation is a separate, CPU-heavy service
+does NOT run the validator. Validation is a separate, CPU-heavy service
 (``validator/``) so the slow second opinion never stalls ingestion.
 """
 
@@ -60,7 +60,7 @@ class RedisConfig:
     # through it — hurting distribution across replicas. 50 is a saner middle for
     # the batched inference.
     batch_count: int = field(default_factory=lambda: _env_int("BATCH_COUNT", 50))
-    # AE candidates (audio + evidence) go here for the Kilo validator to pick
+    # AE candidates (audio + evidence) go here for the GANON validator to pick
     # up. Low volume — only bursts that pass the AE gate land here.
     candidates_stream: str = field(default_factory=lambda: _env("CANDIDATES_STREAM", "detection_candidates"))
     # 2000 (was 5000): candidates are TRANSIENT — the validator consumes them in
@@ -68,7 +68,7 @@ class RedisConfig:
     # of the Redis memory that drove the 2026-07-11 eviction; 2000 keeps ~80MB.
     candidates_maxlen: int = field(default_factory=lambda: _env_int("CANDIDATES_MAXLEN", 2000))
     # Output stage. "candidates" (default) = quad cascade: publish candidates
-    # for the GANON validator. "detections" = OWA/Thrifty pipeline: publish a
+    # for the GANON validator. "detections" = direct-publish pipeline (no
     # confirmed detections-schema record DIRECT to `detections` (no validator).
     publish_mode: str = field(default_factory=lambda: _env("PUBLISH", "candidates"))
     detections_stream: str = field(default_factory=lambda: _env("DETECTIONS_STREAM", "detections"))
@@ -117,9 +117,8 @@ class GateConfig:
 
 @dataclass
 class PrimaryConfig:
-    """Primary detector. ``model``: angels-envy (YAMNet head, 16k) or kilo
-    (Kilo Lani spectrogram CNN, 8k). ``mode``: auto (real if TF+model present,
-    else mock) / real / mock."""
+    """Primary detector. ``model``: angels-envy (YAMNet head, 16k). ``mode``:
+    auto (real if TF+model present, else mock) / real / mock."""
 
     model: str = field(default_factory=lambda: _env("PRIMARY_MODEL", "angels-envy"))
     mode: str = field(default_factory=lambda: _env("PRIMARY_MODE", "auto"))
@@ -127,19 +126,6 @@ class PrimaryConfig:
         default_factory=lambda: _env("AE_MODEL_PATH", "models/drone_classifier_binary.keras")
     )
     target_rate: int = field(default_factory=lambda: _env_int("AE_TARGET_RATE", 16000))
-    # Kilo Lani (spectrogram CNN). 8 kHz input; log-power normalized (x-mu)/sigma.
-    kilo_model_path: str = field(
-        default_factory=lambda: _env("KILO_MODEL_PATH", "models/Kilo_Lani_v9_APR202026.keras")
-    )
-    kilo_mu: float = field(default_factory=lambda: _env_float("KILO_SPEC_MU", -14.0))
-    kilo_sigma: float = field(default_factory=lambda: _env_float("KILO_SPEC_SIGMA", 8.5))
-    kilo_method: str = field(default_factory=lambda: _env("KILO_METHOD", "mean"))  # mean|max
-    # Thrifty (OWA/Shahed) — ONNX YAMNet, 256-mel. Selected with PRIMARY_MODEL=thrifty
-    # for the OWA deployment, which also sets SOURCE_STREAM=audio_bursts_owa (its
-    # own ring). Site→ring routing happens at INGEST, not here.
-    thrifty_model_path: str = field(
-        default_factory=lambda: _env("THRIFTY_MODEL_PATH", "models/thrifty_1.4.3.40.onnx")
-    )
 
 
 @dataclass
