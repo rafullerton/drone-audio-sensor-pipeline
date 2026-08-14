@@ -1033,7 +1033,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     from .repos.site_registry import SiteRegistryRepo
     site_registry = SiteRegistryRepo(cfg)
     from .repos.flyby_audio import FlybyAudioRepo
-    from .repos.mag import NOISE_FLOOR_UT, MagRepo, anomaly_bearing
+    from .repos.mag import NOISE_FLOOR_UT, MagRepo, anomaly_bearing, frame_health
     flyby_audio = FlybyAudioRepo(cfg)
     mag = MagRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
@@ -2937,6 +2937,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             start_ms = end_ms - 60_000
         mans = await mag.frames(device, start_ms, end_ms)
         xs, ys, zs, t0, rate, dropped, short = [], [], [], None, 50.0, 0, 0
+        scale = 0.01
         for m in mans:
             got = await mag.read_frame(m)
             if got is None:
@@ -2945,20 +2946,30 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if t0 is None:
                 t0 = int(m.get("captured_ms") or 0)
                 rate = float(m.get("sample_rate") or 50.0)
+                scale = float(m.get("scale") or 0.01)
             xs += [round(v, 3) for v in X]
             ys += [round(v, 3) for v in Y]
             zs += [round(v, 3) for v in Z]
             dropped += int(m.get("dropped_samples") or 0)
             if len(X) < int(m.get("samples") or 0):
                 short += 1
+        # Judge the sensor BEFORE reducing it to a bearing. A railed sensor is
+        # constant, so the bearing maths would run cleanly and report a quiet
+        # field — the reassuring answer, and the wrong one. The samples are still
+        # returned either way: the operator should SEE the rail, not just be told.
+        health = frame_health(xs, ys, zs, scale=scale) if xs else {
+            "ok": True, "reason": None, "detail": "", "railed_fraction": 0.0,
+            "flat_axes": []}
         rows = anomaly_bearing(xs, ys, zs, rate_hz=rate, baseline_s=baseline_s,
-                               threshold_ut=threshold) if xs else []
+                               threshold_ut=threshold, health=health,
+                               scale=scale) if xs else []
         return JSONResponse({
             "device": device, "site": site, "t0_ms": t0, "rate_hz": rate,
             "n": len(xs), "x": xs, "y": ys, "z": zs,
             "bearings": rows, "frames": len(mans),
             "dropped_samples": dropped, "short_frames": short,
             "threshold": threshold, "baseline_s": baseline_s,
+            "health": health,
             # Everything here is MAGNETIC north — no declination model, and a
             # wrong correction is worse than a labelled raw bearing.
             "north": "magnetic",

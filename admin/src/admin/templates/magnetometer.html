@@ -22,6 +22,12 @@
   .mg-kv{font-size:12px;color:var(--muted)}
   .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
   .mg-warn{color:var(--yellow)}
+  /* Broken has to outrank every other state on the page: the failure it reports
+     is one that otherwise renders as a calm, healthy-looking trace. */
+  #mg-broken{display:none;margin-top:10px;padding:10px 13px;border-radius:8px;
+    background:#3b1113;border:1px solid #c62828;color:#ffd9d9;font-size:13px;line-height:1.6}
+  #mg-broken.on{display:block}
+  #mg-broken b{color:#ff6b6b;letter-spacing:.5px}
 </style>
 {% endblock %}
 {% block content %}
@@ -46,6 +52,7 @@
     <div><button type="button" id="mg-live">● Live</button></div>
   </div>
   <div class="mg-kv" id="mg-stat" style="margin-top:8px">—</div>
+  <div id="mg-broken"></div>
 </section>
 
 <div class="mg-grid">
@@ -76,7 +83,8 @@ var MC = {{ map_cfg | tojson }};
       liveBtn=document.getElementById('mg-live'), stat=document.getElementById('mg-stat'),
       wave=document.getElementById('mg-wave'), comp=document.getElementById('mg-compass'),
       waveNote=document.getElementById('mg-wave-note'), compNote=document.getElementById('mg-compass-note'),
-      mapNote=document.getElementById('mg-map-note');
+      mapNote=document.getElementById('mg-map-note'), brokenEl=document.getElementById('mg-broken');
+  function broken(){ return data && data.health && data.health.ok===false ? data.health : null; }
   var data=null, cursor=null, live=false, timer=null, map=null, sensorMk=null, rayLayer=null;
   var AX={x:'#f9a825', y:'#22d3ee', z:'#a78bfa'}, BEAR='#ff2e63';
 
@@ -141,6 +149,12 @@ var MC = {{ map_cfg | tojson }};
     for(var d=0; d<360; d+=15){ var a=(d-90)*Math.PI/180, r0=R-(d%90?4:8);
       g.strokeStyle='#2a3540'; g.beginPath();
       g.moveTo(cx+Math.cos(a)*r0, cy+Math.sin(a)*r0); g.lineTo(cx+Math.cos(a)*R, cy+Math.sin(a)*R); g.stroke(); }
+    // "no anomaly" would be a claim about the WORLD. With a broken sensor we have
+    // no such claim to make — say what is actually true, that there is no reading.
+    if(broken()){ g.fillStyle='#ff6b6b'; g.font='600 13px system-ui';
+      g.fillText('SENSOR BROKEN', cx, cy-2);
+      g.fillStyle='#8b96b8'; g.font='11px system-ui';
+      g.fillText('no bearing computed', cx, cy+15); g.textAlign='left'; return; }
     var b = curBearing();
     if(b==null){ g.fillStyle='#8b96b8'; g.font='12px system-ui';
       g.fillText('no anomaly', cx, cy+4); g.textAlign='left'; return; }
@@ -225,8 +239,12 @@ var MC = {{ map_cfg | tojson }};
     cursor=Math.round(frac*(data.n-1));
     var b=data.bearings[cursor];
     var t=data.t0_ms? new Date(data.t0_ms+cursor/data.rate_hz*1000).toISOString().replace('T',' ').slice(0,23)+'Z' : '';
+    // Sample values still shown for a broken sensor — reading the rail off the
+    // trace is how an operator confirms the diagnosis for themselves.
+    var suffix = broken() ? ' · <span style="color:#ff6b6b">sensor broken — no bearing</span>'
+               : (b&&b.bearing!=null ? (' · bearing '+b.bearing.toFixed(0)+'°') : ' · no anomaly');
     waveNote.innerHTML='t '+t+' · X '+data.x[cursor].toFixed(2)+' Y '+data.y[cursor].toFixed(2)+
-      ' Z '+data.z[cursor].toFixed(2)+' µT'+(b&&b.bearing!=null?(' · bearing '+b.bearing.toFixed(0)+'°'):' · no anomaly');
+      ' Z '+data.z[cursor].toFixed(2)+' µT'+suffix;
     redraw();
   }
   var dragging=false;
@@ -261,13 +279,26 @@ var MC = {{ map_cfg | tojson }};
       var r=await fetch(u,{credentials:'same-origin'});
       if(!r.ok){ stat.textContent='load failed ('+r.status+')'; return; }
       data=await r.json(); cursor=null;
+      var bad=broken();
       var fired=(data.bearings||[]).filter(function(b){return b.bearing!=null;}).length;
       stat.innerHTML='<b>'+data.frames+'</b> frames · <b>'+data.n+'</b> samples @ '+data.rate_hz+
-        ' Hz · <b>'+fired+'</b> above '+thrEl.value+' µT'+
+        ' Hz · '+(bad ? '<span style="color:#ff6b6b"><b>sensor broken</b> — no bearings computed</span>'
+                      : '<b>'+fired+'</b> above '+thrEl.value+' µT')+
         (data.dropped_samples?' · <span class="mg-warn">'+data.dropped_samples+' dropped</span>':'')+
         (data.short_frames?' · <span class="mg-warn">'+data.short_frames+' short frame(s)</span>':'')+
         ' · bearings are <b>magnetic</b>';
-      compNote.textContent = fired ? 'solid = bearing, dashed = its 180° twin (a dipole gives an axis)'
+      if(bad){
+        brokenEl.className='on';
+        brokenEl.innerHTML='<b>SENSOR BROKEN — '+(bad.reason||'').toUpperCase()+'</b><br>'+
+          bad.detail+'.<br>The samples below are shown as stored so the fault is '+
+          'visible, but they are <b>not a field measurement</b> and no bearing has '+
+          'been computed from them. The device reports itself healthy '+
+          '(<code>dropped_samples 0</code>, <code>observed_hz 50</code>), so this is '+
+          'a hardware fault to send back — nothing downstream can correct it.';
+      } else { brokenEl.className=''; brokenEl.innerHTML=''; }
+      // Only claim the field is quiet when we actually measured one.
+      compNote.textContent = bad ? 'no bearing — the sensor is not reporting a field'
+                           : fired ? 'solid = bearing, dashed = its 180° twin (a dipole gives an axis)'
                                    : 'nothing above threshold — the field is quiet';
       redraw();
     }catch(e){ stat.textContent='load failed'; }

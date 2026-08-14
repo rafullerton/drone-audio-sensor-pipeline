@@ -19,7 +19,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from admin.repos.mag import NOISE_FLOOR_UT, anomaly_bearing, decode_frame
+from admin.repos.mag import (NOISE_FLOOR_UT, anomaly_bearing, decode_frame,
+                             frame_health)
 
 
 def _planar_i16(x, y, z):
@@ -142,17 +143,27 @@ def test_every_bearing_carries_its_opposite_end():
 
 def test_bearing_is_measured_from_the_fields_own_north():
     """Nothing reports a device heading, so north comes from the baseline field
-    itself — an anomaly ALONG the baseline reads ~0°, across it ~90°/270°."""
+    itself — an anomaly ALONG the baseline reads ~0°, across it ~90°/270°.
+
+    The axes carry the sensor's own noise. They were dead flat when this test was
+    written, which `frame_health` now (correctly) calls a stuck sensor: at
+    0.01 µT/LSB the noise floor is ~30 LSB, so a live axis cannot hold a constant.
+    The noise is what makes the fixture a magnetometer rather than a constant, and
+    the geometry under test is unchanged.
+    """
     n = 600
+    rng = np.random.default_rng(7)
     bx, by = 20.0, 0.0                       # baseline points along +X = 'north'
-    X, Y = np.full(n, bx), np.full(n, by)
-    Z = np.full(n, 30.0)
+    X = np.full(n, bx) + rng.normal(0, 0.25, n)
+    Y = np.full(n, by) + rng.normal(0, 0.25, n)
+    Z = np.full(n, 30.0) + rng.normal(0, 0.25, n)
     X[300:360] += 8.0                        # anomaly along north
     rows = anomaly_bearing(X, Y, Z, rate_hz=50, baseline_s=4.0)
     b = [r for r in rows if r["bearing"] is not None][10]
     assert min(b["bearing"], 360 - b["bearing"]) < 5.0
 
-    X2, Y2 = np.full(n, bx), np.full(n, by)
+    X2 = np.full(n, bx) + rng.normal(0, 0.25, n)
+    Y2 = np.full(n, by) + rng.normal(0, 0.25, n)
     Y2[300:360] += 8.0                       # anomaly across it
     rows2 = anomaly_bearing(X2, Y2, Z, rate_hz=50, baseline_s=4.0)
     b2 = [r for r in rows2 if r["bearing"] is not None][10]
@@ -170,3 +181,90 @@ def test_a_higher_threshold_suppresses_a_weak_event():
 
 def test_empty_input_is_not_an_error():
     assert anomaly_bearing([], [], []) == []
+
+
+# --- broken sensors ------------------------------------------------------------
+#
+# EP0EA (monitor BENCH-045) went dead on 2026-08-14 in the way that reads BEST:
+# every sample on all three axes pinned at the int16 rail. Constant samples mean a
+# zero residual, so the bearing maths runs cleanly and reports a quiet field. These
+# tests pin the distinction the page depends on — a broken sensor and a calm one
+# must never render the same.
+
+RAIL_HI, RAIL_LO = 32767 * 0.01, -32768 * 0.01
+
+
+def _railed(n=600):
+    """EP0EA exactly as it appears in the archive: x/y at the low rail, z at the
+    high rail, zero variance."""
+    return (np.full(n, RAIL_LO), np.full(n, RAIL_LO), np.full(n, RAIL_HI))
+
+
+def test_a_healthy_sensor_is_not_flagged():
+    assert frame_health(*_quiet())["ok"] is True
+
+
+def test_the_railed_sensor_is_flagged_broken():
+    h = frame_health(*_railed())
+    assert h["ok"] is False
+    assert h["reason"] == "railed"
+    assert h["railed_fraction"] == 1.0
+    assert set(h["flat_axes"]) == {"x", "y", "z"}
+
+
+def test_railed_data_decodes_to_the_rail_magnitude_not_a_field():
+    """567.6 µT looks like a strong field until you notice it is exactly
+    sqrt(3)*327.67 — the magnitude you get when all three axes are pinned."""
+    X, Y, Z = _railed()
+    b = float(np.sqrt(X[0] ** 2 + Y[0] ** 2 + Z[0] ** 2))
+    assert abs(b - math.sqrt(3) * 327.67) < 0.1
+    assert b > 65.0                                    # outside Earth's range
+
+
+def test_the_railed_sensor_gets_NO_bearings_rather_than_quiet_ones():
+    """THE REGRESSION THIS FILE EXISTS FOR. Before the health check this returned
+    600 rows of bearing=None, which the page rendered as 'the field is quiet'."""
+    rows = anomaly_bearing(*_railed(), rate_hz=50, baseline_s=4.0)
+    assert rows == []
+
+
+def test_a_quiet_sensor_still_returns_rows_so_the_two_are_distinguishable():
+    """The other half of the contract: quiet must NOT look broken. Same empty
+    bearing set, but rows are present — that is what separates the two states."""
+    rows = anomaly_bearing(*_quiet(), rate_hz=50, baseline_s=4.0)
+    assert len(rows) == 600
+    assert all(r["bearing"] is None for r in rows)
+
+
+def test_a_stuck_axis_that_is_not_at_the_rail_is_still_broken():
+    """A frozen driver holds a plausible mid-scale value. Zero variance is the
+    tell: at 0.01 µT/LSB the noise floor is ~30x the LSB, so a live sensor cannot
+    hold a constant across a full second."""
+    X, Y, Z = _quiet()
+    Y[:] = -40.0
+    h = frame_health(X, Y, Z)
+    assert h["ok"] is False and h["reason"] == "flatlined" and h["flat_axes"] == ["y"]
+
+
+def test_a_briefly_clipped_transient_is_kept_not_condemned():
+    """A real ferrous mass CAN drive an axis into the rail for a few samples. That
+    is data with a clipped peak, not a dead part — it must still produce bearings."""
+    X, Y, Z = _quiet()
+    X[300:302] = RAIL_HI                     # 2/600 = 0.3%, under the 1% bar
+    h = frame_health(X, Y, Z)
+    assert h["ok"] is True
+    assert anomaly_bearing(X, Y, Z, rate_hz=50, baseline_s=4.0) != []
+
+
+def test_health_is_computed_even_when_the_caller_forgets_to_pass_it():
+    """No caller can skip the check by omitting the argument."""
+    assert anomaly_bearing(*_railed(), rate_hz=50) == []
+
+
+def test_a_window_too_short_to_judge_is_not_condemned():
+    """A flat run of a few samples proves nothing; don't cry broken on it."""
+    assert frame_health(np.full(10, 20.0), np.full(10, -40.0), np.full(10, 30.0))["ok"] is True
+
+
+def test_empty_input_is_healthy_not_broken():
+    assert frame_health([], [], [])["ok"] is True

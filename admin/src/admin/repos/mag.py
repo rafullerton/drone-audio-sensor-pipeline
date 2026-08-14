@@ -111,9 +111,100 @@ def decode_frame(body: bytes, manifest: dict):
 # at 0.3 µT every single sample "detects", which is worse than showing nothing.
 NOISE_FLOOR_UT = 1.5
 
+# A dead magnetometer is INVISIBLE to every other signal we have.
+#
+# EP0EA (monitor BENCH-045) emits frames whose every sample on all three axes sits
+# pinned at the int16 rail — x -32768, y -32768, z +32767, zero variance. The
+# device does not know: its SoH says `dropped_samples: 0, observed_hz: 50`, the
+# manifest verifies, the FLAC decodes, the frame count is right. Nothing upstream
+# is in a position to catch it.
+#
+# It is also the failure mode that reads WELL. Constant samples mean the rolling
+# baseline equals the signal, so the residual is exactly zero, so every bearing
+# falls under threshold and the page reports "nothing above threshold — the field
+# is quiet". A dead sensor renders identically to a calm one, and the calm reading
+# is the reassuring one. Hence detection here, at the only layer that sees the
+# samples.
+#
+# Deliberately NOT a device allowlist. The next sensor to fail this way should be
+# caught for free, and a hardcoded id would quietly stop being true the moment
+# EP0EA is swapped out.
+_I16_MAX, _I16_MIN = 32767, -32768
+
+# Fraction of railed samples that means "broken" rather than "clipped a transient".
+# A genuinely strong nearby mass CAN drive an axis into the rail for a few samples,
+# and that is real data with a clipped peak. Sustained railing is not a field.
+RAIL_FRACTION_BROKEN = 0.01
+
+# Below this a window is too short to judge: a flat run of a few samples proves
+# nothing, whereas at 0.01 µT/LSB (~30x finer than the 0.3 µT noise floor) a real
+# sensor cannot hold a constant across a full second.
+_MIN_SAMPLES_TO_JUDGE = 50
+
+
+def frame_health(X, Y, Z, *, scale: float = 0.01) -> dict:
+    """Is this window a real field measurement, or a broken sensor?
+
+    Returns ``{ok, reason, detail, railed_fraction, flat_axes}``. `ok` False means
+    the samples are not a field and MUST NOT be reduced to a bearing — see
+    `anomaly_bearing`, which refuses them.
+
+    Two checks, both on the decoded window:
+
+    * **railed** — samples at the int16 extremes. Checked in µT against the rail
+      implied by `scale` rather than on raw counts, because by here the counts are
+      already scaled and re-deriving them would just reintroduce the scale bug this
+      is meant to catch. EP0EA is 100% railed on all three axes, which decodes to
+      |B| = sqrt(3) * 327.67 = 567.6 µT — a number that looks like a plausible-ish
+      strong field until you notice it is exactly the rail magnitude.
+    * **flatlined** — an axis with zero peak-to-peak. A stuck value that is NOT at
+      the rail (a frozen driver, a held buffer) produces no variance either, and
+      is just as dead, but would pass a rail-only test.
+
+    Both are reported per axis so a single failed axis is distinguishable from a
+    wholly dead part.
+    """
+    import numpy as np
+
+    A = [np.asarray(v, float) for v in (X, Y, Z)]
+    n = min((len(a) for a in A), default=0)
+    if n == 0:
+        return {"ok": True, "reason": None, "detail": "", "railed_fraction": 0.0,
+                "flat_axes": []}
+    A = [a[:n] for a in A]
+    sc = abs(float(scale)) or 0.01
+    rail_hi, rail_lo = _I16_MAX * sc, _I16_MIN * sc
+    tol = sc / 2.0                      # within half an LSB of the rail
+
+    names = ("x", "y", "z")
+    railed = {k: float(np.mean((a >= rail_hi - tol) | (a <= rail_lo + tol)))
+              for k, a in zip(names, A)}
+    worst = max(railed.values())
+    bad_rail = [k for k, f in railed.items() if f >= RAIL_FRACTION_BROKEN]
+    if bad_rail:
+        return {
+            "ok": False, "reason": "railed",
+            "detail": (f"{'/'.join(bad_rail)} pinned at the int16 rail "
+                       f"({worst * 100:.0f}% of samples) — the sensor is not "
+                       f"reporting a field"),
+            "railed_fraction": round(worst, 4), "flat_axes": bad_rail}
+
+    if n >= _MIN_SAMPLES_TO_JUDGE:
+        flat = [k for k, a in zip(names, A) if float(np.ptp(a)) == 0.0]
+        if flat:
+            return {
+                "ok": False, "reason": "flatlined",
+                "detail": (f"{'/'.join(flat)} held a constant across {n} samples — "
+                           f"a live sensor cannot, its own noise is ~30x the LSB"),
+                "railed_fraction": round(worst, 4), "flat_axes": flat}
+
+    return {"ok": True, "reason": None, "detail": "",
+            "railed_fraction": round(worst, 4), "flat_axes": []}
+
 
 def anomaly_bearing(X, Y, Z, *, baseline_s: float = 10.0, rate_hz: float = 50.0,
-                    threshold_ut: float = NOISE_FLOOR_UT) -> list[dict]:
+                    threshold_ut: float = NOISE_FLOOR_UT, health: dict | None = None,
+                    scale: float = 0.01) -> list[dict]:
     """Per-sample bearing to a magnetic anomaly, in degrees from magnetic north.
 
     A passing ferrous mass perturbs the field. Subtracting a slow baseline leaves
@@ -141,6 +232,14 @@ def anomaly_bearing(X, Y, Z, *, baseline_s: float = 10.0, rate_hz: float = 50.0,
     ambiguous}``, with `bearing` None while the residual is under `threshold_ut`
     — below that the direction is noise, and drawing it would be inventing a
     detection.
+
+    A BROKEN SENSOR GETS NO BEARINGS AT ALL — the empty list, not a list of None.
+    Pass `health` to reuse an already-computed verdict; otherwise it is computed
+    here, so no caller can skip the check by forgetting it. This matters because
+    broken data does not fail loudly: railed samples are CONSTANT, so the residual
+    is exactly zero and the maths below runs happily to "quiet field". Refusing is
+    the honest answer, and it means the expensive rolling median is skipped for
+    data that could never produce a bearing anyway.
     """
     import numpy as np
 
@@ -149,6 +248,11 @@ def anomaly_bearing(X, Y, Z, *, baseline_s: float = 10.0, rate_hz: float = 50.0,
     if n == 0:
         return []
     X, Y, Z = X[:n], Y[:n], Z[:n]
+
+    if health is None:
+        health = frame_health(X, Y, Z, scale=scale)
+    if not health.get("ok", True):
+        return []
 
     # Baseline = rolling median. Median, not mean, so a strong transient does not
     # drag the very reference it is being measured against.
