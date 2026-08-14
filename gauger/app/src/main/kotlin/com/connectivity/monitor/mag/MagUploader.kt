@@ -73,10 +73,18 @@ class MagUploader(private val context: Context) {
             .put("captured_ms", f.capturedMs)
             .put("sample_rate", f.rateHz)
             .put("duration_ms", f.durationMs)
-            .put("samples", f.samples)
-            .put("channels", 3)          // x,y,z interleaved
+            .put("samples", f.samples)   // PER AXIS; total int16 values = samples * 3
+            .put("channels", 3)
             .put("scale", 0.01)          // uT per LSB
             .put("codec", f.codec)
+            // How the axes sit in the decoded sample sequence:
+            //   "planar"      -> all X, then all Y, then all Z   (mag-i16-flac)
+            //   "interleaved" -> x,y,z,x,y,z...                  (mag-i16-gz)
+            .put("layout", if (f.codec == MagCollector.CODEC_FLAC) "planar" else "interleaved")
+            // The rate in the FLAC header, when an encoder refused the true rate.
+            // `sample_rate` above is authoritative; this is here so a decode that
+            // reads the header can be reconciled instead of looking wrong.
+            .apply { if (f.declaredRate != f.rateHz) put("declared_rate", f.declaredRate) }
             // Capture health travels WITH the data, so a frame is self-describing
             // even after it is archived away from the SoH timeline.
             .put("observed_hz", (Math.round(f.observedHz * 10.0) / 10.0))

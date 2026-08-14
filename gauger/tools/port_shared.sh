@@ -29,6 +29,10 @@ FILES=(
   identity/ConfigPoller.kt
   net/TlsClients.kt
   time/TimeSync.kt
+  # GG 1.23: Gauger now has INTEGER TIME-SERIES data (50 Hz magnetometer) to
+  # compress, so it takes Bonded's proven MediaCodec FLAC encoder after all. It is
+  # still true that Gauger never touches AUDIO — this encodes magnetometer counts.
+  stream/FlacEncoder.kt
   location/LocationProvider.kt
   config/AppConfig.kt
   config/ProvisioningPayload.kt
