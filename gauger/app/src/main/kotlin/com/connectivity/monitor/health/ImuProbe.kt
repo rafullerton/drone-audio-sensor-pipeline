@@ -48,7 +48,8 @@ import kotlin.math.sqrt
  *     BETWEEN heartbeats — the one-shot sample alone would never see it.
  *
  * Every read is wrapped so a missing or misbehaving sensor degrades to a status
- * string instead of taking the monitor down — same contract as [GaugerHealth].
+ * string instead of taking the reporter down — same contract as the rest of the
+ * health package.
  */
 class ImuProbe(private val context: Context) {
 

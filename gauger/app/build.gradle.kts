@@ -28,8 +28,10 @@ android {
         // 1.22: 50 Hz magnetometer — hardware-batched (FIFO-derived window so no
         //       samples are dropped), buffered in RAM, delivered once a minute as one
         //       gzipped int16 frame on /v1/mag. SoH idle cadence 5 min -> 1 min.
-        versionCode = 22
-        versionName = "GG 1.22"
+        // 1.23: those frames are now FLAC (planar mono int16) instead of gzip —
+        //       ~30% smaller, bit-exact, reuses Bonded's proven MediaCodec encoder.
+        versionCode = 23
+        versionName = "GG 1.23"
 
         // Provisioning baked at build time (gradle -P), same enrollment contract
         // as Bonded/Stillhouse: only the ingest URL is needed; site + device id

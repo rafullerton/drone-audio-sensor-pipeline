@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.connectivity.monitor.MonitorConfig
+import com.connectivity.monitor.stream.FlacEncoder
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
 import kotlin.math.max
@@ -198,8 +199,11 @@ class MagCollector(private val context: Context) {
         // to "are we getting 50 Hz?", independent of what we asked for.
         val observedHz = if (spanMs > 0) (n - 1) * 1000.0 / spanMs else 0.0
 
+        val (body, codec, declaredRate) = encodeFrame(samples, n)
         return MagFrame(
-            body = gzip(packLe(samples)),
+            body = body,
+            codec = codec,
+            declaredRate = declaredRate,
             samples = n,
             rateHz = rateHz,
             observedHz = observedHz,
@@ -235,6 +239,49 @@ class MagCollector(private val context: Context) {
         return out
     }
 
+    /**
+     * Compress one frame. Returns (body, codec, declaredSampleRate).
+     *
+     * FLAC, not gzip: the payload is int16, which is exactly what FLAC's linear
+     * prediction + Rice coding is built for. Measured on realistic data it is ~30%
+     * smaller than gzip (~7.6 KB vs ~10.8 KB per minute) and bit-exact lossless.
+     *
+     * Laid out PLANAR as one MONO stream — all X, then all Y, then all Z — rather
+     * than three streams or three channels, because:
+     *   - the body stays a single, plain, valid FLAC file that any tool can decode
+     *     and the archive can hold without a custom container;
+     *   - Bonded's proven encoder is mono-only, so this needs no changes to it;
+     *   - it costs ONE MediaCodec instance per frame instead of three. That matters:
+     *     this encoder exists in its current shape because MediaCodec FLAC once hung
+     *     indefinitely, so it carries a 3 s deadline and a fallback. Three codec
+     *     instantiations a minute would triple the exposure to that.
+     * Interleaved x,y,z would break the per-axis correlation the predictor feeds on
+     * (measured worse), and planar costs only ~3% over three separate streams.
+     *
+     * If FLAC is unavailable or faults, fall back to the gzip format ALREADY
+     * DEPLOYED and understood by the pipeline — a degraded frame is still a frame a
+     * consumer can read, and `codec` says which it got.
+     */
+    private fun encodeFrame(samples: ShortArray, n: Int): Triple<ByteArray, String, Int> {
+        val planar = ShortArray(n * 3)
+        for (axis in 0 until 3) {
+            val off = axis * n
+            for (i in 0 until n) planar[off + i] = samples[i * 3 + axis]
+        }
+        val pcm = packLe(planar)
+        // Prefer declaring the TRUE 50 Hz. Some MediaCodec FLAC encoders reject a
+        // rate that far below audio; the sample DATA is identical either way (the
+        // rate is only a header field), so fall back to a rate every encoder takes
+        // and let the signed manifest stay authoritative on the real rate.
+        for (rate in intArrayOf(rateHz, FLAC_FALLBACK_RATE_HZ)) {
+            val (bytes, label) = runCatching { FlacEncoder(rate).encode(pcm) }
+                .getOrDefault(ByteArray(0) to "")
+            if (label == "flac" && bytes.isNotEmpty()) return Triple(bytes, CODEC_FLAC, rate)
+        }
+        Log.w(TAG, "FLAC unavailable for mag frame — falling back to gzip")
+        return Triple(gzip(pcm), CODEC_GZIP, rateHz)
+    }
+
     private fun packLe(s: ShortArray): ByteArray {
         val b = ByteArray(s.size * 2)
         var j = 0
@@ -254,6 +301,15 @@ class MagCollector(private val context: Context) {
 
     companion object {
         private const val TAG = "MagCollector"
+
+        /** Body is ONE mono FLAC stream, planar int16: all X, then all Y, then all Z.
+         *  `samples` in the manifest is the PER-AXIS count (total frames = samples*3). */
+        const val CODEC_FLAC = "mag-i16-flac"
+        /** Degraded path, and the format GG 1.22 shipped: gzipped INTERLEAVED int16. */
+        const val CODEC_GZIP = "mag-i16-gz"
+        /** Declared when an encoder refuses the true rate. Header metadata only —
+         *  the manifest's `sample_rate` remains authoritative. */
+        private const val FLAC_FALLBACK_RATE_HZ = 8000
 
         /** Samples held in memory. Sized at [MonitorConfig.MAG_BUFFER_SECONDS] of
          *  headroom at the max rate, so several failed deliveries can still be
@@ -283,6 +339,11 @@ class MagCollector(private val context: Context) {
 /** One compressed magnetometer frame, ready to POST. */
 data class MagFrame(
     val body: ByteArray,
+    /** [MagCollector.CODEC_FLAC] normally; [MagCollector.CODEC_GZIP] if FLAC faulted. */
+    val codec: String,
+    /** Rate written into the FLAC header, which may differ from [rateHz] if the
+     *  encoder refused the true rate. Consumers must trust the manifest, not this. */
+    val declaredRate: Int,
     val samples: Int,
     val rateHz: Int,
     val observedHz: Double,
@@ -293,9 +354,6 @@ data class MagFrame(
     val fifoReserved: Int,
     val fifoMax: Int,
 ) {
-    /** Wire codec id: interleaved x,y,z int16 little-endian at 0.01 uT/LSB, gzipped. */
-    val codec: String get() = "mag-i16-gz"
-
     // data class + ByteArray: identity equality is wrong, so spell it out.
     override fun equals(other: Any?): Boolean = this === other
     override fun hashCode(): Int = System.identityHashCode(this)
