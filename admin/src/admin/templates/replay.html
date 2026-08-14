@@ -47,6 +47,7 @@
     {% if not devices %}<p class="hint">No stations with archived audio are visible to you yet.</p>{% endif %}
 
     <div id="replay-status" class="replay-status" style="display:none;"></div>
+    <div id="rp-lb"><img alt=""><div class="cap"></div></div>
     <div id="replay-results" class="replay-dets" style="display:none;"></div>
     <style>
       .replay-dets .det{border:1px solid var(--line,#2a3352);border-radius:6px;margin:4px 0;padding:4px 10px;background:var(--panel,#131a2e)}
@@ -59,12 +60,44 @@
       .rp-dets-h{font-weight:700;font-size:12.5px;margin:10px 0 4px}
       .logtail-wrap{margin-top:10px}
       .logtail-wrap summary{cursor:pointer;color:var(--dim,#8b96b8);font-size:11.5px}
+      /* Spectrograms GANON renders per detection. Thumbnails by default — a run can
+         produce dozens and they are ~2100x1500 each, so full size would be unusable. */
+      .rp-shots{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 2px}
+      .rp-shots figure{margin:0;width:150px;cursor:zoom-in}
+      .rp-shots img{width:150px;height:104px;object-fit:cover;border-radius:4px;
+        border:1px solid var(--line,#2a3352);background:#0d1117;display:block}
+      .rp-shots figcaption{font-size:9.5px;color:var(--dim,#8b96b8);line-height:1.3;
+        margin-top:2px;word-break:break-all}
+      #rp-lb{position:fixed;inset:0;z-index:90;display:none;align-items:center;
+        justify-content:center;background:rgba(4,7,11,.92);cursor:zoom-out;padding:20px}
+      #rp-lb.on{display:flex}
+      #rp-lb img{max-width:96vw;max-height:88vh;object-fit:contain;border-radius:6px}
+      #rp-lb .cap{position:absolute;bottom:10px;left:0;right:0;text-align:center;
+        color:#9fb0bd;font-size:11.5px;word-break:break-all;padding:0 12px}
     </style>
     {% endif %}
 </section>
 
 <script>
 (function () {
+  // Lightbox for the spectrograms. Delegated, so it keeps working as the gallery
+  // is re-rendered on every poll.
+  var lb = document.getElementById('rp-lb');
+  if (lb) {
+    document.addEventListener('click', function (e) {
+      var fig = e.target.closest && e.target.closest('.rp-shots figure');
+      if (fig) {
+        lb.querySelector('img').src = fig.getAttribute('data-full');
+        lb.querySelector('.cap').textContent = fig.getAttribute('data-name');
+        lb.classList.add('on');
+        return;
+      }
+      if (e.target === lb || lb.contains(e.target)) lb.classList.remove('on');
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') lb.classList.remove('on');
+    });
+  }
   var form = document.getElementById('replay-form');
   if (!form) return;
   var statusEl = document.getElementById('replay-status');
@@ -129,6 +162,22 @@
       results.innerHTML = '';
     } else {
       results.innerHTML = '<p class="hint">Scanning the window — detections appear here as GANON finds them…</p>';
+    }
+    // GANON's local_white engine (Navi) renders a spectrogram per detection. They
+    // are kept off the run's temp dir and served per job; shown small because a run
+    // can produce dozens, click to enlarge.
+    if (job.images && job.images.length) {
+      var shots = job.images.map(function (n) {
+        var u = '/replay/png/' + encodeURIComponent(job.id) + '/' + encodeURIComponent(n);
+        return '<figure data-full="' + u + '" data-name="' + esc(n) + '">' +
+               '<img loading="lazy" src="' + u + '" alt="' + esc(n) + '">' +
+               '<figcaption>' + esc(n.replace(/\.png$/, '')) + '</figcaption></figure>';
+      }).join('');
+      results.innerHTML += '<div class="rp-dets-h">' + job.images.length + ' spectrogram' +
+        (job.images.length === 1 ? '' : 's') +
+        (job.images_dropped ? ' <span class="hint">(' + job.images_dropped +
+          ' more not kept — per-job cap)</span>' : '') +
+        '</div><div class="rp-shots">' + shots + '</div>';
     }
     results.style.display = 'block';
     // ---- container run log: secondary, collapsed ----
