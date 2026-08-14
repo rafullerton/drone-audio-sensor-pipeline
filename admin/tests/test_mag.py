@@ -170,3 +170,94 @@ def test_a_higher_threshold_suppresses_a_weak_event():
 
 def test_empty_input_is_not_an_error():
     assert anomaly_bearing([], [], []) == []
+
+
+# --- sensor heading -------------------------------------------------------------
+# "If you find 60 seconds of stable data, use it to calculate a heading."
+#
+# ⚠ The heading does NOT rotate the anomaly bearing. `anomaly_bearing` already
+# measures FROM the baseline field direction, so it is already north-referenced;
+# turning it by the heading as well would double-count and put every ray wrong.
+# What the heading does fix is the rotation SENSE: the signed angle is computed in
+# the body XY plane, so a face-down sensor mirrors east for west.
+
+from admin.repos.mag import HEADING_WINDOW_S, sensor_heading  # noqa: E402
+
+
+def _field(heading_deg, n, *, incl_deg=45.0, noise=0.2, seed=1, total=50.0):
+    """A level sensor whose +Y axis points `heading_deg` from magnetic north."""
+    rng = np.random.default_rng(seed)
+    h = math.radians(heading_deg)
+    horiz = total * math.cos(math.radians(incl_deg))
+    down = total * math.sin(math.radians(incl_deg))
+    bx, by = -horiz * math.sin(h), horiz * math.cos(h)
+    return (np.full(n, bx) + rng.normal(0, noise, n),
+            np.full(n, by) + rng.normal(0, noise, n),
+            np.full(n, -down) + rng.normal(0, noise, n))     # face-up: field reads -Z
+
+
+@pytest.mark.parametrize("want", [0.0, 45.0, 90.0, 180.0, 270.0, 315.0])
+def test_heading_recovers_a_known_orientation(want):
+    X, Y, Z = _field(want, int(HEADING_WINDOW_S * 50) + 200)
+    h = sensor_heading(X, Y, Z, rate_hz=50)
+    assert h is not None
+    assert min(abs(h["heading"] - want), 360 - abs(h["heading"] - want)) < 3.0
+
+
+def test_less_than_the_window_yields_nothing():
+    """60 s at 50 Hz is 3000 samples — a shorter capture cannot answer."""
+    X, Y, Z = _field(30.0, 1000)
+    assert sensor_heading(X, Y, Z, rate_hz=50) is None
+
+
+def test_an_unstable_sensor_yields_nothing():
+    """A sensor being carried has no fixed heading; inventing one would point the
+    map wrongly with no warning."""
+    n = int(HEADING_WINDOW_S * 50) + 200
+    X, Y, Z = _field(30.0, n)
+    spin = np.linspace(0, 6 * math.pi, n)
+    X = X + 25 * np.cos(spin)
+    Y = Y + 25 * np.sin(spin)
+    assert sensor_heading(X, Y, Z, rate_hz=50) is None
+
+
+def test_a_window_containing_an_anomaly_is_not_stable_enough():
+    n = int(HEADING_WINDOW_S * 50)
+    X, Y, Z = _field(30.0, n)
+    X = X + 40.0 * np.exp(-((np.arange(n) - n / 2) ** 2) / (2 * (n / 8) ** 2))
+    assert sensor_heading(X, Y, Z, rate_hz=50) is None
+
+
+def test_a_level_sensor_resolves_its_attitude_and_sense():
+    """Earth's field dips DOWN ~45-50° here, so a LEVEL device reads a strongly
+    signed inclination and the vertical axis does tell face-up from face-down."""
+    n = int(HEADING_WINDOW_S * 50) + 200
+    up = sensor_heading(*_field(30.0, n), rate_hz=50)
+    dx, dy, dz = _field(30.0, n)
+    down = sensor_heading(dx, dy, -dz, rate_hz=50)          # flip the vertical
+    assert up["attitude"] == "face-up" and up["flip"] == 1 and up["sense_trusted"]
+    assert down["attitude"] == "face-down" and down["flip"] == -1 and down["sense_trusted"]
+
+
+def test_a_tilted_mount_does_NOT_get_its_sense_flipped():
+    """Measured on the live fleet: inclination came back -8°, -9°, -12°, -23° on
+    real sensors, which is impossible at 30°N and means those units are mounted on
+    edge — body Z near-horizontal, carrying no attitude information. Flipping on
+    that evidence would mirror east for west on four of six sensors."""
+    n = int(HEADING_WINDOW_S * 50) + 200
+    # on-edge: almost all the field in the body XY plane, little on Z
+    X, Y, Z = _field(30.0, n, incl_deg=8.0)
+    h = sensor_heading(X, Y, Z, rate_hz=50)
+    assert h is not None
+    assert h["attitude"] == "tilted"
+    assert h["flip"] == 1, "leave the sense alone when the geometry cannot say"
+    assert h["sense_trusted"] is False, "and say that it is unverified"
+
+
+def test_it_reports_how_good_the_fix_was():
+    """A heading with no quality attached invites trusting a bad one."""
+    h = sensor_heading(*_field(120.0, int(HEADING_WINDOW_S * 50) + 200), rate_hz=50)
+    assert h["north"] == "magnetic"
+    assert h["dir_std_deg"] < 3.0 and h["resid_p95_ut"] <= NOISE_FLOOR_UT
+    assert 30 < h["field_ut"] < 70 and 30 < h["inclination_deg"] < 60
+    assert h["window_s"] == HEADING_WINDOW_S
