@@ -47,6 +47,7 @@
             {% if principal is defined and principal.is_admin and (principal.sees_all_orgs or 'Azure' in principal.allowed_orgs) %}<a href="/pipeline">Pipeline Status</a>{% endif %}
             <a href="/soh">SOH</a>
             <a href="/flyby-review">Flyby Review</a>
+            <a href="/magnetometer">Magnetometer</a>
             {% if principal is defined and principal.is_admin %}<a href="/edge-config">Edge Config</a>{% endif %}
             {% if principal is defined and principal.is_admin %}<a href="/user-admin">Users</a>{% endif %}
             {% if principal is defined and principal.is_admin %}<a href="/authz/test">Authz Test</a>{% endif %}
