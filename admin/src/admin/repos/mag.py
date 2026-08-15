@@ -43,6 +43,69 @@ MAG_PREFIX = "mag"
 _EXT = {"mag-i16-flac": "flac", "mag-i16-gz": "gz"}
 
 
+# A dead magnetometer is indistinguishable from a calm one to every check that
+# looks at the FIELD: constant input means the baseline equals the signal, the
+# residual is exactly zero, nothing crosses the threshold, and the page reports
+# "the field is quiet" — the reassuring answer. Worse, zero variance scores as
+# the calmest window obtainable, so a dead sensor earned a MORE confident
+# heading than a working one. Nothing upstream catches it: the device reports
+# dropped_samples 0 at 50 Hz, the signature verifies, the FLAC decodes, and the
+# frame count is right. The samples are the only evidence.
+RAIL_COUNTS = 32767              # int16 full scale; ±327.67 µT at the usual 0.01
+RAIL_CLIP_FRACTION = 0.02        # a real ferrous mass CAN clip briefly — that's data
+_RAIL_LABEL_UT = 327.7
+
+
+def field_health(X, Y, Z, *, scale: float = 0.01) -> dict:
+    """Whether these samples are a reading at all.
+
+    Two failures, checked in order of specificity:
+
+    * **railed** — samples pinned at the int16 limit. EP0EA reads ±327.67 µT on
+      every axis, |B| = 567.55 = sqrt(3)x327.67, which is the rail magnitude and
+      not a field. Brief clipping is tolerated (`RAIL_CLIP_FRACTION`) because a
+      genuine ferrous mass close to the sensor does clip a few samples.
+    * **frozen** — an axis that never changes by even one count. Catches a driver
+      stuck mid-scale, which a rail-only test would pass.
+
+    A large offset is NOT a fault and must not be flagged: EP0E5 (69.9 µT) and
+    GW0DD (87.2 µT) sit well off zero from hard-iron distortion while varying
+    normally, and they are working sensors.
+    """
+    import numpy as np
+
+    lsb = float(scale) if scale else 0.01
+    rail = (RAIL_COUNTS - 0.5) * lsb
+    axes, railed, frozen = {}, [], []
+    for name, a in (("x", X), ("y", Y), ("z", Z)):
+        v = np.asarray(a, dtype=float)
+        if v.size == 0:
+            continue
+        frac = float(np.mean(np.abs(v) >= rail))
+        ptp = float(v.max() - v.min())
+        axes[name] = {"rail_fraction": round(frac, 4),
+                      "ptp_ut": round(ptp, 3),
+                      "distinct": int(np.unique(v).size)}
+        if frac > RAIL_CLIP_FRACTION:
+            railed.append(name)
+        elif ptp < lsb:          # not one quantization step of movement
+            frozen.append(name)
+
+    if railed:
+        state = "railed"
+        detail = (f"{'/'.join(a.upper() for a in railed)} pinned at the "
+                  f"±{_RAIL_LABEL_UT} µT limit — this is the int16 rail, not a field")
+    elif frozen:
+        state = "frozen"
+        detail = (f"{'/'.join(a.upper() for a in frozen)} never changed by a single "
+                  f"count — the reading is stuck")
+    else:
+        state = "ok"
+        detail = ""
+    return {"ok": state == "ok", "state": state, "detail": detail,
+            "railed_axes": railed, "frozen_axes": frozen, "axes": axes}
+
+
 def _frame_ms(manifest: dict) -> int:
     """How long a frame covers, in ms — `duration_ms` if the device stated it,
     else derived from samples/rate. Used to test window OVERLAP; a frame that
@@ -338,7 +401,8 @@ HEADING_MAX_DIR_STD_DEG = 3.0           # nor is one where the sensor was being 
 
 
 def sensor_heading(X, Y, Z, *, rate_hz: float = 50.0,
-                   window_s: float = HEADING_WINDOW_S) -> dict | None:
+                   window_s: float = HEADING_WINDOW_S,
+                   scale: float = 0.01) -> dict | None:
     """Which way the sensor faces, relative to MAGNETIC north, from a quiet window.
 
     Uses the calmest `window_s` of data: with no anomaly and no movement, the
@@ -363,6 +427,12 @@ def sensor_heading(X, Y, Z, *, rate_hz: float = 50.0,
     Returns None when no window is quiet enough — an unstable sensor has no
     meaningful fixed heading, and inventing one would point the map wrongly with
     no warning.
+
+    ⚠ Also returns None for a DEAD sensor, and that check has to come first. The
+    stability score rewards a field that does not move, so railed or frozen
+    samples score PERFECTLY: EP0EA solved to heading 135.0 with dir_std -0.0 and
+    resid_p95 0.0, beating every working sensor in the fleet. Silence and death
+    look identical here, so the samples are tested before they are scored.
     """
     import numpy as np
 
@@ -370,6 +440,8 @@ def sensor_heading(X, Y, Z, *, rate_hz: float = 50.0,
     n = min(len(X), len(Y), len(Z))
     win = int(window_s * rate_hz)
     if n < win or win < 2:
+        return None
+    if not field_health(X, Y, Z, scale=scale)["ok"]:
         return None
     X, Y, Z = X[:n], Y[:n], Z[:n]
 
@@ -563,13 +635,14 @@ class MagRepo:
     def heading_for(self, device: str) -> dict | None:
         return self._heading.get(device)
 
-    def learn_heading(self, device: str, X, Y, Z, rate_hz: float) -> dict | None:
+    def learn_heading(self, device: str, X, Y, Z, rate_hz: float,
+                      scale: float = 0.01) -> dict | None:
         """Solve and cache this sensor's heading, once. Returns the cached value
         untouched on later calls — including a cached failure, so a sensor that
         was never quiet is not re-scored on every poll."""
         if device in self._heading:
             return self._heading[device]
-        h = sensor_heading(X, Y, Z, rate_hz=rate_hz)
+        h = sensor_heading(X, Y, Z, rate_hz=rate_hz, scale=scale)
         if h is not None:
             self._heading[device] = h
         return h

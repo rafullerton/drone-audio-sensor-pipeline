@@ -1035,7 +1035,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     from .repos.flyby_audio import FlybyAudioRepo
     from .repos.mag import (HEADING_WINDOW_S, MAX_PLOT_POINTS, NOISE_FLOOR_UT,
                             MagRepo, anomaly_bearing, decimate, decimate_bearings,
-                            events, field_residual)
+                            events, field_health, field_residual)
     from .repos.mag import frame_segments as mag_segments
     flyby_audio = FlybyAudioRepo(cfg)
     mag = MagRepo(cfg)
@@ -2946,6 +2946,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             start_ms = end_ms - 60_000
         mans = await mag.frames(device, start_ms, end_ms)
         xs, ys, zs, t0, rate, dropped, short = [], [], [], None, 50.0, 0, 0
+        scale = 0.01
         # Downloaded concurrently: an hour is ~58 FLAC bodies, and fetching them
         # one after another made the hour view take ~14 s, which reads as a page
         # that is not loading rather than one that is slow.
@@ -2958,6 +2959,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if t0 is None:
                 t0 = int(m.get("captured_ms") or 0)
                 rate = float(m.get("sample_rate") or 50.0)
+                scale = float(m.get("scale") or 0.01)
             xs += [round(v, 3) for v in X]
             ys += [round(v, 3) for v in Y]
             zs += [round(v, 3) for v in Z]
@@ -2976,7 +2978,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # It is not used to rotate the bearing — `anomaly_bearing` is already
         # north-referenced — but its attitude term fixes the rotation SENSE, which
         # a face-down sensor otherwise mirrors east-for-west.
-        head = mag.learn_heading(device, xs, ys, zs, rate) if xs else None
+        # Is this a reading at all? A railed or frozen sensor produces a zero
+        # residual, which every field-level check reads as "quiet" — the
+        # reassuring answer for a dead device. Tested before anything is
+        # inferred from the samples.
+        health = field_health(xs, ys, zs, scale=scale) if xs else None
+        head = (mag.learn_heading(device, xs, ys, zs, rate, scale=scale)
+                if xs and (health or {}).get("ok") else None)
         rows = anomaly_bearing(xs, ys, zs, rate_hz=rate, baseline_s=baseline_s,
                                threshold_ut=threshold) if xs else []
         flip = int((head or {}).get("flip", 1))
@@ -3017,6 +3025,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "segments": [{"i0": s["i0"], "n": s["n"], "ms": s["ms"],
                           "hz": s["hz"], "gap": s["gap"]} for s in segs],
             "gapped_frames": gapped,
+            "health": health,
             "threshold": threshold, "baseline_s": baseline_s,
             "heading": head, "heading_window_s": HEADING_WINDOW_S,
             # Everything here is MAGNETIC north — no declination model, and a

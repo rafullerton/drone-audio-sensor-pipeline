@@ -636,3 +636,136 @@ def test_events_still_work_without_segments():
     rows = [{"i": 0, "bearing": 90.0, "bearing_alt": 270.0, "strength": 3.0}]
     ev = events(rows, rate_hz=50.0, t0_ms=1_700_000_000_000)
     assert ev[0]["t_ms"] == 1_700_000_000_000
+
+
+# --- a dead sensor must not read as a calm one -----------------------------
+# EP0EA is railed: every sample on all three axes pinned at the int16 limit,
+# |B| = 567.55 = sqrt(3)*327.67, which is the rail magnitude and not a field.
+# Constant input means baseline == signal, so the residual is exactly zero and
+# every field-level check reports "the field is quiet" — the reassuring answer.
+# Worse, zero variance is the CALMEST possible window, so the dead sensor
+# out-scored every working one and got a confident heading (135.0, dir_std -0.0).
+
+RAIL = 327.67
+
+
+def _railed_field(n=3000):
+    return ([RAIL] * n, [-RAIL] * n, [RAIL] * n)
+
+
+def _frozen_field(n=3000, value=12.5):
+    """A driver stuck MID-SCALE — passes a rail-only test."""
+    import random
+    rng = random.Random(7)
+    live = [20.0 + rng.gauss(0, 0.3) for _ in range(n)]
+    return (live, [value] * n, live)
+
+
+def _healthy_field(n=3000, offset=0.0):
+    import random
+    rng = random.Random(3)
+    return ([offset + 20 + rng.gauss(0, 0.3) for _ in range(n)],
+            [offset - 40 + rng.gauss(0, 0.3) for _ in range(n)],
+            [offset + 30 + rng.gauss(0, 0.3) for _ in range(n)])
+
+
+def test_a_railed_sensor_is_reported_broken():
+    from admin.repos.mag import field_health
+    h = field_health(*_railed_field())
+    assert not h["ok"] and h["state"] == "railed"
+    assert h["railed_axes"] == ["x", "y", "z"]
+    assert "not a field" in h["detail"]
+
+
+def test_a_frozen_axis_is_caught_even_though_it_is_nowhere_near_the_rail():
+    from admin.repos.mag import field_health
+    h = field_health(*_frozen_field())
+    assert not h["ok"] and h["state"] == "frozen"
+    assert h["frozen_axes"] == ["y"]
+
+
+def test_a_healthy_sensor_is_not_flagged():
+    from admin.repos.mag import field_health
+    assert field_health(*_healthy_field())["ok"]
+
+
+def test_a_large_hard_iron_offset_is_not_a_fault():
+    """EP0E5 (69.9 uT) and GW0DD (87.2 uT) are WORKING sensors sitting well off
+    zero. Flagging on magnitude would call them broken."""
+    from admin.repos.mag import field_health
+    for offset in (69.9, 87.2, -70.0):
+        assert field_health(*_healthy_field(offset=offset))["ok"], f"offset {offset} flagged"
+
+
+def test_brief_clipping_is_data_not_a_fault():
+    """A real ferrous mass close to the sensor DOES clip a few samples."""
+    from admin.repos.mag import field_health
+    x, y, z = _healthy_field()
+    for i in range(10):                      # 10 of 3000 = 0.33%
+        x[100 + i] = RAIL
+    assert field_health(x, y, z)["ok"]
+
+
+def test_sustained_clipping_is_a_fault():
+    from admin.repos.mag import field_health
+    x, y, z = _healthy_field()
+    for i in range(300):                     # 10% — no longer a passing mass
+        x[100 + i] = RAIL
+    assert not field_health(x, y, z)["ok"]
+
+
+def test_the_rail_threshold_follows_the_manifest_scale():
+    """The rail is 32767 COUNTS — in µT that is 327.67 at the usual 0.01 scale
+    but 3276.7 at 0.1, so the same reading means different things."""
+    from admin.repos.mag import field_health
+    import random
+    rng = random.Random(11)
+    # Moves by a whole count at BOTH scales, so nothing here can be called
+    # frozen and only the rail test is in play. (0.01 µT of wobble is genuinely
+    # sub-count at 0.1 µT/LSB, which is why the frozen check is scale-aware.)
+    at_rail = [327.7 if i % 2 else 327.5 for i in range(3000)]
+    normal = [327.0 + rng.gauss(0, 0.3) for _ in range(3000)]
+    assert field_health(at_rail, normal, normal, scale=0.01)["state"] == "railed"
+    # Identical numbers at a coarser scale are a perfectly ordinary field.
+    assert field_health(at_rail, normal, normal, scale=0.1)["ok"]
+
+
+def test_a_railed_sensor_gets_no_heading():
+    """The regression: constant data scored as the calmest window in the fleet."""
+    from admin.repos.mag import sensor_heading
+    x, y, z = _railed_field(n=4000)
+    assert sensor_heading(x, y, z, rate_hz=50.0) is None
+
+
+def test_a_frozen_sensor_gets_no_heading():
+    from admin.repos.mag import sensor_heading
+    x, y, z = _frozen_field(n=4000)
+    assert sensor_heading(x, y, z, rate_hz=50.0) is None
+
+
+def test_a_healthy_sensor_still_gets_its_heading():
+    """The guard must not cost working sensors their heading.
+
+    A real stationary sensor is never perfectly still: the measured noise floor
+    is p50 0.31 µT, which at 0.01 µT/LSB is ~31 counts of movement per sample.
+    Verified against the fleet — all 8 healthy sensors still solve a heading.
+    """
+    from admin.repos.mag import field_health, sensor_heading
+    x, y, z = _healthy_field(n=4000)
+    assert field_health(x, y, z)["ok"]
+    h = sensor_heading(x, y, z, rate_hz=50.0)
+    assert h is not None and 0 <= h["heading"] < 360
+
+
+def test_health_reports_per_axis_evidence():
+    """The verdict has to be checkable — 1 distinct value is the proof."""
+    from admin.repos.mag import field_health
+    h = field_health(*_railed_field())
+    assert h["axes"]["x"]["distinct"] == 1
+    assert h["axes"]["x"]["ptp_ut"] == 0.0
+    assert h["axes"]["x"]["rail_fraction"] == 1.0
+
+
+def test_empty_input_is_not_called_broken():
+    from admin.repos.mag import field_health
+    assert field_health([], [], [])["ok"]
