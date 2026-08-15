@@ -112,6 +112,43 @@ def decode_frame(body: bytes, manifest: dict):
 NOISE_FLOOR_UT = 1.5
 
 
+def field_residual(X, Y, Z, *, baseline_s: float = 10.0, rate_hz: float = 50.0):
+    """``(rx, ry, rz, strength)`` — the field with its slow baseline removed.
+
+    THE REASON THIS EXISTS AS A VIEW. The three axes sit at very different DC
+    levels (roughly +20 / -40 / +30 µT here), so plotting them raw autoscales to a
+    37-105 µT span, measured across nine live sensors. A real 1-2 µT anomaly is
+    then 3-11 pixels of a 230 px canvas — drawn, but invisible. Subtracting the
+    baseline drops the offsets and lets the anomaly fill the scale.
+
+    Same rolling median the bearing uses, so the view and the detection cannot
+    disagree about what the baseline was.
+    """
+    import numpy as np
+
+    X, Y, Z = np.asarray(X, float), np.asarray(Y, float), np.asarray(Z, float)
+    n = min(len(X), len(Y), len(Z))
+    if n == 0:
+        z = np.zeros(0)
+        return z, z, z, z
+    X, Y, Z = X[:n], Y[:n], Z[:n]
+    win = max(3, int(baseline_s * rate_hz))
+    win = min(win, n if n % 2 else n - 1) or 1
+    if win % 2 == 0:
+        win += 1
+
+    def _med(a):
+        if win >= n:
+            return np.full(n, float(np.median(a)))
+        pad = win // 2
+        padded = np.pad(a, pad, mode="edge")
+        idx = np.arange(n)[:, None] + np.arange(win)[None, :]
+        return np.median(padded[idx], axis=1)
+
+    rx, ry, rz = X - _med(X), Y - _med(Y), Z - _med(Z)
+    return rx, ry, rz, np.hypot(rx, ry)
+
+
 def anomaly_bearing(X, Y, Z, *, baseline_s: float = 10.0, rate_hz: float = 50.0,
                     threshold_ut: float = NOISE_FLOOR_UT) -> list[dict]:
     """Per-sample bearing to a magnetic anomaly, in degrees from magnetic north.
@@ -301,6 +338,43 @@ def _attitude(incl: float) -> dict:
                 "sense_trusted": True}
     return {"attitude": "tilted", "face_down": False, "flip": 1,
             "sense_trusted": False}
+
+
+def events(rows: list, *, rate_hz: float = 50.0, t0_ms: int = 0) -> list[dict]:
+    """Group contiguous above-threshold samples into discrete EVENTS.
+
+    This is what makes a real detection findable. Measured against live data, a
+    pass peaks at ~2.5-2.7 µT and lasts 0.16-0.36 s — 8 to 18 samples at 50 Hz.
+    In an hour-long window decimated to ~4000 points each bucket is ~44 samples,
+    so the entire event occupies ONE PIXEL horizontally. The envelope keeps its
+    amplitude, but no amount of vertical rescaling makes a 1 px feature findable
+    by eye; it has to be listed and jumped to.
+
+    Each event reports the peak, when it happened, how long it ran, and the
+    bearing AT THE PEAK — the strongest sample is the best-conditioned estimate
+    of direction, since the residual there is furthest above the noise.
+    """
+    out, i, n = [], 0, len(rows)
+    while i < n:
+        if rows[i]["bearing"] is None:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and rows[j + 1]["bearing"] is not None:
+            j += 1
+        span = rows[i:j + 1]
+        pk = max(span, key=lambda r: r["strength"])
+        out.append({
+            "i": pk["i"],
+            "t_ms": (t0_ms + int(pk["i"] / rate_hz * 1000)) if t0_ms else None,
+            "peak_ut": round(float(pk["strength"]), 2),
+            "dur_s": round((j - i + 1) / rate_hz, 2),
+            "samples": j - i + 1,
+            "bearing": pk["bearing"], "bearing_alt": pk["bearing_alt"],
+        })
+        i = j + 1
+    out.sort(key=lambda e: -e["peak_ut"])
+    return out
 
 
 MAX_PLOT_POINTS = 4000

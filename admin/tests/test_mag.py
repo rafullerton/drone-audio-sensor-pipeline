@@ -315,3 +315,93 @@ def test_the_strongest_sample_in_a_bucket_wins():
              "strength": float(i), "ambiguous": True} for i in range(10_000)]
     out = decimate_bearings(rows, keep=10)
     assert out[0]["strength"] == max(r["strength"] for r in rows[:1000])
+
+
+# --- events -----------------------------------------------------------------
+# Measured against live passes reported on 2026-08-14: peaks 2.46-2.71 µT lasting
+# 0.16-0.36 s, i.e. 8-18 samples at 50 Hz. Two independent reasons such an event
+# was invisible on the waveform:
+#   VERTICAL — the raw axes autoscale to a 37-105 µT span (their DC levels differ
+#     by tens of µT), so 2.7 µT is ~6-17 px of a 230 px canvas.
+#   HORIZONTAL — 18 samples inside an hour decimated to ~4000 points is ONE pixel.
+# The residual view fixes the first. Only a list fixes the second.
+
+from admin.repos.mag import events, field_residual  # noqa: E402
+
+
+def _rows(fire_at, count, strength=2.7, n=3000):
+    out = []
+    for i in range(n):
+        on = fire_at <= i < fire_at + count
+        out.append({"i": i, "t_s": i / 50, "strength": strength if on else 0.1,
+                    "bearing": 315.6 if on else None,
+                    "bearing_alt": 135.6 if on else None, "ambiguous": True})
+    return out
+
+
+def test_a_contiguous_run_becomes_one_event():
+    evs = events(_rows(1000, 18), rate_hz=50, t0_ms=1_786_000_000_000)
+    assert len(evs) == 1
+    assert evs[0]["samples"] == 18
+    assert evs[0]["dur_s"] == 0.36, "matches the live 0.36 s pass"
+    assert evs[0]["peak_ut"] == 2.7
+
+
+def test_separate_passes_stay_separate():
+    rows = _rows(500, 10)
+    for i in range(2000, 2012):
+        rows[i] = {**rows[i], "strength": 2.5, "bearing": 90.0, "bearing_alt": 270.0}
+    assert len(events(rows, rate_hz=50)) == 2
+
+
+def test_events_are_strongest_first():
+    rows = _rows(500, 8, strength=1.8)
+    for i in range(2000, 2018):
+        rows[i] = {**rows[i], "strength": 2.71, "bearing": 315.6, "bearing_alt": 135.6}
+    evs = events(rows, rate_hz=50)
+    assert [e["peak_ut"] for e in evs] == [2.71, 1.8]
+
+
+def test_the_bearing_reported_is_the_one_at_the_peak():
+    """The strongest sample is the best-conditioned direction estimate — its
+    residual is furthest above the noise."""
+    rows = _rows(1000, 5, strength=1.6)
+    rows[1002] = {**rows[1002], "strength": 4.0, "bearing": 42.0, "bearing_alt": 222.0}
+    e = events(rows, rate_hz=50)[0]
+    assert e["peak_ut"] == 4.0 and e["bearing"] == 42.0
+
+
+def test_event_time_is_absolute():
+    e = events(_rows(1000, 18), rate_hz=50, t0_ms=1_786_000_000_000)[0]
+    assert e["t_ms"] == 1_786_000_000_000 + int(1000 / 50 * 1000)
+
+
+def test_a_quiet_window_has_no_events():
+    assert events(_rows(0, 0), rate_hz=50) == []
+
+
+# --- residual view ----------------------------------------------------------
+
+def test_the_residual_removes_the_dc_offset_that_hides_an_anomaly():
+    """Raw: a 2.7 µT bump on axes sitting at +20/-40/+30 is a few percent of the
+    autoscaled span. Residual: it is the whole signal."""
+    n = 3000
+    X = np.full(n, 20.0); Y = np.full(n, -40.0); Z = np.full(n, 30.0)
+    X[1500:1518] += 2.7
+    raw_span = max(X.max(), Y.max(), Z.max()) - min(X.min(), Y.min(), Z.min())
+    rx, ry, rz, s = field_residual(X, Y, Z, rate_hz=50, baseline_s=10.0)
+    res_span = max(rx.max(), ry.max(), rz.max()) - min(rx.min(), ry.min(), rz.min())
+    assert raw_span > 60, "the raw view is dominated by DC offsets"
+    assert res_span < 6, "the residual view is dominated by the anomaly"
+    assert 230 * 2.7 / raw_span < 12, "under ~12 px of 230 raw"
+    assert 230 * 2.7 / res_span > 100, "over 100 px of 230 as residual"
+
+
+def test_the_residual_uses_the_same_baseline_as_the_bearing():
+    """View and detection must not disagree about what the baseline was."""
+    n = 3000
+    X = np.full(n, 20.0); Y = np.full(n, -40.0); Z = np.full(n, 30.0)
+    X[1500:1518] += 2.7
+    _, _, _, s = field_residual(X, Y, Z, rate_hz=50, baseline_s=10.0)
+    rows = anomaly_bearing(X, Y, Z, rate_hz=50, baseline_s=10.0)
+    assert abs(max(s) - max(r["strength"] for r in rows)) < 1e-6
