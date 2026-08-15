@@ -22,6 +22,12 @@
   .mg-kv{font-size:12px;color:var(--muted)}
   .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
   .mg-warn{color:var(--yellow)}
+  #mg-events table{border-collapse:collapse;font-size:11.5px;margin-top:8px;width:100%}
+  #mg-events th{color:var(--muted);font-weight:500;text-align:left;padding:2px 8px 2px 0}
+  #mg-events td{padding:2px 8px 2px 0;font-variant-numeric:tabular-nums}
+  #mg-events tr.ev{cursor:pointer}
+  #mg-events tr.ev:hover td{background:#233040}
+  #mg-events tr.sel td{background:#3a2f12}
 </style>
 {% endblock %}
 {% block content %}
@@ -42,6 +48,10 @@
         <option value="30">30 s</option><option value="60" selected>1 min</option>
         <option value="300">5 min</option><option value="900">15 min</option>
         <option value="1800">30 min</option><option value="3600">1 hour</option></select></div>
+    <div><label for="mg-view">Trace</label>
+      <select id="mg-view">
+        <option value="resid" selected>Residual (baseline removed)</option>
+        <option value="raw">Raw field</option></select></div>
     <div><label for="mg-thr">Anomaly threshold (µT)</label>
       <input type="number" id="mg-thr" value="{{ noise_floor }}" min="0.1" max="50" step="0.1"></div>
     <div><button type="button" id="mg-live">● Live</button></div>
@@ -54,6 +64,7 @@
     <h3>FIELD — X / Y / Z AND ANOMALY BEARING</h3>
     <canvas id="mg-wave"></canvas>
     <div class="mg-note" id="mg-wave-note">Click or drag on the trace to inspect a moment.</div>
+    <div id="mg-events"></div>
   </section>
 
   <section class="mg-panel">
@@ -78,7 +89,7 @@ var MC = {{ map_cfg | tojson }};
       wave=document.getElementById('mg-wave'), comp=document.getElementById('mg-compass'),
       waveNote=document.getElementById('mg-wave-note'), compNote=document.getElementById('mg-compass-note'),
       mapNote=document.getElementById('mg-map-note');
-  var data=null, cursor=null, live=false, timer=null, map=null, sensorMk=null,
+  var data=null, cursor=null, selEvent=null, live=false, timer=null, map=null, sensorMk=null,
       rayLayer=null, rangeLayer=null, fitted=false;
   // Same satellite source the /map page uses, so the two pages agree.
   var SAT_URL="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -100,7 +111,13 @@ var MC = {{ map_cfg | tojson }};
     if(!data||!data.n){ g.fillStyle='#8b96b8'; g.font='12px system-ui';
       g.fillText('no frames in this window', 10, 20); return; }
     var padL=44, padR=44, padT=8, padB=18, PW=W-padL-padR, PH=H-padT-padB;
-    var n=data.n, all=data.x.concat(data.y,data.z);
+    // Residual by default. Raw axes autoscale to a 37-105 µT span because their DC
+    // levels differ by tens of µT, so a real 2.7 µT anomaly is ~6-17 px of 230 —
+    // drawn, but invisible. Baseline-removed, the same event fills the scale.
+    var resid = (document.getElementById('mg-view').value !== 'raw') && data.rx;
+    var SX = resid ? data.rx : data.x, SY = resid ? data.ry : data.y,
+        SZ = resid ? data.rz : data.z;
+    var n=data.n, all=SX.concat(SY,SZ);
     var lo=Math.min.apply(null,all), hi=Math.max.apply(null,all);
     if(hi-lo<1){ hi+=0.5; lo-=0.5; }
     var yv=function(v){ return padT+PH-(v-lo)/(hi-lo)*PH; };
@@ -111,10 +128,30 @@ var MC = {{ map_cfg | tojson }};
     g.fillText(hi.toFixed(1)+' µT', 2, padT+8); g.fillText(lo.toFixed(1), 2, padT+PH);
     // step so a 45 000-sample window still draws fast
     var step=1;   // already decimated server-side
-    ['x','y','z'].forEach(function(k){
-      g.strokeStyle=AX[k]; g.lineWidth=1.1; g.beginPath();
-      for(var i=0;i<n;i+=step){ var X=xi(i), Y=yv(data[k][i]); i?g.lineTo(X,Y):g.moveTo(X,Y); }
+    [['x',SX],['y',SY],['z',SZ]].forEach(function(p){
+      g.strokeStyle=AX[p[0]]; g.lineWidth=1.1; g.beginPath();
+      for(var i=0;i<n;i+=step){ var X=xi(i), Y=yv(p[1][i]); i?g.lineTo(X,Y):g.moveTo(X,Y); }
       g.stroke();
+    });
+    // |residual| and the threshold it must clear — this is the quantity the
+    // detection actually tests, and it was not drawn at all before.
+    if(resid && data.strength){
+      g.strokeStyle='#e8eef2'; g.lineWidth=1; g.globalAlpha=.75; g.beginPath();
+      for(var i=0;i<n;i+=step){ var X=xi(i), Y=yv(data.strength[i]); i?g.lineTo(X,Y):g.moveTo(X,Y); }
+      g.stroke(); g.globalAlpha=1;
+      var ty=yv(parseFloat(thrEl.value)||0);
+      if(ty>padT && ty<padT+PH){
+        g.strokeStyle=BEAR; g.setLineDash([5,4]); g.lineWidth=1; g.beginPath();
+        g.moveTo(padL,ty); g.lineTo(padL+PW,ty); g.stroke(); g.setLineDash([]);
+        g.fillStyle=BEAR; g.font='9px system-ui'; g.fillText('threshold', padL+3, ty-3);
+      }
+    }
+    // Events are 8-18 samples long — one pixel in an hour-wide plot. Mark them so
+    // the eye has something to land on, and list them below to jump to.
+    (data.events||[]).forEach(function(e){
+      var ex=xi(Math.round((e.i/Math.max(1,data.n_raw-1))*(n-1)));
+      g.fillStyle=(selEvent===e.i)?'#fff':BEAR;
+      g.fillRect(ex-1.5, padT, 3, 5);
     });
     // bearing on its own 0-360 scale, right axis, only where it exists
     var br=data.bearings||[];
@@ -128,7 +165,7 @@ var MC = {{ map_cfg | tojson }};
       g.strokeStyle='#e8eef2'; g.lineWidth=1; g.beginPath(); g.moveTo(cx,padT); g.lineTo(cx,padT+PH); g.stroke(); }
     // legend
     g.font='10px system-ui';
-    var L=[['X',AX.x],['Y',AX.y],['Z',AX.z],['bearing',BEAR]], lx=padL+4;
+    var L=[['X',AX.x],['Y',AX.y],['Z',AX.z],['bearing',BEAR]].concat(resid?[['|resid|','#e8eef2']]:[]), lx=padL+4;
     L.forEach(function(p){ g.fillStyle=p[1]; g.fillRect(lx,padT+2,8,3); g.fillStyle='#8b96b8';
       g.fillText(p[0], lx+11, padT+6); lx+=11+g.measureText(p[0]).width+12; });
   }
@@ -180,7 +217,16 @@ var MC = {{ map_cfg | tojson }};
   }
 
   function curBearing(){
-    if(!data||!data.bearings||!data.bearings.length) return null;
+    if(!data) return null;
+    // A selected event answers with ITS peak bearing — the strongest sample is
+    // the best-conditioned estimate, and the decimated series may not have kept
+    // that exact sample.
+    if(selEvent!=null){
+      var hit=(data.events||[]).filter(function(e){return e.i===selEvent;})[0];
+      if(hit && hit.bearing!=null) return {bearing:hit.bearing, bearing_alt:hit.bearing_alt,
+                                            strength:hit.peak_ut, ambiguous:true};
+    }
+    if(!data.bearings||!data.bearings.length) return null;
     var i = cursor!=null ? cursor : data.bearings.length-1;
     for(var k=i;k>=0 && k>i-200;k--){ if(data.bearings[k].bearing!=null) return data.bearings[k]; }
     return null;
@@ -270,7 +316,37 @@ var MC = {{ map_cfg | tojson }};
     return d>8;   // the line of bearing is sweeping — something is crossing
   }
 
-  function redraw(){ drawWave(); drawCompass(); drawMap(); }
+  // The events table. A 0.36 s pass is 8-18 samples: one pixel in an hour-wide
+  // plot, so it has to be listed to be found. Ordered strongest first, and
+  // clicking one puts the cursor on its PEAK so the compass and map show that
+  // moment's bearing.
+  function drawEvents(){
+    var el=document.getElementById('mg-events'), evs=(data&&data.events)||[];
+    if(!evs.length){ el.innerHTML=''; return; }
+    var rows=evs.map(function(e){
+      var ts=e.t_ms? new Date(e.t_ms).toISOString().replace('T',' ').slice(11,23)+'Z' : '—';
+      return '<tr class="ev'+(selEvent===e.i?' sel':'')+'" data-i="'+e.i+'">'+
+        '<td>'+ts+'</td><td><b>'+e.peak_ut.toFixed(2)+'</b> µT</td>'+
+        '<td>'+e.dur_s.toFixed(2)+' s</td>'+
+        '<td>'+(e.bearing!=null?e.bearing.toFixed(1)+'° / '+e.bearing_alt.toFixed(1)+'°':'—')+'</td></tr>';
+    }).join('');
+    el.innerHTML='<div class="mg-note"><b>'+evs.length+'</b> event'+(evs.length===1?'':'s')+
+      ' above '+thrEl.value+' µT — strongest first. Click one to jump to its peak.</div>'+
+      '<table><thead><tr><th>UTC</th><th>peak</th><th>dur</th>'+
+      '<th>bearing (±180° ambiguous)</th></tr></thead><tbody>'+rows+'</tbody></table>';
+    el.querySelectorAll('tr.ev').forEach(function(tr){
+      tr.onclick=function(){
+        var raw=parseInt(tr.getAttribute('data-i'),10);
+        selEvent=raw;
+        live=false; liveBtn.classList.remove('on');
+        // raw sample index -> decimated plot index
+        cursor=Math.round((raw/Math.max(1,data.n_raw-1))*(data.n-1));
+        redraw();
+      };
+    });
+  }
+
+  function redraw(){ drawWave(); drawCompass(); drawMap(); drawEvents(); }
 
   // ---- scrub ----------------------------------------------------------------
   function pick(e){
@@ -288,7 +364,7 @@ var MC = {{ map_cfg | tojson }};
     redraw();
   }
   var dragging=false;
-  wave.addEventListener('mousedown',function(e){ dragging=true; live=false; liveBtn.classList.remove('on'); pick(e); });
+  wave.addEventListener('mousedown',function(e){ dragging=true; live=false; selEvent=null; liveBtn.classList.remove('on'); pick(e); });
   wave.addEventListener('mousemove',function(e){ if(dragging) pick(e); });
   document.addEventListener('mouseup',function(){ dragging=false; });
 
@@ -318,7 +394,7 @@ var MC = {{ map_cfg | tojson }};
             '&end_ms='+end+'&threshold='+encodeURIComponent(thrEl.value);
       var r=await fetch(u,{credentials:'same-origin'});
       if(!r.ok){ stat.textContent='load failed ('+r.status+')'; return; }
-      data=await r.json(); cursor=null;
+      data=await r.json(); cursor=null; selEvent=null;
       var fired=(data.bearings||[]).filter(function(b){return b.bearing!=null;}).length;
       stat.innerHTML='<b>'+data.frames+'</b> frames · <b>'+data.n+'</b> samples @ '+data.rate_hz+
         ' Hz · <b>'+fired+'</b> above '+thrEl.value+' µT'+
@@ -338,6 +414,7 @@ var MC = {{ map_cfg | tojson }};
     if(timer){ clearInterval(timer); timer=null; }
     if(live){ cursor=null; load(); timer=setInterval(load, 5000); }
   };
+  document.getElementById('mg-view').onchange=redraw;
   devSel.onchange=load; endEl.onchange=load; spanEl.onchange=load; thrEl.onchange=load;
   window.addEventListener('resize', redraw);
   loadDevices();

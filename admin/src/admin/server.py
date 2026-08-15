@@ -1034,7 +1034,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     site_registry = SiteRegistryRepo(cfg)
     from .repos.flyby_audio import FlybyAudioRepo
     from .repos.mag import (HEADING_WINDOW_S, MAX_PLOT_POINTS, NOISE_FLOOR_UT,
-                            MagRepo, anomaly_bearing, decimate, decimate_bearings)
+                            MagRepo, anomaly_bearing, decimate, decimate_bearings,
+                            events, field_residual)
     flyby_audio = FlybyAudioRepo(cfg)
     mag = MagRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
@@ -2969,16 +2970,29 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # Bearings are computed at FULL resolution and only then decimated, so a
         # one-second pass inside an hour-long window is still found. Decimating
         # first would look identical and quietly miss it.
+        # Events BEFORE decimation: a 0.36 s pass is 18 samples, and the whole
+        # thing lands inside one decimated bucket. Listing it is the only way it
+        # can be found in an hour-wide plot.
+        evs = events(rows, rate_hz=rate, t0_ms=t0 or 0)
         n_raw = len(xs)
         span_s = n_raw / rate if rate else 0.0
         px, py, pz = decimate(xs), decimate(ys), decimate(zs)
+        # The residual view. Raw axes autoscale to a 37-105 µT span (measured on
+        # nine live sensors) because their DC levels differ by tens of µT, so a
+        # 1-2 µT anomaly lands on 3-11 px of a 230 px canvas. Baseline-removed, it
+        # fills the scale. `strength` is what the threshold actually tests, so
+        # plotting it with the threshold line makes a detection unmissable.
+        rx, ry, rz, strength = field_residual(xs, ys, zs, baseline_s=baseline_s,
+                                              rate_hz=rate) if xs else ([], [], [], [])
         rows = decimate_bearings(rows)
         return JSONResponse({
             "device": device, "site": site, "t0_ms": t0, "rate_hz": rate,
             "n": len(px), "n_raw": n_raw, "span_s": round(span_s, 2),
             "decimated": len(px) < n_raw, "max_points": MAX_PLOT_POINTS,
             "x": px, "y": py, "z": pz,
-            "bearings": rows, "frames": len(mans),
+            "rx": decimate(list(rx)), "ry": decimate(list(ry)), "rz": decimate(list(rz)),
+            "strength": decimate(list(strength)),
+            "bearings": rows, "events": evs[:200], "frames": len(mans),
             "dropped_samples": dropped, "short_frames": short,
             "threshold": threshold, "baseline_s": baseline_s,
             "heading": head, "heading_window_s": HEADING_WINDOW_S,
