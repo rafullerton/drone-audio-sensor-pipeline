@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Replay · Drone Sensor Admin{% endblock %}
+{% block head %}<script src="/static/utcpicker.js"></script>{% endblock %}
 {% block content %}
 <section class="panel">
     <h2>Replay — call GANON on archived audio</h2>
@@ -21,20 +22,18 @@
                 {% for d in devices %}<option value="{{ d.device_id }}">{{ d.device_id }} · {{ d.site }}</option>{% endfor %}
             </select>
         </label>
-        {# Typed ISO, not `datetime-local`: a browser renders that in its own
-           locale (AM/PM on a US machine) and no attribute overrides it. These
-           are UTC, where a 12-hour clock is a hazard. #}
+        {# A native `datetime-local` renders in the BROWSER's locale (AM/PM on a
+           US machine) and nothing overrides it, so the visible control is a
+           calendar plus explicit 24-hour selects. The submitted values stay in
+           these hidden fields, which the picker keeps in sync — the form posts
+           exactly what it always did. #}
         <label>Start (UTC)
-            <input type="text" name="start_utc" value="{{ default_start }}" required
-                   inputmode="numeric" spellcheck="false" autocomplete="off"
-                   pattern="\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?\s*"
-                   title="UTC, 24-hour clock: YYYY-MM-DD HH:MM">
+            <span id="rp-start-pick"></span>
+            <input type="hidden" name="start_utc" id="rp-start" value="{{ default_start }}">
         </label>
         <label>End (UTC)
-            <input type="text" name="end_utc" value="{{ default_end }}" required
-                   inputmode="numeric" spellcheck="false" autocomplete="off"
-                   pattern="\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?\s*"
-                   title="UTC, 24-hour clock: YYYY-MM-DD HH:MM">
+            <span id="rp-end-pick"></span>
+            <input type="hidden" name="end_utc" id="rp-end" value="{{ default_end }}">
         </label>
         <label>Model
             <select name="backend">
@@ -109,6 +108,20 @@
   }
   var form = document.getElementById('replay-form');
   if (!form) return;
+
+  // The visible control is a calendar + 24-hour selects; the hidden fields are
+  // what the form actually posts, so the server contract is unchanged. Seeded
+  // from those fields, which the server renders with sensible defaults.
+  var startEl = document.getElementById('rp-start'), endEl = document.getElementById('rp-end');
+  var startPick = null, endPick = null;
+  if (window.UTCPicker && startEl && endEl) {
+    startPick = UTCPicker.attach(document.getElementById('rp-start-pick'),
+      {seconds: false, onchange: function (v) { startEl.value = v; }});
+    endPick = UTCPicker.attach(document.getElementById('rp-end-pick'),
+      {seconds: false, onchange: function (v) { endEl.value = v; }});
+    startPick.setValue(startEl.value) || startPick.setNow();
+    endPick.setValue(endEl.value) || endPick.setNow();
+  }
   var statusEl = document.getElementById('replay-status');
   var results = document.getElementById('replay-results');
   var btn = document.getElementById('run-btn');
@@ -205,6 +218,7 @@
   }
 
   form.addEventListener('submit', function (e) {
+    if (startPick) { startEl.value = startPick.value(); endEl.value = endPick.value(); }
     e.preventDefault();
     if (timer) clearTimeout(timer);
     results.style.display = 'none'; results.innerHTML = '';

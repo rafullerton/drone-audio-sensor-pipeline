@@ -3,6 +3,7 @@
 {% block head %}
 <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
 <script src="/static/vendor/leaflet/leaflet.js"></script>
+<script src="/static/utcpicker.js"></script>
 <style>
   .mg-top{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap}
   .mg-top label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
@@ -47,14 +48,8 @@
   <div class="mg-top">
     <div><label for="mg-dev">Sensor <span class="muted">(only those with mag data)</span></label>
       <select id="mg-dev"><option value="">— loading —</option></select></div>
-    <div><label for="mg-end">Window end (UTC)</label>
-      <span class="mg-timefield">
-        <input type="text" id="mg-end" inputmode="numeric" spellcheck="false"
-               autocomplete="off" placeholder="now — YYYY-MM-DD HH:MM:SS"
-               pattern="\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?\s*"
-               title="UTC, 24-hour clock: YYYY-MM-DD HH:MM:SS. Blank means now.">
-        <button type="button" id="mg-now" title="Fill in the current UTC time">now</button>
-      </span></div>
+    <div><label>Window end (UTC)</label>
+      <span id="mg-end"></span></div>
     <div><label for="mg-span">Span</label>
       <select id="mg-span">
         <option value="30">30 s</option><option value="60" selected>1 min</option>
@@ -100,11 +95,6 @@ var MC = {{ map_cfg | tojson }};
   // there is no attribute (`lang` included) that overrides it. Everything here
   // is UTC, where a 12-hour clock is a hazard, so the field is plain ISO text.
   function pad(n){ return (n<10?'0':'')+n; }
-  function utcNow(){
-    var d=new Date();
-    return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate())+' '+
-           pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds());
-  }
   // Wall-clock for a RAW sample index, taken from its own frame. Interpolating
   // across the whole window instead assumes every frame is uniform and abutting;
   // one frame that lost samples mid-drain then throws the readout out by minutes.
@@ -136,7 +126,7 @@ var MC = {{ map_cfg | tojson }};
       wave=document.getElementById('mg-wave'), comp=document.getElementById('mg-compass'),
       waveNote=document.getElementById('mg-wave-note'), compNote=document.getElementById('mg-compass-note'),
       mapNote=document.getElementById('mg-map-note');
-  var data=null, cursor=null, selEvent=null, live=false, timer=null, map=null, sensorMk=null,
+  var endPick=null, data=null, cursor=null, selEvent=null, live=false, timer=null, map=null, sensorMk=null,
       rayLayer=null, rangeLayer=null, fitted=false;
   // Same satellite source the /map page uses, so the two pages agree.
   var SAT_URL="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -144,8 +134,9 @@ var MC = {{ map_cfg | tojson }};
   var RANGE_M=(MC&&MC.range_m)||10;
   var AX={x:'#f9a825', y:'#22d3ee', z:'#a78bfa'}, BEAR='#ff2e63';
 
-  function utcNowLocalInput(){ var d=new Date(); return new Date(d.getTime()-d.getTimezoneOffset()*0).toISOString().slice(0,19); }
-  endEl.value = new Date().toISOString().slice(0,19);
+  // Seeded to the current UTC instant; the picker owns the value from here.
+  endPick = UTCPicker.attach(endEl, {seconds: true, onchange: function(){ load(); }});
+  endPick.setNow();
 
   function fit(c){ var r=c.getBoundingClientRect(), s=window.devicePixelRatio||1;
     c.width=r.width*s; c.height=r.height*s; var g=c.getContext('2d'); g.setTransform(s,0,0,s,0,0);
@@ -437,7 +428,7 @@ var MC = {{ map_cfg | tojson }};
   }
   async function load(){
     var dev=devSel.value; if(!dev) return;
-    var end = live ? Date.now() : parseUTC(endEl.value);
+    var end = live ? Date.now() : parseUTC(endPick && endPick.value());
     if(isNaN(end)){ stat.textContent='window end must be UTC YYYY-MM-DD HH:MM:SS'; return; }
     var span = parseInt(spanEl.value,10)*1000;
     stat.textContent='loading…';
@@ -478,8 +469,7 @@ var MC = {{ map_cfg | tojson }};
     if(live){ cursor=null; load(); timer=setInterval(load, 5000); }
   };
   document.getElementById('mg-view').onchange=redraw;
-  document.getElementById('mg-now').onclick=function(){ endEl.value=utcNow(); load(); };
-  devSel.onchange=load; endEl.onchange=load; spanEl.onchange=load; thrEl.onchange=load;
+  devSel.onchange=load; spanEl.onchange=load; thrEl.onchange=load;
   window.addEventListener('resize', redraw);
   loadDevices();
 })();

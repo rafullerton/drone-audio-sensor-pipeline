@@ -104,3 +104,16 @@ body.login { display: flex; min-height: 100vh; align-items: center; justify-cont
 .logtail { margin-top: 10px; max-height: 220px; overflow: auto; background: var(--bg);
     border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-size: 12px;
     white-space: pre-wrap; color: var(--muted); }
+
+/* UTC time picker (static/utcpicker.js) — native calendar + explicit 24-hour
+   selects, because datetime-local renders AM/PM in a US browser's locale. */
+.utcpick{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.utcpick input[type=date],.utcpick select{background:#233040;color:var(--text);
+  border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit}
+.utcpick select{font-variant-numeric:tabular-nums;min-width:auto;padding:6px 4px}
+.utcpick-clock{display:inline-flex;gap:2px;align-items:center}
+.utcpick-clock i{color:var(--muted);font-style:normal}
+.utcpick-now{cursor:pointer;border-radius:6px;padding:6px 10px;font:inherit;
+  border:1px solid var(--line);background:#233040;color:var(--muted)}
+.utcpick-now:hover{color:var(--text)}
+.utcpick-tz{font-size:11px;color:var(--muted);letter-spacing:.5px}
