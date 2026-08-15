@@ -31,6 +31,7 @@ into STREAMINFO before decoding — see `_flac_to_i16`.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -40,6 +41,18 @@ log = logging.getLogger("admin.mag")
 
 MAG_PREFIX = "mag"
 _EXT = {"mag-i16-flac": "flac", "mag-i16-gz": "gz"}
+
+
+def _frame_ms(manifest: dict) -> int:
+    """How long a frame covers, in ms — `duration_ms` if the device stated it,
+    else derived from samples/rate. Used to test window OVERLAP; a frame that
+    started before the window can still cover all of it."""
+    d = int(manifest.get("duration_ms") or 0)
+    if d > 0:
+        return d
+    rate = float(manifest.get("sample_rate") or 0)
+    n = int(manifest.get("samples") or 0)
+    return int(1000 * n / rate) if rate > 0 and n > 0 else 0
 
 
 def _flac_to_i16(body: bytes, total: int):
@@ -515,8 +528,12 @@ class MagRepo:
             return []
         lo = dt.datetime.fromtimestamp(start_ms / 1000, dt.timezone.utc)
         hi = dt.datetime.fromtimestamp(end_ms / 1000, dt.timezone.utc)
-        hours, cur = [], lo.replace(minute=0, second=0, microsecond=0)
-        while cur <= hi and len(hours) < 26:
+        # Start an hour EARLY: a frame that began at 09:59:40 covers 10:00 but is
+        # filed under the 09 prefix, so listing only the window's own hours would
+        # drop the frame that overlaps its opening seconds.
+        hours = []
+        cur = lo.replace(minute=0, second=0, microsecond=0) - dt.timedelta(hours=1)
+        while cur <= hi and len(hours) < 27:
             hours.append(cur)
             cur += dt.timedelta(hours=1)
 
@@ -531,13 +548,21 @@ class MagRepo:
                 log.warning("mag list %s failed: %s", pfx, e)
         names.sort()
 
+        # One blob GET per manifest, so an hour is ~58 round-trips. Serially that
+        # is seconds of pure latency and the page looks hung; concurrently it is
+        # one round-trip's worth. Bounded so a wide window cannot open hundreds
+        # of sockets at once.
         out = []
-        for nm in names:
-            m = await self._read_json(nm)
+        for m, nm in zip(await self._gather(self._read_json, names), names):
             if not m:
                 continue
             t = int(m.get("captured_ms") or 0)
-            if not (start_ms <= t <= end_ms):
+            # OVERLAP, not "starts inside". A frame is ~62 s long (duration_ms
+            # ~61639 on live blobs), so a 1-minute window rarely contains a
+            # frame's START even though a frame covers every second of it —
+            # testing captured_ms alone returned nothing and the page looked
+            # empty on its own default view.
+            if t + _frame_ms(m) < start_ms or t > end_ms:
                 continue
             m["_stem"] = nm[:-5]
             out.append(m)
@@ -545,6 +570,27 @@ class MagRepo:
         # Keep the NEWEST when truncating: a live view wants the latest frames,
         # and silently returning the oldest would look like the feed had stalled.
         return out[-limit:]
+
+    async def _gather(self, fn, items: list, limit: int = 16) -> list:
+        """Run `fn` over `items` concurrently, RESULTS IN INPUT ORDER.
+
+        Order is the contract: the caller concatenates frames into one continuous
+        series, so a shuffled result would splice the signal out of time order
+        and invent discontinuities that read as anomalies.
+        """
+        if not items:
+            return []
+        sem = asyncio.Semaphore(limit)
+
+        async def one(it):
+            async with sem:
+                return await fn(it)
+
+        return list(await asyncio.gather(*(one(i) for i in items)))
+
+    async def read_frames(self, mans: list[dict]) -> list:
+        """`(X, Y, Z)` per manifest (None where unreadable), in manifest order."""
+        return await self._gather(self.read_frame, list(mans))
 
     async def _read_json(self, name: str) -> dict | None:
         try:

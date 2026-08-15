@@ -405,3 +405,129 @@ def test_the_residual_uses_the_same_baseline_as_the_bearing():
     _, _, _, s = field_residual(X, Y, Z, rate_hz=50, baseline_s=10.0)
     rows = anomaly_bearing(X, Y, Z, rate_hz=50, baseline_s=10.0)
     assert abs(max(s) - max(r["strength"] for r in rows)) < 1e-6
+
+
+# --- concurrent blob reads -------------------------------------------------
+# An hour of frames is ~58 manifests + ~58 FLAC bodies. Fetched one at a time
+# that is seconds of pure round-trip latency and the page looks hung, so they
+# are gathered concurrently. Order is the part that can corrupt data silently:
+# the caller concatenates frames into ONE continuous series, so a shuffled
+# result splices the signal out of time order and invents discontinuities.
+
+def test_gather_returns_results_in_input_order_not_completion_order():
+    import asyncio
+
+    from admin.repos.mag import MagRepo
+
+    repo = MagRepo.__new__(MagRepo)          # no config needed for _gather
+
+    async def slow_for_early_items(i):
+        # Earliest items finish LAST; completion order is the reverse of input.
+        await asyncio.sleep((10 - i) / 1000)
+        return i
+
+    got = asyncio.run(repo._gather(slow_for_early_items, list(range(10))))
+    assert got == list(range(10)), "results must follow input order, not completion"
+
+
+def test_gather_bounds_how_many_reads_are_open_at_once():
+    """A wide window must not open one socket per blob."""
+    import asyncio
+
+    from admin.repos.mag import MagRepo
+
+    repo = MagRepo.__new__(MagRepo)
+    live, peak = 0, 0
+
+    async def track(_):
+        nonlocal live, peak
+        live += 1
+        peak = max(peak, live)
+        await asyncio.sleep(0.001)
+        live -= 1
+        return None
+
+    asyncio.run(repo._gather(track, list(range(200)), limit=16))
+    assert peak <= 16, f"opened {peak} concurrent reads, limit was 16"
+
+
+def test_gather_on_an_empty_list_does_no_work():
+    import asyncio
+
+    from admin.repos.mag import MagRepo
+
+    repo = MagRepo.__new__(MagRepo)
+
+    async def boom(_):  # pragma: no cover - must never run
+        raise AssertionError("should not be called for an empty input")
+
+    assert asyncio.run(repo._gather(boom, [])) == []
+
+
+# --- window selection ------------------------------------------------------
+# Frames are ~62 s long (duration_ms ~61639 on live blobs). Selecting on
+# captured_ms alone means a 1-minute window usually matches NOTHING, because it
+# rarely contains a frame's start even though a frame covers all of it. That is
+# what made the page's own default view come up empty.
+
+def _man(captured_ms, duration_ms=61639, **kw):
+    m = {"captured_ms": captured_ms, "duration_ms": duration_ms,
+         "sample_rate": 50, "samples": 3083}
+    m.update(kw)
+    return m
+
+
+def test_frame_length_prefers_the_declared_duration():
+    from admin.repos.mag import _frame_ms
+    assert _frame_ms(_man(0, duration_ms=61639)) == 61639
+
+
+def test_frame_length_falls_back_to_samples_over_rate():
+    from admin.repos.mag import _frame_ms
+    assert _frame_ms(_man(0, duration_ms=0, samples=3083, sample_rate=50)) == 61660
+
+
+def test_frame_length_is_zero_when_the_manifest_says_nothing():
+    from admin.repos.mag import _frame_ms
+    assert _frame_ms({"captured_ms": 1}) == 0
+
+
+def _overlaps(m, start_ms, end_ms):
+    """The predicate `frames()` applies, isolated."""
+    from admin.repos.mag import _frame_ms
+    t = int(m.get("captured_ms") or 0)
+    return not (t + _frame_ms(m) < start_ms or t > end_ms)
+
+
+def test_a_frame_that_starts_before_the_window_but_covers_it_is_kept():
+    """The regression: a 62 s frame beginning 30 s before a 60 s window."""
+    win_start, win_end = 1_000_000, 1_060_000
+    m = _man(win_start - 30_000)
+    assert m["captured_ms"] < win_start, "starts outside — the old test dropped it"
+    assert _overlaps(m, win_start, win_end)
+
+
+def test_a_frame_entirely_before_the_window_is_dropped():
+    win_start, win_end = 1_000_000, 1_060_000
+    assert not _overlaps(_man(win_start - 200_000), win_start, win_end)
+
+
+def test_a_frame_entirely_after_the_window_is_dropped():
+    win_start, win_end = 1_000_000, 1_060_000
+    assert not _overlaps(_man(win_end + 1), win_start, win_end)
+
+
+def test_a_frame_touching_the_windows_first_instant_is_kept():
+    win_start, win_end = 1_000_000, 1_060_000
+    m = _man(win_start - 61_639)                 # ends exactly at win_start
+    assert _overlaps(m, win_start, win_end)
+
+
+def test_a_minute_of_continuous_frames_always_yields_one():
+    """Tile 62 s frames and slide a 60 s window: never empty, at any offset."""
+    t0 = 1_700_000_000_000
+    frames = [_man(t0 + i * 61_639) for i in range(20)]
+    for off in range(0, 61_639 * 15, 3_000):
+        s = t0 + off
+        hit = [m for m in frames if _overlaps(m, s, s + 60_000)]
+        assert hit, f"window at +{off} ms found no frame"

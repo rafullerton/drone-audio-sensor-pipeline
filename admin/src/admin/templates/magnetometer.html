@@ -8,6 +8,12 @@
   .mg-top label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
   .mg-top select,.mg-top input{background:#233040;color:var(--text);border:1px solid var(--line);
     border-radius:6px;padding:6px 9px;font:inherit;min-width:170px}
+  .mg-timefield{display:inline-flex;gap:6px;align-items:stretch}
+  .mg-timefield input{min-width:210px;font-variant-numeric:tabular-nums}
+  .mg-timefield input:invalid{border-color:#c62828}
+  #mg-now{cursor:pointer;border-radius:6px;padding:6px 10px;font:inherit;
+    border:1px solid var(--line);background:#233040;color:var(--muted)}
+  #mg-now:hover{color:var(--text)}
   #mg-live{cursor:pointer;font-weight:600;border-radius:6px;padding:7px 16px;
     border:1px solid var(--line);background:#233040;color:var(--text)}
   #mg-live.on{background:#c62828;border-color:#c62828;color:#fff}
@@ -42,7 +48,13 @@
     <div><label for="mg-dev">Sensor <span class="muted">(only those with mag data)</span></label>
       <select id="mg-dev"><option value="">— loading —</option></select></div>
     <div><label for="mg-end">Window end (UTC)</label>
-      <input lang="en-GB" type="datetime-local" id="mg-end" step="1"></div>
+      <span class="mg-timefield">
+        <input type="text" id="mg-end" inputmode="numeric" spellcheck="false"
+               autocomplete="off" placeholder="now — YYYY-MM-DD HH:MM:SS"
+               pattern="\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?\s*"
+               title="UTC, 24-hour clock: YYYY-MM-DD HH:MM:SS. Blank means now.">
+        <button type="button" id="mg-now" title="Fill in the current UTC time">now</button>
+      </span></div>
     <div><label for="mg-span">Span</label>
       <select id="mg-span">
         <option value="30">30 s</option><option value="60" selected>1 min</option>
@@ -83,6 +95,22 @@
 <script>
 var MC = {{ map_cfg | tojson }};
 (function () {
+  // These fields are typed, not native datetime pickers, because a browser
+  // renders `datetime-local` in ITS OWN locale — a US browser shows AM/PM and
+  // there is no attribute (`lang` included) that overrides it. Everything here
+  // is UTC, where a 12-hour clock is a hazard, so the field is plain ISO text.
+  function pad(n){ return (n<10?'0':'')+n; }
+  function utcNow(){
+    var d=new Date();
+    return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate())+' '+
+           pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds());
+  }
+  function parseUTC(v){
+    v=(v||'').trim();
+    if(!v) return Date.now();                       // blank = now
+    var t=Date.parse(v.replace(' ','T')+'Z');
+    return isNaN(t) ? NaN : t;
+  }
   var devSel=document.getElementById('mg-dev'), endEl=document.getElementById('mg-end'),
       spanEl=document.getElementById('mg-span'), thrEl=document.getElementById('mg-thr'),
       liveBtn=document.getElementById('mg-live'), stat=document.getElementById('mg-stat'),
@@ -386,7 +414,8 @@ var MC = {{ map_cfg | tojson }};
   }
   async function load(){
     var dev=devSel.value; if(!dev) return;
-    var end = live ? Date.now() : (endEl.value? Date.parse(endEl.value+'Z') : Date.now());
+    var end = live ? Date.now() : parseUTC(endEl.value);
+    if(isNaN(end)){ stat.textContent='window end must be UTC YYYY-MM-DD HH:MM:SS'; return; }
     var span = parseInt(spanEl.value,10)*1000;
     stat.textContent='loading…';
     try{
@@ -395,6 +424,15 @@ var MC = {{ map_cfg | tojson }};
       var r=await fetch(u,{credentials:'same-origin'});
       if(!r.ok){ stat.textContent='load failed ('+r.status+')'; return; }
       data=await r.json(); cursor=null; selEvent=null;
+      // An empty window should say so. Frames land ~a minute behind real time
+      // (each covers ~62 s and is only written once complete), so a narrow
+      // window ending at "now" can legitimately hold nothing yet.
+      if(!data.frames){
+        stat.innerHTML='<span class="mg-warn">no frames in this window</span> · '+
+          'frames are ~62 s long and land about a minute behind — widen the span '+
+          'or move the end time back';
+        redraw(); return;
+      }
       var fired=(data.bearings||[]).filter(function(b){return b.bearing!=null;}).length;
       stat.innerHTML='<b>'+data.frames+'</b> frames · <b>'+data.n+'</b> samples @ '+data.rate_hz+
         ' Hz · <b>'+fired+'</b> above '+thrEl.value+' µT'+
@@ -415,6 +453,7 @@ var MC = {{ map_cfg | tojson }};
     if(live){ cursor=null; load(); timer=setInterval(load, 5000); }
   };
   document.getElementById('mg-view').onchange=redraw;
+  document.getElementById('mg-now').onclick=function(){ endEl.value=utcNow(); load(); };
   devSel.onchange=load; endEl.onchange=load; spanEl.onchange=load; thrEl.onchange=load;
   window.addEventListener('resize', redraw);
   loadDevices();

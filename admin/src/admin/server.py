@@ -2842,8 +2842,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # no zone — the form treats it as UTC and replay_run appends Z).
         _h0 = (datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
                - timedelta(hours=1))
-        default_start = _h0.strftime("%Y-%m-%dT%H:%M")
-        default_end = (_h0 + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")
+        # Space-separated so the typed field reads as a time rather than an ISO
+        # literal; `_z` normalizes it back before parsing.
+        default_start = _h0.strftime("%Y-%m-%d %H:%M")
+        default_end = (_h0 + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M")
         return templates.TemplateResponse(
             request, "replay.html",
             # no_auto_refresh: /replay is an interactive form (it polls job status via
@@ -2877,7 +2879,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # The datetime-local picker yields "YYYY-MM-DDTHH:MM" (no zone, UTC by
         # convention here); ganon_replay.py wants a trailing Z. Tolerate either.
         def _z(v: str) -> str:
-            v = (v or "").strip()
+            # The field is typed ISO text (browsers render `datetime-local` in
+            # their own locale, AM/PM included), so accept the space separator a
+            # person naturally types as well as the "T" the form ships with.
+            v = (v or "").strip().replace(" ", "T")
             return v + "Z" if v and not v.endswith("Z") and "+" not in v else v
 
         start, end = _z(start_utc), _z(end_utc)
@@ -2940,8 +2945,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             start_ms = end_ms - 60_000
         mans = await mag.frames(device, start_ms, end_ms)
         xs, ys, zs, t0, rate, dropped, short = [], [], [], None, 50.0, 0, 0
-        for m in mans:
-            got = await mag.read_frame(m)
+        # Downloaded concurrently: an hour is ~58 FLAC bodies, and fetching them
+        # one after another made the hour view take ~14 s, which reads as a page
+        # that is not loading rather than one that is slow.
+        bodies = await mag.read_frames(mans)
+        for m, got in zip(mans, bodies):
             if got is None:
                 continue
             X, Y, Z = got

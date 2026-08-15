@@ -21,11 +21,20 @@
                 {% for d in devices %}<option value="{{ d.device_id }}">{{ d.device_id }} · {{ d.site }}</option>{% endfor %}
             </select>
         </label>
+        {# Typed ISO, not `datetime-local`: a browser renders that in its own
+           locale (AM/PM on a US machine) and no attribute overrides it. These
+           are UTC, where a 12-hour clock is a hazard. #}
         <label>Start (UTC)
-            <input lang="en-GB" type="datetime-local" name="start_utc" value="{{ default_start }}" step="60" required>
+            <input type="text" name="start_utc" value="{{ default_start }}" required
+                   inputmode="numeric" spellcheck="false" autocomplete="off"
+                   pattern="\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?\s*"
+                   title="UTC, 24-hour clock: YYYY-MM-DD HH:MM">
         </label>
         <label>End (UTC)
-            <input lang="en-GB" type="datetime-local" name="end_utc" value="{{ default_end }}" step="60" required>
+            <input type="text" name="end_utc" value="{{ default_end }}" required
+                   inputmode="numeric" spellcheck="false" autocomplete="off"
+                   pattern="\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?\s*"
+                   title="UTC, 24-hour clock: YYYY-MM-DD HH:MM">
         </label>
         <label>Model
             <select name="backend">

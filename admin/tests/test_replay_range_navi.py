@@ -142,7 +142,10 @@ def test_the_form_takes_a_range_not_a_duration():
     html = TEMPLATE.read_text()
     assert 'name="start_utc"' in html and 'name="end_utc"' in html
     assert 'name="hours"' not in html, "the duration box is replaced by an end time"
-    assert 'step="60"' in html, "minute precision, not 15-minute steps"
+    # Minute precision used to come from step="60" on a native picker. The field
+    # is typed ISO now (a native picker shows AM/PM on a US browser), so the
+    # pattern is what admits HH:MM — with optional seconds.
+    assert r"\d{2}:\d{2}(:\d{2})?" in html, "typed time field should allow HH:MM"
 
 
 def test_the_form_states_that_whole_hours_are_scanned():
