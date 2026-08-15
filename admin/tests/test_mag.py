@@ -531,3 +531,108 @@ def test_a_minute_of_continuous_frames_always_yields_one():
         s = t0 + off
         hit = [m for m in frames if _overlaps(m, s, s + 60_000)]
         assert hit, f"window at +{off} ms found no frame"
+
+
+# --- time axis -------------------------------------------------------------
+# Frames are concatenated into ONE series, so the only way back to wall-clock is
+# per-frame. Two live devices (EJ0E0, EP0F9) miss drains: their frames span
+# 17-29 min and hit the 30000-sample ring cap, so the samples are NOT uniformly
+# spaced across duration_ms. Timing by a single ramp off the first frame put
+# every later event minutes out of true.
+
+def _healthy(ms, n=3083):
+    return {"captured_ms": ms, "duration_ms": 61639, "samples": n, "sample_rate": 50}
+
+
+def _late_drain_uniform(ms):
+    """EP0F9 481.5 s / 24077 samples: long, but exactly 50 Hz — safe to plot."""
+    return {"captured_ms": ms, "duration_ms": 481540, "samples": 24077, "sample_rate": 50}
+
+
+def _gapped(ms):
+    """EP0F9 1123.9 s / 30000 samples (ring cap) = 26.7 Hz implied."""
+    return {"captured_ms": ms, "duration_ms": 1123900, "samples": 30000,
+            "sample_rate": 50, "dropped_samples": 26195}
+
+
+def test_a_healthy_frame_is_not_flagged():
+    from admin.repos.mag import frame_is_gapped
+    assert not frame_is_gapped(_healthy(0))
+
+
+def test_a_long_but_uniform_frame_is_not_flagged():
+    """Length alone is not the tell — a late drain that lost nothing is fine."""
+    from admin.repos.mag import frame_is_gapped, implied_rate
+    assert round(implied_rate(_late_drain_uniform(0)), 1) == 50.0
+    assert not frame_is_gapped(_late_drain_uniform(0))
+
+
+def test_a_frame_whose_count_disagrees_with_its_span_is_flagged():
+    from admin.repos.mag import frame_is_gapped, implied_rate
+    assert round(implied_rate(_gapped(0)), 1) == 26.7
+    assert frame_is_gapped(_gapped(0))
+
+
+def test_a_manifest_without_duration_is_not_guessed_at():
+    from admin.repos.mag import frame_is_gapped
+    assert not frame_is_gapped({"captured_ms": 1, "sample_rate": 50})
+
+
+def test_each_sample_is_timed_from_its_own_frame():
+    from admin.repos.mag import frame_segments, sample_time_ms
+    t0 = 1_700_000_000_000
+    mans = [_healthy(t0), _healthy(t0 + 61_660), _healthy(t0 + 123_320)]
+    segs = frame_segments(mans, [3083, 3083, 3083])
+    assert sample_time_ms(segs, 0) == t0
+    assert sample_time_ms(segs, 3083) == t0 + 61_660        # frame 2, sample 0
+    assert sample_time_ms(segs, 3083 + 50) == t0 + 61_660 + 1000
+
+
+def test_a_gapped_frame_does_not_displace_the_frames_after_it():
+    """The regression: one bad frame used to drag every later timestamp."""
+    from admin.repos.mag import frame_segments, sample_time_ms
+    t0 = 1_700_000_000_000
+    after = t0 + 1_123_900
+    segs = frame_segments([_gapped(t0), _healthy(after)], [30000, 3083])
+    # The frame AFTER the gapped one starts exactly when its manifest says.
+    assert sample_time_ms(segs, 30000) == after
+    # Under the old single-ramp model it would have landed at 30000/50 = 600 s
+    # past t0 — 523.9 s (nearly 9 minutes) early.
+    assert t0 + 600_000 != sample_time_ms(segs, 30000)
+
+
+def test_samples_inside_a_gapped_frame_are_marked_approximate():
+    from admin.repos.mag import frame_segments, sample_is_approx
+    t0 = 1_700_000_000_000
+    segs = frame_segments([_gapped(t0), _healthy(t0 + 1_123_900)], [30000, 3083])
+    assert sample_is_approx(segs, 10_000)
+    assert not sample_is_approx(segs, 30_000)
+
+
+def test_segments_skip_frames_that_decoded_to_nothing():
+    from admin.repos.mag import frame_segments
+    t0 = 1_700_000_000_000
+    segs = frame_segments([_healthy(t0), _healthy(t0 + 61_660)], [3083, 0])
+    assert len(segs) == 1
+
+
+def test_events_take_their_time_from_the_segments_when_given():
+    from admin.repos.mag import events, frame_segments
+    t0 = 1_700_000_000_000
+    segs = frame_segments([_gapped(t0), _healthy(t0 + 1_123_900)], [30000, 3083])
+    rows = [{"i": i, "bearing": None, "bearing_alt": None, "strength": 0.0}
+            for i in range(30_010)]
+    for i in (30_005, 30_006):                      # an event in the CLEAN frame
+        rows[i] = {"i": i, "bearing": 90.0, "bearing_alt": 270.0, "strength": 3.0}
+    ev = events(rows, rate_hz=50.0, t0_ms=t0, segs=segs)
+    assert len(ev) == 1
+    assert ev[0]["t_ms"] == t0 + 1_123_900 + int(5 / 50 * 1000)
+    assert ev[0]["t_approx"] is False
+
+
+def test_events_still_work_without_segments():
+    """Back-compat: the old single-ramp path stays available."""
+    from admin.repos.mag import events
+    rows = [{"i": 0, "bearing": 90.0, "bearing_alt": 270.0, "strength": 3.0}]
+    ev = events(rows, rate_hz=50.0, t0_ms=1_700_000_000_000)
+    assert ev[0]["t_ms"] == 1_700_000_000_000

@@ -1036,6 +1036,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     from .repos.mag import (HEADING_WINDOW_S, MAX_PLOT_POINTS, NOISE_FLOOR_UT,
                             MagRepo, anomaly_bearing, decimate, decimate_bearings,
                             events, field_residual)
+    from .repos.mag import frame_segments as mag_segments
     flyby_audio = FlybyAudioRepo(cfg)
     mag = MagRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
@@ -2949,6 +2950,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # one after another made the hour view take ~14 s, which reads as a page
         # that is not loading rather than one that is slow.
         bodies = await mag.read_frames(mans)
+        kept, counts = [], []
         for m, got in zip(mans, bodies):
             if got is None:
                 continue
@@ -2962,6 +2964,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             dropped += int(m.get("dropped_samples") or 0)
             if len(X) < int(m.get("samples") or 0):
                 short += 1
+            kept.append(m)
+            counts.append(len(X))
+        # Every sample's time comes from ITS OWN frame. A frame that lost samples
+        # in the middle (a late drain: 30000 samples across 1124 s = 26.7 Hz
+        # implied against 50 declared) cannot be placed by index, and under a
+        # single ramp it would drag every later timestamp minutes out of true.
+        segs = mag_segments(kept, counts)
+        gapped = sum(1 for s in segs if s["gap"])
         # Heading is solved ONCE per sensor, from the calmest 60 s we have seen.
         # It is not used to rotate the bearing — `anomaly_bearing` is already
         # north-referenced — but its attitude term fixes the rotation SENSE, which
@@ -2981,7 +2991,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         # Events BEFORE decimation: a 0.36 s pass is 18 samples, and the whole
         # thing lands inside one decimated bucket. Listing it is the only way it
         # can be found in an hour-wide plot.
-        evs = events(rows, rate_hz=rate, t0_ms=t0 or 0)
+        evs = events(rows, rate_hz=rate, t0_ms=t0 or 0, segs=segs)
         n_raw = len(xs)
         span_s = n_raw / rate if rate else 0.0
         px, py, pz = decimate(xs), decimate(ys), decimate(zs)
@@ -3002,6 +3012,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "strength": decimate(list(strength)),
             "bearings": rows, "events": evs[:200], "frames": len(mans),
             "dropped_samples": dropped, "short_frames": short,
+            # Per-frame time base, so the client can put the cursor on a real
+            # wall-clock instant instead of interpolating across the window.
+            "segments": [{"i0": s["i0"], "n": s["n"], "ms": s["ms"],
+                          "hz": s["hz"], "gap": s["gap"]} for s in segs],
+            "gapped_frames": gapped,
             "threshold": threshold, "baseline_s": baseline_s,
             "heading": head, "heading_window_s": HEADING_WINDOW_S,
             # Everything here is MAGNETIC north — no declination model, and a

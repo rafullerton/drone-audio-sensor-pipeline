@@ -105,6 +105,25 @@ var MC = {{ map_cfg | tojson }};
     return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate())+' '+
            pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds());
   }
+  // Wall-clock for a RAW sample index, taken from its own frame. Interpolating
+  // across the whole window instead assumes every frame is uniform and abutting;
+  // one frame that lost samples mid-drain then throws the readout out by minutes.
+  function segFor(i){
+    var s=(data&&data.segments)||[];
+    if(!s.length) return null;
+    var lo=0, hi=s.length-1;
+    while(lo<hi){ var mid=(lo+hi+1)>>1; if(s[mid].i0<=i) lo=mid; else hi=mid-1; }
+    return s[lo];
+  }
+  function sampleTime(i){
+    var s=segFor(i);
+    if(!s||!s.ms) return null;
+    return s.ms + (i-s.i0)/(s.hz||50)*1000;
+  }
+  function sampleApprox(i){ var s=segFor(i); return !!(s&&s.gap); }
+  function fmtTime(ms){
+    return ms==null ? '—' : new Date(ms).toISOString().replace('T',' ').slice(0,23)+'Z';
+  }
   function parseUTC(v){
     v=(v||'').trim();
     if(!v) return Date.now();                       // blank = now
@@ -353,6 +372,8 @@ var MC = {{ map_cfg | tojson }};
     if(!evs.length){ el.innerHTML=''; return; }
     var rows=evs.map(function(e){
       var ts=e.t_ms? new Date(e.t_ms).toISOString().replace('T',' ').slice(11,23)+'Z' : '—';
+      if(e.t_approx) ts+=' <span class="mg-warn" title="this frame lost samples in the'+
+        ' middle, so the exact instant cannot be reconstructed">~</span>';
       return '<tr class="ev'+(selEvent===e.i?' sel':'')+'" data-i="'+e.i+'">'+
         '<td>'+ts+'</td><td><b>'+e.peak_ut.toFixed(2)+'</b> µT</td>'+
         '<td>'+e.dur_s.toFixed(2)+' s</td>'+
@@ -386,8 +407,10 @@ var MC = {{ map_cfg | tojson }};
     // Index maps to time through the SPAN, not the sample rate — the series is
     // decimated, so one point is no longer one sample.
     var frac=data.n>1 ? cursor/(data.n-1) : 0;
-    var t=data.t0_ms? new Date(data.t0_ms+frac*(data.span_s||0)*1000).toISOString().replace('T',' ').slice(0,23)+'Z' : '';
-    waveNote.innerHTML='t '+t+' · X '+data.x[cursor].toFixed(2)+' Y '+data.y[cursor].toFixed(2)+
+    var raw=Math.round(frac*Math.max(0,(data.n_raw||1)-1));
+    var t=fmtTime(sampleTime(raw)), ap=sampleApprox(raw);
+    waveNote.innerHTML='t '+t+(ap?' <span class="mg-warn">(approx — frame has interior gaps)</span>':'')+
+      ' · X '+data.x[cursor].toFixed(2)+' Y '+data.y[cursor].toFixed(2)+
       ' Z '+data.z[cursor].toFixed(2)+' µT'+(b&&b.bearing!=null?(' · bearing '+b.bearing.toFixed(0)+'°'):' · no anomaly');
     redraw();
   }
@@ -438,6 +461,8 @@ var MC = {{ map_cfg | tojson }};
         ' Hz · <b>'+fired+'</b> above '+thrEl.value+' µT'+
         (data.dropped_samples?' · <span class="mg-warn">'+data.dropped_samples+' dropped</span>':'')+
         (data.short_frames?' · <span class="mg-warn">'+data.short_frames+' short frame(s)</span>':'')+
+        (data.gapped_frames?' · <span class="mg-warn">'+data.gapped_frames+
+          ' frame(s) lost samples mid-drain — times inside them are approximate</span>':'')+
         (data.decimated?' · <span class="muted">'+data.n_raw.toLocaleString()+' samples drawn as '+
           data.n.toLocaleString()+' (min/max envelope)</span>':'')+
         ' · bearings are <b>magnetic</b>';

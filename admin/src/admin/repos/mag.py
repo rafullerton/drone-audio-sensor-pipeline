@@ -55,6 +55,96 @@ def _frame_ms(manifest: dict) -> int:
     return int(1000 * n / rate) if rate > 0 and n > 0 else 0
 
 
+# A frame's samples are uniformly spaced only if the count matches the span it
+# claims. Measured on the live fleet: healthy frames sit at 50.00 Hz implied
+# against 50 declared, so anything past a few percent is real interior loss.
+GAP_TOLERANCE = 0.05
+
+
+def implied_rate(manifest: dict) -> float:
+    """Samples per second the frame ACTUALLY carries, from count over span."""
+    d = _frame_ms(manifest)
+    n = int(manifest.get("samples") or 0)
+    return (1000.0 * n / d) if d > 0 and n > 0 else 0.0
+
+
+def frame_is_gapped(manifest: dict) -> bool:
+    """True when a frame lost samples in its MIDDLE, so per-sample times cannot
+    be reconstructed from the manifest.
+
+    A late drain is not itself a fault: EP0F9 has a 481.5 s frame carrying 24077
+    samples, which is exactly 50 Hz — long, but uniform and safe to plot. The
+    tell is the count disagreeing with the span (that same device's 1123.9 s
+    frame holds 30000 samples = 26.7 Hz implied, with 26195 dropped). Placing
+    those at the declared 50 Hz would draw 600 s of trace for a 1124 s frame and
+    misplace everything after the gap by minutes.
+    """
+    declared = float(manifest.get("sample_rate") or 0)
+    got = implied_rate(manifest)
+    if declared <= 0 or got <= 0:
+        return False
+    return abs(got - declared) / declared > GAP_TOLERANCE
+
+
+def frame_segments(mans: list[dict], counts: list[int]) -> list[dict]:
+    """Index->time base, one entry per DECODED frame.
+
+    The route concatenates frames into one series, so without this the only way
+    back to wall-clock is a single linear ramp from the first frame — which
+    assumes every frame is uniform and abutting. Frames do abut (median gap
+    21 ms), but one gapped frame shifts every timestamp after it.
+    """
+    segs, i0 = [], 0
+    for m, n in zip(mans, counts):
+        if n <= 0:
+            continue
+        segs.append({
+            "i0": i0, "n": int(n),
+            "ms": int(m.get("captured_ms") or 0),
+            "hz": float(m.get("sample_rate") or 50.0) or 50.0,
+            "gap": frame_is_gapped(m),
+        })
+        i0 += int(n)
+    return segs
+
+
+def sample_time_ms(segs: list[dict], i: int) -> int | None:
+    """Wall-clock of concatenated sample `i`, timed from ITS OWN frame.
+
+    Confines a gapped frame's error to that frame instead of letting it displace
+    everything downstream. Inside a gapped frame the result is still only an
+    estimate — the manifest does not say where the missing samples were — which
+    is why those frames are flagged rather than silently trusted.
+    """
+    if not segs:
+        return None
+    lo, hi = 0, len(segs) - 1
+    while lo < hi:                      # last segment starting at or before i
+        mid = (lo + hi + 1) // 2
+        if segs[mid]["i0"] <= i:
+            lo = mid
+        else:
+            hi = mid - 1
+    s = segs[lo]
+    if not s["ms"]:
+        return None
+    return int(s["ms"] + (i - s["i0"]) / s["hz"] * 1000)
+
+
+def sample_is_approx(segs: list[dict], i: int) -> bool:
+    """Whether sample `i` sits inside a frame with interior gaps."""
+    if not segs:
+        return False
+    lo, hi = 0, len(segs) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if segs[mid]["i0"] <= i:
+            lo = mid
+        else:
+            hi = mid - 1
+    return bool(segs[lo]["gap"])
+
+
 def _flac_to_i16(body: bytes, total: int):
     """Decode a mag FLAC whose STREAMINFO declares an unknown length.
 
@@ -353,7 +443,8 @@ def _attitude(incl: float) -> dict:
             "sense_trusted": False}
 
 
-def events(rows: list, *, rate_hz: float = 50.0, t0_ms: int = 0) -> list[dict]:
+def events(rows: list, *, rate_hz: float = 50.0, t0_ms: int = 0,
+           segs: list[dict] | None = None) -> list[dict]:
     """Group contiguous above-threshold samples into discrete EVENTS.
 
     This is what makes a real detection findable. Measured against live data, a
@@ -377,9 +468,19 @@ def events(rows: list, *, rate_hz: float = 50.0, t0_ms: int = 0) -> list[dict]:
             j += 1
         span = rows[i:j + 1]
         pk = max(span, key=lambda r: r["strength"])
+        # Timed from the peak's OWN frame. A single ramp off the first frame's
+        # start assumes every frame is uniform, so one gapped frame anywhere in
+        # the window moves every later event by minutes.
+        if segs:
+            t_ms = sample_time_ms(segs, pk["i"])
+            approx = sample_is_approx(segs, pk["i"])
+        else:
+            t_ms = (t0_ms + int(pk["i"] / rate_hz * 1000)) if t0_ms else None
+            approx = False
         out.append({
             "i": pk["i"],
-            "t_ms": (t0_ms + int(pk["i"] / rate_hz * 1000)) if t0_ms else None,
+            "t_ms": t_ms,
+            "t_approx": approx,
             "peak_ut": round(float(pk["strength"]), 2),
             "dur_s": round((j - i + 1) / rate_hz, 2),
             "samples": j - i + 1,
