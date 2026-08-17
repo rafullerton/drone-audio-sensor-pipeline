@@ -29,6 +29,19 @@
   .mg-kv{font-size:12px;color:var(--muted)}
   .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
   .mg-warn{color:var(--yellow)}
+  .mg-cell{border:1px solid var(--line);border-radius:8px;padding:6px 8px 8px}
+  .mg-cell-h{display:flex;gap:6px;align-items:center;background:none;border:0;padding:0 0 4px;
+    color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
+  .mg-cell-h:hover{color:var(--text)}
+  .mg-caret{display:inline-block;transition:transform .12s;font-size:10px}
+  .mg-cell.collapsed .mg-caret{transform:rotate(-90deg)}
+  .mg-cell.collapsed .mg-cell-b{display:none}
+  .mg-cell-b{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  #mg-det{min-width:280px}
+  #mg-det-clear{cursor:pointer;border-radius:6px;padding:6px 10px;font:inherit;
+    border:1px solid var(--line);background:#233040;color:var(--muted)}
+  #mg-det-clear:hover{color:var(--text)}
+  .mg-unvalidated{color:#fff;background:#7a5c00;border-radius:4px;padding:1px 7px;font-weight:600}
   .mg-broken{color:#fff;background:#c62828;border-radius:4px;padding:1px 7px;font-weight:600}
   #mg-events table{border-collapse:collapse;font-size:11.5px;margin-top:8px;width:100%}
   #mg-events th{color:var(--muted);font-weight:500;text-align:left;padding:2px 8px 2px 0}
@@ -49,13 +62,30 @@
   <div class="mg-top">
     <div><label for="mg-dev">Sensor <span class="muted">(only those with mag data)</span></label>
       <select id="mg-dev"><option value="">— loading —</option></select></div>
-    <div><label>Window end (UTC)</label>
-      <span id="mg-end"></span></div>
-    <div><label for="mg-span">Span</label>
-      <select id="mg-span">
-        <option value="30">30 s</option><option value="60" selected>1 min</option>
-        <option value="300">5 min</option><option value="900">15 min</option>
-        <option value="1800">30 min</option><option value="3600">1 hour</option></select></div>
+
+    {# Two ways to choose what you are looking at, either of which can be folded
+       away: jump to a stored detection, or dial a window by hand. #}
+    <div class="mg-cell" id="mg-cell-det">
+      <button type="button" class="mg-cell-h" data-cell="mg-cell-det">
+        <span class="mg-caret">▾</span> Detection</button>
+      <div class="mg-cell-b">
+        <select id="mg-det"><option value="">— none —</option></select>
+        <button type="button" id="mg-det-clear" title="Back to the time window">clear</button>
+      </div>
+    </div>
+
+    <div class="mg-cell" id="mg-cell-time">
+      <button type="button" class="mg-cell-h" data-cell="mg-cell-time">
+        <span class="mg-caret">▾</span> Time window (UTC)</button>
+      <div class="mg-cell-b">
+        <span id="mg-end"></span>
+        <select id="mg-span">
+          <option value="30">30 s</option><option value="60" selected>1 min</option>
+          <option value="300">5 min</option><option value="900">15 min</option>
+          <option value="1800">30 min</option><option value="3600">1 hour</option></select>
+      </div>
+    </div>
+
     <div><label for="mg-view">Trace</label>
       <select id="mg-view">
         <option value="resid" selected>Residual (baseline removed)</option>
@@ -65,6 +95,7 @@
     <div><button type="button" id="mg-live">● Live</button></div>
   </div>
   <div class="mg-kv" id="mg-stat" style="margin-top:8px">—</div>
+  <div class="mg-kv" id="mg-det-note" style="margin-top:6px"></div>
 </section>
 
 <div class="mg-grid">
@@ -111,10 +142,43 @@ var MC = {{ map_cfg | tojson }};
     if(!s||!s.ms) return null;
     return s.ms + (i-s.i0)/(s.hz||50)*1000;
   }
+  // Inverse of sampleTime: which raw sample is closest to this instant. Walks
+  // the same per-frame table, so it inherits the gapped-frame caveat — inside a
+  // frame that lost samples mid-drain this is an estimate, not a position.
+  function indexForTime(ms){
+    var segs=(data&&data.segments)||[];
+    if(!segs.length||ms==null) return null;
+    for(var k=segs.length-1;k>=0;k--){
+      var s=segs[k];
+      if(!s.ms) continue;
+      if(ms>=s.ms||k===0){
+        var i=s.i0+Math.round((ms-s.ms)/1000*(s.hz||50));
+        return Math.max(0, Math.min((data.n_raw||1)-1, i));
+      }
+    }
+    return null;
+  }
   function sampleApprox(i){ var s=segFor(i); return !!(s&&s.gap); }
   function fmtTime(ms){
     return ms==null ? '—' : new Date(ms).toISOString().replace('T',' ').slice(0,23)+'Z';
   }
+  // Either chooser can be folded away; the choice sticks so the page comes back
+  // the way it was left.
+  function initCells(){
+    var cells=document.querySelectorAll('.mg-cell-h');
+    for(var i=0;i<cells.length;i++){
+      (function(btn){
+        var id=btn.getAttribute('data-cell'), cell=document.getElementById(id);
+        try{ if(localStorage.getItem('mg.cell.'+id)==='0') cell.classList.add('collapsed'); }catch(e){}
+        btn.onclick=function(){
+          cell.classList.toggle('collapsed');
+          try{ localStorage.setItem('mg.cell.'+id,
+                 cell.classList.contains('collapsed')?'0':'1'); }catch(e){}
+        };
+      })(cells[i]);
+    }
+  }
+
   function esc(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
   function parseUTC(v){
     v=(v||'').trim();
@@ -128,6 +192,9 @@ var MC = {{ map_cfg | tojson }};
       wave=document.getElementById('mg-wave'), comp=document.getElementById('mg-compass'),
       waveNote=document.getElementById('mg-wave-note'), compNote=document.getElementById('mg-compass-note'),
       mapNote=document.getElementById('mg-map-note');
+  var detSel=document.getElementById('mg-det'),
+      detNote=document.getElementById('mg-det-note');
+  var stored=[], selDet=null, detWindow=null;
   var endPick=null, data=null, cursor=null, selEvent=null, live=false, timer=null, map=null, sensorMk=null,
       rayLayer=null, rangeLayer=null, fitted=false;
   // Same satellite source the /map page uses, so the two pages agree.
@@ -193,6 +260,18 @@ var MC = {{ map_cfg | tojson }};
       g.fillStyle=(selEvent===e.i)?'#fff':BEAR;
       g.fillRect(ex-1.5, padT, 3, 5);
     });
+    // Stored detections, on their own row beneath the live ticks. Drawn from the
+    // committed start/duration so the two can be compared by eye: a live tick
+    // with no stored bar under it means the page and ingest disagree.
+    stored.forEach(function(e){
+      var a=indexForTime(e.start_ms), b=indexForTime(e.start_ms+(e.duration_ms||0));
+      if(a==null||b==null) return;
+      var x1=xi(Math.round(a/Math.max(1,(data.n_raw||1)-1)*(n-1)));
+      var x2=xi(Math.round(b/Math.max(1,(data.n_raw||1)-1)*(n-1)));
+      if(x2<padL||x1>padL+PW) return;                 // outside the drawn window
+      g.fillStyle=(selDet&&selDet.id===e.id)?'#fff':'#7a5c00';
+      g.fillRect(Math.max(padL,x1)-1, padT+7, Math.max(3,x2-x1), 4);
+    });
     // bearing on its own 0-360 scale, right axis, only where it exists
     var br=data.bearings||[];
     g.fillStyle=BEAR;
@@ -205,7 +284,9 @@ var MC = {{ map_cfg | tojson }};
       g.strokeStyle='#e8eef2'; g.lineWidth=1; g.beginPath(); g.moveTo(cx,padT); g.lineTo(cx,padT+PH); g.stroke(); }
     // legend
     g.font='10px system-ui';
-    var L=[['X',AX.x],['Y',AX.y],['Z',AX.z],['bearing',BEAR]].concat(resid?[['|resid|','#e8eef2']]:[]), lx=padL+4;
+    var L=[['X',AX.x],['Y',AX.y],['Z',AX.z],['bearing',BEAR]]
+      .concat(resid?[['|resid|','#e8eef2']]:[])
+      .concat(stored.length?[['stored','#7a5c00']]:[]), lx=padL+4;
     L.forEach(function(p){ g.fillStyle=p[1]; g.fillRect(lx,padT+2,8,3); g.fillStyle='#8b96b8';
       g.fillText(p[0], lx+11, padT+6); lx+=11+g.measureText(p[0]).width+12; });
   }
@@ -412,6 +493,88 @@ var MC = {{ map_cfg | tojson }};
   wave.addEventListener('mousemove',function(e){ if(dragging) pick(e); });
   document.addEventListener('mouseup',function(){ dragging=false; });
 
+  // ---- stored detections ------------------------------------------------------
+  // Events ingest committed, as opposed to the ones this page recomputes from the
+  // raw frames below. Where the two disagree the trace is the evidence, which is
+  // why picking one moves the window to it rather than just reporting it.
+  var DET_PAD_MS = 30000;          // ±30 s of context around the event
+
+  function detLabel(e){
+    var t=new Date(e.start_ms).toISOString().replace('T',' ').slice(5,23)+'Z';
+    var az=(e.azimuth_deg!=null)
+      ? e.azimuth_deg.toFixed(0)+'° / '+(e.azimuth_alt_deg!=null?e.azimuth_alt_deg.toFixed(0)+'°':'—')
+      : 'no bearing';
+    return t+' · '+e.peak_ut.toFixed(2)+' µT · '+az+(e.truncated?' · truncated':'');
+  }
+
+  async function loadDetections(){
+    var dev=devSel.value;
+    stored=[]; selDet=null; detWindow=null;
+    detSel.innerHTML='<option value="">— none —</option>';
+    detNote.innerHTML='';
+    if(!dev) return;
+    try{
+      var r=await fetch('/api/mag/anomalies?device='+encodeURIComponent(dev),
+                        {credentials:'same-origin'});
+      if(!r.ok) return;
+      var j=await r.json();
+      stored=j.events||[];
+      if(!stored.length){
+        detSel.innerHTML='<option value="">— none stored (last 7 days) —</option>';
+        return;
+      }
+      detSel.innerHTML='<option value="">— none ('+stored.length+' in the last 7 days) —</option>'+
+        stored.map(function(e,i){
+          return '<option value="'+i+'">'+esc(detLabel(e))+'</option>'; }).join('');
+    }catch(e){ /* the picker just stays empty */ }
+  }
+
+  // A stored event describes a moment; the page is driven by (end, span). The
+  // span list has no "event ±30 s" entry, so one is written in and selected —
+  // keeping a single code path through load().
+  function applyDetectionWindow(e){
+    var lo=e.start_ms-DET_PAD_MS, hi=e.start_ms+(e.duration_ms||0)+DET_PAD_MS;
+    var span=Math.max(1, Math.round((hi-lo)/1000));
+    var opt=document.getElementById('mg-span-det');
+    if(!opt){ opt=document.createElement('option'); opt.id='mg-span-det'; spanEl.appendChild(opt); }
+    opt.value=String(span);
+    opt.textContent='detection ±30 s ('+span+' s)';
+    spanEl.value=String(span);
+    endPick.setValue(new Date(hi).toISOString().replace('T',' ').slice(0,19));
+    detWindow={lo:lo, hi:hi};
+  }
+
+  function describeDetection(e){
+    if(!e){ detNote.innerHTML=''; return; }
+    var trunc=e.truncated
+      ? ' · <span class="mg-warn">truncated — this event touched a frame boundary and may be '+
+        'one half of a longer pass</span>' : '';
+    detNote.innerHTML=
+      '<span class="mg-unvalidated">UNVALIDATED</span> ' +
+      'stored detection <b>'+esc(new Date(e.start_ms).toISOString().replace('T',' ').slice(0,23))+'Z</b>'+
+      ' · peak <b>'+e.peak_ut.toFixed(2)+' µT</b> over <b>'+(e.duration_ms/1000).toFixed(2)+' s</b>'+
+      ' · axis <b>'+(e.azimuth_deg!=null?e.azimuth_deg.toFixed(1)+'°':'—')+
+      ' / '+(e.azimuth_alt_deg!=null?e.azimuth_alt_deg.toFixed(1)+'°':'—')+'</b> '+
+      '<span class="muted">(magnetic — no declination applied; a dipole gives an axis, so both '+
+      'ends are shown and neither is the answer)</span>'+
+      ' · <span class="muted">'+esc(e.detector||'')+' at '+
+      (e.threshold_ut!=null?e.threshold_ut:'?')+' µT'+
+      (e.monitor_id?' via '+esc(e.monitor_id):'')+'</span>'+trunc;
+  }
+
+  detSel.onchange=function(){
+    var i=detSel.value===''?-1:parseInt(detSel.value,10);
+    selDet=(i>=0 && stored[i])?stored[i]:null;
+    describeDetection(selDet);
+    if(selDet){ applyDetectionWindow(selDet); load(true); }
+  };
+  document.getElementById('mg-det-clear').onclick=function(){
+    detSel.value=''; selDet=null; detWindow=null; describeDetection(null);
+    var opt=document.getElementById('mg-span-det');
+    if(opt) opt.remove();
+    load();
+  };
+
   // ---- load -----------------------------------------------------------------
   async function loadDevices(){
     try{
@@ -425,10 +588,11 @@ var MC = {{ map_cfg | tojson }};
       }
       devSel.innerHTML=j.devices.map(function(d){
         return '<option value="'+d.device_id+'">'+d.device_id+' · '+d.site+'</option>'; }).join('');
+      loadDetections();
       load();
     }catch(e){ devSel.innerHTML='<option value="">— failed to load —</option>'; }
   }
-  async function load(){
+  async function load(jumped){
     var dev=devSel.value; if(!dev) return;
     var end = live ? Date.now() : parseUTC(endPick && endPick.value());
     if(isNaN(end)){ stat.textContent='window end must be UTC YYYY-MM-DD HH:MM:SS'; return; }
@@ -439,7 +603,16 @@ var MC = {{ map_cfg | tojson }};
             '&end_ms='+end+'&threshold='+encodeURIComponent(thrEl.value);
       var r=await fetch(u,{credentials:'same-origin'});
       if(!r.ok){ stat.textContent='load failed ('+r.status+')'; return; }
-      data=await r.json(); cursor=null; selEvent=null;
+      data=await r.json(); selEvent=null;
+      // Land on the chosen detection so the compass and map answer for THAT
+      // moment. The store keeps start+duration but not the peak sample, so the
+      // cursor goes to the middle of the event and says so.
+      cursor=null;
+      if(jumped && selDet){
+        var mid=selDet.start_ms+(selDet.duration_ms||0)/2;
+        var raw=indexForTime(mid);
+        if(raw!=null && data.n>1) cursor=Math.round(raw/Math.max(1,(data.n_raw||1)-1)*(data.n-1));
+      }
       // An empty window should say so. Frames land ~a minute behind real time
       // (each covers ~62 s and is only written once complete), so a narrow
       // window ending at "now" can legitimately hold nothing yet.
@@ -452,6 +625,10 @@ var MC = {{ map_cfg | tojson }};
       // A railed or frozen sensor reads as a PERFECTLY quiet field, so without
       // this it reports "nothing above threshold" — the reassuring answer for a
       // device that is not measuring anything.
+      // Zero stored detections is only meaningful if the frames were eligible in
+      // the first place: ingest rejects railed, frozen and gapped frames BEFORE
+      // detection, so those sensors report zero events by construction. That is
+      // a sensor fault, not a quiet site, and the two must not look alike.
       var bad = data.health && !data.health.ok;
       if(bad){
         stat.innerHTML='<span class="mg-broken">SENSOR BROKEN — '+
@@ -460,6 +637,8 @@ var MC = {{ map_cfg | tojson }};
           'the reading is not</span>';
         compNote.innerHTML='<span class="mg-broken">no bearing — the sensor is '+
           esc(data.health.state)+'</span>';
+        detNote.innerHTML='<span class="mg-warn">ingest rejects these frames before detection, '+
+          'so this sensor stores no events at all. That is the fault above, not a quiet site.</span>';
         redraw(); return;
       }
       var fired=(data.bearings||[]).filter(function(b){return b.bearing!=null;}).length;
@@ -474,6 +653,19 @@ var MC = {{ map_cfg | tojson }};
         ' · bearings are <b>magnetic</b>';
       compNote.textContent = fired ? 'solid = bearing, dashed = its 180° twin (a dipole gives an axis)'
                                    : 'nothing above threshold — the field is quiet';
+      if(!stored.length){
+        detNote.innerHTML = data.gapped_frames
+          ? '<span class="mg-warn">no stored detections — frames from this sensor lost samples '+
+            'mid-drain, and ingest rejects gapped frames before detection. Zero events here is a '+
+            'sensor fault, not a quiet site.</span>'
+          : '<span class="muted">no stored detections for this sensor in the last 7 days</span>';
+      }else if(!selDet){
+        detNote.innerHTML='<span class="muted">'+stored.length+' stored detection'+
+          (stored.length===1?'':'s')+' in the last 7 days — pick one to jump to it. '+
+          '<span class="mg-unvalidated">UNVALIDATED</span> quality is not yet confirmed; '+
+          'peaks sit just above the 1.5 µT threshold against a 1.2-1.4 µT quiescent max, '+
+          'so these may be noise tails rather than passes.</span>';
+      }
       redraw();
     }catch(e){ stat.textContent='load failed'; }
   }
@@ -484,8 +676,10 @@ var MC = {{ map_cfg | tojson }};
     if(live){ cursor=null; load(); timer=setInterval(load, 5000); }
   };
   document.getElementById('mg-view').onchange=redraw;
-  devSel.onchange=load; spanEl.onchange=load; thrEl.onchange=load;
+  devSel.onchange=function(){ loadDetections(); load(); };
+  spanEl.onchange=function(){ load(); }; thrEl.onchange=function(){ load(); };
   window.addEventListener('resize', redraw);
+  initCells();
   loadDevices();
 })();
 </script>

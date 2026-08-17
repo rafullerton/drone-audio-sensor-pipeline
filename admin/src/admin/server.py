@@ -1037,8 +1037,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                             MagRepo, anomaly_bearing, decimate, decimate_bearings,
                             events, field_health, field_residual)
     from .repos.mag import frame_segments as mag_segments
+    from .repos.mag_anomalies import MagAnomalyRepo
     flyby_audio = FlybyAudioRepo(cfg)
     mag = MagRepo(cfg)
+    mag_anomalies = MagAnomalyRepo(cfg)
     from .repos.soh_history import SohHistoryRepo
     soh_history = SohHistoryRepo(cfg)
     from .repos.ambient_history import AmbientHistoryRepo
@@ -1205,6 +1207,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         except Exception as e:
             log.warning("flyby audio unavailable (%s); Flyby Review audio download degraded", e)
         try:
+            await mag_anomalies.connect()
+        except Exception as e:
+            log.warning("mag anomalies unavailable (%s); the detection picker stays empty", e)
+        try:
             await soh_history.connect()
         except Exception as e:
             log.warning("soh history unavailable (%s); Sensors charts degraded", e)
@@ -1220,6 +1226,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         await site_registry.close()
         await flyby_audio.close()
         await mag.close()
+        await mag_anomalies.close()
         await sensor_meta.close()
         await ambient_history.close()
         await soh_history.close()
@@ -2924,6 +2931,46 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if _can_view_site(p, site):
                 out.append({"device_id": dev, "site": site})
         return JSONResponse({"devices": out, "configured": mag.configured})
+
+    @app.get("/api/mag/anomalies", response_class=JSONResponse)
+    async def mag_anomaly_events(request: Request, device: str = "",
+                                 start_ms: int = 0, end_ms: int = 0,
+                                 limit: int = 200):
+        """Anomaly events ingest committed for one sensor, newest first.
+
+        Distinct from the events the page computes live off the raw frames: this
+        is what was detected and stored at the time. Where the two disagree, the
+        live trace is the evidence.
+
+        Rows are filtered on their OWN stamped site/org rather than on the
+        device's, because the doc carries what the writer decided — the same
+        normalize_site/org_for the edge and validator paths use.
+        """
+        p = await require(request)
+        site = normalize_site(None, device, None)
+        if not device or not _can_view_site(p, site):
+            raise HTTPException(status_code=404, detail="unknown device")
+        if end_ms <= 0:
+            end_ms = int(time.time() * 1000)
+        if start_ms <= 0:
+            start_ms = end_ms - 7 * 86_400_000
+        rows = await mag_anomalies.events(device, start_ms, end_ms,
+                                          limit=max(1, min(int(limit or 200), 500)))
+        rows = [r for r in rows if _can_view_site(p, normalize_site(r.get("site")))]
+        return JSONResponse({
+            "device": device, "events": rows, "count": len(rows),
+            "configured": mag_anomalies.configured,
+            # Both of these are properties of the physics and have to reach the
+            # UI: the bearing is magnetic (no declination model), and a dipole
+            # gives an AXIS, so every event carries both ends.
+            "north": "magnetic",
+            "axis_not_direction": True,
+            # Detection quality is NOT yet validated (detector chat owns it from
+            # 2026-08-17). Live events peak 1.7-2.2 uT against a 1.5 threshold at
+            # the 100 ms floor, versus a quiescent max of 1.2-1.4 — probably
+            # noise tails. The page must not present them as confirmed.
+            "validated": False,
+        })
 
     @app.get("/api/mag/frames", response_class=JSONResponse)
     async def mag_frames(request: Request, device: str = "", start_ms: int = 0,

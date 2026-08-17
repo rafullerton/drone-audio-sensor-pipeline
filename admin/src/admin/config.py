@@ -56,6 +56,10 @@ class Config:
     # Site-Tracker metadata per sensor (device_id -> phone/hardware/azimuth/status),
     # loaded from the external Site Tracker CSV by scripts/load_sensor_meta.py.
     cosmos_sensor_meta_container: str = field(default_factory=lambda: _env("COSMOS_SENSOR_META_CONTAINER", "sensor_meta"))
+    # Magnetometer anomaly events written by ingest (partition /device_id, 365d
+    # TTL). Defaulted rather than required, so no env change is needed to turn
+    # the panel on — the container is in the account admin already reads.
+    cosmos_mag_anomalies_container: str = field(default_factory=lambda: _env("COSMOS_MAG_ANOMALIES_CONTAINER", "mag_anomalies"))
 
     # ---- devices source ----
     # "local" (derive from recent detections — dev) or "iothub" (prod).
