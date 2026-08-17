@@ -65,6 +65,17 @@ callsigns, so treat them as read-only legacy, not as live routing.
 | **White Dog** | A pending/un-approved phone in the enrollment queue (admin "Pending Phones") | admin `/pending` | internal |
 | **Proofmark** | Device fingerprint (`kid` = base64url(SHA-256(SPKI))) | phone + Cosmos `device_keys` | internal-persisted as `kid`; not on TAK |
 
+## Magnetometer
+
+| term | meaning |
+|---|---|
+| **mag frame** | one magnetometer capture: 3-axis @ 50 Hz, int16 at 0.01 µT/LSB, ~61.7 s per frame, drained on the device's SoH heartbeat. Stored VERBATIM under `mag/<SENSOR>/…` with a `.json` manifest sidecar — the body alone is undecodable |
+| **`mag-i16-flac` / `mag-i16-gz`** | the two PERMANENT frame codecs (planar / interleaved). gz is the runtime fallback a handset emits when its MediaCodec FLAC encoder faults. Dispatch on `codec`, never sniff |
+| **mag anomaly** | a contiguous run of samples whose horizontal residual (field minus rolling-median baseline) exceeds the noise floor — one event in Cosmos `mag_anomalies`: sensor, time, duration, peak, azimuth |
+| **railed** | a dead magnetometer pinned at the int16 limit (±327.67 µT). Reads as a perfectly QUIET site, because constant samples give a zero residual. EP0EA |
+| **gapped** | a frame whose samples aren't evenly spaced across `duration_ms` — a missed drain, so per-sample times can't be reconstructed. EJ0E0, EP0F9, BENCH-018 |
+| **hard-iron offset** | a large but GENUINE field offset from ferrous mounting near the sensor (EP0E5 69.9 µT, GW0DD 87.2 µT). Not a fault; must keep detecting |
+
 ## Side tools / program names
 
 | Codename | Plain meaning | Where | Prod-facing? |

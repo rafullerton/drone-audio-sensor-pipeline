@@ -35,6 +35,62 @@ simulator ─────────────────────direct 
 Signature verification is followed by an atomic Lua replay/dedup check
 (revoked-kid + msgid + per-`(device, boot)` sequence window) before the `XADD`.
 
+`POST /v1/mag`
+- **auth:** same per-origin rule as `/v1/bursts`.
+- **headers:** `x-device-id`, `x-seq`, `x-captured-ms`, `x-sample-rate`,
+  `x-duration-ms`, `x-codec`
+- **body:** one magnetometer frame, stored **VERBATIM**. Two permanent codecs:
+  `mag-i16-flac` (planar) and `mag-i16-gz` (interleaved — the runtime fallback a
+  handset emits when its MediaCodec FLAC encoder faults, so a bad encoder ships
+  gz indefinitely). Dispatch on `codec`; never sniff content.
+- **returns:** `202 {"path", "bytes", "stored", "device_id", "monitor_id",
+  "samples", "verified", "anomalies"}`
+
+The body is **never transcoded** — the signed manifest is bound to it by hash, so
+re-encoding would end its provenance at the ingest boundary. The manifest is
+written as a `.json` sidecar beside it because **the body alone is undecodable**:
+a reader needs `codec`, `layout`, `samples` (PER AXIS; total int16 = samples×3),
+`scale`, and above all `sample_rate` — a `mag-i16-flac` header may DECLARE 8000
+when the truth is 50, i.e. wrong by 160×.
+
+Frames are filed under the **SENSOR**, not the reporting monitor: a Gauger is
+bolted to a gov station and measures *that station's* environment, so BENCH-043's
+frames belong to GW0F4. Precedence is `sensors:pairing` (co-location) → `KNOWN_KIT`
+→ the monitor's own id. There is **no Redis ring** — ~7.6 KB × 25 frames/min is
+not worth buffering, and the archiver could not drain it anyway (its decoder is
+int16 *mono* and would collapse x/y/z).
+
+    mag/<SENSOR>/<YYYY>/<MM>/<DD>/<HH>-<MMSS>.flac|.gz   body, verbatim
+    mag/<SENSOR>/<YYYY>/<MM>/<DD>/<HH>-<MMSS>.json       signed manifest
+
+#### Magnetometer anomaly detection (Cosmos only)
+
+A ferrous mass passing a station perturbs the local field. After the blob write
+`/v1/mag` subtracts a rolling-median baseline, and each contiguous run above the
+noise floor becomes one event in the Cosmos **`mag_anomalies`** container —
+sensor, time, duration, peak, azimuth. Nothing is written to Redis or to a blob
+of its own; the waveform is already durable under `mag/`.
+
+Runs off the event loop and **best-effort**: the device holds frames in memory
+with no spool and no retry, so a detector fault must never cost the frame.
+numpy/soundfile are imported lazily, so a missing analysis dependency disables
+detection rather than the fleet's front door.
+
+Three gates reject frames that look healthy but aren't — **railed** (samples at
+the int16 limit; this reads as a perfectly quiet site because a constant signal
+has zero residual), **frozen** (an axis that never moves one count), and
+**gapped** (samples not evenly spaced across `duration_ms`, so time and duration
+would be fiction). A large offset is NOT a fault: hard-iron distortion puts real
+sensors well above Earth's 25–65 µT and they must keep detecting.
+
+Azimuth is **magnetic**, not true — no declination model, and a wrong correction
+is worse than a labelled raw one. A dipole gives an **axis**, not a direction, so
+both ends are carried and `ambiguous` is always true.
+
+Tunables (all `INGEST_`-prefixed): `MAG_ANOMALY_ENABLED`,
+`MAG_ANOMALY_THRESHOLD_UT` (default 1.5), `MAG_ANOMALY_BASELINE_S` (10),
+`MAG_ANOMALY_MIN_EVENT_MS` (100), `COSMOS_MAG_ANOMALIES_CONTAINER`.
+
 ### Management plane (device-signed; the IoT Hub replacement)
 
 - `POST /v1/soh` — verify a device-signed SoH JWS → Redis `sensors:soh` (the

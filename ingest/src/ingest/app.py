@@ -27,6 +27,7 @@ from .detections import DetectionWriter
 from .enrollment import EnrollmentError, EnrollmentService, STATUS_ACTIVE, STATUS_PENDING
 from .redis_sink import RedisSink, ReplayRejected
 from .registry import CachedKeyResolver
+from .mag_anomaly import MagAnomalyWriter, detect_and_build
 from .mag_store import MagBlobStore, resolve_sensor
 from .soh_history import KNOWN_KIT, monitor_soh_docs
 from .verify import BurstVerifier, VerificationError
@@ -50,6 +51,7 @@ def create_app(
     enrollment: EnrollmentService | None = None,
     soh_history=None,
     detections_container=None,
+    mag_anomalies_container=None,
 ) -> FastAPI:
     cfg = cfg or Config()
     # Public endpoint — don't advertise the schema. openapi_url=None also disables
@@ -79,6 +81,11 @@ def create_app(
     # mirror. The Cosmos container is optional — without it, edge detections still
     # reach TAK via the stream, just not the admin dashboard.
     app.state.detection_writer = DetectionWriter(sink, cfg, detections_container)
+    # Magnetometer anomaly events. COSMOS ONLY — no Redis ring and no blob of its
+    # own: the waveform is already durable under mag/, and this is a small derived
+    # summary (sensor, time, duration, peak, azimuth). Disabled -> frames still
+    # store exactly as before.
+    app.state.mag_anomaly_writer = MagAnomalyWriter(mag_anomalies_container)
 
     @app.on_event("startup")
     async def _startup() -> None:
@@ -569,11 +576,39 @@ def create_app(
             log.warning("mag: storage not configured; frame from %s DISCARDED",
                         effective_id)
 
+        # Anomaly detection: decode a COPY, summarise any excursion above the
+        # noise floor, upsert to Cosmos. Strictly after the blob write and
+        # strictly best-effort — the frame is the product, this is derived from
+        # it. Off the event loop because both the FLAC decode and the rolling
+        # median are CPU-bound, and this handler also serves the SoH heartbeat.
+        anomalies = 0
+        writer = getattr(app.state, "mag_anomaly_writer", None)
+        if writer is not None and writer.enabled:
+            try:
+                # Server-authoritative site + org, stamped the SAME way the
+                # edge-detection and validator paths do, so an org-scoped admin
+                # query reaches these events too. Parity-guarded vs admin.
+                site_label, origin = cfg.site_origin_for(sensor_id, None, None)
+                site_norm = codewords.normalize_site(site_label, sensor_id, origin)
+                docs = await asyncio.to_thread(
+                    detect_and_build, body, manifest,
+                    sensor_id=sensor_id, monitor_id=effective_id,
+                    site_norm=site_norm, org=codewords.org_for(site_norm),
+                    threshold_ut=cfg.mag_anomaly_threshold_ut,
+                    baseline_s=cfg.mag_anomaly_baseline_s,
+                    min_event_ms=cfg.mag_anomaly_min_event_ms)
+                if docs:
+                    anomalies = await asyncio.to_thread(writer.write, docs)
+                    log.info("mag anomaly: %s -> %d event(s)", sensor_id, anomalies)
+            except Exception as exc:  # noqa: BLE001 — never costs the frame
+                log.warning("mag anomaly: %s failed: %s", sensor_id, exc)
+
         if vb is not None:
             await sink.set_key_state(vb.device_id, "verified", vb.expires_at, vb.enrolled_at)
         return {"path": blob_path, "bytes": len(body), "stored": bool(blob_path),
                 "device_id": sensor_id, "monitor_id": effective_id,
-                "samples": int(p.get("samples") or 0), "verified": vb is not None}
+                "samples": int(p.get("samples") or 0), "verified": vb is not None,
+                "anomalies": anomalies}
 
     if enrollment is not None:
 

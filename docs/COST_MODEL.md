@@ -187,6 +187,21 @@ The earlier right-sizing
 (detector 2/4→1/2, validator 1/2→0.5/1) still holds per-replica. KEDA adds active
 replicas above the baseline only under burst load.
 
+## Magnetometer (`mag/` + `mag_anomalies`) — negligible
+
+Added 2026-08-13 (frames) / 2026-08-17 (anomaly events). Bounded and small:
+
+| item | volume | cost |
+|---|---|---|
+| mag frames → blob | ~7.6 KB × ~23/min fleet-wide ≈ **250 MB/mo** | ~$0.005/mo (Hot), tiers to Cool at 30 d |
+| anomaly events → Cosmos `mag_anomalies` | ~6 events per 300 frames measured ⇒ **< 1 k docs/mo**, ~400 B each | **< $0.01/mo** RU + storage |
+| detection CPU | ~25–40 ms per frame, one 61.7 s frame per device per 61.7 s ⇒ **< 2 % of one vCPU** fleet-wide | absorbed by existing ingest replicas — no scale change |
+
+No new app, no new ring, no KEDA scaler. The only structural cost is `libsndfile1`
++ numpy/soundfile in the ingest image (~30 MB), which affects pull time, not run
+cost. **Scaling note:** all three line items are per-device-linear, so at 10× the
+mag fleet this is still under a dollar a month.
+
 ## Fixed backing services
 
 Redis C1 $75 · Cosmos serverless ~$15 · Storage ~$5 ·

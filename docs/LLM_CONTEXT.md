@@ -340,7 +340,7 @@ attestation verification, and the Easy-Auth-gated admin OTP-issuance API remain.
 | `tools/webcam_bridge/` | public-webcam live audio → ingest (yt-dlp+ffmpeg decode, 16 kHz) | YouTube → ingest | Python | ⏹ **staged OFF** (stopped 2026-06-12; app destroyed via `webcam_bridge_enabled=false`). Image `webcam-bridge:v2` stays in ACR; re-enable with `-var=webcam_bridge_enabled=true -var=webcam_bridge_image=...` targeted apply (Panama-feeder roster + yt-dlp flags unchanged) |
 | `gov_receiver/` | **PERMANENT gov blob→Redis ingress** (blob/SAS path chosen 2026-07-02; A/B done) for a government `zip{json,wav}` feed. **SAS/blob path (production):** polls `govinboundmchmr/inbound` for **any `*.zip`** → download → unzip → 5 s FLAC bursts → device `<src>-SAS`, origin `gov` (archived), then **deletes the blob**. **DIRECT path (retained fallback, unused):** `HTTP POST /gov/upload` → `<src>-RDS`, origin `gov-noarchive` (not archived). Sender writes with a **6-month container write-SAS** (create+write, https, expires 2027-01-02, delivered out-of-band encrypted + separate passphrase); the poller lists/reads/deletes with the **account key**, independent of the SAS | blob `inbound` (+ `POST /gov/upload`) → `audio_bursts` | Python | ✅ **deployed + TF-managed** (`drone-audio-gov-receiver`, **imported into state 2026-07-02**, `ignore_changes=[image,env,secret]` so apply can't revert/destroy it — PR #43). Blob backend (account+container) is **out-of-band, preserve**. `GOV-*`/`HNL*` ids token-auth (signature-exempt). **Poller LIVE 2026-07-03** (`RECV_POLL_ENABLED=1`) after the paused-inspection window — payload fixes: use the feed's `start_time` as `captured_ms`, keep `location.{lat,lon,alt}`. Site **Honolulu**, device `HNL01`, `origin=gov` ⇒ archived. **⚠ 2026-07-08 INCIDENT + FIX (`owa-geo-v3`, rev 0000005):** the `owa-geo-v2` image shipped WITHOUT `geo_site.py` (Dockerfile only COPY'd `receiver.py`) and the poll loop deleted blobs in a `finally` — the sender's **first 19 real packets were downloaded, crashed at routing (`No module named 'geo_site'`), and destroyed unprocessed** (sender must re-send; their stray `azure_test.py`/`sas_token.txt` uploads were reviewed + deleted — their dir-watcher uploads every file in its watched dir). Fixes: Dockerfile copies both modules; `geo_site` import is now **module-level** (missing module = startup crash, not per-packet loss); poll loop **quarantines failed zips under `failed/`** (prefix skipped by the poller) and deletes only after success — a processing bug can never destroy a packet again. **Feed went LIVE later that day** (sender re-streamed; HNL01/Honolulu/quad ingesting cleanly). **`owa-geo-v4` (2026-07-08):** publishes ops stats to Redis **`gov:stats`** (poller heartbeat, zip ok/failed counters, last packet/failure — feeds the admin `/pipeline` "Gov feed" panel) + **`RECV_QUAD_MAXLEN=10000`** fix — the receiver had been XADDing the SHARED quad ring with its OWA-sized `maxlen=2000`, silently trimming the fleet's 10000-cap `audio_bursts` to ~1/5 retention (lowest producer wins); read-only verification 2026-08-08 found dispatcher OWA `RECV_MAXLEN=20000` but the out-of-band producing workers at `10000`, making 10000 the effective ring cap until those workers are aligned |
 | `phone/` (codeword **Bonded**) | Android app: **IoT-FREE** signed mgmt + HTTPS audio. Signs each burst (`X-Device-JWS`) + SoH; `EnrollmentProvisioner` (Knox OTP auto-accept OR field no-OTP → Pending Phones approval → adopts `<CODEWORD>-NNN`), `KeyRotator` (rotate + deprovision-detect → re-enroll), `SohUploader` → `/v1/soh`, `ConfigPoller` → `/v1/device-config` (capture on/off, OTA, commands) | — → ingest (signed bursts + signed mgmt endpoints) | Kotlin | ✅ **on real S8s** (GRANITE + MESO fleets). **Current build Gen 3.30** (vc30): 48 kHz native capture + Blackman-sinc anti-alias FIR → /3 decimate to 16 k (`AntiAliasDecimator`); no on-screen start/stop; no site stored on-device. **Prebuilt kits:** `phone/kit/` (debug) + `phone/kit_rel/` (R8-obfuscated, debug-signed interim) — `provision.sh` (install→DO→watch; `--wipe` to reload). **ALWAYS bump versionCode/versionName on any phone code change** (OTA + dashboard depend on it). `AppConfig.iotEnabled=false`, `IotHubManager` gated off. **Capture start/stop is cloud-only via signed `/v1/device-config`** |
-| `ingest/` | HTTPS burst receiver + **the management plane** (signed `/v1/enrollment/*`, `/v1/soh`, `/v1/device-config`); **per-device bearer auth** for token feeders + **per-origin signature enforce** for phones; writes one Cosmos `soh_history` doc per verified SoH | HTTPS → `audio_bursts` (+ `sensors:soh`, Cosmos registry, `soh_history`) | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof ENFORCE (per-origin)** — `INGEST_ENFORCE_SIGNED_PREFIXES=PATRICK-,GRANITE-,LEJEUNE-,MESO-,BENCH-` (live 2026-08-11; keeps retired codewords so historical devices keep signing — phones MUST sign or 401; signed devices skip the token gate; `ARGOS-SH*`/webcam/`GOV-*` feeders stay token-auth). Verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`; hosts the enroll/rotate/SoH/config endpoints. `INGEST_REDIS_MAXLEN=10000`. `INGEST_AUTH_TOKENS` + signing env are secrets/out-of-band; prefix + TTL defaults are in TF (`dataplane_variables.tf`) |
+| `ingest/` | HTTPS burst receiver + **the management plane** (signed `/v1/enrollment/*`, `/v1/soh`, `/v1/device-config`); **per-device bearer auth** for token feeders + **per-origin signature enforce** for phones; writes one Cosmos `soh_history` doc per verified SoH; **`/v1/mag`** stores magnetometer frames verbatim to blob (no ring) and writes anomaly events to Cosmos `mag_anomalies` — see [Magnetometer](#magnetometer-mag-frames--anomaly-events) | HTTPS → `audio_bursts` (+ `sensors:soh`, Cosmos registry, `soh_history`) | Python/FastAPI | ✅ **deployed REAL-AUTH + Barrel Proof ENFORCE (per-origin)** — `INGEST_ENFORCE_SIGNED_PREFIXES=PATRICK-,GRANITE-,LEJEUNE-,MESO-,BENCH-` (live 2026-08-11; keeps retired codewords so historical devices keep signing — phones MUST sign or 401; signed devices skip the token gate; `ARGOS-SH*`/webcam/`GOV-*` feeders stay token-auth). Verifies `X-Device-JWS` + stamps `signature_verified`/`sensors:keystate`; hosts the enroll/rotate/SoH/config endpoints. `INGEST_REDIS_MAXLEN=10000`. `INGEST_AUTH_TOKENS` + signing env are secrets/out-of-band; prefix + TTL defaults are in TF (`dataplane_variables.tf`) |
 | `resampler/` | antialias 16k→8k (soxr), fed only Kilo | — | Python | ⛔ **RETIRED 2026-07-12** with the Kilo/8k path. No `drone-audio-resampler` app; `audio_bursts_8k` does not exist. Code + `resampler.tf` kept with a turnkey redeploy recipe if an 8 kHz branch is ever revived |
 | `archiver/` | hourly FLAC blobs + manifest, sim/prod prefix; joins `voice:<msg_id>` for quad audio; segment/hold/OWA inputs bypass that verdict | quad app: `audio_bursts` + `audio_segments` + `audio_bursts_hold`; OWA app: `audio_bursts_owa` → Blob | Python | ✅ **schema-v2 deployed 2026-08-09** at immutable digest `sha256:f6984849cb54229bf90c4449cac7a5cac3358005192df4df8a528e9d0607dbb1`: primary `drone-audio-archiver` rev 31 uses `outbox-quad/`; separate `drone-audio-archiver-owa` rev 10 uses `outbox/`; both have `ARCHIVER_OUTBOX_ENABLED=true`. OWA explicitly has `ARCHIVER_MAIN_BYPASS_VOICE=true`, so stream-local ids cannot join unrelated quad verdicts. Sim and `gov-noarchive` are skipped. |
 | `tools/tier_sync/` | reconcile the `audio_catalog` against real blob state — `tier` + `archive_status` + `last_accessed_ms` from ONE flat listing per pass (v2 2026-08-05; catches rehydration Archive→online, which QST's archive-rehydration feature requires) | Blob listing → Cosmos | Python | 🟡 **built (v2), NOT deployed** — deploying it is a QST-rehydration prerequisite (Event Grid alt still blocked: `Microsoft.EventGrid` unregistered, RG-scoped). See "Audio archive — storage & lookup" |
@@ -818,6 +818,76 @@ Archive-tier blobs with no rehydration** — only downloading the FLAC *content*
 triggers rehydration (hours + per-GB fee). So every "what / where / which tier"
 question is a cheap transaction op or a Cosmos query; Archive retrieval is only
 ever paid when you deliberately pull audio back for re-processing.
+
+## Magnetometer (`mag/` frames + anomaly events)
+
+Gauger/Bonded devices sample a 3-axis magnetometer at 50 Hz and POST one frame
+per SoH heartbeat to **`/v1/mag`**. Live since 2026-08-13; ~23 frames/min across
+~25 devices.
+
+**Path:** device → `/v1/mag` → blob. **There is deliberately no Redis ring** —
+7.6 KB × 25 frames/min is not worth buffering, and the archiver could not drain
+it anyway (`packager.py::_decode` decodes to int16 **mono**, which would collapse
+x/y/z).
+
+    mag/<SENSOR>/<YYYY>/<MM>/<DD>/<HH>-<MMSS>.flac|.gz   body, VERBATIM
+    mag/<SENSOR>/<YYYY>/<MM>/<DD>/<HH>-<MMSS>.json       signed manifest
+
+* **Body is never transcoded.** The JWS manifest is bound to it by hash, so
+  re-encoding ends its provenance at the ingest boundary. Both codecs are
+  PERMANENT: `mag-i16-flac` (planar) and `mag-i16-gz` (interleaved — the runtime
+  fallback a handset emits when its MediaCodec encoder faults). Dispatch on
+  `codec`, never sniff content.
+* **The manifest is mandatory** — the body alone is undecodable. Needs `codec`,
+  `layout`, `samples` (PER AXIS; total int16 = samples×3), `scale`, and above all
+  `sample_rate`: a FLAC header may DECLARE 8000 when the truth is 50, wrong by
+  160×. Real bodies also declare an UNKNOWN total-sample count (STREAMINFO = 0 →
+  libsndfile reports INT64_MAX), so a naive `sf.read` raises "array is too big";
+  patch the manifest's count into STREAMINFO on a COPY first.
+* **Filed under the SENSOR, not the reporting monitor** (`a216260`). A Gauger is
+  bolted to a gov station and measures *that station's* environment, so
+  BENCH-043's frames belong to GW0F4. Precedence: `sensors:pairing` (co-location)
+  → `KNOWN_KIT` → the monitor id. Manifests keep `monitor_id` + `mag_source`.
+* **Cadence is ~61.66 s, not 60** — and it is stable, not drifting.
+  `DELIVERY_SECONDS_DEFAULT = 60` but `drainFrame()` takes "everything buffered
+  so far", so frame length equals the actual heartbeat period, and the heartbeat
+  is a sleep-then-work loop. Frames are CONTIGUOUS: median inter-frame gap 21 ms,
+  zero overlaps over 576 consecutive pairs. `duration_ms` is exactly
+  `(samples-1)/50×1000` — trust it over any nominal.
+
+**Anomaly events → Cosmos `mag_anomalies` (COSMOS ONLY).** A ferrous mass passing
+a station perturbs the field; subtracting a rolling-median baseline leaves the
+perturbation, and each contiguous run above the noise floor is one event:
+`{device_id (pk), monitor_id, site_norm, org, start_ms, duration_ms, peak_ut,
+azimuth_deg, azimuth_alt_deg, ambiguous, north, threshold_ut}`. `id =
+"{sensor}:{start_ms}"` so a replayed frame upserts instead of duplicating.
+Detection runs inline in `/v1/mag`, off the event loop, strictly best-effort —
+the device has no spool and no retry, so failing that request loses the frame
+permanently.
+
+* **Azimuth is MAGNETIC**, not true (no declination model; a wrong correction is
+  worse than a labelled raw one). A dipole gives an **axis**, not a direction, so
+  both ends are carried and `ambiguous` is always true. North comes from the
+  field itself — nothing reports a device heading.
+* **Finds things that PASS.** An excursion longer than half the baseline window
+  is absorbed by its own median. Arguably right: a mass that parks IS the new
+  ambient.
+
+**Three gates, all earned from live data — a frame can look perfectly healthy and
+be unusable:**
+
+| gate | device | why it fools everything else |
+|---|---|---|
+| `railed` | **EP0EA** (BENCH-045) | all 3 axes pinned at the int16 limit; \|B\| = 567.55 = √3×327.67 is the rail magnitude, not a field. Reports `dropped_samples 0`, `observed_hz 50`, manifest verifies, FLAC decodes. Constant samples ⇒ ZERO residual ⇒ an ungated detector reports a beautifully quiet site forever |
+| `frozen` | — | an axis that never moves one count (driver stuck mid-scale) passes a rail-only test |
+| `gapped` | **EJ0E0, EP0F9, BENCH-018** | missed drains ⇒ 17–29 min frames capped at the ring (`samples=30000` exactly, `dropped_samples` in the thousands). `observed_hz` 17–30 here is DERIVED — "the drain was late and the middle was lost", NOT a slow sensor. Samples aren't evenly spaced, so placing sample *i* at `t0 + i/rate` misplaces points by up to ~18 min |
+
+**A large offset is NOT a fault.** EP0E5 (69.9 µT) and GW0DD (87.2 µT) sit above
+Earth's 25–65 µT from hard-iron distortion near ferrous mounting and vary
+normally — working sensors that must keep detecting.
+
+Admin surfaces frames + bearings at `/magnetometer` (`admin/repos/mag.py`), which
+carries its own `field_health` for the same railed/frozen cases.
 
 ## Conventions
 

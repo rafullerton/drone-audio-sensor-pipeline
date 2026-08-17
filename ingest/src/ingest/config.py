@@ -66,6 +66,15 @@ class Config:
     mag_prefix: str = field(default_factory=lambda: _env("MAG_PREFIX", "mag"))
     mag_blob_suffix: str = field(
         default_factory=lambda: _env("MAG_BLOB_SUFFIX", "core.usgovcloudapi.net"))
+    # Magnetometer anomaly events -> Cosmos ONLY (no Redis ring, no blob): the
+    # waveform is already durable in blob and this is a small derived summary.
+    mag_anomaly_enabled: bool = field(default_factory=lambda: _env_bool("MAG_ANOMALY_ENABLED", True))
+    mag_anomaly_threshold_ut: float = field(
+        default_factory=lambda: float(_env("MAG_ANOMALY_THRESHOLD_UT", "1.5")))
+    mag_anomaly_baseline_s: float = field(
+        default_factory=lambda: float(_env("MAG_ANOMALY_BASELINE_S", "10")))
+    mag_anomaly_min_event_ms: int = field(
+        default_factory=lambda: _env_int("MAG_ANOMALY_MIN_EVENT_MS", 100))
     # Label edge detections carry into the `detections` schema (distinct from the
     # cloud validators Phantom/Specter so admin/TAK can tell it came from the phone).
     edge_validator_name: str = field(default_factory=lambda: _env("EDGE_VALIDATOR_NAME", "Cask"))
@@ -207,6 +216,7 @@ class Config:
     # SoH history time series (one doc per verified /v1/soh heartbeat; 90-day
     # container TTL). Empty name => history off (Redis latest-value still writes).
     cosmos_soh_history_container: str = field(default_factory=lambda: _env("COSMOS_SOH_HISTORY_CONTAINER", "soh_history"))
+    cosmos_mag_anomalies_container: str = field(default_factory=lambda: _env("COSMOS_MAG_ANOMALIES_CONTAINER", "mag_anomalies"))
     key_cache_ttl_s: float = field(default_factory=lambda: float(_env("KEY_CACHE_TTL_S", "60")))
     # User-assigned managed identity client id for DefaultAzureCredential (the
     # shared drone-audio-ingest-id). Empty => system-assigned / az-CLI fallback.

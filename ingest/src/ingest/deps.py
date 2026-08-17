@@ -165,13 +165,34 @@ def build_detections_container(cfg: Config):
     return container
 
 
+def build_mag_anomalies_container(cfg: Config):
+    """Cosmos `mag_anomalies` container proxy for magnetometer anomaly events, or
+    None when Cosmos / the container name / the feature isn't configured — in
+    which case detection is simply off and frames still store normally.
+    DATA-plane only (no create); the container is provisioned out of band."""
+    if not cfg.mag_anomaly_enabled:
+        return None
+    if not cfg.cosmos_endpoint or not cfg.cosmos_mag_anomalies_container:
+        return None
+    from azure.cosmos import CosmosClient
+    from azure.identity import DefaultAzureCredential
+    cred = (DefaultAzureCredential(managed_identity_client_id=cfg.managed_identity_client_id)
+            if cfg.managed_identity_client_id else DefaultAzureCredential())
+    client = CosmosClient(cfg.cosmos_endpoint, credential=cred)
+    container = (client.get_database_client(cfg.cosmos_database)
+                 .get_container_client(cfg.cosmos_mag_anomalies_container))
+    log.info("mag anomalies -> %s/%s", cfg.cosmos_database, cfg.cosmos_mag_anomalies_container)
+    return container
+
+
 def build_all(cfg: Config):
-    """Returns (resolver, enrollment, soh_history, detections_container) — each
-    may be None when not configured."""
+    """Returns (resolver, enrollment, soh_history, detections_container,
+    mag_anomalies_container) — each may be None when not configured."""
     registry = build_registry(cfg)
     provider = build_config_provider(cfg) if cfg.enrollment_enabled else None
     pending = build_pending_store(cfg) if cfg.enrollment_enabled else None
     return (build_resolver(cfg, registry),
             build_enrollment(cfg, registry, provider, pending),
             build_soh_history(cfg),
-            build_detections_container(cfg))
+            build_detections_container(cfg),
+            build_mag_anomalies_container(cfg))

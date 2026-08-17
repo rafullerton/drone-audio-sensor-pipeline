@@ -10,3 +10,8 @@ azure-identity>=1.15
 # OTA APK proxy (/v1/ota-apk) — streams the APK blob to phones that can't reach
 # blob storage directly; only loaded when OTA_PROXY_SECRET is set.
 azure-storage-blob>=12.19
+# Magnetometer anomaly detection (/v1/mag). Both are imported LAZILY inside
+# ingest/mag_anomaly.py so an import failure disables detection rather than the
+# fleet's front door. soundfile needs libsndfile1 from the base image.
+numpy>=1.26
+soundfile>=0.12

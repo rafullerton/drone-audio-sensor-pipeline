@@ -47,10 +47,12 @@ def test_load_signing_key_rejects_non_ec():
 
 def test_default_config_is_inert():
     cfg = Config()
-    resolver, enrollment, soh_history, detections = build_all(cfg)
-    # nothing configured => inert (incl. the edge-detection Cosmos mirror)
+    resolver, enrollment, soh_history, detections, mag_anomalies = build_all(cfg)
+    # nothing configured => inert (incl. the edge-detection Cosmos mirror and the
+    # magnetometer anomaly writer — no Cosmos endpoint means no detection, and
+    # frames still store to blob exactly as before)
     assert resolver is None and enrollment is None
-    assert soh_history is None and detections is None
+    assert soh_history is None and detections is None and mag_anomalies is None
 
 
 def test_resolver_requires_verify_flag():

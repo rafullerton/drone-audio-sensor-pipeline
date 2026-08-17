@@ -164,6 +164,43 @@ resource "azurerm_cosmosdb_sql_container" "soh_history" {
   }
 }
 
+# ---- Magnetometer anomaly events ----
+#
+# One doc per detected excursion: sensor, time, duration, peak, azimuth. Written
+# ONLY here — the mag path has no Redis ring by design, and the waveform itself is
+# already durable in blob under mag/<SENSOR>/. Partition by /device_id like
+# soh_history + detections, so one sensor's timeline is a single-partition range
+# query; id = "{sensor}:{start_ms}" makes a replayed frame upsert over itself.
+#
+# 365-day TTL matches `detections` — these are detection-class events and are
+# tiny (~400 B, well under 1k docs/mo at the current fleet).
+#
+# NOTE: created out of band via `az cosmosdb sql container create` on 2026-08-17
+# because this working copy is drifted from live (see README — do NOT blind
+# apply). Declared here so the next reconcile adopts it rather than proposing a
+# create; import with:
+#   terraform import azurerm_cosmosdb_sql_container.mag_anomalies \
+#     /subscriptions/<sub>/resourceGroups/BattleLabAFTAC/providers/Microsoft.DocumentDB/databaseAccounts/drone-audio-detections-mchmr-tx/sqlDatabases/drone/containers/mag_anomalies
+resource "azurerm_cosmosdb_sql_container" "mag_anomalies" {
+  name                = "mag_anomalies"
+  resource_group_name = data.azurerm_resource_group.rg.name
+  account_name        = azurerm_cosmosdb_account.detections.name
+  database_name       = azurerm_cosmosdb_sql_database.main.name
+  partition_key_paths = ["/device_id"]
+  default_ttl         = 31536000 # 365 d, same as detections
+
+  indexing_policy {
+    indexing_mode = "consistent"
+    included_path { path = "/start_ms/?" } # range + ORDER BY: "events for X since T"
+    included_path { path = "/org/?" }      # org-scoped admin queries
+    excluded_path { path = "/*" }
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # ---- Device-signing registry (post-IoT-cutover identity plane) ----
 #
 # device_slots  : one doc per enrolled phone — device_id -> active_kid/pending_kid
