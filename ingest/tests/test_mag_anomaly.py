@@ -282,6 +282,61 @@ def test_end_to_end_from_an_encoded_frame():
     assert docs[0]["peak_ut"] > 5.0 and docs[0]["azimuth_deg"] is not None
 
 
+# --- the publish gate on peak ----------------------------------------------------
+
+def test_min_peak_gate_is_off_by_default_in_find_events():
+    """find_events is the DETECTOR; the gate is a publish decision. Leaving it off
+    by default keeps the detector's own behaviour and every existing caller intact."""
+    X, Y, Z = _quiet()
+    _pass(X, 700, amp=2.0)
+    assert find_events(X, Y, Z, captured_ms=T0, rate_hz=RATE, baseline_s=4.0) != []
+
+
+def test_min_peak_gate_drops_weak_events_and_keeps_strong_ones():
+    X, Y, Z = _quiet()
+    _pass(X, 300, amp=1.8)                      # weak  -> peak ~1.9
+    _pass(X, 900, amp=9.0)                      # strong
+    kw = dict(captured_ms=T0, rate_hz=RATE, baseline_s=4.0)
+    assert len(find_events(X, Y, Z, **kw)) == 2
+    kept = find_events(X, Y, Z, **kw, min_peak_ut=2.4)
+    assert len(kept) == 1 and kept[0]["peak_ut"] > 2.4
+
+
+def test_the_gate_does_not_shorten_the_events_it_keeps():
+    """The whole point of gating on PEAK rather than raising the floor: a kept
+    event still carries the duration/extent measured at the low threshold."""
+    X, Y, Z = _quiet()
+    _pass(X, 700, amp=9.0)
+    kw = dict(captured_ms=T0, rate_hz=RATE, baseline_s=4.0)
+    ungated = find_events(X, Y, Z, **kw)[0]
+    gated = find_events(X, Y, Z, **kw, min_peak_ut=2.4)[0]
+    assert gated["duration_ms"] == ungated["duration_ms"]
+    assert gated["start_ms"] == ungated["start_ms"]
+
+
+def test_raising_the_floor_would_have_lost_the_event_the_gate_keeps():
+    """REGRESSION GUARD. Raising `threshold_ut` instead of using the peak gate
+    collapses duration (it is time spent ABOVE the floor) until MIN_EVENT_MS drops
+    the event. Measured on live data, floor=2.4 lost 3 of the 6 strongest events on
+    record; the same 2.4 as a peak gate kept all of them. Do not 'simplify' this by
+    raising the floor."""
+    X, Y, Z = _quiet()
+    _pass(X, 700, amp=2.0)                      # peak ~2.45, just over the gate
+    kw = dict(captured_ms=T0, rate_hz=RATE)     # default 10 s baseline
+    assert find_events(X, Y, Z, **kw, min_peak_ut=2.4) != []          # gate: kept
+    assert find_events(X, Y, Z, **kw, threshold_ut=2.4) == []         # floor: lost
+
+
+def test_detect_and_build_applies_the_gate_by_default():
+    X, Y, Z = _quiet()
+    _pass(X, 700, amp=1.8)                      # peak ~1.99, under MIN_PEAK_UT
+    body = _planar_flac_unknown_len(X, Y, Z)
+    assert detect_and_build(body, _man(len(X)), sensor_id="EJ0B8",
+                            monitor_id="BENCH-020") == []
+    assert detect_and_build(body, _man(len(X)), sensor_id="EJ0B8",
+                            monitor_id="BENCH-020", min_peak_ut=0.0) != []
+
+
 # --- the splice gate + attribution ----------------------------------------------
 
 def test_a_spliced_frame_is_rejected_despite_a_perfect_aggregate_rate():

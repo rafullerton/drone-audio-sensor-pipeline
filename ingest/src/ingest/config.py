@@ -75,6 +75,11 @@ class Config:
         default_factory=lambda: float(_env("MAG_ANOMALY_BASELINE_S", "10")))
     mag_anomaly_min_event_ms: int = field(
         default_factory=lambda: _env_int("MAG_ANOMALY_MIN_EVENT_MS", 100))
+    # Publish gate on an event's PEAK. Separate from the threshold, which sets the
+    # event's EXTENT -- raising the threshold instead collapses duration and the
+    # min-duration check then drops strong events (see mag_anomaly.MIN_PEAK_UT).
+    mag_anomaly_min_peak_ut: float = field(
+        default_factory=lambda: float(_env("MAG_ANOMALY_MIN_PEAK_UT", "2.4")))
     # Label edge detections carry into the `detections` schema (distinct from the
     # cloud validators Phantom/Specter so admin/TAK can tell it came from the phone).
     edge_validator_name: str = field(default_factory=lambda: _env("EDGE_VALIDATOR_NAME", "Cask"))
