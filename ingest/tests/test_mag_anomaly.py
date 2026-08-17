@@ -31,6 +31,20 @@ def _quiet(n=1500, seed=0):
             np.full(n, 30.0) + rng.normal(0, 0.25, n))
 
 
+def _pass(X, at, width=60, amp=9.0):
+    """A PHYSICALLY shaped pass: a raised-cosine bump, not a rectangular step.
+
+    A ferrous mass moving at vehicle speed changes the field smoothly over seconds.
+    Measured on the one confirmed real event (EP0E5, 9.05 uT) the largest change
+    between two samples 20 ms apart was 0.55 uT — SMALLER than the same device's
+    healthy control frame. A rectangular pulse would imply the whole mass appearing
+    between two samples, which is exactly the splice artifact `MAX_STEP_UT` rejects.
+    """
+    w = np.hanning(width)          # full window: zero at BOTH ends, no end-step
+    X[at:at + width] += amp * (w / w.max())
+    return X
+
+
 def _man(n, **kw):
     m = {"codec": "mag-i16-flac", "layout": "planar", "samples": n, "scale": 0.01,
          "sample_rate": RATE, "captured_ms": T0,
@@ -257,10 +271,64 @@ def test_detect_and_build_never_raises_on_a_corrupt_body():
 
 
 def test_end_to_end_from_an_encoded_frame():
+    """Uses a SMOOTH pass, because this path runs the continuity gate and a
+    rectangular step is the artifact signature, not a pass (see `_pass`)."""
     X, Y, Z = _quiet()
-    X[700:760] += 9.0
+    _pass(X, 700)
     body = _planar_flac_unknown_len(X, Y, Z)
     docs = detect_and_build(body, _man(len(X)), sensor_id="EJ0B8",
                             monitor_id="BENCH-020", site_norm="Jordan", org="Jackalope")
     assert len(docs) == 1
-    assert docs[0]["peak_ut"] > 8.0 and docs[0]["azimuth_deg"] is not None
+    assert docs[0]["peak_ut"] > 5.0 and docs[0]["azimuth_deg"] is not None
+
+
+# --- the splice gate + attribution ----------------------------------------------
+
+def test_a_spliced_frame_is_rejected_despite_a_perfect_aggregate_rate():
+    """BENCH-018/2026/08/17/01-3004: 3395 samples / 67880 ms = 50.00 Hz exactly,
+    dropped_samples=0, so the `gapped` rate check passes at 0.00% disagreement —
+    but |B| steps 29 uT on one axis in one 20 ms sample and HOLDS. That single
+    frame produced 5 of the 7 largest events ever recorded."""
+    X, Y, Z = _quiet(3000)
+    Y[1500:] -= 29.0                       # a splice: step, then hold
+    m = _man(3000)
+    actual = (3000 - 1) * 1000.0 / m["duration_ms"]
+    assert abs(actual - RATE) / RATE < 0.001          # the rate gate sees nothing
+    ok, reason = frame_usable(X, Y, Z, m)
+    assert ok is False and reason.startswith("spliced")
+
+
+def test_a_smooth_pass_survives_the_continuity_gate():
+    """The gate must not eat real events. EP0E5's confirmed 9.05 uT pass had a
+    max per-sample |B| step of 0.55 uT — below its own healthy control frame."""
+    X, Y, Z = _quiet()
+    _pass(X, 700)
+    assert frame_usable(X, Y, Z, _man(len(X)))[0] is True
+    assert find_events(X, Y, Z, captured_ms=T0, rate_hz=RATE, baseline_s=4.0) != []
+
+
+def test_a_hard_iron_offset_still_passes_the_continuity_gate():
+    """EP0E5 (69.9 uT) / GW0DD (87.2 uT) have large OFFSETS but ordinary per-sample
+    deltas. Continuity leaves them alone where an amplitude gate would kill them."""
+    rng = np.random.default_rng(5)
+    n = 1500
+    X = np.full(n, 62.0) + rng.normal(0, 0.25, n)
+    Y = np.full(n, -55.0) + rng.normal(0, 0.25, n)
+    Z = np.full(n, 30.0) + rng.normal(0, 0.25, n)
+    assert frame_usable(X, Y, Z, _man(n))[0] is True
+    _pass(X, 700)
+    assert frame_usable(X, Y, Z, _man(n))[0] is True
+
+
+def test_an_unpaired_monitor_publishes_nothing():
+    """A mag anomaly is always attributed to the SENSOR. `resolve_sensor` falls
+    back to the monitor's own id when unpaired, so sensor_id == monitor_id means
+    there is no sensor to attribute to and the honest output is no document."""
+    X, Y, Z = _quiet()
+    _pass(X, 700)
+    body = _planar_flac_unknown_len(X, Y, Z)
+    m = _man(len(X))
+    assert detect_and_build(body, m, sensor_id="BENCH-082",
+                            monitor_id="BENCH-082") == []
+    # the same frame from a PAIRED monitor still publishes
+    assert detect_and_build(body, m, sensor_id="EJ0B8", monitor_id="BENCH-020") != []
