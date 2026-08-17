@@ -30,9 +30,12 @@
   .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
   .mg-warn{color:var(--yellow)}
   .mg-cell{border:1px solid var(--line);border-radius:8px;padding:6px 8px 8px}
-  .mg-cell-h{display:flex;gap:6px;align-items:center;background:none;border:0;padding:0 0 4px;
-    color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
-  .mg-cell-h:hover{color:var(--text)}
+  .mg-cell-h{display:flex;gap:6px;align-items:center;width:100%;background:none;
+    border:0;border-bottom:1px dotted var(--line);padding:0 0 4px;margin-bottom:4px;
+    color:var(--muted);font:inherit;font-size:12px;cursor:pointer;text-align:left;
+    letter-spacing:.4px}
+  .mg-cell-h:hover{color:var(--text);border-bottom-color:var(--text)}
+  .mg-cell-h:focus-visible{outline:2px solid var(--text);outline-offset:2px}
   .mg-caret{display:inline-block;transition:transform .12s;font-size:10px}
   .mg-cell.collapsed .mg-caret{transform:rotate(-90deg)}
   .mg-cell.collapsed .mg-cell-b{display:none}
@@ -126,6 +129,20 @@ var MC = {{ map_cfg | tojson }};
   // renders `datetime-local` in ITS OWN locale — a US browser shows AM/PM and
   // there is no attribute (`lang` included) that overrides it. Everything here
   // is UTC, where a 12-hour clock is a hazard, so the field is plain ISO text.
+  // Collapse is bound FIRST, by delegation on the document, so it cannot be
+  // taken out by a failure anywhere later in this script — it sits ~470 lines
+  // above where the handlers used to be attached, and a single throw in between
+  // (the picker, a canvas, a fetch) would have left the headers inert.
+  document.addEventListener('click', function(e){
+    var btn = e.target.closest && e.target.closest('.mg-cell-h');
+    if(!btn) return;
+    var cell = document.getElementById(btn.getAttribute('data-cell'));
+    if(!cell) return;
+    var nowCollapsed = cell.classList.toggle('collapsed');
+    btn.setAttribute('aria-expanded', nowCollapsed ? 'false' : 'true');
+    try{ localStorage.setItem('mg.cell.'+cell.id, nowCollapsed?'0':'1'); }catch(err){}
+  });
+
   function pad(n){ return (n<10?'0':'')+n; }
   // Wall-clock for a RAW sample index, taken from its own frame. Interpolating
   // across the whole window instead assumes every frame is uniform and abutting;
@@ -167,15 +184,12 @@ var MC = {{ map_cfg | tojson }};
   function initCells(){
     var cells=document.querySelectorAll('.mg-cell-h');
     for(var i=0;i<cells.length;i++){
-      (function(btn){
-        var id=btn.getAttribute('data-cell'), cell=document.getElementById(id);
-        try{ if(localStorage.getItem('mg.cell.'+id)==='0') cell.classList.add('collapsed'); }catch(e){}
-        btn.onclick=function(){
-          cell.classList.toggle('collapsed');
-          try{ localStorage.setItem('mg.cell.'+id,
-                 cell.classList.contains('collapsed')?'0':'1'); }catch(e){}
-        };
-      })(cells[i]);
+      var btn=cells[i], cell=document.getElementById(btn.getAttribute('data-cell'));
+      if(!cell) continue;
+      var collapsed=false;
+      try{ collapsed = localStorage.getItem('mg.cell.'+cell.id)==='0'; }catch(e){}
+      cell.classList.toggle('collapsed', collapsed);
+      btn.setAttribute('aria-expanded', collapsed?'false':'true');
     }
   }
 

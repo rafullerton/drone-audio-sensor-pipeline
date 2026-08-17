@@ -161,7 +161,24 @@ def test_the_page_offers_a_detection_chooser_and_a_time_chooser_and_both_collaps
     html = TPL.read_text()
     assert 'id="mg-det"' in html, "detection selector"
     assert 'id="mg-cell-det"' in html and 'id="mg-cell-time"' in html
-    assert html.count("mg-cell-h") >= 3, "each cell needs its own collapse control"
+    assert html.count('class="mg-cell-h"') == 2, "one collapse control per cell"
+
+
+def test_collapse_is_bound_by_delegation_before_anything_that_can_throw():
+    """It was bound at the END of a ~560-line script, so any throw in between —
+    the picker, a canvas, a fetch — left the headers inert. Delegation on the
+    document, registered first, cannot be reached by that."""
+    html = TPL.read_text()
+    assert "closest('.mg-cell-h')" in html, "collapse should be delegated"
+    body = html[html.index("<script>"):]
+    bind = body.index("closest('.mg-cell-h')")
+    for later in ("UTCPicker.attach", "loadDevices()", "getContext"):
+        assert bind < body.index(later), f"collapse must bind before {later}"
+
+
+def test_the_collapse_header_says_whether_it_is_open():
+    html = TPL.read_text()
+    assert "aria-expanded" in html
 
 
 def test_choosing_a_detection_pads_the_window_by_thirty_seconds():
