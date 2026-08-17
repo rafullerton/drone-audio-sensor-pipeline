@@ -135,6 +135,33 @@ class MagAnomalyRepo:
             return []
         return out
 
+    async def recent(self, start_ms: int, end_ms: int,
+                     limit: int = MAX_EVENTS) -> list[dict]:
+        """Events across ALL sensors in a window, newest first.
+
+        Cross-partition on purpose: you cannot pick the right sensor until you
+        know which one saw something, so browsing has to come before choosing.
+        `/start_ms` is indexed for range + ORDER BY, and the container holds
+        events rather than frames, so the fan-out is small and bounded.
+        """
+        if self._container is None:
+            return []
+        q = ("SELECT * FROM c WHERE c.start_ms <= @hi "
+             "AND (c.start_ms + c.duration_ms) >= @lo ORDER BY c.start_ms DESC")
+        params = [{"name": "@lo", "value": int(start_ms)},
+                  {"name": "@hi", "value": int(end_ms)}]
+        out = []
+        try:
+            it = self._container.query_items(query=q, parameters=params)
+            async for d in it:
+                out.append(_map(d))
+                if len(out) >= limit:
+                    break
+        except Exception as e:  # noqa: BLE001
+            log.warning("mag anomaly sweep failed: %s", e)
+            return []
+        return out
+
     async def close(self) -> None:
         for c in (self._client, self._credential):
             try:

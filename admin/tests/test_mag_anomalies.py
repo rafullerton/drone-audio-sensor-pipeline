@@ -157,28 +157,22 @@ TPL = Path(__file__).resolve().parents[1] / "src" / "admin" / "templates" / "mag
 SRV = Path(__file__).resolve().parents[1] / "src" / "admin" / "server.py"
 
 
-def test_the_page_offers_a_detection_chooser_and_a_time_chooser_and_both_collapse():
+def test_the_choosers_collapse_WITHOUT_javascript():
+    """Twice this shipped broken because collapse was scripted: a handler bound
+    in JS is hostage to every line above it and to whatever the browser cached.
+    <details> folds natively — no script, no binding, nothing to go stale."""
     html = TPL.read_text()
     assert 'id="mg-det"' in html, "detection selector"
-    assert 'id="mg-cell-det"' in html and 'id="mg-cell-time"' in html
-    assert html.count('class="mg-cell-h"') == 2, "one collapse control per cell"
+    for cell in ("mg-cell-det", "mg-cell-time"):
+        assert f'<details class="mg-cell" id="{cell}" open>' in html, f"{cell} must be <details>"
+    assert html.count("<summary>") >= 2, "each cell needs its own summary"
+    assert "mg-cell-h" not in html, "the scripted toggle should be gone"
 
 
-def test_collapse_is_bound_by_delegation_before_anything_that_can_throw():
-    """It was bound at the END of a ~560-line script, so any throw in between —
-    the picker, a canvas, a fetch — left the headers inert. Delegation on the
-    document, registered first, cannot be reached by that."""
+def test_javascript_only_remembers_the_collapse_state():
+    """If the remembering breaks, collapse still works."""
     html = TPL.read_text()
-    assert "closest('.mg-cell-h')" in html, "collapse should be delegated"
-    body = html[html.index("<script>"):]
-    bind = body.index("closest('.mg-cell-h')")
-    for later in ("UTCPicker.attach", "loadDevices()", "getContext"):
-        assert bind < body.index(later), f"collapse must bind before {later}"
-
-
-def test_the_collapse_header_says_whether_it_is_open():
-    html = TPL.read_text()
-    assert "aria-expanded" in html
+    assert "addEventListener('toggle'" in html, "state is saved on the native event"
 
 
 def test_choosing_a_detection_pads_the_window_by_thirty_seconds():
@@ -273,12 +267,45 @@ def test_frames_ignores_an_alias_that_repeats_the_device():
     assert len({p.split("/")[1] for p in listed}) == 1
 
 
-def test_the_picker_hides_a_bench_from_a_non_admin_and_marks_it_for_an_admin():
+def test_the_picker_never_offers_a_bench_to_anyone():
+    """A monitor is not a place. Mapped Benches are read under their sensor;
+    unmapped ones are not shown at all."""
     src = SRV.read_text()
     block = src[src.index('@app.get("/api/mag/devices"'):src.index('@app.get("/api/mag/anomalies"')]
-    assert "b2s.get(dev)" in block, "a mapped Bench folds into its sensor"
-    assert "not p.is_admin" in block, "an unpaired Bench is admin-only"
-    assert 'row["monitor"] = True' in block, "and it is labelled as a monitor"
+    assert "if is_bench:\n                continue" in block
+    assert "p.is_admin" not in block, "no admin exception any more"
+
+
+def test_a_bench_event_is_relabelled_to_its_sensor_or_dropped():
+    """The identity rule applies to the LIST too — never a phantom sensor."""
+    src = SRV.read_text()
+    block = src[src.index('@app.get("/api/mag/anomalies"'):src.index('@app.get("/api/mag/frames"')]
+    assert 'r["device_id"] = gov' in block, "relabelled to the sensor it watches"
+    assert "if not gov:" in block and "continue" in block, "unmapped Bench dropped"
+
+
+def test_detections_can_be_browsed_across_every_sensor():
+    """You cannot pick the right sensor until you know which one saw something."""
+    src = SRV.read_text()
+    block = src[src.index('@app.get("/api/mag/anomalies"'):src.index('@app.get("/api/mag/frames"')]
+    assert "if device:" in block and "mag_anomalies.recent(" in block
+    html = TPL.read_text()
+    assert "'/api/mag/anomalies?limit=500&start_ms='" in html, (
+        "the page browses without a device")
+
+
+def test_the_detection_search_window_is_selectable():
+    html = TPL.read_text()
+    assert 'id="mg-det-window"' in html
+    for secs in ("3600", "21600", "86400", "604800", "2592000"):
+        assert f'value="{secs}"' in html, f"missing a {secs}s lookback"
+
+
+def test_the_placeholder_never_says_none_while_there_are_detections():
+    html = TPL.read_text()
+    assert "— pick one of '+stored.length+' —" in html
+    # No emitted option may read "— none"; the file may DISCUSS the word.
+    assert "— none" not in html, "an option still renders as '— none'"
 
 
 def test_stored_events_for_a_mapped_bench_are_read_under_the_sensor():
@@ -336,3 +363,11 @@ def test_the_same_instant_under_two_prefixes_is_read_once():
                                 aliases=["BENCH-028"]))
     assert len(mans) == 1, f"expected one frame per instant, got {len(mans)}"
     assert mans[0]["_stem"].startswith("mag/EJ0DE/"), "the sensor's own copy wins"
+
+
+def test_a_capped_detection_list_says_so():
+    """Silently cutting at the cap reads as 'that is all there was'."""
+    src = SRV.read_text()
+    block = src[src.index('@app.get("/api/mag/anomalies"'):src.index('@app.get("/api/mag/frames"')]
+    assert '"truncated": len(rows) >= cap' in block
+    assert "capped" in TPL.read_text()

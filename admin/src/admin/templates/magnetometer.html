@@ -30,16 +30,14 @@
   .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
   .mg-warn{color:var(--yellow)}
   .mg-cell{border:1px solid var(--line);border-radius:8px;padding:6px 8px 8px}
-  .mg-cell-h{display:flex;gap:6px;align-items:center;width:100%;background:none;
-    border:0;border-bottom:1px dotted var(--line);padding:0 0 4px;margin-bottom:4px;
-    color:var(--muted);font:inherit;font-size:12px;cursor:pointer;text-align:left;
-    letter-spacing:.4px}
-  .mg-cell-h:hover{color:var(--text);border-bottom-color:var(--text)}
-  .mg-cell-h:focus-visible{outline:2px solid var(--text);outline-offset:2px}
-  .mg-caret{display:inline-block;transition:transform .12s;font-size:10px}
-  .mg-cell.collapsed .mg-caret{transform:rotate(-90deg)}
-  .mg-cell.collapsed .mg-cell-b{display:none}
+  .mg-cell>summary{list-style:revert;cursor:pointer;font-size:12px;color:var(--muted);
+    padding:0 0 4px;border-bottom:1px dotted var(--line);margin-bottom:6px;
+    letter-spacing:.4px;user-select:none}
+  .mg-cell>summary:hover{color:var(--text);border-bottom-color:var(--text)}
+  .mg-cell:not([open])>summary{border-bottom:0;margin-bottom:0;padding-bottom:0}
   .mg-cell-b{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .mg-sub{font-size:11px;color:var(--muted)}
+  #mg-det-window{min-width:auto}
   #mg-det{min-width:280px}
   #mg-det-clear{cursor:pointer;border-radius:6px;padding:6px 10px;font:inherit;
     border:1px solid var(--line);background:#233040;color:var(--muted)}
@@ -68,18 +66,28 @@
 
     {# Two ways to choose what you are looking at, either of which can be folded
        away: jump to a stored detection, or dial a window by hand. #}
-    <div class="mg-cell" id="mg-cell-det">
-      <button type="button" class="mg-cell-h" data-cell="mg-cell-det">
-        <span class="mg-caret">▾</span> Detection</button>
+    {# <details>, not a scripted toggle. Collapse is the one thing on this page
+       that must work even when the script does not — twice it did not, because
+       a handler bound in JS is hostage to every line above it and to whatever
+       the browser has cached. The element folds natively with no script at all;
+       JS only remembers the state. #}
+    <details class="mg-cell" id="mg-cell-det" open>
+      <summary>Detection <span class="muted" id="mg-det-count"></span></summary>
       <div class="mg-cell-b">
-        <select id="mg-det"><option value="">— none —</option></select>
+        <select id="mg-det"><option value="">— loading —</option></select>
+        <label class="mg-sub" for="mg-det-window">search back</label>
+        <select id="mg-det-window">
+          <option value="3600">1 hour</option>
+          <option value="21600">6 hours</option>
+          <option value="86400" selected>24 hours</option>
+          <option value="604800">7 days</option>
+          <option value="2592000">30 days</option></select>
         <button type="button" id="mg-det-clear" title="Back to the time window">clear</button>
       </div>
-    </div>
+    </details>
 
-    <div class="mg-cell" id="mg-cell-time">
-      <button type="button" class="mg-cell-h" data-cell="mg-cell-time">
-        <span class="mg-caret">▾</span> Time window (UTC)</button>
+    <details class="mg-cell" id="mg-cell-time" open>
+      <summary>Time window (UTC)</summary>
       <div class="mg-cell-b">
         <span id="mg-end"></span>
         <select id="mg-span">
@@ -87,7 +95,7 @@
           <option value="300">5 min</option><option value="900">15 min</option>
           <option value="1800">30 min</option><option value="3600">1 hour</option></select>
       </div>
-    </div>
+    </details>
 
     <div><label for="mg-view">Trace</label>
       <select id="mg-view">
@@ -129,20 +137,6 @@ var MC = {{ map_cfg | tojson }};
   // renders `datetime-local` in ITS OWN locale — a US browser shows AM/PM and
   // there is no attribute (`lang` included) that overrides it. Everything here
   // is UTC, where a 12-hour clock is a hazard, so the field is plain ISO text.
-  // Collapse is bound FIRST, by delegation on the document, so it cannot be
-  // taken out by a failure anywhere later in this script — it sits ~470 lines
-  // above where the handlers used to be attached, and a single throw in between
-  // (the picker, a canvas, a fetch) would have left the headers inert.
-  document.addEventListener('click', function(e){
-    var btn = e.target.closest && e.target.closest('.mg-cell-h');
-    if(!btn) return;
-    var cell = document.getElementById(btn.getAttribute('data-cell'));
-    if(!cell) return;
-    var nowCollapsed = cell.classList.toggle('collapsed');
-    btn.setAttribute('aria-expanded', nowCollapsed ? 'false' : 'true');
-    try{ localStorage.setItem('mg.cell.'+cell.id, nowCollapsed?'0':'1'); }catch(err){}
-  });
-
   function pad(n){ return (n<10?'0':'')+n; }
   // Wall-clock for a RAW sample index, taken from its own frame. Interpolating
   // across the whole window instead assumes every frame is uniform and abutting;
@@ -179,17 +173,17 @@ var MC = {{ map_cfg | tojson }};
   function fmtTime(ms){
     return ms==null ? '—' : new Date(ms).toISOString().replace('T',' ').slice(0,23)+'Z';
   }
-  // Either chooser can be folded away; the choice sticks so the page comes back
-  // the way it was left.
+  // <details> folds itself; JS only REMEMBERS the state, so a failure here
+  // costs the memory, never the ability to collapse.
   function initCells(){
-    var cells=document.querySelectorAll('.mg-cell-h');
+    var cells=document.querySelectorAll('details.mg-cell');
     for(var i=0;i<cells.length;i++){
-      var btn=cells[i], cell=document.getElementById(btn.getAttribute('data-cell'));
-      if(!cell) continue;
-      var collapsed=false;
-      try{ collapsed = localStorage.getItem('mg.cell.'+cell.id)==='0'; }catch(e){}
-      cell.classList.toggle('collapsed', collapsed);
-      btn.setAttribute('aria-expanded', collapsed?'false':'true');
+      (function(c){
+        try{ if(localStorage.getItem('mg.cell.'+c.id)==='0') c.open=false; }catch(e){}
+        c.addEventListener('toggle', function(){
+          try{ localStorage.setItem('mg.cell.'+c.id, c.open?'1':'0'); }catch(e){}
+        });
+      })(cells[i]);
     }
   }
 
@@ -207,8 +201,10 @@ var MC = {{ map_cfg | tojson }};
       waveNote=document.getElementById('mg-wave-note'), compNote=document.getElementById('mg-compass-note'),
       mapNote=document.getElementById('mg-map-note');
   var detSel=document.getElementById('mg-det'),
+      detWinEl=document.getElementById('mg-det-window'),
+      detCount=document.getElementById('mg-det-count'),
       detNote=document.getElementById('mg-det-note');
-  var stored=[], selDet=null, detWindow=null;
+  var stored=[], storedTruncated=false, selDet=null, detWindow=null;
   var endPick=null, data=null, cursor=null, selEvent=null, live=false, timer=null, map=null, sensorMk=null,
       rayLayer=null, rangeLayer=null, fitted=false;
   // Same satellite source the /map page uses, so the two pages agree.
@@ -278,6 +274,7 @@ var MC = {{ map_cfg | tojson }};
     // committed start/duration so the two can be compared by eye: a live tick
     // with no stored bar under it means the page and ingest disagree.
     stored.forEach(function(e){
+      if(e.device_id && e.device_id!==devSel.value) return;   // other sensors' events
       var a=indexForTime(e.start_ms), b=indexForTime(e.start_ms+(e.duration_ms||0));
       if(a==null||b==null) return;
       var x1=xi(Math.round(a/Math.max(1,(data.n_raw||1)-1)*(n-1)));
@@ -300,7 +297,7 @@ var MC = {{ map_cfg | tojson }};
     g.font='10px system-ui';
     var L=[['X',AX.x],['Y',AX.y],['Z',AX.z],['bearing',BEAR]]
       .concat(resid?[['|resid|','#e8eef2']]:[])
-      .concat(stored.length?[['stored','#7a5c00']]:[]), lx=padL+4;
+      .concat(stored.some(function(e){return e.device_id===devSel.value;})?[['stored','#7a5c00']]:[]), lx=padL+4;
     L.forEach(function(p){ g.fillStyle=p[1]; g.fillRect(lx,padT+2,8,3); g.fillStyle='#8b96b8';
       g.fillText(p[0], lx+11, padT+6); lx+=11+g.measureText(p[0]).width+12; });
   }
@@ -514,7 +511,8 @@ var MC = {{ map_cfg | tojson }};
   var DET_PAD_MS = 30000;          // ±30 s of context around the event
 
   function detLabel(e){
-    var t=new Date(e.start_ms).toISOString().replace('T',' ').slice(5,23)+'Z';
+    var t=(e.device_id?e.device_id+'  ':'')+
+          new Date(e.start_ms).toISOString().replace('T',' ').slice(5,23)+'Z';
     var az=(e.azimuth_deg!=null)
       ? e.azimuth_deg.toFixed(0)+'° / '+(e.azimuth_alt_deg!=null?e.azimuth_alt_deg.toFixed(0)+'°':'—')
       : 'no bearing';
@@ -522,26 +520,35 @@ var MC = {{ map_cfg | tojson }};
   }
 
   async function loadDetections(){
-    var dev=devSel.value;
     stored=[]; selDet=null; detWindow=null;
-    detSel.innerHTML='<option value="">— none —</option>';
-    detNote.innerHTML='';
-    if(!dev) return;
+    var back=parseInt(detWinEl.value,10)||86400;
+    detSel.innerHTML='<option value="">— searching… —</option>';
     try{
-      var r=await fetch('/api/mag/anomalies?device='+encodeURIComponent(dev),
-                        {credentials:'same-origin'});
-      if(!r.ok) return;
+      // No device: events across EVERY sensor. You cannot pick the right sensor
+      // until you know which one saw something, so browsing comes first.
+      var end=Date.now(), u='/api/mag/anomalies?limit=500&start_ms='+(end-back*1000)+'&end_ms='+end;
+      var r=await fetch(u,{credentials:'same-origin'});
+      if(!r.ok){ detSel.innerHTML='<option value="">— unavailable —</option>'; return; }
       var j=await r.json();
-      stored=j.events||[];
+      stored=j.events||[]; storedTruncated=!!j.truncated;
+      var label=detWinEl.options[detWinEl.selectedIndex].text;
       if(!stored.length){
-        detSel.innerHTML='<option value="">— none stored (last 7 days) —</option>';
+        detSel.innerHTML='<option value="">— no detections in the last '+esc(label)+' —</option>';
+        detCount.textContent='';
+        drawEventsSafe();
         return;
       }
-      detSel.innerHTML='<option value="">— none ('+stored.length+' in the last 7 days) —</option>'+
+      // Never the word "none" while there are some to pick.
+      detSel.innerHTML='<option value="">— pick one of '+stored.length+' —</option>'+
         stored.map(function(e,i){
           return '<option value="'+i+'">'+esc(detLabel(e))+'</option>'; }).join('');
-    }catch(e){ /* the picker just stays empty */ }
+      detCount.textContent='· '+stored.length+(j.truncated?' (newest, capped)':'')+
+        ' in the last '+label;
+      drawEventsSafe();
+    }catch(e){ detSel.innerHTML='<option value="">— failed —</option>'; }
   }
+
+  function drawEventsSafe(){ try{ if(data) redraw(); }catch(e){} }
 
   // A stored event describes a moment; the page is driven by (end, span). The
   // span list has no "event ±30 s" entry, so one is written in and selected —
@@ -580,7 +587,17 @@ var MC = {{ map_cfg | tojson }};
     var i=detSel.value===''?-1:parseInt(detSel.value,10);
     selDet=(i>=0 && stored[i])?stored[i]:null;
     describeDetection(selDet);
-    if(selDet){ applyDetectionWindow(selDet); load(true); }
+    if(selDet){
+      // The list spans sensors, so choosing one moves the page to ITS sensor.
+      if(selDet.device_id && devSel.value!==selDet.device_id){
+        var found=false;
+        for(var k=0;k<devSel.options.length;k++)
+          if(devSel.options[k].value===selDet.device_id){ devSel.value=selDet.device_id; found=true; break; }
+        if(!found) stat.textContent='detection is on '+selDet.device_id+
+          ', which has no mag frames in the archive';
+      }
+      applyDetectionWindow(selDet); load(true);
+    }
   };
   document.getElementById('mg-det-clear').onclick=function(){
     detSel.value=''; selDet=null; detWindow=null; describeDetection(null);
@@ -607,8 +624,8 @@ var MC = {{ map_cfg | tojson }};
         var label=d.device_id+' · '+d.site+(d.monitor?'  ⚠ monitor, not a sensor':'');
         return '<option value="'+esc(d.device_id)+'"'+(d.monitor?' title="'+esc(d.note||'')+'"':'')+
                '>'+esc(label)+'</option>'; }).join('');
-      loadDetections();
       load();
+      loadDetections();
     }catch(e){ devSel.innerHTML='<option value="">— failed to load —</option>'; }
   }
   async function load(jumped){
@@ -672,15 +689,21 @@ var MC = {{ map_cfg | tojson }};
         ' · bearings are <b>magnetic</b>';
       compNote.textContent = fired ? 'solid = bearing, dashed = its 180° twin (a dipole gives an axis)'
                                    : 'nothing above threshold — the field is quiet';
-      if(!stored.length){
-        detNote.innerHTML = data.gapped_frames
-          ? '<span class="mg-warn">no stored detections — frames from this sensor lost samples '+
-            'mid-drain, and ingest rejects gapped frames before detection. Zero events here is a '+
-            'sensor fault, not a quiet site.</span>'
-          : '<span class="muted">no stored detections for this sensor in the last 7 days</span>';
-      }else if(!selDet){
-        detNote.innerHTML='<span class="muted">'+stored.length+' stored detection'+
-          (stored.length===1?'':'s')+' in the last 7 days — pick one to jump to it. '+
+      // The detection list spans every sensor now, so it says nothing about THIS
+      // one. What is still per-sensor is whether this sensor's frames were even
+      // eligible: ingest rejects gapped ones before detection, so a sensor
+      // losing samples mid-drain cannot produce events at all.
+      if(!selDet){
+        var mine=stored.filter(function(e){ return e.device_id===devSel.value; }).length;
+        detNote.innerHTML = (data.gapped_frames
+            ? '<span class="mg-warn">this sensor lost samples mid-drain in this window; '+
+              'ingest rejects gapped frames before detection, so it cannot produce '+
+              'events here — a sensor fault, not a quiet site.</span> '
+            : '')+
+          '<span class="muted">'+stored.length+(storedTruncated?' (newest — the list is capped)':'')+
+          ' detection'+(stored.length===1?'':'s')+
+          ' across all sensors in the search window'+
+          (mine?', '+mine+' on '+esc(devSel.value):'')+'. '+
           '<span class="mg-unvalidated">UNVALIDATED</span> quality is not yet confirmed; '+
           'peaks sit just above the 1.5 µT threshold against a 1.2-1.4 µT quiescent max, '+
           'so these may be noise tails rather than passes.</span>';
@@ -695,7 +718,8 @@ var MC = {{ map_cfg | tojson }};
     if(live){ cursor=null; load(); timer=setInterval(load, 5000); }
   };
   document.getElementById('mg-view').onchange=redraw;
-  devSel.onchange=function(){ loadDetections(); load(); };
+  devSel.onchange=function(){ load(); };
+  detWinEl.onchange=loadDetections;
   spanEl.onchange=function(){ load(); }; thrEl.onchange=function(){ load(); };
   window.addEventListener('resize', redraw);
   initCells();

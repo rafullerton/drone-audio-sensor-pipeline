@@ -2947,18 +2947,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         out = []
         for dev in await mag.devices():
             is_bench = dev.upper().startswith("BENCH-")
-            if is_bench and b2s.get(dev):
-                continue                       # folded into its sensor
-            if is_bench and not p.is_admin:
-                continue                       # unpaired monitor: admins only
+            # A Bench is never offered. Mapped ones are read under their sensor
+            # (see /api/mag/frames); unmapped ones are not shown at all — a
+            # monitor is not a place, and offering one as a sensor is the bug.
+            if is_bench:
+                continue
             site = normalize_site(None, dev, None)
             if not _can_view_site(p, site):
                 continue
-            row = {"device_id": dev, "site": site}
-            if is_bench:
-                row["monitor"] = True
-                row["note"] = "monitor, not a sensor — no pairing to a gov station"
-            out.append(row)
+            out.append({"device_id": dev, "site": site})
         return JSONResponse({"devices": out, "configured": mag.configured,
                              "folded_monitors": sorted(b2s)})
 
@@ -2966,6 +2963,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def mag_anomaly_events(request: Request, device: str = "",
                                  start_ms: int = 0, end_ms: int = 0,
                                  limit: int = 200):
+        """`device` is OPTIONAL: omit it to browse every sensor's events."""
         """Anomaly events ingest committed for one sensor, newest first.
 
         Distinct from the events the page computes live off the raw frames: this
@@ -2977,27 +2975,45 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         normalize_site/org_for the edge and validator paths use.
         """
         p = await require(request)
-        site = normalize_site(None, device, None)
-        if not device or not _can_view_site(p, site):
+        if device and not _can_view_site(p, normalize_site(None, device, None)):
             raise HTTPException(status_code=404, detail="unknown device")
         if end_ms <= 0:
             end_ms = int(time.time() * 1000)
         if start_ms <= 0:
-            start_ms = end_ms - 7 * 86_400_000
+            start_ms = end_ms - 86_400_000
         # Docs written under a Bench id before it was paired belong to the sensor
         # and are read under it. This is a READ-side correction only — the stored
         # rows are left exactly as written (explicit decision, 2026-08-17).
         b2s = await _bench_to_sensor(getattr(sensors, "_r", None))
         cap = max(1, min(int(limit or 200), 500))
-        rows = await mag_anomalies.events(device, start_ms, end_ms, limit=cap)
-        for bench, gov in b2s.items():
-            if gov == device:
-                rows += await mag_anomalies.events(bench, start_ms, end_ms, limit=cap)
-        rows.sort(key=lambda r: -int(r.get("start_ms") or 0))
-        rows = rows[:cap]
-        rows = [r for r in rows if _can_view_site(p, normalize_site(r.get("site")))]
+        if device:
+            rows = await mag_anomalies.events(device, start_ms, end_ms, limit=cap)
+            for bench, gov in b2s.items():
+                if gov == device:
+                    rows += await mag_anomalies.events(bench, start_ms, end_ms,
+                                                       limit=cap)
+        else:
+            rows = await mag_anomalies.recent(start_ms, end_ms, limit=cap)
+
+        # The identity rule applies to the LIST as well: a doc written under a
+        # Bench is relabelled to the sensor it watches, and one whose Bench maps
+        # to nothing is dropped rather than shown as a phantom sensor.
+        out_rows = []
+        for r in rows:
+            dev = str(r.get("device_id") or "")
+            if dev.upper().startswith("BENCH-"):
+                gov = b2s.get(dev)
+                if not gov:
+                    continue
+                r["monitor_id"] = r.get("monitor_id") or dev
+                r["device_id"] = gov
+            if _can_view_site(p, normalize_site(r.get("site"))):
+                out_rows.append(r)
+        rows = sorted(out_rows, key=lambda r: -int(r.get("start_ms") or 0))[:cap]
         return JSONResponse({
             "device": device, "events": rows, "count": len(rows),
+            # A list silently cut at the cap reads as "that is all there was".
+            "truncated": len(rows) >= cap, "limit": cap,
             "configured": mag_anomalies.configured,
             # Both of these are properties of the physics and have to reach the
             # UI: the bearing is magnetic (no declination model), and a dipole
