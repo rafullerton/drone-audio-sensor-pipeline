@@ -36,6 +36,13 @@
   .mg-cell>summary:hover{color:var(--text);border-bottom-color:var(--text)}
   .mg-cell:not([open])>summary{border-bottom:0;margin-bottom:0;padding-bottom:0}
   .mg-cell-b{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  /* REQUIRED, and the reason this looked broken: <details> hides its content
+     through a USER-AGENT rule (details:not([open])>*:not(summary){display:none}),
+     and an AUTHOR declaration beats a UA one whatever the specificity. The
+     `display:flex` above therefore kept the body visible while the element was
+     closed — the marker flipped, nothing else moved. Any author `display` on a
+     details child needs its own closed-state rule to go with it. */
+  .mg-cell:not([open])>.mg-cell-b{display:none}
   .mg-sub{font-size:11px;color:var(--muted)}
   #mg-det-window{min-width:auto}
   #mg-det{min-width:280px}

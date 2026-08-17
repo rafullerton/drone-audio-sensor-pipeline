@@ -371,3 +371,13 @@ def test_a_capped_detection_list_says_so():
     block = src[src.index('@app.get("/api/mag/anomalies"'):src.index('@app.get("/api/mag/frames"')]
     assert '"truncated": len(rows) >= cap' in block
     assert "capped" in TPL.read_text()
+
+
+def test_a_details_child_with_an_author_display_also_hides_when_closed():
+    """<details> hides content via a UA rule, and an AUTHOR `display` beats a UA
+    one regardless of specificity — so `.mg-cell-b{display:flex}` kept the body
+    on screen while the element was closed. This shipped three times."""
+    html = TPL.read_text()
+    assert ".mg-cell-b{display:flex" in html, "the author display that causes it"
+    assert ".mg-cell:not([open])>.mg-cell-b{display:none}" in html, (
+        "an author display on a details child needs a closed-state rule too")
