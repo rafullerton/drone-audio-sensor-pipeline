@@ -929,6 +929,19 @@ async def _gov_bench_pairing(r) -> dict:
     return out
 
 
+async def _bench_to_sensor(r) -> dict:
+    """Bench (Gauger) monitor id -> the gov sensor it watches. Inverse of
+    `_gov_bench_pairing`.
+
+    Mag frames were once filed under the reporting Bench, and an unpaired Bench
+    still is (ingest's `resolve_sensor` falls back to the monitor id). Both leave
+    `mag/BENCH-*/` prefixes in the archive. Where a Bench IS mapped to a real
+    sensor, its data belongs to that sensor and gets read under it — the Bench is
+    never a selectable identity of its own.
+    """
+    return {bench: gov for gov, bench in (await _gov_bench_pairing(r)).items()}
+
+
 def _merge_bench_soh(gov: dict, bench: dict) -> dict:
     """Overlay a Bench monitor's rich thermal SoH onto a gov sensor's basic SoH.
     Gov keeps identity/battery-temp/audio/report-time; bench supplies CPU/GPU/
@@ -2925,12 +2938,29 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         """Only sensors that actually HAVE mag data — the picker must not offer
         the other ~150, none of which will ever have a frame."""
         p = await require(request)
+        # A Bench is a MONITOR, never a sensor. Where one maps to a real sensor
+        # its frames are read under that sensor (see /api/mag/frames), so it must
+        # not appear as a second identity for the same hardware. Where it does
+        # NOT map, it is the only handle on that data — kept, but ADMIN-ONLY and
+        # labelled, because offering a monitor as a sensor is the bug this fixes.
+        b2s = await _bench_to_sensor(getattr(sensors, "_r", None))
         out = []
         for dev in await mag.devices():
+            is_bench = dev.upper().startswith("BENCH-")
+            if is_bench and b2s.get(dev):
+                continue                       # folded into its sensor
+            if is_bench and not p.is_admin:
+                continue                       # unpaired monitor: admins only
             site = normalize_site(None, dev, None)
-            if _can_view_site(p, site):
-                out.append({"device_id": dev, "site": site})
-        return JSONResponse({"devices": out, "configured": mag.configured})
+            if not _can_view_site(p, site):
+                continue
+            row = {"device_id": dev, "site": site}
+            if is_bench:
+                row["monitor"] = True
+                row["note"] = "monitor, not a sensor — no pairing to a gov station"
+            out.append(row)
+        return JSONResponse({"devices": out, "configured": mag.configured,
+                             "folded_monitors": sorted(b2s)})
 
     @app.get("/api/mag/anomalies", response_class=JSONResponse)
     async def mag_anomaly_events(request: Request, device: str = "",
@@ -2954,8 +2984,17 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             end_ms = int(time.time() * 1000)
         if start_ms <= 0:
             start_ms = end_ms - 7 * 86_400_000
-        rows = await mag_anomalies.events(device, start_ms, end_ms,
-                                          limit=max(1, min(int(limit or 200), 500)))
+        # Docs written under a Bench id before it was paired belong to the sensor
+        # and are read under it. This is a READ-side correction only — the stored
+        # rows are left exactly as written (explicit decision, 2026-08-17).
+        b2s = await _bench_to_sensor(getattr(sensors, "_r", None))
+        cap = max(1, min(int(limit or 200), 500))
+        rows = await mag_anomalies.events(device, start_ms, end_ms, limit=cap)
+        for bench, gov in b2s.items():
+            if gov == device:
+                rows += await mag_anomalies.events(bench, start_ms, end_ms, limit=cap)
+        rows.sort(key=lambda r: -int(r.get("start_ms") or 0))
+        rows = rows[:cap]
         rows = [r for r in rows if _can_view_site(p, normalize_site(r.get("site")))]
         return JSONResponse({
             "device": device, "events": rows, "count": len(rows),
@@ -2991,7 +3030,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             end_ms = int(time.time() * 1000)
         if start_ms <= 0:
             start_ms = end_ms - 60_000
-        mans = await mag.frames(device, start_ms, end_ms)
+        b2s = await _bench_to_sensor(getattr(sensors, "_r", None))
+        aliases = [b for b, gov in b2s.items() if gov == device]
+        mans = await mag.frames(device, start_ms, end_ms, aliases=aliases)
         xs, ys, zs, t0, rate, dropped, short = [], [], [], None, 50.0, 0, 0
         scale = 0.01
         # Downloaded concurrently: an hour is ~58 FLAC bodies, and fetching them

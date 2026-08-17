@@ -688,7 +688,7 @@ class MagRepo:
         return sorted(out)
 
     async def frames(self, device: str, start_ms: int, end_ms: int,
-                     limit: int = 240) -> list[dict]:
+                     limit: int = 240, aliases: list[str] | None = None) -> list[dict]:
         """Manifests for one device's frames overlapping a window, newest last.
 
         Lists per UTC hour because the path is hour-partitioned, so a window only
@@ -711,15 +711,25 @@ class MagRepo:
             hours.append(cur)
             cur += dt.timedelta(hours=1)
 
+        # A sensor's frames can sit under MORE than one prefix. Mag was once filed
+        # under the reporting Bench, so a window spanning the cutover would show
+        # only its later half if we read the sensor's own prefix alone. The
+        # caller passes the Bench ids that map to this sensor, and they are read
+        # as the same sensor — the Bench is never an identity of its own.
+        ids = [device] + [a for a in (aliases or []) if a and a != device]
         names: list[str] = []
-        for h in hours:
-            pfx = f"{MAG_PREFIX}/{device}/{h:%Y/%m/%d/%H}-"
-            try:
-                async for b in self._container.list_blobs(name_starts_with=pfx):
-                    if b.name.endswith(".json"):
-                        names.append(b.name)
-            except Exception as e:  # noqa: BLE001
-                log.warning("mag list %s failed: %s", pfx, e)
+        own: set[str] = set()
+        for dev in ids:
+            for h in hours:
+                pfx = f"{MAG_PREFIX}/{dev}/{h:%Y/%m/%d/%H}-"
+                try:
+                    async for b in self._container.list_blobs(name_starts_with=pfx):
+                        if b.name.endswith(".json"):
+                            names.append(b.name)
+                            if dev == device:
+                                own.add(b.name)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("mag list %s failed: %s", pfx, e)
         names.sort()
 
         # One blob GET per manifest, so an hour is ~58 round-trips. Serially that
@@ -739,7 +749,18 @@ class MagRepo:
             if t + _frame_ms(m) < start_ms or t > end_ms:
                 continue
             m["_stem"] = nm[:-5]
+            m["_own"] = nm in own
             out.append(m)
+        # One instant, one frame. Reading two prefixes for the same sensor means a
+        # re-filed frame could appear under both; concatenated, that would double
+        # its samples and drag the time axis out. The sensor's OWN prefix wins.
+        best: dict[int, dict] = {}
+        for m in out:
+            t = int(m.get("captured_ms") or 0)
+            prev = best.get(t)
+            if prev is None or (m.get("_own") and not prev.get("_own")):
+                best[t] = m
+        out = list(best.values())
         out.sort(key=lambda m: int(m.get("captured_ms") or 0))
         # Keep the NEWEST when truncating: a live view wants the latest frames,
         # and silently returning the oldest would look like the feed had stalled.

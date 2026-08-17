@@ -600,8 +600,13 @@ var MC = {{ map_cfg | tojson }};
                                         : 'magnetometer storage is not configured for this admin';
         return;
       }
+      // An unpaired Bench is only ever shown to an admin, and it is marked: it
+      // is a MONITOR, not a sensor, and the only reason it is selectable is that
+      // nothing else reaches its data yet.
       devSel.innerHTML=j.devices.map(function(d){
-        return '<option value="'+d.device_id+'">'+d.device_id+' · '+d.site+'</option>'; }).join('');
+        var label=d.device_id+' · '+d.site+(d.monitor?'  ⚠ monitor, not a sensor':'');
+        return '<option value="'+esc(d.device_id)+'"'+(d.monitor?' title="'+esc(d.note||'')+'"':'')+
+               '>'+esc(label)+'</option>'; }).join('');
       loadDetections();
       load();
     }catch(e){ devSel.innerHTML='<option value="">— failed to load —</option>'; }

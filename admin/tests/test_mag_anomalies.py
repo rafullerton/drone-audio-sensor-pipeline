@@ -209,3 +209,130 @@ def test_the_endpoint_states_the_caveats_it_cannot_enforce():
     src = SRV.read_text()
     assert '"validated": False' in src
     assert '"axis_not_direction": True' in src
+
+
+# --- a Bench is a monitor, never a sensor ----------------------------------
+# Mag was once filed under the reporting Bench, and an unpaired Bench still is
+# (ingest's resolve_sensor falls back to the monitor id), so `mag/BENCH-*/`
+# prefixes exist. The picker enumerates blob prefixes, which never forget: three
+# stray frames at 12:13Z bought a permanent dropdown entry, and the list grew
+# from 1 Bench to 19 in a single morning.
+
+def test_frames_reads_a_mapped_bench_prefix_as_the_same_sensor():
+    """A window spanning the re-filing cutover would otherwise show only its
+    later half."""
+    import asyncio
+
+    from admin.repos.mag import MagRepo
+
+    listed = []
+
+    class _C:
+        def list_blobs(self, name_starts_with=""):
+            listed.append(name_starts_with)
+
+            class _It:
+                def __aiter__(self):
+                    async def gen():
+                        return
+                        yield
+                    return gen()
+            return _It()
+
+    r = MagRepo.__new__(MagRepo)
+    r._container = _C()
+    asyncio.run(r.frames("EJ0DE", 1_700_000_000_000, 1_700_000_060_000,
+                         aliases=["BENCH-028"]))
+    assert any("mag/EJ0DE/" in p for p in listed), "the sensor's own prefix"
+    assert any("mag/BENCH-028/" in p for p in listed), "and its mapped Bench"
+
+
+def test_frames_ignores_an_alias_that_repeats_the_device():
+    import asyncio
+
+    from admin.repos.mag import MagRepo
+
+    listed = []
+
+    class _C:
+        def list_blobs(self, name_starts_with=""):
+            listed.append(name_starts_with)
+
+            class _It:
+                def __aiter__(self):
+                    async def gen():
+                        return
+                        yield
+                    return gen()
+            return _It()
+
+    r = MagRepo.__new__(MagRepo)
+    r._container = _C()
+    asyncio.run(r.frames("EJ0DE", 1_700_000_000_000, 1_700_000_060_000,
+                         aliases=["EJ0DE", None, ""]))
+    assert len({p.split("/")[1] for p in listed}) == 1
+
+
+def test_the_picker_hides_a_bench_from_a_non_admin_and_marks_it_for_an_admin():
+    src = SRV.read_text()
+    block = src[src.index('@app.get("/api/mag/devices"'):src.index('@app.get("/api/mag/anomalies"')]
+    assert "b2s.get(dev)" in block, "a mapped Bench folds into its sensor"
+    assert "not p.is_admin" in block, "an unpaired Bench is admin-only"
+    assert 'row["monitor"] = True' in block, "and it is labelled as a monitor"
+
+
+def test_stored_events_for_a_mapped_bench_are_read_under_the_sensor():
+    """Read-side correction only — the rows stay exactly as written."""
+    src = SRV.read_text()
+    block = src[src.index('@app.get("/api/mag/anomalies"'):src.index('@app.get("/api/mag/frames"')]
+    assert "b2s.items()" in block and "mag_anomalies.events(bench" in block
+
+
+def test_the_bench_to_sensor_map_is_the_inverse_of_the_pairing():
+    import asyncio
+    import admin.server as S
+
+    async def fake_pairing(_r):
+        return {"EJ0DE": "BENCH-028", "EP0E6": "BENCH-009"}
+
+    real, S._gov_bench_pairing = S._gov_bench_pairing, fake_pairing
+    try:
+        got = asyncio.run(S._bench_to_sensor(None))
+    finally:
+        S._gov_bench_pairing = real
+    assert got == {"BENCH-028": "EJ0DE", "BENCH-009": "EP0E6"}
+
+
+def test_the_same_instant_under_two_prefixes_is_read_once():
+    """A re-filed frame can exist under both the sensor and its Bench. Two copies
+    concatenated would double the samples and drag the time axis out."""
+    import asyncio
+
+    from admin.repos.mag import MagRepo
+
+    class _C:
+        def list_blobs(self, name_starts_with=""):
+            dev = name_starts_with.split("/")[1]
+            names = [f"mag/{dev}/2026/08/17/12-1200.json"]
+
+            class _It:
+                def __aiter__(self):
+                    async def gen():
+                        for n in names:
+                            yield type("B", (), {"name": n})
+                    return gen()
+            return _It()
+
+    r = MagRepo.__new__(MagRepo)
+    r._container = _C()
+
+    async def read_json(name):
+        return {"captured_ms": 1786968720000, "duration_ms": 61639,
+                "samples": 3083, "sample_rate": 50}
+    r._read_json = read_json
+    r._gather = MagRepo._gather.__get__(r, MagRepo)
+
+    mans = asyncio.run(r.frames("EJ0DE", 1786968700000, 1786968800000,
+                                aliases=["BENCH-028"]))
+    assert len(mans) == 1, f"expected one frame per instant, got {len(mans)}"
+    assert mans[0]["_stem"].startswith("mag/EJ0DE/"), "the sensor's own copy wins"
