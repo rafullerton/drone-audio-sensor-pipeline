@@ -72,6 +72,10 @@ def create_app(
     # Refreshed by the gov SoH sweep; empty until then, in which case /v1/mag
     # falls back to KNOWN_KIT and then the monitor's own id.
     app.state.sensor_pairs = {}
+    # device_id -> site, from `sensors:audio` (see the sweep). Empty until the
+    # first sweep, in which case a gov sensor's events go out UNSTAMPED rather
+    # than mis-stamped.
+    app.state.sensor_sites = {}
     app.state.mag_store = MagBlobStore(
         account=cfg.mag_storage_account, key=cfg.mag_storage_key,
         container=cfg.mag_container, prefix=cfg.mag_prefix,
@@ -178,6 +182,23 @@ def create_app(
                     # 60 s, so cache it here instead of paying a Redis round-trip
                     # on every frame (25/min fleet-wide).
                     app.state.sensor_pairs = pairs
+                    # Gov/OWA stations (EJ*, EP*, GW*) are NOT in the static
+                    # device_map — their site is registered in `sensors:audio` by
+                    # the gov worker at routing time. Without this, site_origin_for
+                    # falls through to the empty default and a Jordan station gets
+                    # stamped into the wrong org. Cached on the same 60 s sweep as
+                    # the pairings, for the same reason.
+                    try:
+                        audio = await client.hgetall("sensors:audio")
+                        sites = {}
+                        for dev, blob in (audio or {}).items():
+                            try:
+                                sites[dev] = json.loads(blob).get("site") or ""
+                            except (TypeError, ValueError):
+                                continue
+                        app.state.sensor_sites = sites
+                    except Exception as exc:  # noqa: BLE001 — additive; degrade safe
+                        log.warning("sensors:audio site cache failed: %s", exc)
                     for sensor_id, doc in monitor_soh_docs(raw, pairs, KNOWN_KIT):
                         ts = int(doc["captured_ms"])
                         key = f"{sensor_id}<-{doc['monitor_id']}"
@@ -588,12 +609,24 @@ def create_app(
                 # Server-authoritative site + org, stamped the SAME way the
                 # edge-detection and validator paths do, so an org-scoped admin
                 # query reaches these events too. Parity-guarded vs admin.
+                # `sensors:audio` FIRST: it is the only source that knows a gov
+                # station's site (the static device_map has no EJ*/EP*/GW*
+                # entries, so site_origin_for would return "" and org_for would
+                # default it into the wrong org). Falls back to the static map
+                # for phones, which ARE mapped there.
                 site_label, origin = cfg.site_origin_for(sensor_id, None, None)
-                site_norm = codewords.normalize_site(site_label, sensor_id, origin)
+                site_label = (getattr(app.state, "sensor_sites", {}) or {}).get(
+                    sensor_id) or site_label
+                # Unresolved stays UNSTAMPED. A blank org is honest; defaulting an
+                # unknown sensor into someone's org is a tenancy error that looks
+                # exactly like real data.
+                site_norm = (codewords.normalize_site(site_label, sensor_id, origin)
+                             if site_label else "")
                 docs = await asyncio.to_thread(
                     detect_and_build, body, manifest,
                     sensor_id=sensor_id, monitor_id=effective_id,
-                    site_norm=site_norm, org=codewords.org_for(site_norm),
+                    site_norm=site_norm,
+                    org=codewords.org_for(site_norm) if site_norm else "",
                     threshold_ut=cfg.mag_anomaly_threshold_ut,
                     baseline_s=cfg.mag_anomaly_baseline_s,
                     min_event_ms=cfg.mag_anomaly_min_event_ms)
