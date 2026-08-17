@@ -66,6 +66,30 @@ RAIL_CLIP_FRACTION = 0.02        # a genuine ferrous mass CAN clip briefly
 # to ~18 minutes, so such frames are skipped outright.
 RATE_TOLERANCE = 0.05            # 5% disagreement between stated and actual rate
 
+# The aggregate rate check above is necessary but NOT sufficient: a frame with an
+# INTERNAL splice can span exactly the right duration at exactly the right average
+# rate and still be time-garbage. BENCH-018/2026/08/17/01-3004 is the worked case —
+# 3395 samples / 67880 ms = 50.00 Hz exactly, dropped_samples=0, so the rate gate
+# passes at 0.00% disagreement — while |B| jumps 29 uT on ONE axis in ONE 20 ms
+# step and then HOLDS at the new level. The residual detector reads each splice as
+# a huge multi-second event with an arbitrary azimuth: that single frame produced 5
+# of the 7 largest events ever recorded.
+#
+# So gate on per-sample CONTINUITY instead. A real ferrous mass moving past at
+# vehicle speed changes the field smoothly over seconds; it cannot move it several
+# uT between two samples 20 ms apart. Measured |B| step, same device:
+#     healthy frame          p50 0.093  p99 0.36   MAX 0.55 uT
+#     verified REAL pass     p50 0.111  p99 0.40   MAX 0.55 uT   (EP0E5, 9.05 uT)
+#     the spliced frame      p50 0.123  p99 2.21   MAX 20.22 uT
+# 2.5 uT sits ~4x above the healthy maximum and ~8x below the artifact.
+#
+# WHY A STEP GATE AND NOT AN AMPLITUDE GATE: EP0E5 (69.9 uT) and GW0DD (87.2 uT)
+# are working sensors with genuine hard-iron offsets, and EP0E5 produced the only
+# confirmed real event in the dataset. They have large OFFSETS but ordinary
+# per-sample deltas, so continuity leaves them alone where amplitude would kill
+# them. Never cull magnetometer events by peak magnitude.
+MAX_STEP_UT = 2.5
+
 _EXPECTED_LSB = 0.01
 
 
@@ -144,7 +168,7 @@ def decode_frame(body: bytes, manifest: dict):
 def frame_usable(X, Y, Z, manifest: dict) -> tuple[bool, str]:
     """Can these samples produce an honest event? ``(ok, reason)``.
 
-    Three ways a frame is real-looking but unusable, all seen in live data:
+    Four ways a frame is real-looking but unusable, all seen in live data:
 
     * **railed** — every sample pinned at the int16 limit. EP0EA (monitor
       BENCH-045) reads ±327.67 uT on all three axes; |B| = 567.55 = sqrt(3) x
@@ -156,6 +180,9 @@ def frame_usable(X, Y, Z, manifest: dict) -> tuple[bool, str]:
       plausible mid-scale value passes a rail-only test.
     * **gapped** — samples not evenly spaced across `duration_ms` (see
       RATE_TOLERANCE). Time and duration would be fiction.
+    * **spliced** — an INTERNAL discontinuity with a perfect aggregate rate (see
+      MAX_STEP_UT). `gapped` cannot see it: the frame spans the right duration at
+      the right average rate, but the field teleports mid-frame.
 
     A LARGE OFFSET IS NOT A FAULT. EP0E5 (69.9 uT) and GW0DD (87.2 uT) sit well
     above Earth's 25-65 uT from hard-iron distortion near ferrous mounting, and
@@ -181,6 +208,15 @@ def frame_usable(X, Y, Z, manifest: dict) -> tuple[bool, str]:
         actual = (n - 1) * 1000.0 / dur_ms
         if abs(actual - stated) / stated > RATE_TOLERANCE:
             return False, f"gapped:{actual:.1f}Hz_vs_{stated:.0f}Hz"
+
+    # spliced — a discontinuity the aggregate rate cannot see (see MAX_STEP_UT).
+    if n > 1:
+        B = np.sqrt(np.asarray(X[:n], dtype=float) ** 2
+                    + np.asarray(Y[:n], dtype=float) ** 2
+                    + np.asarray(Z[:n], dtype=float) ** 2)
+        step = float(np.abs(np.diff(B)).max())
+        if step > MAX_STEP_UT:
+            return False, f"spliced:{step:.1f}uT"
     return True, ""
 
 
@@ -360,7 +396,22 @@ def detect_and_build(body: bytes, manifest: dict, *, sensor_id: str,
 
     Returns [] for any unusable frame. Never raises: every failure mode here is a
     reason to publish nothing, not a reason to fail the caller's request.
+
+    UNPAIRED MONITOR => NOTHING IS PUBLISHED. `resolve_sensor` falls back to the
+    monitor's own id when it cannot find the sensor, which is right for the FRAME
+    (a frame under the wrong name is still recoverable; a dropped one is gone) but
+    wrong for an EVENT. A mag anomaly is always attributed to the SENSOR, never to
+    the Bench that reported it, so a monitor with no sensor has nothing to attribute
+    to and the honest output is no document at all. Publishing under the Bench put
+    161 unattributable docs in Cosmos (BENCH-082, BENCH-018 — one of them in Florida
+    with no sensor within 11,000 km); they were deleted 2026-08-17 and this guard is
+    what stops them coming back. The waveform is still archived either way.
     """
+    if monitor_id and sensor_id == monitor_id:
+        log.debug("mag anomaly: %s is an unpaired monitor; no sensor to attribute to",
+                  sensor_id)
+        return []
+
     try:
         X, Y, Z = decode_frame(body, manifest)
     except Exception as exc:  # noqa: BLE001
