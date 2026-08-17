@@ -629,7 +629,8 @@ def create_app(
                     org=codewords.org_for(site_norm) if site_norm else "",
                     threshold_ut=cfg.mag_anomaly_threshold_ut,
                     baseline_s=cfg.mag_anomaly_baseline_s,
-                    min_event_ms=cfg.mag_anomaly_min_event_ms)
+                    min_event_ms=cfg.mag_anomaly_min_event_ms,
+                    min_peak_ut=cfg.mag_anomaly_min_peak_ut)
                 if docs:
                     anomalies = await asyncio.to_thread(writer.write, docs)
                     log.info("mag anomaly: %s -> %d event(s)", sensor_id, anomalies)

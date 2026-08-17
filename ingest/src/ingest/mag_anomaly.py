@@ -47,6 +47,28 @@ log = logging.getLogger("ingest.mag_anomaly")
 # just above the observed max — at 0.3 uT every sample "detects", which is worse
 # than reporting nothing.
 NOISE_FLOOR_UT = 1.5
+# Publish gate, applied to an event's PEAK after detection. Deliberately separate
+# from NOISE_FLOOR_UT, which defines an event's EXTENT: a run must start somewhere,
+# and the low floor is what gives duration, azimuth and shape their true span.
+#
+# Raising NOISE_FLOOR_UT instead does NOT work, and the failure is not obvious.
+# `duration_ms` is time spent ABOVE the floor, so lifting the floor toward an
+# event's peak collapses its duration toward zero and MIN_EVENT_MS then rejects
+# it. Re-running the real detector over the reference events at floor=2.4 lost 3
+# of the 6 strongest events on record -- including the 4th-largest ever -- while
+# the same 2.4 applied as a PEAK gate keeps all of them with correct durations.
+#
+# 2.4 sits just under the weakest operator-confirmed event (2.46 uT). Measured
+# over 93.7 h / 1861 events: the whole population lies between 1.5 and 2.75 with
+# nothing at all between 2.8 and 5.0, so a gate of 3.0 would discard every
+# confirmed event and keep one outlier. 2.4 keeps ~41 events = 10.5/day fleet-wide
+# (0.48 per sensor per day), a 45x cut.
+#
+# NOTE the population is dominated by the noisiest sensor (EJ0DE fires ~100x more
+# than a quiet sensor at the SAME site), so one fleet-wide number lets the loudest
+# unit set the bar for everyone. A per-sensor gate (k x that sensor's own residual
+# sigma) is the better eventual design.
+MIN_PEAK_UT = 2.4
 BASELINE_S = 10.0
 # A one-sample excursion is noise, not a passing mass. 100 ms = 5 samples at 50 Hz.
 MIN_EVENT_MS = 100
@@ -223,7 +245,8 @@ def frame_usable(X, Y, Z, manifest: dict) -> tuple[bool, str]:
 def find_events(X, Y, Z, *, captured_ms: int, rate_hz: float = 50.0,
                 baseline_s: float = BASELINE_S,
                 threshold_ut: float = NOISE_FLOOR_UT,
-                min_event_ms: int = MIN_EVENT_MS) -> list[dict]:
+                min_event_ms: int = MIN_EVENT_MS,
+                min_peak_ut: float = 0.0) -> list[dict]:
     """Contiguous excursions above the noise floor, one dict per event.
 
     ``{start_ms, duration_ms, peak_ut, azimuth_deg, azimuth_alt_deg, ambiguous,
@@ -240,6 +263,12 @@ def find_events(X, Y, Z, *, captured_ms: int, rate_hz: float = 50.0,
     the new ambient field. But it does mean this detector finds things that PASS,
     not things that arrive and stay. Widen `baseline_s` to catch slower passes, at
     the cost of tracking real ambient drift more sluggishly.
+
+    `min_peak_ut` is the PUBLISH gate (see MIN_PEAK_UT) and defaults to 0.0 = off,
+    so the detector's own behaviour is unchanged unless a caller asks for it. It is
+    applied to the finished event's peak, AFTER `threshold_ut` has established the
+    event's extent -- never confuse the two, see MIN_PEAK_UT for why raising the
+    floor instead silently deletes strong events.
 
     `truncated_start` / `truncated_end` mark an event touching a frame edge.
     Frames are contiguous (median inter-frame gap 21 ms, zero overlaps measured
@@ -296,6 +325,8 @@ def find_events(X, Y, Z, *, captured_ms: int, rate_hz: float = 50.0,
         if dur_ms < min_event_ms:
             continue
         seg = strength[s:e]
+        if min_peak_ut > 0 and float(seg.max()) < min_peak_ut:
+            continue                             # below the publish gate
         k = int(s + np.argmax(seg))              # peak sample, absolute index
 
         # Angle of the residual measured FROM the baseline field direction —
@@ -391,7 +422,8 @@ def detect_and_build(body: bytes, manifest: dict, *, sensor_id: str,
                      monitor_id: str, site_norm: str = "", org: str = "",
                      threshold_ut: float = NOISE_FLOOR_UT,
                      baseline_s: float = BASELINE_S,
-                     min_event_ms: int = MIN_EVENT_MS) -> list[dict]:
+                     min_event_ms: int = MIN_EVENT_MS,
+                     min_peak_ut: float = MIN_PEAK_UT) -> list[dict]:
     """decode -> gate -> detect -> docs. Synchronous; run it in a worker thread.
 
     Returns [] for any unusable frame. Never raises: every failure mode here is a
@@ -431,7 +463,7 @@ def detect_and_build(body: bytes, manifest: dict, *, sensor_id: str,
             captured_ms=int(manifest.get("captured_ms") or 0),
             rate_hz=float(manifest.get("sample_rate") or 50.0),
             baseline_s=baseline_s, threshold_ut=threshold_ut,
-            min_event_ms=min_event_ms)
+            min_event_ms=min_event_ms, min_peak_ut=min_peak_ut)
     except Exception as exc:  # noqa: BLE001
         log.warning("mag anomaly: detect failed for %s: %s", sensor_id, exc)
         return []
