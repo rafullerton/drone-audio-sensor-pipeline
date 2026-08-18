@@ -29,32 +29,39 @@
   .mg-kv{font-size:12px;color:var(--muted)}
   .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
   .mg-warn{color:var(--yellow)}
+  /* ONE folding mechanism, used by the whole Magnetometer panel and by the two
+     choosers inside it: `.mg-fold` on the <details>, `.mg-fold-b` on its body.
+     Both need the closed-state rule below — <details> hides content through a
+     USER-AGENT rule, and an AUTHOR `display` (these bodies are flex) beats a UA
+     one regardless of specificity, so without it the element toggles and
+     nothing moves. That was the bug behind three "it doesn't collapse" reports.
+     The control also has to LOOK like one: a bare disclosure triangle beside a
+     label reads as decoration, so each header is a clickable bar with an
+     explicit hide/show chip whose text follows [open] in CSS — no script. */
+  .mg-fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;
+    gap:8px;user-select:none}
+  .mg-fold>summary::-webkit-details-marker{display:none}
+  .mg-fold>summary::after{content:"▾ hide";margin-left:auto;font-size:11px;
+    font-weight:400;letter-spacing:.4px;color:var(--text);opacity:.75;
+    border:1px solid var(--line);border-radius:4px;padding:0 6px}
+  .mg-fold:not([open])>summary::after{content:"▸ show"}
+  .mg-fold>summary:hover::after{opacity:1}
+  .mg-fold>summary:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+  .mg-fold:not([open])>.mg-fold-b{display:none}
+
+  /* the whole panel */
+  #mg-panel>summary{margin:0;padding:2px 0}
+  #mg-panel>summary h2{margin:0;display:inline}
+  #mg-panel:not([open]){padding-bottom:12px}
+
+  /* the two choosers inside it */
   .mg-cell{border:1px solid var(--line);border-radius:8px;padding:6px 8px 8px}
-  /* The control has to LOOK like a control. A bare disclosure triangle beside a
-     label reads as decoration, and "I can't collapse this" was reported three
-     times against a toggle that worked. So: a full-width clickable header with
-     an explicit hide/show chip whose text follows the state in CSS — no script,
-     and nothing to mistake for a caption. */
-  .mg-cell>summary{list-style:none;cursor:pointer;font-size:12px;color:var(--muted);
-    display:flex;align-items:center;gap:8px;padding:3px 6px;margin:-2px -4px 6px;
-    border-radius:6px;letter-spacing:.4px;user-select:none;background:#233040}
-  .mg-cell>summary::-webkit-details-marker{display:none}
-  .mg-cell>summary::after{content:"▾ hide";margin-left:auto;font-size:11px;
-    color:var(--text);opacity:.75;border:1px solid var(--line);border-radius:4px;
-    padding:0 6px}
-  .mg-cell:not([open])>summary::after{content:"▸ show"}
+  .mg-cell>summary{font-size:12px;color:var(--muted);padding:3px 6px;
+    margin:-2px -4px 6px;border-radius:6px;letter-spacing:.4px;background:#233040}
   .mg-cell>summary:hover{color:var(--text);background:#2b3a4d}
-  .mg-cell>summary:hover::after{opacity:1}
-  .mg-cell>summary:focus-visible{outline:2px solid var(--text);outline-offset:2px}
   .mg-cell:not([open])>summary{margin-bottom:0}
+  /* the author `display` that makes the closed-state rule above mandatory */
   .mg-cell-b{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-  /* REQUIRED, and the reason this looked broken: <details> hides its content
-     through a USER-AGENT rule (details:not([open])>*:not(summary){display:none}),
-     and an AUTHOR declaration beats a UA one whatever the specificity. The
-     `display:flex` above therefore kept the body visible while the element was
-     closed — the marker flipped, nothing else moved. Any author `display` on a
-     details child needs its own closed-state rule to go with it. */
-  .mg-cell:not([open])>.mg-cell-b{display:none}
   .mg-sub{font-size:11px;color:var(--muted)}
   #mg-det-window{min-width:auto}
   #mg-det{min-width:280px}
@@ -72,8 +79,9 @@
 </style>
 {% endblock %}
 {% block content %}
-<section class="panel">
-  <h2>Magnetometer</h2>
+<details class="panel mg-fold" id="mg-panel" open>
+  <summary><h2>Magnetometer</h2></summary>
+  <div class="mg-fold-b">
   <p class="hint">Three-axis field from the archive (<code>mag/&lt;SENSOR&gt;/…</code>), with the
      bearing to a magnetic anomaly. Bearings are <strong>magnetic</strong>, not true — no
      declination is applied, because a wrong correction is worse than a labelled raw one.
@@ -90,9 +98,9 @@
        a handler bound in JS is hostage to every line above it and to whatever
        the browser has cached. The element folds natively with no script at all;
        JS only remembers the state. #}
-    <details class="mg-cell" id="mg-cell-det" open>
+    <details class="mg-cell mg-fold" id="mg-cell-det" open>
       <summary>Detection <span class="muted" id="mg-det-count"></span></summary>
-      <div class="mg-cell-b">
+      <div class="mg-cell-b mg-fold-b">
         <select id="mg-det"><option value="">— loading —</option></select>
         <label class="mg-sub" for="mg-det-window">search back</label>
         <select id="mg-det-window">
@@ -105,9 +113,9 @@
       </div>
     </details>
 
-    <details class="mg-cell" id="mg-cell-time" open>
+    <details class="mg-cell mg-fold" id="mg-cell-time" open>
       <summary>Time window (UTC)</summary>
-      <div class="mg-cell-b">
+      <div class="mg-cell-b mg-fold-b">
         <span id="mg-end"></span>
         <select id="mg-span">
           <option value="30">30 s</option><option value="60" selected>1 min</option>
@@ -126,7 +134,8 @@
   </div>
   <div class="mg-kv" id="mg-stat" style="margin-top:8px">—</div>
   <div class="mg-kv" id="mg-det-note" style="margin-top:6px"></div>
-</section>
+  </div>
+</details>
 
 <div class="mg-grid">
   <section class="mg-panel mg-wide">
@@ -195,7 +204,7 @@ var MC = {{ map_cfg | tojson }};
   // <details> folds itself; JS only REMEMBERS the state, so a failure here
   // costs the memory, never the ability to collapse.
   function initCells(){
-    var cells=document.querySelectorAll('details.mg-cell');
+    var cells=document.querySelectorAll('details.mg-fold');
     for(var i=0;i<cells.length;i++){
       (function(c){
         try{ if(localStorage.getItem('mg.cell.'+c.id)==='0') c.open=false; }catch(e){}

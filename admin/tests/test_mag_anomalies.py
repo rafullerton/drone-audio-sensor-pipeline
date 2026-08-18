@@ -164,7 +164,8 @@ def test_the_choosers_collapse_WITHOUT_javascript():
     html = TPL.read_text()
     assert 'id="mg-det"' in html, "detection selector"
     for cell in ("mg-cell-det", "mg-cell-time"):
-        assert f'<details class="mg-cell" id="{cell}" open>' in html, f"{cell} must be <details>"
+        assert f'<details class="mg-cell mg-fold" id="{cell}" open>' in html, (
+            f"{cell} must be <details>")
     assert html.count("<summary>") >= 2, "each cell needs its own summary"
     assert "mg-cell-h" not in html, "the scripted toggle should be gone"
 
@@ -379,15 +380,42 @@ def test_a_details_child_with_an_author_display_also_hides_when_closed():
     on screen while the element was closed. This shipped three times."""
     html = TPL.read_text()
     assert ".mg-cell-b{display:flex" in html, "the author display that causes it"
-    assert ".mg-cell:not([open])>.mg-cell-b{display:none}" in html, (
+    assert ".mg-fold:not([open])>.mg-fold-b{display:none}" in html, (
         "an author display on a details child needs a closed-state rule too")
+
+
+def test_the_whole_magnetometer_panel_folds_not_just_the_choosers():
+    """The ask was the block titled MAGNETOMETER, not the selectors inside it."""
+    html = TPL.read_text()
+    assert '<details class="panel mg-fold" id="mg-panel" open>' in html
+    assert "<summary><h2>Magnetometer</h2></summary>" in html, "the title is the handle"
+    assert "<section class=\"panel\">\n  <h2>Magnetometer</h2>" not in html
+
+
+def test_every_foldable_uses_the_same_mechanism():
+    """One class pair, one closed-state rule — three copies is how the closed
+    state gets forgotten on the next one added."""
+    html = TPL.read_text()
+    folds = html.count('mg-fold" id=') + html.count('mg-cell mg-fold" id=')
+    assert folds >= 3, "panel + detection + time window"
+    for cell in ("mg-panel", "mg-cell-det", "mg-cell-time"):
+        assert f'id="{cell}" open>' in html, f"{cell} should start open"
+    assert html.count(".mg-fold:not([open])>.mg-fold-b{display:none}") == 1
+
+
+def test_the_panel_body_is_wrapped_so_it_can_be_hidden():
+    """A <details> hides its non-summary children; the panel's content has to be
+    in one wrapper carrying .mg-fold-b or the closed-state rule misses it."""
+    html = TPL.read_text()
+    i = html.index('id="mg-panel" open>')
+    assert '<div class="mg-fold-b">' in html[i:i + 260], "body wrapper right after the summary"
 
 
 def test_the_collapse_control_is_labelled_not_just_a_triangle():
     """Reported three times as "no collapse option" against a working toggle: a
     bare disclosure marker beside a label reads as decoration."""
     html = TPL.read_text()
-    assert '.mg-cell>summary::after{content:"▾ hide"' in html, "an explicit hide chip"
-    assert '.mg-cell:not([open])>summary::after{content:"▸ show"}' in html, (
+    assert '.mg-fold>summary::after{content:"▾ hide"' in html, "an explicit hide chip"
+    assert '.mg-fold:not([open])>summary::after{content:"▸ show"}' in html, (
         "and it must say 'show' when closed, so the state is legible")
-    assert ".mg-cell>summary{list-style:none" in html, "no doubled-up native marker"
+    assert ".mg-fold>summary{list-style:none" in html, "no doubled-up native marker"
