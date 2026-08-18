@@ -381,3 +381,13 @@ def test_a_details_child_with_an_author_display_also_hides_when_closed():
     assert ".mg-cell-b{display:flex" in html, "the author display that causes it"
     assert ".mg-cell:not([open])>.mg-cell-b{display:none}" in html, (
         "an author display on a details child needs a closed-state rule too")
+
+
+def test_the_collapse_control_is_labelled_not_just_a_triangle():
+    """Reported three times as "no collapse option" against a working toggle: a
+    bare disclosure marker beside a label reads as decoration."""
+    html = TPL.read_text()
+    assert '.mg-cell>summary::after{content:"▾ hide"' in html, "an explicit hide chip"
+    assert '.mg-cell:not([open])>summary::after{content:"▸ show"}' in html, (
+        "and it must say 'show' when closed, so the state is legible")
+    assert ".mg-cell>summary{list-style:none" in html, "no doubled-up native marker"
