@@ -26,6 +26,16 @@
   #mg-compass{width:100%;height:250px;display:block}
   #mg-map{height:250px;border-radius:8px}
   .mg-note{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.6}
+  /* The legend IS the control: every trace can be switched off, because on a
+     shared autoscale one loud series flattens the rest. */
+  .mg-series{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .mg-series button{display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+    font:inherit;font-size:11px;padding:2px 8px;border-radius:999px;
+    border:1px solid var(--line);background:#233040;color:var(--muted)}
+  .mg-series button .sw{width:9px;height:9px;border-radius:2px;flex:0 0 auto}
+  .mg-series button[aria-pressed="true"]{color:var(--text)}
+  .mg-series button[aria-pressed="false"]{opacity:.45;text-decoration:line-through}
+  .mg-series button:hover{border-color:var(--text)}
   .mg-kv{font-size:12px;color:var(--muted)}
   .mg-kv b{color:var(--text);font-variant-numeric:tabular-nums}
   .mg-warn{color:var(--yellow)}
@@ -141,6 +151,7 @@
   <section class="mg-panel mg-wide">
     <h3>FIELD — X / Y / Z AND ANOMALY BEARING</h3>
     <canvas id="mg-wave"></canvas>
+    <div class="mg-series" id="mg-series"></div>
     <div class="mg-note" id="mg-wave-note">Click or drag on the trace to inspect a moment.</div>
     <div id="mg-events"></div>
   </section>
@@ -240,6 +251,53 @@ var MC = {{ map_cfg | tojson }};
   var SAT_ATTR="Tiles &copy; Esri &mdash; Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, GIS User Community";
   var RANGE_M=(MC&&MC.range_m)||10;
   var AX={x:'#f9a825', y:'#22d3ee', z:'#a78bfa'}, BEAR='#ff2e63';
+  var RESID_COL='#e8eef2', STORED_COL='#7a5c00';
+  // Everything drawn on the trace, and whether it is currently shown. "stored"
+  // is the anomaly events INGEST committed to Cosmos for this sensor, drawn as
+  // bars on their own row — as opposed to "events", which this page recomputes
+  // from the raw frames in view. Seeing both is how you spot them disagreeing.
+  var SERIES=[
+    {k:'x',      label:'X',         col:function(){return AX.x;},
+     tip:'body-frame X, µT'},
+    {k:'y',      label:'Y',         col:function(){return AX.y;},
+     tip:'body-frame Y, µT'},
+    {k:'z',      label:'Z',         col:function(){return AX.z;},
+     tip:'body-frame Z, µT'},
+    {k:'resid',  label:'|resid|',   col:function(){return RESID_COL;},
+     tip:'magnitude of the baseline-removed field — the quantity the threshold tests'},
+    {k:'thr',    label:'threshold', col:function(){return BEAR;},
+     tip:'the anomaly threshold line'},
+    {k:'events', label:'events',    col:function(){return BEAR;},
+     tip:'ticks: anomalies THIS PAGE finds in the frames on screen'},
+    {k:'stored', label:'stored',    col:function(){return STORED_COL;},
+     tip:'bars: anomaly events INGEST committed to Cosmos (mag_anomalies) for this sensor'},
+    {k:'bearing',label:'bearing',   col:function(){return BEAR;},
+     tip:'anomaly bearing, right-hand 0-360° scale'}
+  ];
+  var seriesOn={};
+  SERIES.forEach(function(d){
+    var v=null;
+    try{ v=localStorage.getItem('mg.series.'+d.k); }catch(e){}
+    seriesOn[d.k]=(v===null? true : v==='1');
+  });
+  function shown(k){ return seriesOn[k]!==false; }
+  function buildSeriesToggles(){
+    var el=document.getElementById('mg-series');
+    el.innerHTML=SERIES.map(function(d){
+      return '<button type="button" data-k="'+d.k+'" title="'+esc(d.tip)+'" '+
+             'aria-pressed="'+(shown(d.k)?'true':'false')+'">'+
+             '<span class="sw" style="background:'+d.col()+'"></span>'+esc(d.label)+'</button>';
+    }).join('');
+    el.onclick=function(ev){
+      var b=ev.target.closest && ev.target.closest('button[data-k]');
+      if(!b) return;
+      var k=b.getAttribute('data-k');
+      seriesOn[k]=!shown(k);
+      b.setAttribute('aria-pressed', shown(k)?'true':'false');
+      try{ localStorage.setItem('mg.series.'+k, shown(k)?'1':'0'); }catch(e){}
+      redraw();
+    };
+  }
 
   // Seeded to the current UTC instant; the picker owns the value from here.
   endPick = UTCPicker.attach(endEl, {seconds: true, onchange: function(){ load(); }});
@@ -262,7 +320,14 @@ var MC = {{ map_cfg | tojson }};
     var resid = (document.getElementById('mg-view').value !== 'raw') && data.rx;
     var SX = resid ? data.rx : data.x, SY = resid ? data.ry : data.y,
         SZ = resid ? data.rz : data.z;
-    var n=data.n, all=SX.concat(SY,SZ);
+    // Scale to what is VISIBLE: hiding a loud axis should let the rest expand,
+    // which is most of the point of being able to hide one.
+    var n=data.n, all=[];
+    if(shown('x')) all=all.concat(SX);
+    if(shown('y')) all=all.concat(SY);
+    if(shown('z')) all=all.concat(SZ);
+    if(resid && shown('resid') && data.strength) all=all.concat(data.strength);
+    if(!all.length) all=SX.concat(SY,SZ);          // nothing on: keep a sane axis
     var lo=Math.min.apply(null,all), hi=Math.max.apply(null,all);
     if(hi-lo<1){ hi+=0.5; lo-=0.5; }
     var yv=function(v){ return padT+PH-(v-lo)/(hi-lo)*PH; };
@@ -274,18 +339,19 @@ var MC = {{ map_cfg | tojson }};
     // step so a 45 000-sample window still draws fast
     var step=1;   // already decimated server-side
     [['x',SX],['y',SY],['z',SZ]].forEach(function(p){
+      if(!shown(p[0])) return;
       g.strokeStyle=AX[p[0]]; g.lineWidth=1.1; g.beginPath();
       for(var i=0;i<n;i+=step){ var X=xi(i), Y=yv(p[1][i]); i?g.lineTo(X,Y):g.moveTo(X,Y); }
       g.stroke();
     });
     // |residual| and the threshold it must clear — this is the quantity the
     // detection actually tests, and it was not drawn at all before.
-    if(resid && data.strength){
-      g.strokeStyle='#e8eef2'; g.lineWidth=1; g.globalAlpha=.75; g.beginPath();
+    if(resid && data.strength && shown('resid')){
+      g.strokeStyle=RESID_COL; g.lineWidth=1; g.globalAlpha=.75; g.beginPath();
       for(var i=0;i<n;i+=step){ var X=xi(i), Y=yv(data.strength[i]); i?g.lineTo(X,Y):g.moveTo(X,Y); }
       g.stroke(); g.globalAlpha=1;
       var ty=yv(parseFloat(thrEl.value)||0);
-      if(ty>padT && ty<padT+PH){
+      if(shown('thr') && ty>padT && ty<padT+PH){
         g.strokeStyle=BEAR; g.setLineDash([5,4]); g.lineWidth=1; g.beginPath();
         g.moveTo(padL,ty); g.lineTo(padL+PW,ty); g.stroke(); g.setLineDash([]);
         g.fillStyle=BEAR; g.font='9px system-ui'; g.fillText('threshold', padL+3, ty-3);
@@ -293,7 +359,7 @@ var MC = {{ map_cfg | tojson }};
     }
     // Events are 8-18 samples long — one pixel in an hour-wide plot. Mark them so
     // the eye has something to land on, and list them below to jump to.
-    (data.events||[]).forEach(function(e){
+    (shown('events')?(data.events||[]):[]).forEach(function(e){
       var ex=xi(Math.round((e.i/Math.max(1,data.n_raw-1))*(n-1)));
       g.fillStyle=(selEvent===e.i)?'#fff':BEAR;
       g.fillRect(ex-1.5, padT, 3, 5);
@@ -301,7 +367,7 @@ var MC = {{ map_cfg | tojson }};
     // Stored detections, on their own row beneath the live ticks. Drawn from the
     // committed start/duration so the two can be compared by eye: a live tick
     // with no stored bar under it means the page and ingest disagree.
-    stored.forEach(function(e){
+    (shown('stored')?stored:[]).forEach(function(e){
       if(e.device_id && e.device_id!==devSel.value) return;   // other sensors' events
       var a=indexForTime(e.start_ms), b=indexForTime(e.start_ms+(e.duration_ms||0));
       if(a==null||b==null) return;
@@ -312,7 +378,7 @@ var MC = {{ map_cfg | tojson }};
       g.fillRect(Math.max(padL,x1)-1, padT+7, Math.max(3,x2-x1), 4);
     });
     // bearing on its own 0-360 scale, right axis, only where it exists
-    var br=data.bearings||[];
+    var br=shown('bearing')?(data.bearings||[]):[];
     g.fillStyle=BEAR;
     for(var i=0;i<br.length;i+=step){
       var b=br[i]; if(b.bearing==null) continue;
@@ -323,9 +389,15 @@ var MC = {{ map_cfg | tojson }};
       g.strokeStyle='#e8eef2'; g.lineWidth=1; g.beginPath(); g.moveTo(cx,padT); g.lineTo(cx,padT+PH); g.stroke(); }
     // legend
     g.font='10px system-ui';
-    var L=[['X',AX.x],['Y',AX.y],['Z',AX.z],['bearing',BEAR]]
-      .concat(resid?[['|resid|','#e8eef2']]:[])
-      .concat(stored.some(function(e){return e.device_id===devSel.value;})?[['stored','#7a5c00']]:[]), lx=padL+4;
+    // Only what is on screen, so the legend can never claim a hidden series.
+    var L=[], lx=padL+4;
+    if(shown('x')) L.push(['X',AX.x]);
+    if(shown('y')) L.push(['Y',AX.y]);
+    if(shown('z')) L.push(['Z',AX.z]);
+    if(shown('bearing')) L.push(['bearing',BEAR]);
+    if(resid && shown('resid')) L.push(['|resid|',RESID_COL]);
+    if(shown('stored') && stored.some(function(e){return e.device_id===devSel.value;}))
+      L.push(['stored',STORED_COL]);
     L.forEach(function(p){ g.fillStyle=p[1]; g.fillRect(lx,padT+2,8,3); g.fillStyle='#8b96b8';
       g.fillText(p[0], lx+11, padT+6); lx+=11+g.measureText(p[0]).width+12; });
   }
@@ -751,6 +823,7 @@ var MC = {{ map_cfg | tojson }};
   spanEl.onchange=function(){ load(); }; thrEl.onchange=function(){ load(); };
   window.addEventListener('resize', redraw);
   initCells();
+  buildSeriesToggles();
   loadDevices();
 })();
 </script>

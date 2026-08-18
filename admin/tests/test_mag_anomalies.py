@@ -419,3 +419,60 @@ def test_the_collapse_control_is_labelled_not_just_a_triangle():
     assert '.mg-fold:not([open])>summary::after{content:"▸ show"}' in html, (
         "and it must say 'show' when closed, so the state is legible")
     assert ".mg-fold>summary{list-style:none" in html, "no doubled-up native marker"
+
+
+# --- hiding series on the trace --------------------------------------------
+
+def test_every_drawn_series_has_a_toggle():
+    """Anything on the trace can be switched off — on a shared autoscale one
+    loud series flattens the rest."""
+    html = TPL.read_text()
+    for k in ("'x'", "'y'", "'z'", "'resid'", "'thr'", "'events'", "'stored'", "'bearing'"):
+        assert f"{{k:{k}," in html, f"no toggle registered for {k}"
+    assert 'id="mg-series"' in html, "the toggle row"
+
+
+def test_each_drawn_series_is_guarded_by_its_toggle():
+    html = TPL.read_text()
+    for guard in ("if(!shown(p[0])) return;",          # x/y/z traces
+                  "shown('resid')",                    # |residual|
+                  "shown('thr')",                      # threshold line
+                  "shown('events')?(data.events||[]):[]",
+                  "shown('stored')?stored:[]",
+                  "shown('bearing')?(data.bearings||[]):[]"):
+        assert guard in html, f"draw path not guarded: {guard}"
+
+
+def test_hiding_a_trace_rescales_the_axis():
+    """Otherwise hiding the loud axis changes nothing you can see."""
+    html = TPL.read_text()
+    i = html.index("var n=data.n, all=[];")
+    seg = html[i:i + 420]
+    assert "if(shown('x')) all=all.concat(SX);" in seg
+    assert "if(!all.length)" in seg, "with everything off the axis must still be sane"
+
+
+def test_the_legend_cannot_name_a_hidden_series():
+    html = TPL.read_text()
+    i = html.index("var L=[], lx=padL+4;")
+    seg = html[i:i + 500]
+    for k in ("'x'", "'y'", "'z'", "'bearing'", "'resid'", "'stored'"):
+        assert f"shown({k})" in seg, f"legend entry for {k} is not gated"
+
+
+def test_the_stored_series_says_what_it_is():
+    """It is ingest's committed events, not the page's own — the tooltip has to
+    make that distinction because the two are drawn side by side."""
+    html = TPL.read_text()
+    i = html.index("{k:'stored'")
+    tip = html[i:i + 260]
+    assert "mag_anomalies" in tip and "INGEST" in tip
+    j = html.index("{k:'events'")
+    assert "THIS PAGE" in html[j:j + 200], "and 'events' must say it is recomputed here"
+
+
+def test_toggle_state_survives_a_reload():
+    html = TPL.read_text()
+    assert "localStorage.setItem('mg.series.'" in html
+    assert "localStorage.getItem('mg.series.'" in html
+    assert "(v===null? true : v==='1')" in html, "unset means shown"
