@@ -71,6 +71,16 @@ import zlib
 log = logging.getLogger("navi")
 
 
+from navi.assembler import _reclaim   # same XPENDING->XCLAIM sweep the assembler uses
+
+
+def _reclaim_cfg():
+    """Shared reclaim knobs. Redis here is 6.0.14 — no XAUTOCLAIM — so orphaned
+    PEL entries need the explicit sweep or they are stranded forever."""
+    return (int(_env("NAVI_RECLAIM_IDLE_MS", "300000")),
+            float(_env("NAVI_RECLAIM_INTERVAL_S", "300")))
+
+
 def _env(key: str, default: str | None = None) -> str | None:
     return os.environ.get(key, default)
 
@@ -388,6 +398,8 @@ def _run_windows_mode() -> int:
              stream, group, consumer, concurrency, det_stream, model_name)
 
     last_stats = time.time()
+    reclaim_idle_ms, reclaim_every_s = _reclaim_cfg()
+    last_reclaim = 0.0          # 0.0 -> sweep on the first pass, like the detector
     while True:
         resp = r.xreadgroup(group, consumer, {stream: ">"}, count=2, block=block_ms)
         now = time.time()
@@ -398,9 +410,14 @@ def _run_windows_mode() -> int:
             log.info("navi windows_done=%d avg_detect=%.0fms stations=%d :: %s",
                      nwin, avg, len(stats.stations), " ".join(sorted(stats.stations)))
             last_stats = now
-        if not resp:
+        # Take back windows orphaned by a replica that died mid-detect. XCLAIM's
+        # min-idle protects a peer's in-flight work (this app runs 3 replicas).
+        entries = list(resp[0][1]) if resp else []
+        if reclaim_every_s > 0 and now - last_reclaim >= reclaim_every_s:
+            last_reclaim = now
+            entries = _reclaim(r, stream, group, consumer, reclaim_idle_ms) + entries
+        if not entries:
             continue
-        _key, entries = resp[0]
         for entry_id, fields in entries:
             eid = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
             dev = _s(fields, b"device_id")
@@ -537,6 +554,8 @@ def _run_bursts_mode() -> int:
                 inflight.release()
 
     last_stats = time.time()
+    reclaim_idle_ms, reclaim_every_s = _reclaim_cfg()
+    last_reclaim = 0.0
     while True:
         resp = r.xreadgroup(group, consumer, {stream: ">"}, count=8, block=block_ms)
         now = time.time()
@@ -548,12 +567,15 @@ def _run_bursts_mode() -> int:
                      idx, k, len(stats.stations), nwin, avg,
                      " ".join(sorted(stats.stations)))
             last_stats = now
-        if not resp:
+        entries = list(resp[0][1]) if resp else []
+        if reclaim_every_s > 0 and now - last_reclaim >= reclaim_every_s:
+            last_reclaim = now
+            entries = _reclaim(r, stream, group, consumer, reclaim_idle_ms) + entries
+        if not entries:
             if window_mode:
                 with wlock:
                     w.evict_idle(now)
             continue
-        _key, entries = resp[0]
         for entry_id, fields in entries:
             eid = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
             dev = _s(fields, b"device_id")
